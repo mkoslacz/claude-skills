@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -167,6 +168,94 @@ def verification(
         target_open_ivs=target_ivs or {},
         global_checks=checks,
     )
+
+
+def target_iv_replan_evidence(
+    contract: object,
+    *,
+    guide: str,
+    source_reports: frozenset[str] | set[str] | tuple[str, ...],
+    card_sources: dict[str, frozenset[str] | set[str] | tuple[str, ...]],
+) -> object:
+    """Build the immutable facts a caller derives from one IV guide's Markdown."""
+
+    return contract.TargetIVReplanEvidence(
+        guide=guide,
+        source_reports=source_reports,
+        card_sources=card_sources,
+    )
+
+
+def dirty_target_iv_subject(
+    contract: object,
+    *,
+    chain_head: str,
+    target_ivs: dict[str, frozenset[str]],
+) -> object:
+    """Reach a recorded dirty IV boundary in either the real or a mutant oracle."""
+
+    subject = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            invocation_interface_cards=CARDS,
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        ),
+        target_cards=CARDS,
+        target_findings=frozenset({SOURCE_OP_01}),
+    )
+    initial = contract.ImplementationEvidence(
+        report=IMPL_1,
+        guide=GUIDE,
+        order=1,
+        attempted_cards=CARDS,
+    )
+    if (
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        is not None
+    ):
+        raise AssertionError("initial target-IV setup unexpectedly hit a terminal gate")
+    subject.accept_implementation(initial)
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=chain_head,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+            target_open_ivs=target_ivs,
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    target_refs = frozenset(target_ivs)
+    handover = subject.record_iteration(
+        contract.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset({SOURCE_OP_01}),
+            current_open=target_refs,
+            target_subset=target_refs,
+        ),
+        entering_ref_accounting=tuple(
+            contract.EnteringRefAccounting(
+                ref=target_iv,
+                subject="target-IV replan admission",
+                prior_cycle_count=1,
+                current_cycle_cost=2,
+            )
+            for target_iv in sorted(target_refs)
+        ),
+    )
+    if handover is not None:
+        raise AssertionError("target-IV setup unexpectedly hit a terminal gate")
+    return subject
 
 
 def first_dirty_pass(subject: object) -> None:
@@ -979,7 +1068,12 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             "cannot replace an admitted implementation attempt",
         ):
             subject.accept_target_iv_guide(
-                guide=iv_guide,
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({iv_verify}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
                 target_cards=frozenset({iv_card}),
                 invocation_interface_cards=frozenset(),
             )
@@ -1033,7 +1127,12 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         iv_guide = "docs/impl-guides/iv-replan-guide.md"
         iv_card = f"{iv_guide}#IMPL-01"
         subject.accept_target_iv_guide(
-            guide=iv_guide,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({iv_verify}),
+                card_sources={iv_card: frozenset({target_iv})},
+            ),
             target_cards=frozenset({iv_card}),
             invocation_interface_cards=frozenset(),
         )
@@ -1076,6 +1175,328 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         record_target_closed(subject, iteration=2)
         subject.enter_outcome()
         self.assertEqual(subject.begin_next_outcome(iv_verify_clean), SOURCE)
+
+    def test_target_iv_replan_rejects_cross_guide_or_unproven_source(self) -> None:
+        """Only a complete, immutable IV-guide lineage may reset the branch."""
+
+        chain_head = "docs/impl-guides/guide-verify-report-20260808-1313.md"
+        target_iv = f"{chain_head}#IV-01"
+        foreign_head = "docs/impl-guides/foreign-verify-report-20260808-1314.md"
+        foreign_iv = f"{foreign_head}#IV-01"
+        unrelated_iv = f"{chain_head}#IV-09"
+        iv_guide = "docs/impl-guides/exact-iv-replan-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        foreign_guide = "docs/impl-guides/foreign-iv-replan-guide.md"
+        foreign_card = f"{foreign_guide}#IMPL-01"
+
+        mutable_source_reports = {chain_head}
+        mutable_card_sources = {iv_card: {target_iv}}
+        valid_evidence = target_iv_replan_evidence(
+            CONTRACT,
+            guide=iv_guide,
+            source_reports=mutable_source_reports,
+            card_sources=mutable_card_sources,
+        )
+        mutable_source_reports.add(foreign_head)
+        mutable_card_sources[iv_card].add(unrelated_iv)
+        self.assertEqual(valid_evidence.source_reports, frozenset({chain_head}))
+        self.assertEqual(
+            valid_evidence.card_sources,
+            {iv_card: frozenset({target_iv})},
+        )
+
+        valid_subject = dirty_target_iv_subject(
+            CONTRACT,
+            chain_head=chain_head,
+            target_ivs={target_iv: frozenset({CARD_A})},
+        )
+        valid_subject.accept_target_iv_guide(
+            evidence=valid_evidence,
+            target_cards=frozenset({iv_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        self.assertEqual(valid_subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(valid_subject.pointers.current_guide, iv_guide)
+        self.assertEqual(valid_subject.target_cards, frozenset({iv_card}))
+        self.assertEqual(valid_subject.pointers.delivery_round, 1)
+
+        def assert_refused(
+            *,
+            target_ivs: dict[str, frozenset[str]],
+            evidence: object,
+            target_cards: frozenset[str],
+            invocation_cards: frozenset[str],
+        ) -> None:
+            subject = dirty_target_iv_subject(
+                CONTRACT,
+                chain_head=chain_head,
+                target_ivs=target_ivs,
+            )
+            before_pointers = subject.pointers
+            before_cards = subject.target_cards
+            before_findings = subject.target_findings
+            before_open_ivs = dict(subject.open_target_ivs)
+            with self.assertRaises(
+                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
+            ):
+                subject.accept_target_iv_guide(
+                    evidence=evidence,
+                    target_cards=target_cards,
+                    invocation_interface_cards=invocation_cards,
+                )
+            self.assertEqual(subject.pointers, before_pointers)
+            self.assertEqual(subject.target_cards, before_cards)
+            self.assertEqual(subject.target_findings, before_findings)
+            self.assertEqual(subject.open_target_ivs, before_open_ivs)
+            self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+
+        one_iv = {target_iv: frozenset({CARD_A})}
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=types.SimpleNamespace(
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={iv_card: frozenset({target_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={foreign_card: frozenset({target_iv})},
+            ),
+            target_cards=frozenset({foreign_card}),
+            invocation_cards=frozenset(),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={
+                    iv_card: frozenset({target_iv}),
+                    foreign_card: frozenset({target_iv}),
+                },
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset({foreign_card}),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({foreign_head}),
+                card_sources={iv_card: frozenset({foreign_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head, foreign_head}),
+                card_sources={iv_card: frozenset({target_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={f"{iv_guide}#IMPL-99": frozenset({target_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+        assert_refused(
+            target_ivs=one_iv,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={iv_card: frozenset({target_iv, unrelated_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+
+        second_iv = f"{chain_head}#IV-02"
+        assert_refused(
+            target_ivs={
+                target_iv: frozenset({CARD_A}),
+                second_iv: frozenset({CARD_B}),
+            },
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={iv_card: frozenset({target_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_cards=frozenset(),
+        )
+
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must belong"):
+            target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={iv_card: frozenset({foreign_iv})},
+            )
+
+    def test_target_iv_replan_association_mutations_redden(self) -> None:
+        """Each association guard is necessary for the matching refusal above."""
+
+        source = CONTRACT_PATH.read_text(encoding="utf-8")
+        chain_head = "docs/impl-guides/guide-verify-report-20260808-1315.md"
+        target_iv = f"{chain_head}#IV-01"
+        second_iv = f"{chain_head}#IV-02"
+        foreign_head = "docs/impl-guides/foreign-verify-report-20260808-1316.md"
+        iv_guide = "docs/impl-guides/mutant-iv-replan-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        foreign_card = "docs/impl-guides/foreign-mutant-guide.md#IMPL-01"
+
+        mutations = (
+            (
+                "evidence-type-boundary",
+                "        if not isinstance(evidence, TargetIVReplanEvidence):",
+                {target_iv: frozenset({CARD_A})},
+                frozenset({iv_card}),
+                frozenset(),
+                lambda _contract: types.SimpleNamespace(
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+            ),
+            (
+                "guide-source-equality",
+                "        if evidence.source_reports != frozenset({chain_head}):",
+                {target_iv: frozenset({CARD_A})},
+                frozenset({iv_card}),
+                frozenset(),
+                lambda contract: target_iv_replan_evidence(
+                    contract,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head, foreign_head}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+            ),
+            (
+                "card-guide-equality",
+                '        if {card.rpartition("#")[0] for card in admitted_cards} != {guide}:',
+                {target_iv: frozenset({CARD_A})},
+                frozenset({foreign_card}),
+                frozenset(),
+                lambda contract: target_iv_replan_evidence(
+                    contract,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={foreign_card: frozenset({target_iv})},
+                ),
+            ),
+            (
+                "card-map-exactness",
+                "        if set(evidence.card_sources) != set(admitted_cards):",
+                {target_iv: frozenset({CARD_A})},
+                frozenset({iv_card}),
+                frozenset(),
+                lambda contract: target_iv_replan_evidence(
+                    contract,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={
+                        iv_card: frozenset({target_iv}),
+                        f"{iv_guide}#IMPL-02": frozenset({target_iv}),
+                    },
+                ),
+            ),
+            (
+                "target-source-restriction",
+                "        if any(sources - target_ivs for sources in card_sources.values()):",
+                {target_iv: frozenset({CARD_A})},
+                frozenset({iv_card}),
+                frozenset({f"{iv_guide}#IMPL-02"}),
+                lambda contract: target_iv_replan_evidence(
+                    contract,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={
+                        iv_card: frozenset({target_iv}),
+                        f"{iv_guide}#IMPL-02": frozenset({f"{chain_head}#IV-09"}),
+                    },
+                ),
+            ),
+            (
+                "all-target-iv-coverage",
+                "        if target_iv_sources != target_ivs:",
+                {
+                    target_iv: frozenset({CARD_A}),
+                    second_iv: frozenset({CARD_B}),
+                },
+                frozenset({iv_card}),
+                frozenset(),
+                lambda contract: target_iv_replan_evidence(
+                    contract,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+            ),
+        )
+
+        for index, (
+            label,
+            guard,
+            target_ivs,
+            target_cards,
+            invocation_cards,
+            build_evidence,
+        ) in enumerate(mutations, start=1):
+            with self.subTest(mutation=label):
+                self.assertEqual(
+                    source.count(guard), 1, f"guard is not unique: {guard!r}"
+                )
+                mutated_source = source.replace(guard, "        if False:", 1)
+                module_name = f"target_iv_replan_mutant_{index}"
+                mutant = types.ModuleType(module_name)
+                mutant.__file__ = str(CONTRACT_PATH)
+                sys.modules[module_name] = mutant
+                try:
+                    exec(
+                        compile(mutated_source, str(CONTRACT_PATH), "exec"),
+                        mutant.__dict__,
+                    )
+                    subject = dirty_target_iv_subject(
+                        mutant,
+                        chain_head=chain_head,
+                        target_ivs=target_ivs,
+                    )
+                    evidence = build_evidence(mutant)
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(
+                            (mutant.EvidenceViolation, mutant.ScopeViolation)
+                        ),
+                    ):
+                        subject.accept_target_iv_guide(
+                            evidence=evidence,
+                            target_cards=target_cards,
+                            invocation_interface_cards=invocation_cards,
+                        )
+                finally:
+                    sys.modules.pop(module_name, None)
 
     def test_target_iv_guide_after_five_attempts_blocks_its_first_implementation(
         self,
@@ -1147,7 +1568,12 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         iv_guide = "docs/impl-guides/fifth-attempt-iv-guide.md"
         iv_card = f"{iv_guide}#IMPL-01"
         subject.accept_target_iv_guide(
-            guide=iv_guide,
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=iv_guide,
+                source_reports=frozenset({verification_report}),
+                card_sources={iv_card: frozenset({final_iv})},
+            ),
             target_cards=frozenset({iv_card}),
             invocation_interface_cards=frozenset(),
         )

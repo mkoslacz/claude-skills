@@ -14,6 +14,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 import re
 from types import MappingProxyType
+from typing import cast
 
 
 class ContractViolation(ValueError):
@@ -607,6 +608,49 @@ class VerificationEvidence:
         )
 
 
+@dataclass(frozen=True)
+class TargetIVReplanEvidence:
+    """Immutable Markdown-derived lineage for one target-IV replan guide.
+
+    The caller extracts the guide's complete ``Source:`` facts from committed
+    Markdown.  This oracle validates those already-derived facts in memory; it
+    never opens a path, discovers artifacts, or persists a second lifecycle
+    store.
+    """
+
+    guide: str
+    source_reports: frozenset[str] | set[str] | tuple[str, ...]
+    card_sources: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.guide, kind="target IV replan guide")
+        exact_source_reports = frozenset(
+            _exact_markdown_path(source, kind="target IV replan source report")
+            for source in self.source_reports
+        )
+        if not exact_source_reports:
+            raise EvidenceViolation(
+                "target IV replan evidence requires complete guide source reports"
+            )
+        exact_card_sources: dict[str, frozenset[str]] = {}
+        for card, sources in self.card_sources.items():
+            exact_card = _exact_ref(card, prefix="IMPL-")
+            exact_sources = frozenset(_exact_ref(source) for source in sources)
+            if not exact_sources:
+                raise EvidenceViolation(
+                    "target IV replan evidence requires sources for every mapped card"
+                )
+            if {
+                source.rpartition("#")[0] for source in exact_sources
+            } - exact_source_reports:
+                raise EvidenceViolation(
+                    "target IV replan card sources must belong to its guide source reports"
+                )
+            exact_card_sources[exact_card] = exact_sources
+        object.__setattr__(self, "source_reports", exact_source_reports)
+        object.__setattr__(self, "card_sources", MappingProxyType(exact_card_sources))
+
+
 def select_repair_cards(
     *,
     target_cards: frozenset[str],
@@ -1169,7 +1213,7 @@ class DeliveryPhaseMachine:
     def accept_target_iv_guide(
         self,
         *,
-        guide: str,
+        evidence: TargetIVReplanEvidence,
         target_cards: frozenset[str],
         invocation_interface_cards: frozenset[str],
     ) -> None:
@@ -1181,20 +1225,50 @@ class DeliveryPhaseMachine:
         delivery round.
         """
 
+        if not isinstance(evidence, TargetIVReplanEvidence):
+            raise EvidenceViolation(
+                "target IV guide requires immutable TargetIVReplanEvidence"
+            )
         if self.phase is not Phase.VERIFY_DIRTY or not self.open_target_ivs:
             raise TransitionViolation(
                 "target IV guide requires a dirty verification with emitted target IVs"
             )
+        guide = evidence.guide
         _exact_markdown_path(guide, kind="target IV guide")
         if not target_cards:
             raise ScopeViolation("target IV guide must plan its emitted IV refs")
-        for card in target_cards | invocation_interface_cards:
+        admitted_cards = target_cards | invocation_interface_cards
+        for card in admitted_cards:
             _exact_ref(card, prefix="IMPL-")
         target_ivs = frozenset(self.open_target_ivs)
         chain_head = self.pointers.verification_chain_head
         if chain_head is None:
             raise EvidenceViolation(
                 "target IV guide requires a verification-chain head"
+            )
+        if evidence.source_reports != frozenset({chain_head}):
+            raise EvidenceViolation(
+                "target IV guide sources must equal the exact dirty verification report"
+            )
+        if set(evidence.card_sources) != set(admitted_cards):
+            raise EvidenceViolation(
+                "target IV replan evidence must map exactly every admitted card"
+            )
+        if {card.rpartition("#")[0] for card in admitted_cards} != {guide}:
+            raise ScopeViolation(
+                "every target IV replan card must belong to its proposed guide"
+            )
+        card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
+        if any(sources - target_ivs for sources in card_sources.values()):
+            raise EvidenceViolation(
+                "target IV replan card sources may name only current emitted target IV refs"
+            )
+        target_iv_sources = frozenset().union(
+            *(card_sources[card] for card in target_cards)
+        )
+        if target_iv_sources != target_ivs:
+            raise EvidenceViolation(
+                "target IV replan target-card sources must cover every emitted target IV"
             )
         if {finding.rpartition("#")[0] for finding in target_ivs} != {chain_head}:
             raise EvidenceViolation(
