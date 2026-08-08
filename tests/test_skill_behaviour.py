@@ -3107,6 +3107,63 @@ class OperatorFindingsEffectsObligationTests(unittest.TestCase):
         self.assertNotIn("impl-guide", findings_emitters(skill_texts()))
 
 
+class ImplementationPackageAdmissionBehaviourTests(unittest.TestCase):
+    """IMPL-10: the package route crosses into lifecycle only through an OP report."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.guide = read(skill_files()["impl-guide"])
+        cls.admission = read(REFERENCES / "prototype-implementation-package.md")
+        cls.intake = read(REFERENCES / "operator-intake-research.md")
+        cls.prose = re.sub(
+            r"\s+", " ", "\n".join((cls.guide, cls.admission, cls.intake))
+        )
+
+    def test_validated_package_is_an_optional_rooted_route_not_a_discovered_report(
+        self,
+    ) -> None:
+        for token in (
+            "--package-root {exact-prototype-root}",
+            "--package {relative-package-path}",
+            "package-only",
+            "package-plus-reviews",
+            "file is never treated as an ordinary report path",
+            "without discovery",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.prose)
+
+    def test_package_gate_uses_current_validator_evidence_without_duplicate_research(
+        self,
+    ) -> None:
+        for token in (
+            "validate-implementation-package.js {relative-package-path} --require-ready",
+            "valid IMPLEMENTATION_READY",
+            "G-PACKAGE-TARGET-DRIFT",
+            "G-PACKAGE-API-DRIFT",
+            "G-PACKAGE-MATERIAL-UNRESOLVED",
+            "G-PACKAGE-STALE",
+            "G-PACKAGE-NOT-READY",
+            "Do **not** invoke `references/operator-intake-research.md`",
+            "do not duplicate this research ledger, mint B/E/C/A/G identities",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.prose)
+
+    def test_only_admitted_op_findings_cross_from_package_to_cards(self) -> None:
+        for token in (
+            "ordinary `OP-nn` lifecycle findings",
+            "one `## Expected effects` row per OP row",
+            "A package is technical specification evidence, never a review, lifecycle, or effect source",
+            "must never write `Source: package@commit::stable-ID`",
+            "**Specification refs:**",
+            "Each declared concern unit appears in exactly one row",
+            "package@commit::stable-ID",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.prose)
+
+
 class ContextBudgetGotchaTests(unittest.TestCase):
     """CR-34 — the context-budget gotcha must name the live-measurement command, not a
     recorded byte figure that goes stale the moment the mandatory path it describes moves."""

@@ -699,6 +699,38 @@ class LightweightContractTests(unittest.TestCase):
                 with self.subTest(skill=skill_file.parent.name, reference=reference):
                     self.assertTrue((ROOT / "references" / reference).is_file())
 
+    def test_impl_guide_package_admission_has_one_explicit_rooted_input_contract(
+        self,
+    ) -> None:
+        """IMPL-10: package evidence cannot enter through report auto-selection.
+
+        A custom output such as `deliveries/ready.json` needs its prototype root to
+        run the existing validator. Requiring both values is the small surface that
+        prevents a similarly named package or current-working-directory guess from
+        creating OP rows against the wrong target.
+        """
+        text = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        reference = (
+            ROOT / "references" / "prototype-implementation-package.md"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "--package-root {exact-prototype-root}",
+            "--package {relative-package-path}",
+            "--source {exact-active-report-path}",
+            "custom configured output is supported without discovery",
+            "A package path supplied positionally",
+            "does not fall back to planning only the optional reviews",
+            "validate-implementation-package.js {relative-package-path} --require-ready",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, f"{text}\n{reference}")
+
+        self.assertNotIn(
+            "--package {exact-active-report-path}",
+            text,
+            "a package must keep its own rooted argument rather than masquerading as a report",
+        )
+
     def test_every_reference_is_cited_by_an_active_instruction(self) -> None:
         """CR-19: the reverse of `test_all_literal_markdown_references_exist` above.
         A guard that only checks "every citation resolves" cannot see a reference

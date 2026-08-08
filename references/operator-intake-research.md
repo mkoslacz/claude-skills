@@ -18,6 +18,12 @@ the ordinary `delivery` route. The caller still owns the single ordinary
 `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` artifact, its
 lifecycle check, and its next-step dispatch. This reference emits nothing itself.
 
+A validated prototype implementation-readiness package is neither loose operator
+input nor ordinary delivery evidence. Its admission is a separate conditional
+`impl-guide` route in `references/prototype-implementation-package.md`: after that
+route's validator establishes current exact evidence, do not duplicate this
+research ledger, mint B/E/C/A/G identities, or re-research the same target/API facts.
+
 A material gate stops before report creation and OP emission. Surface the gate and
 the minimum question or missing input in the conversation, then wait. Keep no
 sidecar, draft ledger, receipt, registry, or other lifecycle state. If the gate is
