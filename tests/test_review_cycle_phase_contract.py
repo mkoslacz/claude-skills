@@ -33,6 +33,10 @@ VERIFY_1 = "docs/impl-guides/guide-verify-report-20260808-1201.md"
 IMPL_2 = "docs/impl-guides/guide-impl-report-20260808-1202.md"
 VERIFY_2 = "docs/impl-guides/guide-verify-report-20260808-1203.md"
 CHECKS = CONTRACT.GlobalChecks(True, True, True)
+ORIGIN_GUIDE_CARD = (
+    "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
+    "semantics-impl-guide-20260808-2137.md#IMPL-02"
+)
 REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
@@ -177,6 +181,7 @@ def target_iv_replan_evidence(
     source_reports: frozenset[str] | set[str] | tuple[str, ...],
     card_sources: dict[str, frozenset[str] | set[str] | tuple[str, ...]],
     carried_provenance: object | None = None,
+    recarried_provenance: object | None = None,
 ) -> object:
     """Build the immutable facts a caller derives from one IV guide's Markdown."""
 
@@ -185,6 +190,7 @@ def target_iv_replan_evidence(
         source_reports=source_reports,
         card_sources=card_sources,
         carried_provenance=carried_provenance,
+        recarried_provenance=recarried_provenance,
     )
 
 
@@ -262,6 +268,13 @@ def dirty_target_iv_subject(
 
 def carried_target_iv_subject(
     contract: object,
+    *,
+    predecessor_report: str = (
+        "docs/impl-guides/carried-predecessor-verify-report-20260808-2311.md"
+    ),
+    current_report: str = (
+        "docs/impl-guides/carried-current-verify-report-20260808-2313.md"
+    ),
 ) -> tuple[object, str, str, str, str]:
     """Reach a true current-IV → predecessor-IV chain, not a forged snapshot.
 
@@ -271,16 +284,12 @@ def carried_target_iv_subject(
     that relationship only by reading these committed-Markdown-derived facts.
     """
 
-    predecessor_report = (
-        "docs/impl-guides/carried-predecessor-verify-report-20260808-2311.md"
-    )
     predecessor_iv = f"{predecessor_report}#IV-01"
     intermediate_guide = "docs/impl-guides/carried-predecessor-iv-guide.md"
     intermediate_card = f"{intermediate_guide}#IMPL-01"
     intermediate_impl = (
         "docs/impl-guides/carried-predecessor-iv-impl-report-20260808-2312.md"
     )
-    current_report = "docs/impl-guides/carried-current-verify-report-20260808-2313.md"
     current_iv = f"{current_report}#IV-01"
 
     subject = contract.DeliveryPhaseMachine(
@@ -403,6 +412,143 @@ def carried_target_iv_subject(
     ):
         raise AssertionError("current carried IV unexpectedly hit a terminal gate")
     return subject, predecessor_report, predecessor_iv, current_report, current_iv
+
+
+def recarried_target_iv_subject(
+    contract: object,
+) -> tuple[object, str, str, str, str, str, str, str, str]:
+    """Reach a true current → immediate → ancestor IV boundary with both OPs open."""
+
+    ancestor_report = (
+        "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
+        "semantics-impl-guide-20260808-2137-verify-report-20260808-2200.md"
+    )
+    immediate_report = (
+        "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
+        "semantics-impl-guide-20260808-2137-verify-report-20260808-2200-impl-guide-"
+        "20260808-2208-verify-report-20260808-2247.md"
+    )
+    (
+        subject,
+        ancestor_report,
+        ancestor_iv,
+        immediate_report,
+        immediate_iv,
+    ) = carried_target_iv_subject(
+        contract,
+        predecessor_report=ancestor_report,
+        current_report=immediate_report,
+    )
+    canonical_op = (
+        "docs/audits/operator-findings-20260808-2310-current-immutable-named-model-"
+        "carry-forward.md#OP-01"
+    )
+    origin_op = (
+        "docs/audits/operator-findings-20260808-2137-delivery-round-attempt-"
+        "semantics.md#OP-02"
+    )
+    intermediate_guide = "docs/impl-guides/recarried-immediate-guide.md"
+    intermediate_card = f"{intermediate_guide}#IMPL-01"
+    intermediate_impl = (
+        "docs/impl-guides/recarried-immediate-impl-report-20260808-2314.md"
+    )
+    current_report = (
+        "docs/impl-guides/operator-findings-20260808-2310-current-immutable-named-"
+        "model-carry-forward-impl-guide-20260808-2310-verify-report-20260809-0000.md"
+    )
+    current_iv = f"{current_report}#IV-01"
+    closed_legacy = "docs/audits/recarried-closed-legacy.md#OP-99"
+
+    subject.accept_target_iv_guide(
+        evidence=target_iv_replan_evidence(
+            contract,
+            guide=intermediate_guide,
+            source_reports=frozenset({immediate_report}),
+            card_sources={
+                intermediate_card: frozenset({immediate_iv, ancestor_iv, canonical_op})
+            },
+            carried_provenance=contract.CarriedTargetIVProvenance(
+                current_head=immediate_report,
+                direct_current_iv=immediate_iv,
+                predecessor_report=ancestor_report,
+                current_head_predecessor_reports=frozenset({ancestor_report}),
+                carried_predecessor_iv=ancestor_iv,
+                canonical_op=canonical_op,
+                canonical_op_parents=frozenset({immediate_iv}),
+            ),
+        ),
+        target_cards=frozenset({intermediate_card}),
+        invocation_interface_cards=frozenset(),
+    )
+    prior_target = frozenset({ancestor_iv, immediate_iv, canonical_op})
+    prior_global = prior_target | frozenset({origin_op, closed_legacy})
+    subject.pointers = contract.replace(
+        subject.pointers,
+        target_open_refs=prior_target,
+        global_open_set=prior_global,
+        target_subset=prior_target,
+    )
+    if (
+        subject.begin_implementation_attempt(
+            guide=intermediate_guide,
+            attempted_cards=frozenset({intermediate_card}),
+        )
+        is not None
+    ):
+        raise AssertionError("intermediate re-carry attempt unexpectedly blocked")
+    subject.accept_implementation(
+        contract.ImplementationEvidence(
+            report=intermediate_impl,
+            guide=intermediate_guide,
+            order=1,
+            attempted_cards=frozenset({intermediate_card}),
+        )
+    )
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=current_report,
+            guide=intermediate_guide,
+            implementation_report=intermediate_impl,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={intermediate_card: "partial"},
+            target_open_ivs={current_iv: frozenset({intermediate_card})},
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    current_target = prior_target | frozenset({current_iv})
+    if (
+        subject.record_iteration(
+            contract.IterationSnapshot.derive(
+                iteration=3,
+                previous_open=prior_global,
+                current_open=(prior_global - frozenset({closed_legacy}))
+                | frozenset({current_iv}),
+                target_subset=current_target,
+            ),
+            entering_ref_accounting=(
+                contract.EnteringRefAccounting(
+                    ref=current_iv,
+                    subject="fixed re-carried target-IV",
+                    prior_cycle_count=2,
+                    current_cycle_cost=3,
+                ),
+            ),
+        )
+        is not None
+    ):
+        raise AssertionError("current re-carried IV unexpectedly hit a terminal gate")
+    return (
+        subject,
+        ancestor_report,
+        ancestor_iv,
+        immediate_report,
+        immediate_iv,
+        current_report,
+        current_iv,
+        canonical_op,
+        origin_op,
+    )
 
 
 def first_dirty_pass(subject: object) -> None:
@@ -2054,6 +2200,744 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                         )
                 finally:
                     sys.modules.pop(module_name, None)
+
+    def test_recarried_target_iv_requires_exact_five_ref_provenance(self) -> None:
+        """The fixed re-carry route admits five refs and refuses every expansion."""
+
+        recarried_guide = "docs/impl-guides/fixed-recarried-guide.md"
+        recarried_card = f"{recarried_guide}#IMPL-01"
+        origin_card = ORIGIN_GUIDE_CARD
+        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2316.md"
+        foreign_iv = f"{foreign_report}#IV-01"
+        foreign_op = "docs/audits/foreign-origin.md#OP-09"
+
+        def evidence_for(
+            contract: object,
+            values: tuple[object, str, str, str, str, str, str, str, str],
+            *,
+            source_reports: frozenset[str] | None = None,
+            current_parents: frozenset[str] | None = None,
+            immediate_parents: frozenset[str] | None = None,
+            canonical_parents: frozenset[str] | None = None,
+            ancestor_cards: frozenset[str] | None = None,
+            origin_sources: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+            carried_provenance: object | None = None,
+        ) -> object:
+            (
+                _,
+                ancestor_report,
+                ancestor_iv,
+                immediate_report,
+                immediate_iv,
+                current_report,
+                current_iv,
+                canonical_op,
+                origin_op,
+            ) = values
+            exact_five = frozenset(
+                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
+            )
+            provenance = contract.RecarriedTargetIVProvenance(
+                current_head=current_report,
+                direct_current_iv=current_iv,
+                immediate_predecessor_report=immediate_report,
+                current_head_parent_reports=(
+                    current_parents
+                    if current_parents is not None
+                    else frozenset({immediate_report})
+                ),
+                immediate_predecessor_iv=immediate_iv,
+                ancestor_report=ancestor_report,
+                immediate_predecessor_parent_reports=(
+                    immediate_parents
+                    if immediate_parents is not None
+                    else frozenset({ancestor_report})
+                ),
+                ancestor_iv=ancestor_iv,
+                canonical_op=canonical_op,
+                canonical_op_parents=(
+                    canonical_parents
+                    if canonical_parents is not None
+                    else frozenset({immediate_iv})
+                ),
+                origin_card=origin_card,
+                ancestor_iv_cards=(
+                    ancestor_cards
+                    if ancestor_cards is not None
+                    else frozenset({origin_card})
+                ),
+                origin_op=origin_op,
+                origin_card_sources=(
+                    origin_sources
+                    if origin_sources is not None
+                    else frozenset({origin_op})
+                ),
+            )
+            return target_iv_replan_evidence(
+                contract,
+                guide=recarried_guide,
+                source_reports=(
+                    source_reports
+                    if source_reports is not None
+                    else frozenset({current_report})
+                ),
+                card_sources={
+                    recarried_card: (
+                        card_sources if card_sources is not None else exact_five
+                    )
+                },
+                carried_provenance=carried_provenance,
+                recarried_provenance=provenance,
+            )
+
+        values = recarried_target_iv_subject(CONTRACT)
+        subject = values[0]
+        mutable_current_parents = {values[3]}
+        mutable_ancestor_cards = {origin_card}
+        evidence = evidence_for(
+            CONTRACT,
+            values,
+            current_parents=mutable_current_parents,
+            ancestor_cards=mutable_ancestor_cards,
+        )
+        mutable_current_parents.add(foreign_report)
+        mutable_ancestor_cards.add(f"{origin_card.rpartition('#')[0]}#IMPL-09")
+        provenance = evidence.recarried_provenance
+        assert provenance is not None
+        self.assertEqual(provenance.current_head_parent_reports, frozenset({values[3]}))
+        self.assertEqual(provenance.ancestor_iv_cards, frozenset({origin_card}))
+
+        subject.accept_target_iv_guide(
+            evidence=evidence,
+            target_cards=frozenset({recarried_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        exact_five = frozenset({values[2], values[4], values[6], values[7], values[8]})
+        self.assertEqual(evidence.source_reports, frozenset({values[5]}))
+        self.assertEqual(evidence.card_sources[recarried_card], exact_five)
+        self.assertEqual(subject.target_findings, exact_five)
+        self.assertEqual(subject.pointers.target_open_refs, exact_five)
+        self.assertEqual(subject.pointers.target_subset, exact_five)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=recarried_guide,
+                attempted_cards=frozenset({recarried_card}),
+            )
+        )
+        self.assertEqual(subject.pointers.delivery_round, 4)
+        self.assertIsNotNone(subject.pointers.pending_implementation_attempt)
+
+        def assert_admission_refused(
+            build: object,
+            *,
+            prepare: object | None = None,
+        ) -> None:
+            fresh_values = recarried_target_iv_subject(CONTRACT)
+            fresh = fresh_values[0]
+            if prepare is not None:
+                prepare(fresh, fresh_values)
+            before = (
+                fresh.pointers,
+                fresh.target_cards,
+                fresh.target_findings,
+                dict(fresh.open_target_ivs),
+                fresh.phase,
+            )
+            with self.assertRaises(
+                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
+            ):
+                fresh.accept_target_iv_guide(
+                    evidence=build(fresh_values),
+                    target_cards=frozenset({recarried_card}),
+                    invocation_interface_cards=frozenset(),
+                )
+            self.assertEqual(
+                (
+                    fresh.pointers,
+                    fresh.target_cards,
+                    fresh.target_findings,
+                    dict(fresh.open_target_ivs),
+                    fresh.phase,
+                ),
+                before,
+            )
+
+        assert_admission_refused(
+            lambda fresh_values: evidence_for(
+                CONTRACT,
+                fresh_values,
+                source_reports=frozenset({fresh_values[5], foreign_report}),
+            )
+        )
+        for missing_ref in exact_five:
+            with self.subTest(missing_card_source=missing_ref):
+                assert_admission_refused(
+                    lambda fresh_values, missing_ref=missing_ref: evidence_for(
+                        CONTRACT,
+                        fresh_values,
+                        card_sources=frozenset(
+                            {
+                                fresh_values[2],
+                                fresh_values[4],
+                                fresh_values[6],
+                                fresh_values[7],
+                                fresh_values[8],
+                            }
+                            - {missing_ref}
+                        ),
+                    )
+                )
+        assert_admission_refused(
+            lambda fresh_values: evidence_for(
+                CONTRACT,
+                fresh_values,
+                card_sources=frozenset(
+                    {
+                        fresh_values[2],
+                        fresh_values[4],
+                        fresh_values[6],
+                        fresh_values[7],
+                        fresh_values[8],
+                        foreign_iv,
+                    }
+                ),
+            )
+        )
+        assert_admission_refused(
+            lambda fresh_values: evidence_for(CONTRACT, fresh_values),
+            prepare=lambda fresh, fresh_values: setattr(
+                fresh,
+                "pointers",
+                CONTRACT.replace(
+                    fresh.pointers,
+                    global_open_set=fresh.pointers.global_open_set
+                    - frozenset({fresh_values[8]}),
+                ),
+            ),
+        )
+        assert_admission_refused(
+            lambda fresh_values: evidence_for(CONTRACT, fresh_values),
+            prepare=lambda fresh, fresh_values: setattr(
+                fresh,
+                "pointers",
+                CONTRACT.replace(
+                    fresh.pointers,
+                    target_open_refs=fresh.pointers.target_open_refs
+                    - frozenset({fresh_values[7]}),
+                    target_subset=fresh.pointers.target_subset
+                    - frozenset({fresh_values[7]}),
+                ),
+            ),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "current dirty verification parent set"
+        ):
+            evidence_for(CONTRACT, values, current_parents=frozenset())
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "current dirty verification parent set"
+        ):
+            evidence_for(
+                CONTRACT,
+                values,
+                current_parents=frozenset({values[3], foreign_report}),
+            )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "immediate predecessor parent set"
+        ):
+            evidence_for(CONTRACT, values, immediate_parents=frozenset())
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical OP parent"):
+            evidence_for(CONTRACT, values, canonical_parents=frozenset())
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "ancestor IV"):
+            evidence_for(CONTRACT, values, ancestor_cards=frozenset())
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+            evidence_for(CONTRACT, values, origin_sources=frozenset())
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+            evidence_for(
+                CONTRACT,
+                values,
+                origin_sources=frozenset({values[8], foreign_op}),
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "either"):
+            carried = CONTRACT.CarriedTargetIVProvenance(
+                current_head=values[5],
+                direct_current_iv=values[6],
+                predecessor_report=values[3],
+                current_head_predecessor_reports=frozenset({values[3]}),
+                carried_predecessor_iv=values[4],
+                canonical_op=values[7],
+                canonical_op_parents=frozenset({values[6]}),
+            )
+            evidence_for(CONTRACT, values, carried_provenance=carried)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "immutable"):
+            target_iv_replan_evidence(
+                CONTRACT,
+                guide=recarried_guide,
+                source_reports=frozenset({values[5]}),
+                card_sources={recarried_card: exact_five},
+                recarried_provenance=types.SimpleNamespace(),
+            )
+
+    def test_recarried_target_iv_keeps_either_op_from_outcome(self) -> None:
+        recarried_guide = "docs/impl-guides/fixed-recarried-outcome-guide.md"
+        recarried_card = f"{recarried_guide}#IMPL-01"
+        origin_card = ORIGIN_GUIDE_CARD
+
+        def close_to(remaining_op_index: int) -> object:
+            values = recarried_target_iv_subject(CONTRACT)
+            (
+                subject,
+                ancestor_report,
+                ancestor_iv,
+                immediate_report,
+                immediate_iv,
+                current_report,
+                current_iv,
+                canonical_op,
+                origin_op,
+            ) = values
+            exact_five = frozenset(
+                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
+            )
+            subject.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=recarried_guide,
+                    source_reports=frozenset({current_report}),
+                    card_sources={recarried_card: exact_five},
+                    recarried_provenance=CONTRACT.RecarriedTargetIVProvenance(
+                        current_head=current_report,
+                        direct_current_iv=current_iv,
+                        immediate_predecessor_report=immediate_report,
+                        current_head_parent_reports=frozenset({immediate_report}),
+                        immediate_predecessor_iv=immediate_iv,
+                        ancestor_report=ancestor_report,
+                        immediate_predecessor_parent_reports=frozenset(
+                            {ancestor_report}
+                        ),
+                        ancestor_iv=ancestor_iv,
+                        canonical_op=canonical_op,
+                        canonical_op_parents=frozenset({immediate_iv}),
+                        origin_card=origin_card,
+                        ancestor_iv_cards=frozenset({origin_card}),
+                        origin_op=origin_op,
+                        origin_card_sources=frozenset({origin_op}),
+                    ),
+                ),
+                target_cards=frozenset({recarried_card}),
+                invocation_interface_cards=frozenset(),
+            )
+            impl = "docs/impl-guides/fixed-recarried-impl-report-20260808-2316.md"
+            verify = "docs/impl-guides/fixed-recarried-verify-report-20260808-2317.md"
+            self.assertIsNone(
+                subject.begin_implementation_attempt(
+                    guide=recarried_guide,
+                    attempted_cards=frozenset({recarried_card}),
+                )
+            )
+            subject.accept_implementation(
+                CONTRACT.ImplementationEvidence(
+                    report=impl,
+                    guide=recarried_guide,
+                    order=1,
+                    attempted_cards=frozenset({recarried_card}),
+                )
+            )
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=verify,
+                    guide=recarried_guide,
+                    implementation_report=impl,
+                    implementation_order=1,
+                    previous_verification_report=None,
+                    outcomes={recarried_card: "verified"},
+                    target_open_ivs={},
+                    global_checks=CHECKS,
+                )
+            )
+            remaining = values[remaining_op_index]
+            self.assertIsNone(
+                subject.record_iteration(
+                    CONTRACT.IterationSnapshot.derive(
+                        iteration=4,
+                        previous_open=subject.pointers.global_open_set,
+                        current_open=frozenset({remaining}),
+                        target_subset=frozenset({remaining}),
+                    )
+                )
+            )
+            with self.assertRaisesRegex(CONTRACT.TransitionViolation, "target-open"):
+                subject.enter_outcome()
+            self.assertIsNone(
+                subject.record_iteration(
+                    CONTRACT.IterationSnapshot.derive(
+                        iteration=5,
+                        previous_open=frozenset({remaining}),
+                        current_open=frozenset(),
+                        target_subset=frozenset(),
+                    )
+                )
+            )
+            subject.enter_outcome()
+            return subject
+
+        canonical_subject = close_to(7)
+        origin_subject = close_to(8)
+        self.assertEqual(canonical_subject.phase, CONTRACT.Phase.OUTCOME)
+        self.assertEqual(origin_subject.phase, CONTRACT.Phase.OUTCOME)
+
+    def test_recarried_target_iv_guards_have_failure_oriented_mutations(self) -> None:
+        """Every fixed ancestry, target-state, and OP outcome guard can redden."""
+
+        source = CONTRACT_PATH.read_text(encoding="utf-8")
+        guide = "docs/impl-guides/recarried-mutation-guide.md"
+        card = f"{guide}#IMPL-01"
+        origin_card = ORIGIN_GUIDE_CARD
+        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2318.md"
+        foreign_op = "docs/audits/foreign-origin.md#OP-09"
+
+        def load_mutant(label: str, guard: str) -> tuple[object, str]:
+            self.assertEqual(source.count(guard), 1, f"guard is not unique: {label}")
+            first_line = guard.splitlines()[0]
+            indent = first_line[: len(first_line) - len(first_line.lstrip())]
+            mutated_source = source.replace(guard, f"{indent}if False:", 1)
+            module_name = f"recarried_target_iv_mutant_{label}"
+            mutant = types.ModuleType(module_name)
+            mutant.__file__ = str(CONTRACT_PATH)
+            sys.modules[module_name] = mutant
+            exec(compile(mutated_source, str(CONTRACT_PATH), "exec"), mutant.__dict__)
+            return mutant, module_name
+
+        def evidence_for(
+            contract: object,
+            values: tuple[object, str, str, str, str, str, str, str, str],
+            *,
+            current_parents: frozenset[str] | None = None,
+            immediate_parents: frozenset[str] | None = None,
+            canonical_parents: frozenset[str] | None = None,
+            ancestor_cards: frozenset[str] | None = None,
+            origin_sources: frozenset[str] | None = None,
+            source_reports: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+        ) -> object:
+            (
+                _,
+                ancestor_report,
+                ancestor_iv,
+                immediate_report,
+                immediate_iv,
+                current_report,
+                current_iv,
+                canonical_op,
+                origin_op,
+            ) = values
+            exact_five = frozenset(
+                {current_iv, immediate_iv, ancestor_iv, canonical_op, origin_op}
+            )
+            exact_source_reports = (
+                frozenset({current_report, foreign_report})
+                if source_reports == frozenset({"__SECOND_ROOT__"})
+                else source_reports
+            )
+            exact_card_sources = (
+                exact_five - frozenset({origin_op})
+                if card_sources == frozenset({"__MISSING_ORIGIN__"})
+                else card_sources
+            )
+            return target_iv_replan_evidence(
+                contract,
+                guide=guide,
+                source_reports=(
+                    exact_source_reports
+                    if exact_source_reports is not None
+                    else frozenset({current_report})
+                ),
+                card_sources={
+                    card: (
+                        exact_card_sources
+                        if exact_card_sources is not None
+                        else exact_five
+                    )
+                },
+                recarried_provenance=contract.RecarriedTargetIVProvenance(
+                    current_head=current_report,
+                    direct_current_iv=current_iv,
+                    immediate_predecessor_report=immediate_report,
+                    current_head_parent_reports=(
+                        current_parents
+                        if current_parents is not None
+                        else frozenset({immediate_report})
+                    ),
+                    immediate_predecessor_iv=immediate_iv,
+                    ancestor_report=ancestor_report,
+                    immediate_predecessor_parent_reports=(
+                        immediate_parents
+                        if immediate_parents is not None
+                        else frozenset({ancestor_report})
+                    ),
+                    ancestor_iv=ancestor_iv,
+                    canonical_op=canonical_op,
+                    canonical_op_parents=(
+                        canonical_parents
+                        if canonical_parents is not None
+                        else frozenset({immediate_iv})
+                    ),
+                    origin_card=origin_card,
+                    ancestor_iv_cards=(
+                        ancestor_cards
+                        if ancestor_cards is not None
+                        else frozenset({origin_card})
+                    ),
+                    origin_op=origin_op,
+                    origin_card_sources=(
+                        origin_sources
+                        if origin_sources is not None
+                        else frozenset({origin_op})
+                    ),
+                ),
+            )
+
+        construction_mutations = (
+            (
+                "current_parent",
+                "        if exact_current_parents != frozenset({self.immediate_predecessor_report}):",
+                {"current_parents": frozenset()},
+            ),
+            (
+                "immediate_parent",
+                "        if exact_immediate_parents != frozenset({self.ancestor_report}):",
+                {"immediate_parents": frozenset({foreign_report})},
+            ),
+            (
+                "canonical_parent",
+                "        if exact_canonical_parents != frozenset({self.immediate_predecessor_iv}):",
+                {"canonical_parents": frozenset()},
+            ),
+            (
+                "ancestor_card",
+                "        if exact_ancestor_cards != frozenset({self.origin_card}):",
+                {"ancestor_cards": frozenset()},
+            ),
+            (
+                "origin_source",
+                "        if exact_origin_sources != frozenset({self.origin_op}):",
+                {"origin_sources": frozenset({foreign_op})},
+            ),
+        )
+        for label, guard, overrides in construction_mutations:
+            with self.subTest(mutation=label):
+                mutant, module_name = load_mutant(label, guard)
+                try:
+                    values = recarried_target_iv_subject(mutant)
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(mutant.EvidenceViolation),
+                    ):
+                        evidence_for(mutant, values, **overrides)
+                finally:
+                    sys.modules.pop(module_name, None)
+
+        acceptance_mutations = (
+            (
+                "work_source",
+                "            if recarried.immediate_predecessor_report != self.pointers.work_source:",
+                {},
+                lambda subject, _values: setattr(
+                    subject,
+                    "pointers",
+                    CONTRACT.replace(subject.pointers, work_source=foreign_report),
+                ),
+            ),
+            (
+                "active_ancestry",
+                "            if not carried_history <= self.target_findings:",
+                {},
+                lambda subject, values: setattr(
+                    subject,
+                    "target_findings",
+                    subject.target_findings - frozenset({values[2]}),
+                ),
+            ),
+            (
+                "target_state",
+                "            if self.pointers.target_open_refs not in {\n"
+                "                current_four_refs,\n"
+                "                exact_five_refs,\n"
+                "            }:",
+                {},
+                lambda subject, values: setattr(
+                    subject,
+                    "pointers",
+                    CONTRACT.replace(
+                        subject.pointers,
+                        target_open_refs=subject.pointers.target_open_refs
+                        - frozenset({values[7]}),
+                        target_subset=subject.pointers.target_subset
+                        - frozenset({values[7]}),
+                    ),
+                ),
+            ),
+            (
+                "direct_root",
+                "            if evidence.source_reports != recarried_direct_sources:",
+                {"source_reports": frozenset({"__SECOND_ROOT__"})},
+                lambda _subject, values: None,
+            ),
+            (
+                "exact_card_refs",
+                "            if any(card_sources[card] != exact_five_refs for card in target_cards):",
+                {"card_sources": frozenset({"__MISSING_ORIGIN__"})},
+                lambda _subject, _values: None,
+            ),
+        )
+        for label, guard, overrides, prepare in acceptance_mutations:
+            with self.subTest(mutation=label):
+                mutant, module_name = load_mutant(label, guard)
+                try:
+                    values = recarried_target_iv_subject(mutant)
+                    subject = values[0]
+                    prepare(subject, values)
+                    evidence = evidence_for(mutant, values, **overrides)
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(
+                            (mutant.EvidenceViolation, mutant.ScopeViolation)
+                        ),
+                    ):
+                        subject.accept_target_iv_guide(
+                            evidence=evidence,
+                            target_cards=frozenset({card}),
+                            invocation_interface_cards=frozenset(),
+                        )
+                finally:
+                    sys.modules.pop(module_name, None)
+
+        origin_guard = (
+            "            if not exact_five_refs <= self.pointers.global_open_set:"
+        )
+        global_guard = "        if not self.target_subset <= self.global_open_set:"
+        self.assertEqual(source.count(origin_guard), 1)
+        self.assertEqual(source.count(global_guard), 1)
+        origin_source = source.replace(origin_guard, "            if False:", 1)
+        origin_source = origin_source.replace(global_guard, "        if False:", 1)
+        origin_name = "recarried_target_iv_mutant_origin_global"
+        origin_mutant = types.ModuleType(origin_name)
+        origin_mutant.__file__ = str(CONTRACT_PATH)
+        sys.modules[origin_name] = origin_mutant
+        try:
+            exec(
+                compile(origin_source, str(CONTRACT_PATH), "exec"),
+                origin_mutant.__dict__,
+            )
+            values = recarried_target_iv_subject(origin_mutant)
+            subject = values[0]
+            subject.pointers = origin_mutant.replace(
+                subject.pointers,
+                global_open_set=subject.pointers.global_open_set
+                - frozenset({values[8]}),
+            )
+            with (
+                self.assertRaises(AssertionError),
+                self.assertRaises(
+                    (origin_mutant.EvidenceViolation, origin_mutant.ScopeViolation)
+                ),
+            ):
+                subject.accept_target_iv_guide(
+                    evidence=evidence_for(origin_mutant, values),
+                    target_cards=frozenset({card}),
+                    invocation_interface_cards=frozenset(),
+                )
+        finally:
+            sys.modules.pop(origin_name, None)
+
+        state_guard = "            next_target_findings = exact_five_refs"
+        self.assertEqual(source.count(state_guard), 1)
+        state_source = source.replace(
+            state_guard,
+            "            next_target_findings = carried_history",
+            1,
+        )
+        state_name = "recarried_target_iv_mutant_target_findings"
+        state_mutant = types.ModuleType(state_name)
+        state_mutant.__file__ = str(CONTRACT_PATH)
+        sys.modules[state_name] = state_mutant
+        try:
+            exec(
+                compile(state_source, str(CONTRACT_PATH), "exec"),
+                state_mutant.__dict__,
+            )
+            values = recarried_target_iv_subject(state_mutant)
+            subject = values[0]
+            subject.accept_target_iv_guide(
+                evidence=evidence_for(state_mutant, values),
+                target_cards=frozenset({card}),
+                invocation_interface_cards=frozenset(),
+            )
+            exact_five = frozenset(
+                {values[2], values[4], values[6], values[7], values[8]}
+            )
+            with self.assertRaises(AssertionError):
+                self.assertEqual(subject.target_findings, exact_five)
+        finally:
+            sys.modules.pop(state_name, None)
+
+        outcome_guard = "        current_branch_open = self.pointers.target_open_refs & self.target_findings"
+        self.assertEqual(source.count(outcome_guard), 1)
+        outcome_source = source.replace(
+            outcome_guard,
+            "        current_branch_open = frozenset()",
+            1,
+        )
+        outcome_name = "recarried_target_iv_mutant_outcome"
+        outcome_mutant = types.ModuleType(outcome_name)
+        outcome_mutant.__file__ = str(CONTRACT_PATH)
+        sys.modules[outcome_name] = outcome_mutant
+        try:
+            exec(
+                compile(outcome_source, str(CONTRACT_PATH), "exec"),
+                outcome_mutant.__dict__,
+            )
+            values = recarried_target_iv_subject(outcome_mutant)
+            subject = values[0]
+            subject.accept_target_iv_guide(
+                evidence=evidence_for(outcome_mutant, values),
+                target_cards=frozenset({card}),
+                invocation_interface_cards=frozenset(),
+            )
+            impl = "docs/impl-guides/recarried-mutation-impl-report-20260808-2319.md"
+            verify = (
+                "docs/impl-guides/recarried-mutation-verify-report-20260808-2320.md"
+            )
+            subject.begin_implementation_attempt(
+                guide=guide, attempted_cards=frozenset({card})
+            )
+            subject.accept_implementation(
+                outcome_mutant.ImplementationEvidence(
+                    report=impl,
+                    guide=guide,
+                    order=1,
+                    attempted_cards=frozenset({card}),
+                )
+            )
+            subject.accept_verification(
+                outcome_mutant.VerificationEvidence(
+                    report=verify,
+                    guide=guide,
+                    implementation_report=impl,
+                    implementation_order=1,
+                    previous_verification_report=None,
+                    outcomes={card: "verified"},
+                    target_open_ivs={},
+                    global_checks=outcome_mutant.GlobalChecks(True, True, True),
+                )
+            )
+            with (
+                self.assertRaises(AssertionError),
+                self.assertRaises(outcome_mutant.TransitionViolation),
+            ):
+                subject.enter_outcome()
+        finally:
+            sys.modules.pop(outcome_name, None)
 
     def test_target_iv_guide_after_five_attempts_blocks_its_first_implementation(
         self,
