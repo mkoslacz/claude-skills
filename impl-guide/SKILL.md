@@ -166,20 +166,26 @@ implemented package trace on its own `**Specification refs:**` line in the exact
 card also implements an original review finding, retain its original exact `**Source:**` line beside
 the OP source; do not substitute the package for that review identity.
 
-### Step 4: Compose rounds by tier, then split by file ownership
+### Step 4: Compose guide execution waves by tier, then split by file ownership
 
-Tier is a **round-assignment key**, not an agent-composition detail. File ownership constrains which
-cards may share a *round*; it never forces two tiers into one *agent*, because a card can always move
-to another round. Compose in this order:
+**Delivery-round boundary.** A guide execution wave (implementation wave) is a scheduling unit
+inside one guide. It MUST NOT consume or increment the Review Cycle's cycle-wide `delivery_round`:
+the guide's first `/start-impl` invocation and its fresh independent verify form one round, while
+every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
+individual wave, outcome, and `O(n)` observation do not increment it.
 
-1. **Group the cards by `Reasoning tier`, one tier per round, cheapest first** — `economy`, then
+Tier is a **guide-execution-wave assignment key**, not an agent-composition detail. File ownership
+constrains which cards may share a *guide execution wave*; it never forces two tiers into one *agent*,
+because a card can always move to another wave. Compose in this order:
+
+1. **Group the cards by `Reasoning tier`, one tier per guide execution wave, cheapest first** — `economy`, then
    `standard`, then `high`.
-2. **Split each round by file ownership.** A workstream = cards in that round that touch the same
-   files/modules OR depend on each other. Cards in DIFFERENT workstreams of the same round must be
+2. **Split each guide execution wave by file ownership.** A workstream = cards in that wave that touch
+   the same files/modules OR depend on each other. Cards in DIFFERENT workstreams of the same wave must be
    fully independent — parallel execution without merge conflicts. List the files each workstream
    owns; those lists must be disjoint. That ownership is what lets a runtime without workspace
-   isolation run the round safely (`references/runtime-execution.md`).
-3. **Re-check the dependency graph.** A blocker must never sit in a later round than the card it
+   isolation run the wave safely (`references/runtime-execution.md`).
+3. **Re-check the dependency graph.** A blocker must never sit in a later wave than the card it
    blocks; move it up when it does.
 
 **A bare tier range in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
@@ -190,7 +196,7 @@ uplift)` — so the cost is visible at plan time instead of emergent at run time
 resolves at execution is the adapter's rule (`references/runtime-execution.md` Step 2).
 
 **Cost accounting for a kept bundle.** The only argument against splitting a tier out is the **extra
-round boundary** — one more serialization point and one more orchestrator gate pass. A plan keeping a
+guide-execution-wave boundary** — one more serialization point and one more orchestrator gate pass. A plan keeping a
 mixed bundle states that boundary cost and names the cards paying the uplift. It may **not** cite
 file ownership as the reason; the files never force the mixture. Duplicated context is a weak
 counter-argument too: a card split out of an expensive agent re-reads its context at the *cheap*
@@ -295,31 +301,34 @@ Follow the pattern in: [existing code that does something similar, if any]
 ## Execution plan
 
 Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
-Rounds are composed by tier — one tier per round, cheapest first — then split by file ownership
-inside each round. Each agent below owns exactly the files listed for it; no path is owned by two
-agents, and no agent line carries a tier range.
+Guide execution waves are composed by tier — one tier per wave, cheapest first — then split by file
+ownership inside each wave. All waves remain inside this guide's initial `/start-impl` attempt; no
+wave alone consumes or increments `delivery_round`. That attempt's fresh verify completes one round;
+a dirty exact repair starts the next one, while outcome consumes none. Each agent below owns exactly
+the files listed for it; no path is owned by two agents, and no agent line carries a tier range.
 
-### Round 1 — `economy` (parallel)
+### Guide execution wave 1 — `economy` (parallel)
 - **Agent 1 — Workstream A: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: economy
 
-### Round 2 — `standard` (parallel; after Round 1)
+### Guide execution wave 2 — `standard` (parallel; after wave 1)
 - **Agent 2 — Workstream B: {name}** — IMPL-3, IMPL-6 — files: `src/reports/*` — complexity: S — reasoning: standard
 
-### Round 3 — `high` (after Round 2)
+### Guide execution wave 3 — `high` (after wave 2)
 - **Agent 3 — Workstream C: {name}** — IMPL-1, IMPL-4, IMPL-7 — requires: Workstream A — files: `src/auth/*` — complexity: M — reasoning: high
 
-### Round 4 (sequential) — Integration
+### Guide execution wave 4 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
 
-Add one line per round that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
-uplift, and the round boundary the split would have cost. Omit it when every round is single-tier.
+Add one line per wave that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
+uplift, and the guide-execution-wave boundary the split would have cost. Omit it when every wave is
+single-tier.
 
-| Round | Agents | Cards | Complexity | Reasoning | Dependencies |
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Dependencies |
 |-------|--------|-------|------------|-----------|--------------|
 | 1     | 1 | 2 | S | economy | none |
-| 2     | 1 | 2 | S | standard | Round 1 |
-| 3     | 1 | 3 | M | high | Round 2 |
-| 4     | 1 sequential | integration | S | high | Round 3 |
+| 2     | 1 | 2 | S | standard | wave 1 |
+| 3     | 1 | 3 | M | high | wave 2 |
+| 4     | 1 sequential | integration | S | high | wave 3 |
 
 ## Handoff
 - Source: `{exact report path or operator request}`
@@ -360,7 +369,8 @@ whatever the active runtime exposes — see `references/runtime-execution.md`.
 
 **`Requires:`** names a capability the card cannot run without — most often `isolated workspace`,
 when two parallel agents would otherwise write the same file. Add the line only when it is true; an
-unmet requirement forces the card into its own round rather than silently overlapping another agent.
+unmet requirement forces the card into its own guide execution wave rather than silently overlapping
+another agent.
 
 ## GUIDELINES
 

@@ -66,33 +66,44 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 | BC-2 | ... | ... |
 
 ## Loop playbook (what each turn does)
-1. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
+1. A `delivery_round` is exactly one `/start-impl` implementation attempt plus its fresh independent
+   verify. The initial guide prepares round 1; every dirty exact repair → fresh verify is the next
+   round. Outcome after clean, guide execution waves, workstreams, phases, and `O(n)` observations
+   do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`. Before agents,
+   `begin_implementation_attempt` admits that exact attempt and its cards; report acceptance spends none.
+2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
    its legal next phase and print its complete snapshot.
-2. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
+3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
    report, using the bootstrap or gated invocation selected by the interface cards.
-3. Dirty verification repairs only its exact selection. Clean verification may enter outcome only
-   with empty target OP/IV/EFF, complete global checks, and the supplied closing chain head.
-4. Measure ordered original roots against that same head, then drain effect branches in order. An
+4. Dirty verification with no target IV repairs only its exact selection. An open target IV is first
+   recorded in `O(n)` and replanned through its exact IV guide before another implementation attempt.
+   Clean verification may enter outcome only with empty target OP/IV/EFF, complete global checks,
+   and the supplied closing chain head.
+5. Measure ordered original roots against that same head, then drain effect branches in order. An
    emitted EFF replaces only its branch head; achieved emits nothing.
-5. Run **Business-verify** for every BC and print the pass/fail table before success.
+6. Run **Business-verify** for every BC and print the pass/fail table before success.
 
 ## Surface every turn (so the evaluator can judge)
 - The complete mandatory phase snapshot from `references/prototype-delivery-phase-machine.md`,
-  including all pointers, queues, global sets, target subset, and entering-ref accounting.
+  including all pointers, pending implementation admission, queues, global sets, target subset, and
+  entering-ref accounting.
 - BC pass/fail table.
 - Test count (must not drop vs previous iteration).
 
 ## Guardrails
-- Max delivery iterations: 5; reaching it is `BLOCKED`.
-- Stall: two consecutive iterations with globally empty `left(n)` is `BLOCKED`.
+- Max delivery rounds: 5 executable implementation → fresh-verification attempts. The fifth may
+  reach its cumulative-clean outcome; a sixth `begin_implementation_attempt` is `BLOCKED` before
+  agents or an implementation report.
+- Stall: two consecutive open-set ledger observations with globally empty `left(n)` is `BLOCKED`.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
 - Scope, recurrence, material-decision, and operator gates are `BLOCKED`, never success.
 
 ## Iteration ledger (printed each turn; immutable handover artifact on stop)
-| Iter | Phase | Exact snapshot | BC met | Global gates | State |
-|---|---|---|---|---|---|
+`Iter` is an `O(n)` observation, not a `delivery_round`.
+| Iter | Delivery round | Phase | Exact snapshot | BC met | Global gates | State |
+|---|---|---|---|---|---|---|
 ```
 
 ## Condition-string template
@@ -107,25 +118,30 @@ Prowadź dostawę z {GOAL-DOC PATH} wyłącznie według
 references/prototype-delivery-phase-machine.md i wykonywalnego
 references/review-cycle-phase-contract.py. W każdej turze wyznacz legalną fazę i
 wypisz: entry_projection, root_sources, work_source, effect_source, outcome_pending, effect_queue,
-current_effect_source, closure_guide, current_guide, latest_impl_report,
+current_effect_source, closure_guide, current_guide, pending_implementation_attempt, latest_impl_report,
 verification_chain_head, repair_cards, invocation_interface_cards, target_open_refs,
 globalne O(n), left(n), entered(n), target_subset, dla każdego entering ref jego
-subject/cycle count/cost oraz delivery_round. Implement: pierwsza próba = /start-impl
-<guide>. Repair przed bramą najpierw otwiera i wypisuje „Verification feedback:
+subject/cycle count/cost oraz delivery_round. Implement: przed każdym /start-impl wykonaj
+begin_implementation_attempt dla exact guide/cards; tylko admitted pending attempt uruchamia agentów,
+a impl-report jedynie ją akceptuje; pierwsza próba = /start-impl <guide>. Repair przed bramą najpierw otwiera i wypisuje „Verification feedback:
 <exact-verify-report>”, potem używa /start-impl <guide> <repair-IDs>; po bramie używa
 /start-impl <guide> <repair-IDs> <exact-verify-report>. Nie uruchamiaj verify bez
 nowszego exact impl-reportu: przy bootstrap najpierw otwórz i wypisz „Implementation report under
 test: <exact-path>”, potem /impl-verify <guide>; po otwarciu bramy użyj /impl-verify
 <guide> <exact-impl-report>. Dirty naprawia tylko exact repair_cards, ale zawsze
-uruchamia pełną regresję, quality gates i holistic audit. Outcome wolno zacząć tylko
+uruchamia pełną regresję, quality gates i holistic audit. Otwarty target IV najpierw wpisz do O(n) i
+przeplanuj przez jego exact IV guide — nie jest same-guide repair i blokuje kolejną próbę. Outcome wolno zacząć tylko
 po clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates. Każdy
 oryginalny root zmierz osobno w świeżej sesji przeciw temu samemu exact chain head,
 potem opróżniaj effect_queue kolejno: EFF zastępuje tylko head własnej gałęzi,
 achieved nic nie emituje. Sprawdź {BC-1..BC-n} i wypisz tabelę pass/fail; nie osłabiaj
 testów. SUKCES wyłącznie gdy automat ma state=success: target_open_refs puste, roots
 zmierzone, effect_queue pusta, latest outcome każdej gałęzi nie emituje EFF, global
-gates i wszystkie BC zielone. Piąta runda, dwa kolejne globalnie puste left(n),
-recurrence, scope/operator/material-decision gate, niezielony global gate albo zero
+gates i wszystkie BC zielone. delivery_round to wyłącznie jedna próba /start-impl→świeży niezależny
+verify: pierwsza po guide, każda repair→fresh verify po dirty i pierwsza po IV/EFF guide. Outcome,
+guide execution waves, workstreams, fazy ani O(n) nie zużywają rundy. Dopiero szósta preflight
+begin_implementation_attempt po piątym verify, dwa kolejne globalnie puste left(n), recurrence,
+scope/operator/material-decision gate, niezielony global gate albo zero
 wdrożonych kart kończy state=BLOCKED z nowym immutable handoverem; BLOCKED nigdy nie
 jest sukcesem, choć kończy binarną pętlę Goal.
 ```
@@ -134,8 +150,11 @@ The success branch and every stop branch are all "condition met" — that is wha
 
 ## Guardrail defaults — rationale (challenge these per project)
 
-- **Max delivery iterations = 5:** beyond that the package needs a new operator-bounded run.
-- **Global-empty-left stall = 2:** the executable phase contract measures identity movement, not a derived count.
+- **Max delivery rounds = 5:** each is one implementation → fresh-verification attempt; repair
+  attempts count separately, while a clean outcome does not. Only a sixth `/start-impl` needs a new
+  operator-bounded run.
+- **Global-empty-left stall = 2 observations:** the executable phase contract measures identity
+  movement, not a derived count.
 - **Success is the phase machine's success state:** global legacy remains reported but does not block;
   any target OP/IV/EFF, pending root/effect outcome, or incomplete global gate does.
 - **No test-count drop / no test weakening:** the loop's main failure mode is reward-hacking the verifier (deleting or softening tests to raise completion). Business-verify against real app behavior plus this integrity rule are the defenses.

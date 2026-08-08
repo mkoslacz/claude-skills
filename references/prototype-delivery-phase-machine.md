@@ -43,6 +43,7 @@ effect_queue: [{ordered exact outcome-report paths with emitted EFF refs}]
 current_effect_source: {exact outcome-report path | none}
 closure_guide: {exact initial closing guide path}
 current_guide: {exact guide path}
+pending_implementation_attempt: {none | guide, round, exact cards, verification feedback}
 latest_impl_report: {exact implementation-report path | none}
 verification_chain_head: {exact verification-report path | none}
 repair_cards: [{exact card refs}]
@@ -62,21 +63,42 @@ every entering ref separately even when two refs share a subject. Legacy refs re
 global sets but never become target cards without an operator-confirmed scope change, which ends the
 current run as blocked before a new run may adopt them.
 
+## Delivery-round boundary
+
+`delivery_round` counts one executable `/start-impl` attempt ending in its fresh independent
+`/impl-verify`, never a guide execution wave, workstream, phase, outcome, or `O(n)` observation. Before
+agents run, `begin_implementation_attempt` checks the legal phase, exact selection, and bound; only an
+accepted admission records the pending attempt and starts its round. `accept_implementation` then
+accepts evidence only for that pending attempt and never increments the counter. The initial guide
+prepares round 1; all waves stay inside it. Every dirty exact repair starts the next round, unless an
+open target IV requires its separate replan first. A clean verify may then run outcome, which does not
+increment the counter. A target-IV or EFF guide resets its guide/cards/chain but spends a round only
+when its first implementation attempt is admitted. Thus the fifth verification and legitimate outcome
+remain allowed; the bound fires before a sixth implementation attempt, before agents or an
+implementation report exist.
+
 ## Conformance phases
 
 | Current phase | Required evidence | Legal next phase |
 |---|---|---|
-| `implement` | an exact implementation report for all initial target cards | `verify` |
-| `verify dirty` | a newer implementation report covering exactly the repair selection | `verify` |
+| `implement` | pre-start admission for the exact target cards starts one round; its matching implementation report accepts the pending attempt | `verify` |
+| `verify dirty` | with no open target IV, pre-start admission for the exact repair starts the next round; an emitted target IV is first recorded in `O(n)` and replanned into its new guide before any admission | `verify` or `implement` |
 | `verify` | a fresh report bound to that implementation report and the chain head | `verify clean` or `verify dirty` |
 | `verify clean` | every target card cumulatively verified, no target IV open, global checks complete | `outcome` |
 | `outcome` | every ordered root measurement and then every emitted effect batch | `success` or `effect plan` |
-| `effect plan` | a guide rooted only in the first queued branch head | `implement` |
+| `effect plan` | a guide rooted only in the first queued branch head; admission resets the branch chain, then its `/start-impl` starts the next round | `implement` |
 | any nonterminal phase | bound, stall, recurrence, scope, or operator gate | `blocked` |
 
 `VERIFY_DIRTY -> OUTCOME` is always illegal. Re-running verification without a newer exact
 implementation report is always illegal. A report for another guide, a stale order, a missing
 previous chain head, or a non-target card fails closed.
+
+When a dirty verification emits a target `IV-nn`, first print a fresh `O(n)` observation with that
+IV's exact entering-ref accounting. Its `/impl-guide` is rooted only in that exact verification
+report; admission replaces the current guide, target cards, and local verification chain. It does
+not spend a round until `begin_implementation_attempt` admits that guide's `/start-impl` before
+agents run. An open target IV is never a same-guide repair: no ordinary repair admission,
+implementation report, or verification may replace it before that IV guide is admitted.
 
 ## Cumulative closure and selective repair
 
@@ -106,6 +128,8 @@ cumulative: A=verified, B=verified
 
 This chain may enter outcome only when `verify-2` names `implement-2`, names `verify-1` as its
 previous head, records all three global checks as complete, and the current target-IV set is empty.
+`implement-1 → verify-1` is round 1 and `implement-2 → verify-2` is round 2: a dirty repair never
+shares the earlier attempt's delivery-round budget.
 
 ## Target lineage and open-set ledger
 
@@ -115,7 +139,8 @@ Derive target lineage to a fixed point from exact Markdown links:
 2. add every guide card whose exact `Source:` intersects that set; and
 3. add an `IV-nn` only when its naming cell names one of those cards.
 
-Everything else stays legacy integrity evidence. For iteration `n`:
+Everything else stays legacy integrity evidence. For open-set ledger observation `n` (not a delivery
+round):
 
 ```text
 left(n) = O(n-1) - O(n)
@@ -172,10 +197,15 @@ current chain. Documentation or passing tests without independent card verificat
 
 ## Blocked ledger
 
-The cycle-wide implementation bound is five rounds. Two consecutive iterations with globally empty
-`left(n)`, the bound, subject recurrence, a scope or operator gate, a material unresolved decision,
-or any incomplete regression, quality-gate, or consistency-audit result immediately ends the current
-run as `blocked`. Once a stop fires, do not implement, verify, measure outcome, or declare success.
+The cycle-wide bound is five executable **implementation → fresh-verification attempts**, not five
+guides, guide execution waves, workstreams, phases, outcomes, or `O(n)` observations. Initial
+implementation → verify is round 1; every dirty repair → fresh verify is another round. A target-IV
+or EFF guide itself does not consume one; its first implementation attempt does. The fifth verify and
+its legitimate cumulative-clean outcome are allowed; only a sixth `/start-impl` attempt stops on the
+bound. Two consecutive open-set ledger observations with globally empty `left(n)`, subject recurrence,
+a scope or operator gate, a material unresolved decision, or any incomplete regression, quality-gate,
+or consistency-audit result immediately ends the current run as `blocked`. Once a stop fires, do not
+implement, verify, measure outcome, or declare success.
 
 The executable oracle returns one frozen `BlockedHandover`; write it as one new immutable,
 minute-stamped ledger artifact. It contains the complete mandatory phase
@@ -186,7 +216,7 @@ into success.
 
 ## Terminal states
 
-Round bound, two-round global stall, subject recurrence, scope, material-decision, operator, and
+Round bound, two-observation global stall, subject recurrence, scope, material-decision, operator, and
 global-check gates are terminal `blocked` states with the immutable handover above. They are not
 successful exhaustion. Once any fires, no later `declare_success` call is legal. Success requires a
 clean cumulative chain, an empty target OP/IV/EFF set, all global checks, both initial root outcomes,

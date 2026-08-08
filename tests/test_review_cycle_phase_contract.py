@@ -33,6 +33,9 @@ IMPL_2 = "docs/impl-guides/guide-impl-report-20260808-1202.md"
 VERIFY_2 = "docs/impl-guides/guide-verify-report-20260808-1203.md"
 CHECKS = CONTRACT.GlobalChecks(True, True, True)
 REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
+REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
+START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
 MANDATORY_PHASE_FIELDS = (
     "entry_projection",
     "root_sources",
@@ -43,6 +46,7 @@ MANDATORY_PHASE_FIELDS = (
     "current_effect_source",
     "closure_guide",
     "current_guide",
+    "pending_implementation_attempt",
     "latest_impl_report",
     "verification_chain_head",
     "repair_cards",
@@ -125,6 +129,24 @@ def implementation(
     )
 
 
+def admit_and_accept_implementation(
+    subject: object,
+    evidence: object,
+    *,
+    changed_declared_scope: frozenset[str] = frozenset(),
+) -> object:
+    """Model the required pre-start admission followed by report acceptance."""
+
+    handover = subject.begin_implementation_attempt(
+        guide=evidence.guide,
+        attempted_cards=evidence.attempted_cards,
+        changed_declared_scope=changed_declared_scope,
+    )
+    if handover is not None:
+        return handover
+    return CONTRACT.DeliveryPhaseMachine.accept_implementation(subject, evidence)
+
+
 def verification(
     *,
     report: str,
@@ -148,7 +170,7 @@ def verification(
 
 
 def first_dirty_pass(subject: object) -> None:
-    subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+    admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
     subject.accept_verification(
         verification(
             report=VERIFY_1,
@@ -191,6 +213,22 @@ def entering_accounting(*refs: str) -> tuple[object, ...]:
 
 
 class CumulativeClosureTests(unittest.TestCase):
+    def test_pre_start_admission_consumes_one_round_and_acceptance_consumes_none(
+        self,
+    ) -> None:
+        subject = machine()
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+            )
+        )
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertIsNotNone(subject.pointers.pending_implementation_attempt)
+        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,
     ) -> None:
@@ -200,8 +238,8 @@ class CumulativeClosureTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
         self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
 
-        subject.accept_implementation(
-            implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
         )
         subject.accept_verification(
             verification(
@@ -227,6 +265,98 @@ class CumulativeClosureTests(unittest.TestCase):
         self.assertEqual(subject.pointers.latest_implementation_report, IMPL_2)
         self.assertEqual(subject.pointers.verification_chain_head, VERIFY_2)
 
+    def test_repair_and_fresh_verify_consume_the_next_delivery_round(
+        self,
+    ) -> None:
+        subject = machine()
+        self.assertEqual(subject.pointers.delivery_round, 0)
+
+        first_dirty_pass(subject)
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "cumulative clean"):
+            subject.enter_outcome()
+
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "verified"},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+
+        record_target_closed(subject)
+        subject.enter_outcome()
+        self.assertEqual(subject.phase, CONTRACT.Phase.OUTCOME)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+
+    def test_repeated_dirty_repairs_consume_rounds_and_sixth_preflight_blocks(
+        self,
+    ) -> None:
+        subject = machine()
+        previous_verification: str | None = None
+        for delivery_round in range(1, 6):
+            implementation_report = (
+                "docs/impl-guides/guide-impl-report-20260808-"
+                f"{1300 + delivery_round}.md"
+            )
+            verification_report = (
+                "docs/impl-guides/guide-verify-report-20260808-"
+                f"{1300 + delivery_round}.md"
+            )
+            attempted = CARDS if delivery_round == 1 else frozenset({CARD_B})
+            self.assertIsNone(
+                admit_and_accept_implementation(
+                    subject,
+                    implementation(
+                        implementation_report,
+                        delivery_round,
+                        attempted,
+                        previous_verification,
+                    ),
+                )
+            )
+            self.assertEqual(subject.pointers.delivery_round, delivery_round)
+            subject.accept_verification(
+                verification(
+                    report=verification_report,
+                    implementation_report=implementation_report,
+                    implementation_order=delivery_round,
+                    previous=previous_verification,
+                    outcomes=(
+                        {CARD_A: "verified", CARD_B: "partial"}
+                        if delivery_round == 1
+                        else {CARD_A: "not checked", CARD_B: "partial"}
+                    ),
+                )
+            )
+            self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+            previous_verification = verification_report
+
+        handover = subject.begin_implementation_attempt(
+            guide="not-a-guide",
+            attempted_cards=frozenset(),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.phase_at_stop, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(handover.snapshot.delivery_round, 5)
+        self.assertIn(
+            "next /start-impl attempt would start delivery round 6",
+            handover.triggering_evidence,
+        )
+        self.assertIn(
+            "before agents or an implementation report", handover.triggering_evidence
+        )
+        self.assertIsNone(handover.snapshot.pending_implementation_attempt)
+
     def test_repair_selection_is_dirty_outcomes_plus_changed_declared_scope(
         self,
     ) -> None:
@@ -250,7 +380,9 @@ class CumulativeClosureTests(unittest.TestCase):
         subject = machine()
         first_dirty_pass(subject)
         with self.assertRaisesRegex(CONTRACT.ScopeViolation, "must equal"):
-            subject.accept_implementation(implementation(IMPL_2, 2, CARDS, VERIFY_1))
+            admit_and_accept_implementation(
+                subject, implementation(IMPL_2, 2, CARDS, VERIFY_1)
+            )
 
 
 class ContractShapeTests(unittest.TestCase):
@@ -267,6 +399,105 @@ class ContractShapeTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, text)
+
+    def test_delivery_round_contract_is_one_attempt_not_a_wave_or_ledger_tick(
+        self,
+    ) -> None:
+        phase_reference = " ".join(REFERENCE.read_text(encoding="utf-8").split())
+        review_cycle = " ".join(REVIEW_CYCLE_SKILL.read_text(encoding="utf-8").split())
+        goal_loop = " ".join(GOAL_LOOP_REFERENCE.read_text(encoding="utf-8").split())
+
+        self.assertEqual(CONTRACT.DeliveryPhaseMachine.MAX_DELIVERY_ROUNDS, 5)
+        self.assertIn("## Delivery-round boundary", phase_reference)
+        self.assertIn(
+            "counts one executable `/start-impl` attempt ending in its fresh independent",
+            phase_reference,
+        )
+        self.assertIn(
+            "the bound fires before a sixth implementation attempt",
+            phase_reference,
+        )
+        self.assertIn(
+            "each dirty exact repair `/start-impl` → verify",
+            review_cycle,
+        )
+        self.assertIn(
+            "every dirty exact repair → fresh verify is the next",
+            goal_loop,
+        )
+
+    def test_target_iv_replan_gate_is_wired_through_operator_docs(self) -> None:
+        documents = (
+            (REFERENCE, "An open target IV is never a same-guide repair"),
+            (REVIEW_CYCLE_SKILL, "An open target IV is never a same-guide repair"),
+            (
+                GOAL_LOOP_REFERENCE,
+                "An open target IV is first recorded in `O(n)` and replanned",
+            ),
+            (
+                START_IMPL_SKILL,
+                "An open target `IV-nn` is not a same-guide repair",
+            ),
+        )
+        for document, required in documents:
+            with self.subTest(document=document.name):
+                self.assertIn(
+                    required,
+                    " ".join(document.read_text(encoding="utf-8").split()),
+                )
+
+    def test_delivery_round_identity_mutations_redden_subject_branch_contract(
+        self,
+    ) -> None:
+        """A round is one subject/branch attempt, never a scheduling-unit counter."""
+
+        source = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        subject_identity = (
+            "one executable implementation → fresh independent\n"
+            "verification attempt for one admitted topic/subject/branch"
+        )
+        non_equivalence = (
+            "It is **not** a counter of guides, steps, workstreams, phases, guide execution waves, outcomes,\n"
+            "or `O(n)` observations."
+        )
+        dirty_repair = "each dirty exact repair `/start-impl` → verify"
+
+        def has_explicit_identity(document: str) -> bool:
+            return (
+                subject_identity in document
+                and non_equivalence in document
+                and dirty_repair in document
+            )
+
+        self.assertTrue(has_explicit_identity(source))
+        for mutation, old, new in (
+            (
+                "workstream-in-place-of-subject",
+                subject_identity,
+                "one implementation workstream",
+            ),
+            (
+                "counter-in-place-of-non-equivalence",
+                non_equivalence,
+                "It is a counter of steps.",
+            ),
+            (
+                "ledger-observation-omitted",
+                "or `O(n)` observations.",
+                "",
+            ),
+            (
+                "dirty-repair-no-longer-counts",
+                dirty_repair,
+                "each dirty exact repair stays in the previous attempt",
+            ),
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertEqual(
+                    source.count(old), 1, f"mutation target is not unique: {old!r}"
+                )
+                mutated = source.replace(old, new, 1)
+                self.assertFalse(has_explicit_identity(mutated))
 
     def test_module_has_no_persistence_surface(self) -> None:
         source = CONTRACT_PATH.read_text(encoding="utf-8")
@@ -452,6 +683,7 @@ class ContractShapeTests(unittest.TestCase):
         self.assertIn(f"root_sources: [{SOURCE}]", rendered)
         self.assertIn(f"outcome_pending: [{SOURCE}]", rendered)
         self.assertIn(f"target_open_refs: [{SOURCE_OP_01}]", rendered)
+        self.assertIn("delivery_round: 0/5", rendered)
 
         bad = CONTRACT.PhasePointers(
             entry_projection=None,
@@ -553,6 +785,16 @@ class ContractShapeTests(unittest.TestCase):
 
 
 class EvidenceAndTransitionTests(unittest.TestCase):
+    def test_implementation_evidence_requires_pre_start_admission(self) -> None:
+        subject = machine()
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "begin_implementation_attempt"
+        ):
+            subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        self.assertEqual(subject.pointers.delivery_round, 0)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertIsNone(subject.pointers.latest_implementation_report)
+
     def test_verification_without_an_implementation_report_is_rejected(self) -> None:
         subject = machine()
         with self.assertRaisesRegex(CONTRACT.TransitionViolation, "requires a new"):
@@ -569,8 +811,8 @@ class EvidenceAndTransitionTests(unittest.TestCase):
     def test_verification_bound_to_stale_implementation_is_rejected(self) -> None:
         subject = machine()
         first_dirty_pass(subject)
-        subject.accept_implementation(
-            implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        admit_and_accept_implementation(
+            subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
         )
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact latest"):
             subject.accept_verification(
@@ -605,7 +847,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
 
     def test_open_target_iv_blocks_outcome_even_when_cards_are_verified(self) -> None:
         subject = machine()
-        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         subject.accept_verification(
             verification(
                 report=VERIFY_1,
@@ -624,13 +866,309 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         with self.assertRaises(CONTRACT.TransitionViolation):
             subject.enter_outcome()
 
+    def test_open_target_iv_requires_its_guide_before_repair_preflight(self) -> None:
+        """A normal repair cannot erase an emitted IV by issuing a fresh verify."""
+
+        subject = machine()
+        iv_verify = "docs/impl-guides/guide-verify-report-20260808-1309.md"
+        target_iv = f"{iv_verify}#IV-01"
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=iv_verify,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_ivs={target_iv: frozenset({CARD_A})},
+            )
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({target_iv}),
+                    target_subset=frozenset({target_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=target_iv,
+                        subject="target-IV must replan before repair",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "open target IV requires its replanned guide"
+        ):
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertEqual(subject.pointers.verification_chain_head, iv_verify)
+        self.assertIn(target_iv, subject.open_target_ivs)
+
+    def test_replan_cannot_discard_a_pending_attempt_or_accept_its_repair_report(
+        self,
+    ) -> None:
+        """Defend the invariant even if an old in-memory admission is supplied."""
+
+        subject = machine()
+        iv_verify = "docs/impl-guides/guide-verify-report-20260808-1308.md"
+        target_iv = f"{iv_verify}#IV-01"
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=iv_verify,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_ivs={target_iv: frozenset({CARD_A})},
+            )
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({target_iv}),
+                    target_subset=frozenset({target_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=target_iv,
+                        subject="pending-attempt IV bypass probe",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+        pending = CONTRACT.ImplementationAttemptAdmission(
+            guide=GUIDE,
+            delivery_round=2,
+            attempted_cards=frozenset({CARD_B}),
+            verification_feedback=iv_verify,
+        )
+        subject.pointers = CONTRACT.replace(
+            subject.pointers,
+            delivery_round=2,
+            pending_implementation_attempt=pending,
+        )
+
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "open target IV requires its replanned guide"
+        ):
+            subject.accept_implementation(
+                implementation(IMPL_2, 2, frozenset({CARD_B}), iv_verify)
+            )
+
+        iv_guide = "docs/impl-guides/pending-iv-replan-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation,
+            "cannot replace an admitted implementation attempt",
+        ):
+            subject.accept_target_iv_guide(
+                guide=iv_guide,
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertIs(subject.pointers.pending_implementation_attempt, pending)
+        self.assertEqual(subject.pointers.current_guide, GUIDE)
+        self.assertEqual(subject.pointers.verification_chain_head, iv_verify)
+        self.assertIn(target_iv, subject.open_target_ivs)
+
+    def test_target_iv_replan_resets_chain_then_its_first_attempt_starts_next_round(
+        self,
+    ) -> None:
+        subject = machine()
+        iv_verify = "docs/impl-guides/guide-verify-report-20260808-1310.md"
+        target_iv = f"{iv_verify}#IV-01"
+        self.assertIsNone(
+            admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        )
+        subject.accept_verification(
+            verification(
+                report=iv_verify,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                target_ivs={target_iv: frozenset({CARD_A})},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({target_iv}),
+                    target_subset=frozenset({target_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=target_iv,
+                        subject="verified-card regression finding",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+
+        iv_guide = "docs/impl-guides/iv-replan-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        subject.accept_target_iv_guide(
+            guide=iv_guide,
+            target_cards=frozenset({iv_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertEqual(subject.pointers.work_source, iv_verify)
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+        self.assertIsNone(subject.pointers.latest_implementation_report)
+        self.assertIsNone(subject.pointers.verification_chain_head)
+        self.assertEqual(subject.target_cards, frozenset({iv_card}))
+        self.assertEqual(subject.target_findings, frozenset({target_iv}))
+        self.assertEqual(subject.required_implementation_cards(), frozenset({iv_card}))
+
+        iv_impl = "docs/impl-guides/iv-replan-impl-report-20260808-1311.md"
+        iv_verify_clean = "docs/impl-guides/iv-replan-verify-report-20260808-1312.md"
+        self.assertIsNone(
+            admit_and_accept_implementation(
+                subject,
+                CONTRACT.ImplementationEvidence(
+                    report=iv_impl,
+                    guide=iv_guide,
+                    order=1,
+                    attempted_cards=frozenset({iv_card}),
+                ),
+            )
+        )
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=iv_verify_clean,
+                guide=iv_guide,
+                implementation_report=iv_impl,
+                implementation_order=1,
+                previous_verification_report=None,
+                outcomes={iv_card: "verified"},
+                target_open_ivs={},
+                global_checks=CHECKS,
+            )
+        )
+        record_target_closed(subject, iteration=2)
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(iv_verify_clean), SOURCE)
+
+    def test_target_iv_guide_after_five_attempts_blocks_its_first_implementation(
+        self,
+    ) -> None:
+        subject = machine()
+        previous_verify: str | None = None
+        final_iv = ""
+        for delivery_round in range(1, 6):
+            implementation_report = (
+                "docs/impl-guides/guide-impl-report-20260808-"
+                f"{1320 + delivery_round}.md"
+            )
+            verification_report = (
+                "docs/impl-guides/guide-verify-report-20260808-"
+                f"{1320 + delivery_round}.md"
+            )
+            attempted = CARDS if delivery_round == 1 else frozenset({CARD_B})
+            self.assertIsNone(
+                admit_and_accept_implementation(
+                    subject,
+                    implementation(
+                        implementation_report,
+                        delivery_round,
+                        attempted,
+                        previous_verify,
+                    ),
+                )
+            )
+            target_ivs = {}
+            if delivery_round == 5:
+                final_iv = f"{verification_report}#IV-01"
+                target_ivs = {final_iv: frozenset({CARD_B})}
+            subject.accept_verification(
+                verification(
+                    report=verification_report,
+                    implementation_report=implementation_report,
+                    implementation_order=delivery_round,
+                    previous=previous_verify,
+                    outcomes=(
+                        {CARD_A: "verified", CARD_B: "partial"}
+                        if delivery_round == 1
+                        else {CARD_A: "not checked", CARD_B: "partial"}
+                    ),
+                    target_ivs=target_ivs,
+                )
+            )
+            previous_verify = verification_report
+
+        self.assertEqual(subject.pointers.delivery_round, 5)
+        self.assertTrue(final_iv)
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({final_iv}),
+                    target_subset=frozenset({final_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=final_iv,
+                        subject="fifth-attempt IV replan",
+                        prior_cycle_count=4,
+                        current_cycle_cost=5,
+                    ),
+                ),
+            )
+        )
+        iv_guide = "docs/impl-guides/fifth-attempt-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        subject.accept_target_iv_guide(
+            guide=iv_guide,
+            target_cards=frozenset({iv_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        handover = subject.begin_implementation_attempt(
+            guide="not-a-guide",
+            attempted_cards=frozenset(),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.phase_at_stop, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(handover.snapshot.delivery_round, 5)
+        self.assertEqual(handover.snapshot.current_guide, iv_guide)
+
     def test_every_global_check_is_mandatory_on_selective_verification(self) -> None:
         for field in ("full_regression", "quality_gates", "holistic_audit"):
             with self.subTest(field=field):
                 subject = machine()
                 first_dirty_pass(subject)
-                subject.accept_implementation(
-                    implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+                admit_and_accept_implementation(
+                    subject, implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
                 )
                 values = {
                     "full_regression": True,
@@ -669,7 +1207,8 @@ class EvidenceAndTransitionTests(unittest.TestCase):
     ) -> None:
         subject = machine()
         first_dirty_pass(subject)
-        subject.accept_implementation(
+        admit_and_accept_implementation(
+            subject,
             implementation(IMPL_2, 2, CARDS, VERIFY_1),
             changed_declared_scope=frozenset({CARD_A}),
         )
@@ -756,7 +1295,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         )
 
     def make_clean(self, subject: object) -> None:
-        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         subject.accept_verification(
             verification(
                 report=VERIFY_1,
@@ -878,7 +1417,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             target_cards=CARDS,
             invocation_interface_cards=CARDS,
         )
-        subject.accept_implementation(implementation(IMPL_2, 2, CARDS))
+        admit_and_accept_implementation(subject, implementation(IMPL_2, 2, CARDS))
         subject.accept_verification(
             verification(
                 report=VERIFY_2,
@@ -911,7 +1450,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             target_cards=CARDS,
             invocation_interface_cards=CARDS,
         )
-        subject.accept_implementation(implementation(impl_3, 3, CARDS))
+        admit_and_accept_implementation(subject, implementation(impl_3, 3, CARDS))
         subject.accept_verification(
             verification(
                 report=verify_3,
@@ -941,7 +1480,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             target_cards=CARDS,
             invocation_interface_cards=CARDS,
         )
-        subject.accept_implementation(implementation(impl_4, 4, CARDS))
+        admit_and_accept_implementation(subject, implementation(impl_4, 4, CARDS))
         subject.accept_verification(
             verification(
                 report=verify_4,
@@ -1003,7 +1542,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 ):
                     subject.declare_success()
 
-    def test_two_global_empty_left_rounds_block_automatically_with_handover(
+    def test_two_global_empty_left_observations_block_automatically_with_handover(
         self,
     ) -> None:
         subject = machine()
@@ -1027,16 +1566,19 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         rendered = handover.render()
         self.assertIn("state: BLOCKED", rendered)
         self.assertIn("global left(n) was empty for 2 consecutive", rendered)
+        self.assertEqual(handover.snapshot.delivery_round, 0)
         for pointer in MANDATORY_PHASE_FIELDS:
             self.assertIn(f"{pointer}:", rendered)
 
-    def test_fifth_delivery_iteration_blocks_automatically(self) -> None:
+    def test_multi_wave_guide_keeps_one_delivery_round_across_ledger_observations(
+        self,
+    ) -> None:
         subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         previous = frozenset({SOURCE_OP_01})
-        handover = None
         for iteration in range(1, 6):
             entered = (
-                f"docs/impl-guides/round-{iteration}-verify-report-20260808-12"
+                f"docs/impl-guides/guide-wave-{iteration}-verify-report-20260808-12"
                 f"{iteration:02d}.md#IV-01"
             )
             current = frozenset({entered})
@@ -1058,12 +1600,145 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 ),
             )
             previous = current
-            if iteration < 5:
-                self.assertIsNone(handover)
+            self.assertIsNone(handover)
+            self.assertEqual(subject.pointers.delivery_round, 1)
+
+    def test_fifth_eff_attempt_can_outcome_and_sixth_attempt_blocks_with_ledger_cost(
+        self,
+    ) -> None:
+        subject = machine()
+        self.assertIsNone(
+            admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(subject, iteration=1)
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+        previous_outcome = "docs/audits/outcome-round-1.md"
+        next_effect = f"{previous_outcome}#EFF-01"
+        subject.finish_outcome(
+            outcome_report=previous_outcome,
+            emitted_effect_refs=(next_effect,),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=next_effect,
+                    subject="bounded delivery effect",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+
+        for delivery_round in range(2, 6):
+            guide = f"docs/impl-guides/bound-round-{delivery_round}-guide.md"
+            card = f"{guide}#IMPL-01"
+            implementation_report = (
+                "docs/impl-guides/"
+                f"bound-round-{delivery_round}-impl-report-20260808-12"
+                f"{delivery_round:02d}.md"
+            )
+            verification_report = (
+                "docs/impl-guides/"
+                f"bound-round-{delivery_round}-verify-report-20260808-12"
+                f"{delivery_round:02d}.md"
+            )
+            self.assertIsNone(
+                subject.accept_effect_guide(
+                    guide=guide,
+                    target_cards=frozenset({card}),
+                    invocation_interface_cards=frozenset(),
+                )
+            )
+            self.assertEqual(subject.pointers.delivery_round, delivery_round - 1)
+            self.assertIsNone(
+                admit_and_accept_implementation(
+                    subject,
+                    CONTRACT.ImplementationEvidence(
+                        report=implementation_report,
+                        guide=guide,
+                        order=1,
+                        attempted_cards=frozenset({card}),
+                    ),
+                )
+            )
+            self.assertEqual(subject.pointers.delivery_round, delivery_round)
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=verification_report,
+                    guide=guide,
+                    implementation_report=implementation_report,
+                    implementation_order=1,
+                    previous_verification_report=None,
+                    outcomes={card: "verified"},
+                    target_open_ivs={},
+                    global_checks=CHECKS,
+                )
+            )
+            record_target_closed(subject, iteration=delivery_round)
+            subject.enter_outcome()
+            if delivery_round == 5:
+                self.assertEqual(subject.pointers.delivery_round, 5)
+                self.assertEqual(subject.phase, CONTRACT.Phase.OUTCOME)
+            self.assertEqual(
+                subject.begin_next_outcome(verification_report), previous_outcome
+            )
+
+            previous_outcome = f"docs/audits/outcome-round-{delivery_round}.md"
+            next_effect = f"{previous_outcome}#EFF-01"
+            subject.finish_outcome(
+                outcome_report=previous_outcome,
+                emitted_effect_refs=(next_effect,),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=next_effect,
+                        subject="bounded delivery effect",
+                        prior_cycle_count=delivery_round - 1,
+                        current_cycle_cost=delivery_round,
+                    ),
+                ),
+            )
+
+        sixth_guide = "docs/impl-guides/bound-round-6-guide.md"
+        sixth_card = f"{sixth_guide}#IMPL-01"
+        self.assertIsNone(
+            subject.accept_effect_guide(
+                guide=sixth_guide,
+                target_cards=frozenset({sixth_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        )
+        handover = subject.begin_implementation_attempt(
+            guide="not-a-guide",
+            attempted_cards=frozenset(),
+        )
+
         self.assertIsNotNone(handover)
         assert handover is not None
         self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.phase_at_stop, CONTRACT.Phase.IMPLEMENT)
         self.assertEqual(handover.snapshot.delivery_round, 5)
+        self.assertIsNone(handover.snapshot.pending_implementation_attempt)
+        self.assertEqual(
+            handover.snapshot.entering_ref_accounting,
+            (
+                CONTRACT.EnteringRefAccounting(
+                    ref=next_effect,
+                    subject="bounded delivery effect",
+                    prior_cycle_count=4,
+                    current_cycle_cost=5,
+                ),
+            ),
+        )
+        self.assertIn("5 completed implementation", handover.triggering_evidence)
 
     def test_success_ignores_global_legacy_but_requires_empty_target_and_queue(
         self,
@@ -1086,7 +1761,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             target_cards=CARDS,
             target_findings=frozenset({SOURCE_OP_01}),
         )
-        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         subject.accept_verification(
             verification(
                 report=VERIFY_1,
@@ -1151,13 +1826,14 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
             target_cards=frozenset({card}),
             invocation_interface_cards=FORWARD_INTERFACE_CARDS,
         )
-        subject.accept_implementation(
+        admit_and_accept_implementation(
+            subject,
             CONTRACT.ImplementationEvidence(
                 report=implementation_report,
                 guide=guide,
                 order=order,
                 attempted_cards=frozenset({card}),
-            )
+            ),
         )
         self.assertIsNone(
             subject.accept_verification(
@@ -1203,13 +1879,14 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         )
 
         repair_card = f"{FORWARD_GUIDE}#IMPL-07"
-        subject.accept_implementation(
+        admit_and_accept_implementation(
+            subject,
             CONTRACT.ImplementationEvidence(
                 report=FORWARD_INITIAL_IMPL,
                 guide=FORWARD_GUIDE,
                 order=1,
                 attempted_cards=FORWARD_INITIAL_CARDS,
-            )
+            ),
         )
         self.assertIsNone(
             subject.accept_verification(
@@ -1259,14 +1936,15 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
             f"Implementation report under test: {FORWARD_REPAIR_IMPL}",
         )
         self.assertEqual(bootstrap_verify.command, f"/impl-verify {FORWARD_GUIDE}")
-        subject.accept_implementation(
+        admit_and_accept_implementation(
+            subject,
             CONTRACT.ImplementationEvidence(
                 report=FORWARD_REPAIR_IMPL,
                 guide=FORWARD_GUIDE,
                 order=2,
                 attempted_cards=frozenset({repair_card}),
                 feedback_verification=FORWARD_INITIAL_VERIFY,
-            )
+            ),
         )
         self.assertIsNone(
             subject.accept_verification(
@@ -1425,7 +2103,7 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertTrue(subject.outcomes.empty)
         self.assertEqual(subject.pointers.target_open_refs, frozenset())
-        self.assertEqual(subject.pointers.delivery_round, 4)
+        self.assertEqual(subject.pointers.delivery_round, 5)
 
     def test_foreign_entering_ref_stops_the_fixed_seven_ref_scope(self) -> None:
         subject = self.make_machine()

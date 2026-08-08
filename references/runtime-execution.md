@@ -6,6 +6,11 @@ capability requirement. A card states what the work *needs*; this file decides h
 silently downgrades work. The one deliberate exception is the dated advisory calibration table
 below, which says when it was measured and never overrides what the runtime enumerates.
 
+**Delivery-round boundary.** Runtime guide execution waves schedule one `/start-impl` attempt; they
+never define or consume a Review Cycle `delivery_round` by themselves. That round is the whole
+implementation attempt plus its fresh independent verify: the first attempt after a guide and each
+dirty repair attempt count separately, while a clean outcome does not.
+
 ## Step 1 — detect the runtime
 
 Inspect what this session actually exposes, in this order:
@@ -15,7 +20,7 @@ Inspect what this session actually exposes, in this order:
    **workspace-isolation** parameter, a **per-agent model** selector, and a **per-agent
    reasoning-effort** selector, plus the values each accepts right now. The choice of call is itself
    a tier-resolution lever: the weaker call silently drops a coordinate from every tier in the
-   round, and a finer one may charge for the control it adds — an explicit user opt-in, a different
+   guide execution wave, and a finer one may charge for the control it adds — an explicit user opt-in, a different
    execution model, a different failure mode — a cost to state and weigh, never to avoid silently.
    Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
    `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
@@ -59,17 +64,17 @@ Rules:
 - A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
   Step 4). A bundle a plan knowingly kept and said so runs at the strongest tier among its cards —
   the `max()` a bare tier range hides — and the implementation report names the cards that were
-  uplifted and the round boundary the split would have cost. This is the only home of that rule;
+  uplifted and the guide-execution-wave boundary the split would have cost. This is the only home of that rule;
   planner and executor cite it.
 - **Choosing between launch calls is part of the mapping.** Where the session offers both a call
   that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
   one that does not: the turn already carries the opt-in → use the finer call and resolve effort per
   card; no opt-in and the plan spans **more than one tier** → **stop and ask** for it, naming
-  exactly which cards resolve off-table without it; no opt-in and the round is single-tier →
+  exactly which cards resolve off-table without it; no opt-in and the guide execution wave is single-tier →
   proceed on the simpler call and **ask for nothing**, because nothing is lost. The opt-in is per
-  turn and is never carried over from a previous round.
+  turn and is never carried over from a previous guide execution wave.
 - **A call that accepts a per-agent effort resolves the effort from the card's tier, exactly as it
-  resolves the model.** Never a model picked per card against an effort picked per round.
+  resolves the model.** Never a model picked per card against an effort picked per guide execution wave.
 - **An inherited effort is a resolution decision, not a degradation.** Where the chosen call carries
   no effort parameter, the orchestrating session's own effort *becomes* the effort half of every
   agent it launches, and the orchestrator picks that session's effort. **That effort is a live
@@ -90,15 +95,16 @@ Rules:
   *Advisory calibration* govern the model half. It applies only to models that accept an effort —
   one that rejects `effort` never acquires an implied value from this rule.
 - **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
-  confirm its single value can express every tier in the round; a single-tier round needs no check.
+  confirm its single value can express every tier in the guide execution wave; a single-tier guide
+  execution wave needs no check.
   When it cannot, name which cards resolve off-table and to what — running off-table is an outcome
-  the orchestrator states, not a failure that stops the round.
+  the orchestrator states, not a failure that stops the guide execution wave.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
-  recorded in the implementation report. A missing tier never fails the round.
+  recorded in the implementation report. A missing tier never fails the guide execution wave.
 - **A card that fails is re-attempted one step up, once.** The step is the next tier while one
   exists (`economy` → `standard` → `high`); at `high` there is no fourth tier, so the step is the
   within-row alternative named under *Advisory calibration*, where a prior `failed` outcome is
-  itself a named escalation reason. One step per card per round, never a retry loop: a card that
+  itself a named escalation reason. One step per card per guide execution wave, never a retry loop: a card that
   fails at the top of its ladder stays `failed` and is reported exactly as today. A verification
   card's ladder starts at its floor (the verification-card rule above). The ladder answers
   *difficulty* only — a failure caused by a plan defect (a missing dependency, a wrong path) goes
@@ -109,7 +115,7 @@ Rules:
 
 Capability requirements work the same way. `**Requires:** isolated workspace` means the card's files
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, satisfy the
-requirement with the shared-directory path below or move the card into its own round — do not ignore it.
+requirement with the shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
 ## Advisory calibration (measured 2026-08-03)
 
@@ -142,8 +148,8 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
   alternative is a card that is genuinely architectural or structurally unusual, or that carries
   complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle contract is the
   worked example; being important, being depended on, or verifying someone else's work is not. A
-  reason that matches most of a round's cards is evidence the reason is too loose, not that the
-  round is hard: record that and re-measure the wording. `Opus 5 medium` over `Sonnet 5 xhigh`
+  reason that matches most of a guide execution wave's cards is evidence the reason is too loose, not that the
+  guide execution wave is hard: record that and re-measure the wording. `Opus 5 medium` over `Sonnet 5 xhigh`
   answers a short, latency-sensitive workstream — never a prior failure, which escalates to `high`
   instead. `Luna xhigh` over `Sol high` is a cost move rather than an escalation: take it when the
   card sits near the `economy` boundary and cost dominates. No named reason → first-listed.
@@ -187,10 +193,10 @@ Recovery order when an agent finishes, times out, or crashes:
 
 Merge with `git cherry-pick impl-save/A` (or the raw hash). On conflict: prefer the agent's version
 inside its own card scope, reconcile shared files by hand, resolve architectural disagreements before
-merging the next agent. After the round, run the full suite, commit
-`chore: merge round {N} [{card IDs}]`, then delete the `impl-save/*` tags. The round commit is
-mandatory before the next round starts. A round that dies before its cleanup leaves tags behind:
-sweep any leftover `impl-save/*` tags at the start of the next round — confirm each tagged commit
+merging the next agent. After the guide execution wave, run the full suite, commit
+`chore: merge guide-execution-wave {N} [{card IDs}]`, then delete the `impl-save/*` tags. The wave
+commit is mandatory before the next guide execution wave starts. A wave that dies before its cleanup leaves tags behind:
+sweep any leftover `impl-save/*` tags at the start of the next guide execution wave — confirm each tagged commit
 is merged or superseded, then delete it — before creating new ones.
 
 Report a lost worktree prominently and immediately — agent id, workstream, cards, what it reported
@@ -199,11 +205,11 @@ doing, the recovery attempted, and the wasted duration — rather than burying i
 ## Shared working directory
 
 The safe path for a runtime without isolation. It is **first-class, not degraded**: it front-loads
-the same file-ownership discipline that makes an isolated round mergeable at all.
+the same file-ownership discipline that makes an isolated guide execution wave mergeable at all.
 
 1. **Declare disjoint ownership before launch.** Every agent receives an explicit list of the files
    it owns. No path appears in two lists. Cards whose scopes cannot be split go to the same agent or
-   to different rounds.
+   to different guide execution waves.
 2. **Ownership is a hard boundary.** Each agent prompt states its list and forbids creating or
    modifying anything outside it, including tests and docs it would otherwise be tempted to fix.
 3. **Shared files stay with the orchestrator** — `version.txt`, `CHANGELOG.md`, `CLAUDE.md`,
@@ -216,7 +222,7 @@ the same file-ownership discipline that makes an isolated round mergeable at all
 ## Single-agent sequential fallback
 
 A runtime with no agent API still executes the guide: one agent takes the workstreams in dependency
-order, one card at a time. The implementation report must say the round ran sequentially, so a later
+order, one card at a time. The implementation report must say the guide execution wave ran sequentially, so a later
 reviewer does not read the absent parallelism as lost work.
 
 ## Mandatory HEAD precondition
@@ -229,7 +235,7 @@ Applies to every mode, including the isolated one.
 3. The orchestrator compares. On a mismatch that agent **stops** until the base is resolved; it does
    not start work on a tree that is not the one planned against.
 
-Why it is mandatory rather than advisory: in the 2026-08-02 round, two of three agents were
+Why it is mandatory rather than advisory: in the 2026-08-02 delivery attempt, two of three agents were
 provisioned worktrees checked out at `8c86eae` — a lineage-era commit in which the guide being
 implemented and `references/finding_guard.py` do not exist. Both detected it only because they
 happened to look. A stale base produces plausible work against the wrong code and is very hard to

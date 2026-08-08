@@ -208,6 +208,33 @@ class ImplementationInvocation:
 
 
 @dataclass(frozen=True)
+class ImplementationAttemptAdmission:
+    """A preflight accepted before `/start-impl` can launch agents."""
+
+    guide: str
+    delivery_round: int
+    attempted_cards: frozenset[str]
+    verification_feedback: str | None
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.guide, kind="implementation-attempt guide")
+        if not 1 <= self.delivery_round <= 5:
+            raise EvidenceViolation(
+                "implementation-attempt round must be between one and five"
+            )
+        if not self.attempted_cards:
+            raise EvidenceViolation("implementation-attempt admission needs cards")
+        for card in self.attempted_cards:
+            _exact_ref(card, prefix="IMPL-")
+        if self.verification_feedback is not None:
+            _exact_markdown_path(
+                self.verification_feedback,
+                kind="implementation-attempt verification feedback",
+                marker="-verify-report-",
+            )
+
+
+@dataclass(frozen=True)
 class VerificationInvocation:
     route: VerificationRoute
     guide: str
@@ -348,6 +375,7 @@ class PhasePointers:
     effect_source: str | None
     closure_guide: str
     current_guide: str
+    pending_implementation_attempt: ImplementationAttemptAdmission | None = None
     latest_implementation_report: str | None = None
     verification_chain_head: str | None = None
     outcome_pending: tuple[str, ...] = ()
@@ -384,6 +412,20 @@ class PhasePointers:
                 raise EvidenceViolation("an entry projection is never an effect source")
         _exact_markdown_path(self.closure_guide, kind="closure guide")
         _exact_markdown_path(self.current_guide, kind="current guide")
+        if self.pending_implementation_attempt is not None:
+            pending = self.pending_implementation_attempt
+            if pending.guide != self.current_guide:
+                raise EvidenceViolation(
+                    "pending implementation attempt belongs to another guide"
+                )
+            if pending.delivery_round != self.delivery_round:
+                raise EvidenceViolation(
+                    "pending implementation attempt must match delivery round"
+                )
+            if pending.verification_feedback != self.verification_chain_head:
+                raise EvidenceViolation(
+                    "pending implementation attempt must bind the current verification head"
+                )
         if self.latest_implementation_report is not None:
             _exact_markdown_path(
                 self.latest_implementation_report,
@@ -467,6 +509,16 @@ class PhasePointers:
             f"{item.current_cycle_cost}"
             for item in self.entering_ref_accounting
         )
+        pending = self.pending_implementation_attempt
+        pending_shown = (
+            None
+            if pending is None
+            else (
+                f"{pending.guide}|round={pending.delivery_round}|"
+                f"cards={','.join(sorted(pending.attempted_cards))}|"
+                f"feedback={pending.verification_feedback or 'none'}"
+            )
+        )
         rows = (
             ("entry_projection", self.entry_projection),
             ("root_sources", self.root_sources),
@@ -477,6 +529,7 @@ class PhasePointers:
             ("current_effect_source", self.current_effect_source),
             ("closure_guide", self.closure_guide),
             ("current_guide", self.current_guide),
+            ("pending_implementation_attempt", pending_shown),
             ("latest_impl_report", self.latest_implementation_report),
             ("verification_chain_head", self.verification_chain_head),
             ("repair_cards", self.repair_cards),
@@ -627,6 +680,8 @@ def classify_open_lineage(
 
 @dataclass(frozen=True)
 class IterationSnapshot:
+    """One global open-set ledger observation, never a delivery round."""
+
     iteration: int
     open_set: frozenset[str]
     left: frozenset[str]
@@ -793,9 +848,16 @@ class BlockedHandover:
 
 
 class DeliveryPhaseMachine:
-    """Validate one guide's implementation/verification chain in memory."""
+    """Validate one guide's delivery chain in memory.
 
-    MAX_DELIVERY_ITERATIONS = 5
+    A guide prepares an executable attempt.  ``delivery_round`` advances only when
+    that attempt's ``/start-impl`` begins, and the round ends at its fresh independent
+    verification.  Guide execution waves and open-set ledger observations stay inside
+    the attempt; a dirty verification's exact repair starts the next round.  Outcome
+    measurement never advances ``delivery_round``.
+    """
+
+    MAX_DELIVERY_ROUNDS = 5
     GLOBAL_STALL_WINDOW = 2
 
     def __init__(
@@ -823,6 +885,12 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "a new delivery chain cannot start inside an effect"
             )
+        if pointers.delivery_round != 0:
+            raise EvidenceViolation(
+                "a new delivery chain must enter its first guide from delivery_round zero"
+            )
+        # A guide is admitted before its first executable attempt.  Round one begins
+        # only when that guide's /start-impl evidence is accepted.
         self.pointers = pointers
         self.target_cards = target_cards
         self.target_findings = target_findings
@@ -837,6 +905,7 @@ class DeliveryPhaseMachine:
         self._last_global_checks: GlobalChecks | None = None
         self._outcome_closing_head: str | None = None
         self._empty_left_streak = 0
+        self._last_ledger_iteration = 0
         self.outcomes = OutcomeQueue.from_roots(pointers.outcome_pending)
 
     def _sync_outcome_pointers(self) -> None:
@@ -851,6 +920,113 @@ class DeliveryPhaseMachine:
             ),
         )
 
+    def begin_implementation_attempt(
+        self,
+        *,
+        guide: str,
+        attempted_cards: frozenset[str],
+        changed_declared_scope: frozenset[str] = frozenset(),
+    ) -> BlockedHandover | None:
+        """Admit `/start-impl` before agents or an implementation report exist.
+
+        The round limit is intentionally checked before guide/card validation: at the
+        bound, a prospective sixth command is blocked without requiring a hypothetical
+        report or allowing malformed prospective evidence to hide the terminal gate.
+        """
+
+        if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
+            raise TransitionViolation(f"cannot begin implementation from {self.phase}")
+        if self.pointers.pending_implementation_attempt is not None:
+            raise TransitionViolation("an implementation attempt is already admitted")
+        if self.pointers.delivery_round >= self.MAX_DELIVERY_ROUNDS:
+            return self.stop(
+                StopReason.BOUND,
+                triggering_evidence=(
+                    "delivery round bound reached: 5 completed implementation → "
+                    "fresh-verification attempts; the next /start-impl attempt "
+                    "would start delivery round 6 before agents or an "
+                    "implementation report are created"
+                ),
+                next_action=(
+                    "operator must open a new bounded run before the next "
+                    "implementation attempt"
+                ),
+            )
+        if self.phase is Phase.VERIFY_DIRTY and self.open_target_ivs:
+            raise TransitionViolation(
+                "an open target IV requires its replanned guide before another "
+                "implementation attempt"
+            )
+        _exact_markdown_path(guide, kind="implementation-attempt guide")
+        if guide != self.pointers.current_guide:
+            raise EvidenceViolation("implementation attempt belongs to another guide")
+        expected = self.required_implementation_cards(
+            changed_declared_scope=changed_declared_scope
+        )
+        if attempted_cards != expected:
+            raise ScopeViolation(
+                "implementation attempt must equal the repair selection; "
+                f"expected {sorted(expected)}, got {sorted(attempted_cards)}"
+            )
+        admission = ImplementationAttemptAdmission(
+            guide=guide,
+            delivery_round=self.pointers.delivery_round + 1,
+            attempted_cards=attempted_cards,
+            verification_feedback=self.pointers.verification_chain_head,
+        )
+        self.pointers = replace(
+            self.pointers,
+            delivery_round=admission.delivery_round,
+            pending_implementation_attempt=admission,
+        )
+        return None
+
+    def _reset_for_replanned_guide(
+        self,
+        *,
+        guide: str,
+        target_cards: frozenset[str],
+        target_findings: frozenset[str],
+        invocation_interface_cards: frozenset[str],
+        work_source: str,
+        target_open_refs: frozenset[str],
+        global_open_set: frozenset[str],
+        effect_source: str | None,
+        current_effect_source: str | None,
+    ) -> None:
+        """Replace one guide's local verification chain without spending a round."""
+
+        if self.pointers.pending_implementation_attempt is not None:
+            raise TransitionViolation(
+                "a replanned guide cannot replace an admitted implementation attempt"
+            )
+
+        self.target_cards = target_cards
+        self.target_findings = target_findings
+        self.latest_measured_outcomes = {}
+        self.cumulative_outcomes = {}
+        self.open_target_ivs = {}
+        self._latest_implementation = None
+        self._last_verified_implementation_order = 0
+        self._last_global_checks = None
+        self._outcome_closing_head = None
+        self.pointers = replace(
+            self.pointers,
+            work_source=work_source,
+            effect_source=effect_source,
+            current_effect_source=current_effect_source,
+            current_guide=guide,
+            pending_implementation_attempt=None,
+            latest_implementation_report=None,
+            verification_chain_head=None,
+            repair_cards=frozenset(),
+            invocation_interface_cards=invocation_interface_cards,
+            target_open_refs=target_open_refs,
+            global_open_set=global_open_set,
+            target_subset=target_open_refs,
+        )
+        self.phase = Phase.IMPLEMENT
+
     def record_iteration(
         self,
         snapshot: IterationSnapshot,
@@ -859,14 +1035,24 @@ class DeliveryPhaseMachine:
         repair_cards: frozenset[str] = frozenset(),
         recurrence_refs: frozenset[str] = frozenset(),
     ) -> BlockedHandover | None:
-        """Record one global derivation and apply automatic cycle terminators."""
+        """Record one global ledger observation and apply automatic terminators.
+
+        ``IterationSnapshot.iteration`` numbers observations of ``O(n)``.  It is
+        deliberately independent from ``delivery_round``: all waves of one
+        ``/start-impl`` attempt stay in its round, while a dirty repair → fresh
+        verification attempt starts the next one.
+        """
 
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
-        expected_iteration = self.pointers.delivery_round + 1
+        if self.pointers.pending_implementation_attempt is not None:
+            raise TransitionViolation(
+                "cannot record a ledger observation while an implementation attempt is pending"
+            )
+        expected_iteration = self._last_ledger_iteration + 1
         if snapshot.iteration != expected_iteration:
             raise EvidenceViolation(
-                f"expected delivery iteration {expected_iteration}, "
+                f"expected ledger observation {expected_iteration}, "
                 f"got {snapshot.iteration}"
             )
         accounting_refs = {item.ref for item in entering_ref_accounting}
@@ -889,8 +1075,8 @@ class DeliveryPhaseMachine:
             global_entered=snapshot.entered,
             target_subset=snapshot.target_subset,
             entering_ref_accounting=entering_ref_accounting,
-            delivery_round=snapshot.iteration,
         )
+        self._last_ledger_iteration = snapshot.iteration
         entered_legacy = snapshot.entered - snapshot.target_subset
         if entered_legacy:
             return self.stop(
@@ -918,21 +1104,19 @@ class DeliveryPhaseMachine:
                 StopReason.STALL,
                 triggering_evidence=(
                     f"global left(n) was empty for {self._empty_left_streak} "
-                    "consecutive delivery iterations"
+                    "consecutive ledger observations"
                 ),
                 next_action="operator must re-scope or end the work",
-            )
-        if snapshot.iteration >= self.MAX_DELIVERY_ITERATIONS:
-            return self.stop(
-                StopReason.BOUND,
-                triggering_evidence="cycle-wide delivery iteration bound reached: 5",
-                next_action="operator must open a new bounded run",
             )
         return None
 
     def required_implementation_cards(
         self, *, changed_declared_scope: frozenset[str] = frozenset()
     ) -> frozenset[str]:
+        if self.open_target_ivs:
+            raise TransitionViolation(
+                "an open target IV requires its replanned guide before repair selection"
+            )
         if not self.latest_measured_outcomes:
             outsiders = changed_declared_scope - self.target_cards
             if outsiders:
@@ -953,8 +1137,8 @@ class DeliveryPhaseMachine:
         guide: str,
         target_cards: frozenset[str],
         invocation_interface_cards: frozenset[str],
-    ) -> None:
-        """Enter the next queued EFF branch without resetting cycle-wide bounds."""
+    ) -> BlockedHandover | None:
+        """Admit a guide for the next queued EFF branch; its attempt spends a round."""
 
         if self.phase is not Phase.EFFECT_PLAN or not self.outcomes.effect_pending:
             raise TransitionViolation("effect guide requires the next queued branch")
@@ -964,70 +1148,112 @@ class DeliveryPhaseMachine:
         for card in target_cards | invocation_interface_cards:
             _exact_ref(card, prefix="IMPL-")
         batch = self.outcomes.effect_pending[0]
-        self.target_cards = target_cards
-        self.target_findings = frozenset(batch.refs)
-        self.latest_measured_outcomes = {}
-        self.cumulative_outcomes = {}
-        self.open_target_ivs = {}
-        self._latest_implementation = None
-        self._last_global_checks = None
-        self._outcome_closing_head = None
         all_effect_refs = frozenset(
             ref for pending in self.outcomes.effect_pending for ref in pending.refs
         )
         global_open = self.pointers.global_open_set | all_effect_refs
         target_open = self.pointers.target_open_refs | all_effect_refs
-        self.pointers = replace(
-            self.pointers,
+        self._reset_for_replanned_guide(
+            guide=guide,
+            target_cards=target_cards,
+            target_findings=frozenset(batch.refs),
+            invocation_interface_cards=invocation_interface_cards,
             work_source=batch.source_report,
+            target_open_refs=frozenset(target_open),
+            global_open_set=frozenset(global_open),
             effect_source=batch.source_report,
             current_effect_source=batch.source_report,
-            current_guide=guide,
-            latest_implementation_report=None,
-            verification_chain_head=None,
-            repair_cards=frozenset(),
-            invocation_interface_cards=invocation_interface_cards,
-            target_open_refs=target_open,
-            global_open_set=global_open,
-            target_subset=target_open,
         )
-        self.phase = Phase.IMPLEMENT
+        return None
+
+    def accept_target_iv_guide(
+        self,
+        *,
+        guide: str,
+        target_cards: frozenset[str],
+        invocation_interface_cards: frozenset[str],
+    ) -> None:
+        """Admit a replan for IVs emitted by the current dirty verification.
+
+        The IVs must first appear in the current ledger observation with their exact
+        entering-ref accounting.  Admission resets the local guide/cards/chain but the
+        first ``/start-impl`` attempt, not this planning transition, spends the next
+        delivery round.
+        """
+
+        if self.phase is not Phase.VERIFY_DIRTY or not self.open_target_ivs:
+            raise TransitionViolation(
+                "target IV guide requires a dirty verification with emitted target IVs"
+            )
+        _exact_markdown_path(guide, kind="target IV guide")
+        if not target_cards:
+            raise ScopeViolation("target IV guide must plan its emitted IV refs")
+        for card in target_cards | invocation_interface_cards:
+            _exact_ref(card, prefix="IMPL-")
+        target_ivs = frozenset(self.open_target_ivs)
+        chain_head = self.pointers.verification_chain_head
+        if chain_head is None:
+            raise EvidenceViolation(
+                "target IV guide requires a verification-chain head"
+            )
+        if {finding.rpartition("#")[0] for finding in target_ivs} != {chain_head}:
+            raise EvidenceViolation(
+                "target IV guide must be rooted only in the exact dirty verification report"
+            )
+        if not target_ivs <= self.pointers.target_open_refs:
+            raise EvidenceViolation(
+                "target IV guide requires the fresh ledger target subset to contain every IV"
+            )
+        self._reset_for_replanned_guide(
+            guide=guide,
+            target_cards=target_cards,
+            target_findings=target_ivs,
+            invocation_interface_cards=invocation_interface_cards,
+            work_source=chain_head,
+            target_open_refs=self.pointers.target_open_refs,
+            global_open_set=self.pointers.global_open_set,
+            effect_source=self.pointers.effect_source,
+            current_effect_source=self.pointers.current_effect_source,
+        )
 
     def accept_implementation(
         self,
         evidence: ImplementationEvidence,
-        *,
-        changed_declared_scope: frozenset[str] = frozenset(),
     ) -> None:
+        """Accept evidence only for an already admitted `/start-impl` attempt."""
+
         if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
             raise TransitionViolation(f"cannot implement from {self.phase}")
-        if evidence.guide != self.pointers.current_guide:
+        if self.open_target_ivs:
+            raise TransitionViolation(
+                "an open target IV requires its replanned guide before implementation evidence"
+            )
+        admission = self.pointers.pending_implementation_attempt
+        if admission is None:
+            raise TransitionViolation(
+                "implementation evidence requires a prior begin_implementation_attempt admission"
+            )
+        if evidence.guide != admission.guide:
             raise EvidenceViolation("implementation report belongs to another guide")
-        expected = self.required_implementation_cards(
-            changed_declared_scope=changed_declared_scope
-        )
-        if evidence.attempted_cards != expected:
+        if evidence.attempted_cards != admission.attempted_cards:
             raise ScopeViolation(
-                "implementation attempt must equal the repair selection; "
-                f"expected {sorted(expected)}, got {sorted(evidence.attempted_cards)}"
+                "implementation evidence must equal the admitted repair selection; "
+                f"expected {sorted(admission.attempted_cards)}, "
+                f"got {sorted(evidence.attempted_cards)}"
             )
         if (
             self._latest_implementation is not None
             and evidence.order <= self._latest_implementation.order
         ):
             raise EvidenceViolation("implementation evidence is stale")
-        if self.pointers.verification_chain_head is not None:
-            if evidence.feedback_verification != self.pointers.verification_chain_head:
-                raise EvidenceViolation(
-                    "repair implementation must name the exact verification-chain head"
-                )
-        elif evidence.feedback_verification is not None:
+        if evidence.feedback_verification != admission.verification_feedback:
             raise EvidenceViolation(
-                "an initial implementation has no verification feedback"
+                "implementation evidence must name the verification feedback admitted before start"
             )
         self._latest_implementation = evidence
         self.pointers = replace(
             self.pointers,
+            pending_implementation_attempt=None,
             latest_implementation_report=evidence.report,
             repair_cards=(
                 evidence.attempted_cards
@@ -1043,6 +1269,10 @@ class DeliveryPhaseMachine:
         if self.phase is not Phase.VERIFY or self._latest_implementation is None:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
+            )
+        if self.open_target_ivs:
+            raise TransitionViolation(
+                "an open target IV requires its replanned guide before another verification"
             )
         implementation = self._latest_implementation
         if evidence.guide != self.pointers.current_guide:

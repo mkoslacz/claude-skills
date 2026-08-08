@@ -134,37 +134,37 @@ REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
 
 PLAN_WITH_TIER_RANGE = """## Execution plan
 
-### Round 1 (parallel)
+### Guide execution wave 1 (parallel)
 - **Agent 1 — Workstream A: Guard** — IMPL-1, IMPL-4 — files: `src/guard/*` —
   complexity: M — reasoning: economy → high
 - **Agent 2 — Workstream B: API** — IMPL-2 — files: `src/api/*` — complexity: S —
   reasoning: standard
 """
 
-# Shaped after the worked example IMPL-25 names: tier-first rounds, a wrapped agent
+# Shaped after the worked example IMPL-25 names: tier-first guide execution waves, a wrapped agent
 # entry, a knowingly-kept bundle whose resolved tier is stated with the mixture in a
 # parenthetical, and a rationale paragraph naming two tiers in prose.
 PLAN_TIER_FIRST = """## Execution plan
 
-### Round 1 — `economy` (2 agents, parallel)
+### Guide execution wave 1 — `economy` (2 agents, parallel)
 - **Agent 1 — Workstream A: Guard** — IMPL-1, IMPL-4 — files: `src/guard/*` —
   complexity: S — reasoning: economy
 - **Agent 2 — Workstream B: API** — IMPL-2 — files: `src/api/*` — complexity: S —
   reasoning: economy
 
-### Round 2 — `standard` (1 agent; after Round 1)
+### Guide execution wave 2 — `standard` (1 agent; after wave 1)
 - **Agent 3 — Workstream C: Reports** — IMPL-3, IMPL-6 — requires: Workstream A —
   files: `src/reports/*`, `tests/test_reports.py` — complexity: M —
   reasoning: standard (resolved from economy+standard; IMPL-3 pays the uplift, and
-  splitting it out would have cost one more round boundary)
+  splitting it out would have cost one more guide-execution-wave boundary)
 
 Agent 3 is `standard` and not `high` under the file-count rule: the third file is
 propagation, not cross-module reasoning.
 
-| Round | Agents | Cards | Complexity | Reasoning | Dependencies |
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Dependencies |
 |-------|--------|-------|------------|-----------|--------------|
 | 1 | 2 parallel | 3 | S | economy | none |
-| 2 | 1 | 2 | M | standard | Round 1 |
+| 2 | 1 | 2 | M | standard | wave 1 |
 """
 
 
@@ -710,13 +710,14 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
         self.assertIn(
-            "Never a model picked per card against an effort picked per round", step_two
+            "Never a model picked per card against an effort picked per guide execution wave",
+            step_two,
         )
         self.assertIn(
             "One session-wide effort is a constraint to check, not a default to accept.",
             step_two,
         )
-        self.assertIn("a single-tier round needs no check", step_two)
+        self.assertIn("a single-tier guide execution wave needs no check", step_two)
         self.assertIn("name which cards resolve off-table and to what", step_two)
 
     def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
@@ -725,7 +726,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # and recorded, or the escalation is indistinguishable from a free upgrade.
         reference = " ".join(self.runtime_reference().split())
         self.assertIn("A card that fails is re-attempted one step up, once.", reference)
-        self.assertIn("One step per card per round, never a retry loop", reference)
+        self.assertIn(
+            "One step per card per guide execution wave, never a retry loop", reference
+        )
         self.assertIn("stays `failed` and is reported", reference)
         self.assertIn(
             "a prior attempt at this tier produced a `failed` outcome",
@@ -806,7 +809,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             executor,
         )
 
-    def test_start_impl_announces_round_place_and_reprints_progress_at_boundaries(
+    def test_start_impl_announces_wave_place_and_reprints_progress_at_boundaries(
         self,
     ) -> None:
         # IMPL-7 (…-0837): both landed outside any card and neither was guarded —
@@ -820,14 +823,14 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "**state the round's place in the whole plan before launching "
-            "anything** — cards done of total, round N of M, and this round's "
+            "**state the guide execution wave's place in the whole plan before launching "
+            "anything** — cards done of total, wave N of M, and this wave's "
             "agents with their card IDs.",
             executor,
         )
         self.assertIn(
             "After completing each card (or merged group), and again at every "
-            "round boundary, print:",
+            "guide-execution-wave boundary, print:",
             executor,
         )
 
@@ -848,7 +851,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             executor,
         )
         self.assertIn(
-            "Any gate whose input includes the round's own artifacts is measured "
+            "Any gate whose input includes the implementation wave's own artifacts is measured "
             "with those artifacts staged, never only before they exist on disk.",
             executor,
         )
@@ -932,7 +935,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
         self.assertIn(
-            "the round is single-tier → proceed on the simpler call and "
+            "the guide execution wave is single-tier → proceed on the simpler call and "
             "**ask for nothing**",
             step_two,
         )
@@ -968,7 +971,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
 
 class ExecutionPlanTierTests(unittest.TestCase):
-    """Tier assigns rounds, an agent line resolves to one tier, and the two rules that
+    """Tier assigns guide execution waves, an agent line resolves to one tier, and the two rules that
     resolve a knowingly-kept mixture and an inherited effort each live in one place."""
 
     def planner(self) -> str:
@@ -1004,18 +1007,63 @@ class ExecutionPlanTierTests(unittest.TestCase):
             with self.subTest(tier=tier):
                 self.assertIn(f"reasoning: {tier}", template)
 
-    def test_the_planner_composes_rounds_by_tier_then_by_ownership(self) -> None:
+    def test_the_planner_composes_execution_waves_by_tier_then_by_ownership(
+        self,
+    ) -> None:
         planner = " ".join(self.planner().split())
-        self.assertIn("Tier is a **round-assignment key**", planner)
-        self.assertIn("one tier per round, cheapest first", planner)
+        self.assertIn("Tier is a **guide-execution-wave assignment key**", planner)
+        self.assertIn("one tier per guide execution wave, cheapest first", planner)
         self.assertIn("A bare tier range in an agent line is a plan defect", planner)
 
-    def test_the_planner_costs_a_kept_bundle_in_round_boundaries(self) -> None:
+    def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:
         planner = " ".join(self.planner().split())
-        self.assertIn("extra round boundary", planner)
+        self.assertIn("extra guide-execution-wave boundary", planner)
         self.assertIn("names the cards paying the uplift", planner)
         # The escape clause OP-01 (1413) removed: ownership never forces the mixture.
         self.assertIn("may **not** cite file ownership as the reason", planner)
+
+    def test_guide_execution_waves_do_not_consume_delivery_rounds(self) -> None:
+        planner = " ".join(self.planner().split())
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "MUST NOT consume or increment the Review Cycle's cycle-wide `delivery_round`",
+            planner,
+        )
+        self.assertIn(
+            "All waves remain inside this guide's initial `/start-impl` attempt",
+            planner,
+        )
+        self.assertIn(
+            "That attempt's fresh verify completes one round; a dirty exact repair starts the next one",
+            planner,
+        )
+        self.assertIn(
+            "attempt starts a Review Cycle `delivery_round` and its fresh independent `/impl-verify` ends it",
+            executor,
+        )
+
+    def test_runtime_uses_guide_execution_waves_not_rounds_for_scheduling(self) -> None:
+        reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
+        required = (
+            "Runtime guide execution waves schedule one `/start-impl` attempt",
+            "never define or consume a Review Cycle `delivery_round` by themselves",
+            "each dirty repair attempt count separately, while a clean outcome does not",
+        )
+        for token in required:
+            with self.subTest(token=token):
+                self.assertIn(token, reference)
+        for retired in (
+            "effort picked per round",
+            "the round is single-tier",
+            "One step per card per round",
+            "move the card into its own round",
+            "After the round",
+            "next round starts",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, reference)
 
     def test_the_uplift_rule_has_exactly_one_home(self) -> None:
         # Planner, adapter and executor must agree with one statement and two
@@ -1065,7 +1113,9 @@ class ExecutionPlanTierTests(unittest.TestCase):
     def test_the_adapter_owns_the_kept_bundle_resolution(self) -> None:
         reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertIn("runs at the strongest tier among its cards", reference)
-        self.assertIn("the round boundary the split would have cost", reference)
+        self.assertIn(
+            "the guide-execution-wave boundary the split would have cost", reference
+        )
 
     def test_planner_and_executor_cite_the_adapter_for_a_kept_bundle(self) -> None:
         # The two citations. Each must reach the section that carries the statement,

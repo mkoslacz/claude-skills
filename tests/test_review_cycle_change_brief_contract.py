@@ -449,7 +449,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             progress, re.compile(r"entered\(n\)\s*=\s*O\(n\)\s*\\\s*O\(n-1\)")
         )
         self.assertIn(
-            "| Iter | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Progress | Gate | Terminator |",
+            "| Iter | Delivery round | Phase | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |",
             skill,
         )
 

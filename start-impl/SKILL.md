@@ -25,6 +25,15 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.
 
+**Delivery-round boundary.** Each implementation wave is inside one `/start-impl` attempt. Before
+launching agents, call `begin_implementation_attempt` with the exact guide and selected cards; it
+checks phase and bound, records the pending attempt. The admitted attempt starts a Review Cycle
+`delivery_round` and its fresh independent `/impl-verify` ends it. Only then may agents run.
+`accept_implementation` attaches the later report to that admission and never increments again. The guide's first
+invocation is one round; every dirty exact-repair invocation is the next. A sixth preflight is
+`BLOCKED` before agents or an implementation report exist. Waves, commits, retries, and clean outcome
+do not create another round.
+
 ## INPUT
 
 Optional argument — path to the impl-guide:
@@ -52,10 +61,17 @@ feedback argument is rejected. It must be one exact committed repository-relativ
 
 ### Repair admission — atomic and fail closed
 
-Only when the invocation is a repair, before editing, launching, or writing a report, read the
-feedback in full and `references/prototype-delivery-phase-machine.md`, then apply its in-memory phase
-contract: all invariants below must hold, or stop without attempting cards or emitting a lifecycle
-report.
+Only for a repair invocation, before editing, launching, or writing a report, read
+`references/prototype-delivery-phase-machine.md` in full. For every initial or repair invocation,
+run the current in-memory `begin_implementation_attempt` admission with the exact guide and
+selected cards before any work begins. It checks phase, selection, and the five-round bound; on
+`BLOCKED`, stop without attempting cards or emitting a lifecycle report; do not launch agents.
+`accept_implementation` is only the post-work attachment of the resulting report to that pending
+admission.
+
+An open target `IV-nn` is not a same-guide repair. Record it in `O(n)`, issue its exact IV guide,
+and admit that replanned guide before agents run; no ordinary repair admission or implementation
+report may erase the IV.
 
 - `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
 - `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
@@ -101,16 +117,20 @@ open the gate.
 
 ## BEFORE YOU START
 
-1. Read the guide **in full**: every card, dependency, workstream, and round.
+1. Read the guide **in full**: every card, dependency, workstream, and guide execution wave.
 2. Read its source report for the finding's cause and context, then `CLAUDE.md` for project rules.
 3. Follow "How to Read Memory" in `references/memory-schema.md`; prioritize `feedback`.
 4. Run the existing tests; record count and pre-existing failures.
 5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
    merged-card note, not parallel symptom patches.
+6. Run and print `begin_implementation_attempt` after the exact card selection is known and before
+   any agent launch. A returned `BOUND` ends the run with its blocked handover; do not create a sixth
+   implementation report to test the limit.
 
 ## PARALLEL EXECUTION
 
-**Follow the execution plan from the impl-guide.** If it says Round 1 has 3 parallel workstreams — launch 3 agents in parallel.
+**Follow the execution plan from the impl-guide.** If it says guide execution wave 1 has 3 parallel
+workstreams — launch 3 agents in parallel.
 
 **Resolve the runtime first.** Follow `references/runtime-execution.md` (relative to this skill)
 before launching anything: detect the active runtime and every call it offers that launches a
@@ -128,23 +148,23 @@ before launching when the plan needs it rather than collapsing a coordinate sile
 **State your own resolved model and effort before launching**, beside the runtime and the workspace
 mode, and run the pre-launch session-wide-effort check per `references/runtime-execution.md` Step 2.
 That reference states how each coordinate resolves, what an inherited effort is, and what the check
-does when one value cannot serve every card in the round — act on those rules and record what they
+does when one value cannot serve every card in the wave — act on those rules and record what they
 resolve to rather than restating them here.
 
-### How to launch a round
+### How to launch a guide execution wave
 
-For each round in the execution plan:
+For each guide execution wave in the execution plan:
 
-1. Identify the workstreams in that round, and **state the round's place in the whole plan before
-   launching anything** — cards done of total, round N of M, and this round's agents with their card
-   IDs. A round can run for tens of minutes behind one agent; without this the operator cannot tell
-   a working round from a stuck one, and asks.
+1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole
+   plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
+   their card IDs. A wave can run for tens of minutes behind one agent; without this the operator
+   cannot tell a working wave from a stuck one, and asks.
 2. **Launch one agent per workstream**, at the tier the plan states for that workstream and in the
    resolved workspace mode. One agent line resolves to one tier; a card with no tier defaults to
    `high`. A bare tier range is a plan defect (`impl-guide/SKILL.md` Step 4) — resolve it with the
    planner rather than reading it as an instruction. A mixed bundle the plan knowingly kept resolves
    per `references/runtime-execution.md` Step 2, and the `Reasoning tier applied` field must then
-   name the uplifted cards and the round boundary the split would have cost: the uplift is recorded,
+   name the uplifted cards and the guide-execution-wave boundary the split would have cost: the uplift is recorded,
    never free. Each agent gets:
    - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
@@ -160,16 +180,16 @@ For each round in the execution plan:
    - Instruction to return a **workstream report** when done (format below)
 3. **Compare each agent's reported HEAD with the expected base.** A mismatch stops that agent's work
    until it is resolved — a stale base produces plausible work against the wrong code.
-4. Agents in the same round run **in parallel**.
-5. Wait for ALL agents in the round to complete.
+4. Agents in the same wave run **in parallel**.
+5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
    integration (`references/runtime-execution.md`).
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
-   - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
+   - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues
-8. Start the next round. The round must be committed before the next one starts.
+8. Start the next wave. The wave must be committed before the next one starts.
 
 ### Workstream report format (returned by each agent)
 
@@ -189,7 +209,7 @@ Blocked: {list or none}
 
 ### Single-workstream fallback
 
-If the execution plan has only one workstream, if the runtime exposes no agent API at all, or if the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the round ran that way.
+If the execution plan has only one workstream, if the runtime exposes no agent API at all, or if the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the wave ran that way.
 
 ## HOW TO IMPLEMENT A CARD
 
@@ -233,15 +253,15 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    which refuses a stale, ambiguous or inert payload before measuring anything.
 10. **To satisfy yourself that a guard you just wrote can actually fail, use your own scratch
     clone.** `git clone --local . "$(mktemp -d)/probe"` gives you a tree nobody else is writing.
-    Copy the files you own into it first — a clone carries HEAD and your round is uncommitted, so
+    Copy the files you own into it first — a clone carries HEAD and your wave is uncommitted, so
     an uncopied clone measures the tree as it was before your card. Then mutate it freely, run the
     command there, and delete it when you are done. Clone rather than `git worktree`: a worktree
     checkout with `core.symlinks=false` materialises every `{skill}/references` symlink as a
     13-byte text file and fails the symlink contract 18 times.
 11. **The shared working directory stays the integrator's, and a scratch run is not a recorded
-    measurement.** Every row of `## Probe results` is the integrator's run, on the round's commit,
+    measurement.** Every row of `## Probe results` is the integrator's run, on the wave's commit,
     against a spec the runner validated; when you ran your own, say so in the workstream report and
-    keep its numbers out of the round's. The scratch clone widens nothing in the tree you were
+    keep its numbers out of the wave's. The scratch clone widens nothing in the tree you were
     launched into: ownership there, and not committing, stashing, checking out, branching or
     resetting, are exactly as `references/runtime-execution.md` states them, and why a probe is not
     run there is `references/review-lifecycle.md`'s rule rather than one this skill restates.
@@ -300,7 +320,7 @@ If fixing the root cause means rewriting an entire layer (error handling across 
 
 ## PROGRESS TRACKING
 
-After completing each card (or merged group), and again at every round boundary, print:
+After completing each card (or merged group), and again at every guide-execution-wave boundary, print:
 
 ```
 IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
@@ -308,7 +328,7 @@ IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
   DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
   Warning: same separate two-occurrence pattern at exact paths
 
-Progress: 5/7 done | Round 1: 5/5 | Round 2: 0/2
+Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
 ✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7
 ⏳ IMPL-5, IMPL-6
 ```
@@ -332,7 +352,7 @@ branch coverage and mutation score.
 
 ### Update CLAUDE.md (mandatory)
 
-Update CLAUDE.md every round. Record new architecture, shared mechanisms and conventions, changed
+Update CLAUDE.md after every guide execution wave. Record new architecture, shared mechanisms and conventions, changed
 module patterns, non-obvious gotchas, and shared root causes. Remove issues the cards fixed; add
 two-occurrence warnings and real failed-card debt. Future work must be able to find and reuse the
 new pattern instead of recreating the old one.
@@ -434,7 +454,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 - **Interface gate open:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never
   discover or substitute it.
-- Run `/redo-code-review` if this was a major implementation round
+- Run `/redo-code-review` if this was a major implementation wave
 
 ## Handoff
 - Source: `{exact guide path}`
@@ -447,7 +467,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
 — a content-level gate reads tracked files via `git ls-files` (`tracked_markdown_records()`), so an
 unstaged report is invisible to it and a defect inside the report itself would ship uncaught. Any
-gate whose input includes the round's own artifacts is measured with those artifacts staged, never
+gate whose input includes the implementation wave's own artifacts is measured with those artifacts staged, never
 only before they exist on disk.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
