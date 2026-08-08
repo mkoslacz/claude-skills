@@ -155,13 +155,15 @@ CLOBBER_DELAY_SECONDS = 0.6
 # that "the process group is gone" is a real observation rather than a race with
 # a command that was about to exit anyway.
 GROUP_LINGER_SECONDS = 5.0
-# `$$` is the script's own shell; `start_new_session=True` makes the command a
-# session leader, so its group is what a kill must reach. The group is recorded
-# before the marker, so a test that sees the marker can always read it.
+# `$$` is the script's own shell. Record that PID with the shell's built-in
+# `printf`, then let the parent resolve its actual process group with
+# `os.getpgid`: `shell=True` may or may not exec the script shell, while an
+# external `ps` is not available in every sandbox. The PID is recorded before
+# the marker, so a test that sees the marker can always resolve the live group.
 CLOBBERING_AFTER_A_DELAY = f"""if grep -q GUARD target.txt; then
   echo "Ran 1 test"
 else
-  ps -o pgid= -p $$ | tr -d ' ' > command-group
+  printf '%s\\n' "$$" > command-pid
   cp target.txt inside-window
   sleep {CLOBBER_DELAY_SECONDS:g}
   printf 'CLOBBERED BY A SURVIVING CHILD\\n' > target.txt
@@ -1473,7 +1475,8 @@ class SignalledRunTests(unittest.TestCase):
             try:
                 self.wait_for_the_window(root, runner)
                 opened = time.monotonic()
-                group = int((root / "command-group").read_text(encoding="utf-8"))
+                command_pid = int((root / "command-pid").read_text(encoding="utf-8"))
+                group = os.getpgid(command_pid)
                 # The window is provably open and the command provably alive:
                 # the target is not what it was, and the write is still ahead.
                 self.assertNotEqual(target.read_bytes(), before)
