@@ -119,24 +119,9 @@ def _worst_case_substitutions(goal_docs: list[str]) -> dict[str, str]:
             "no BC-n business-acceptance-criterion id in any tracked goal-doc"
         )
 
-    goal_doc_template = _fenced_block_after_heading(
-        GOAL_LOOP_REFERENCE.read_text(encoding="utf-8"), "Goal-doc template"
-    )
-    n_default = re.search(r"Max iterations: \{N\} \(default (\d+)\)", goal_doc_template)
-    k_default = re.search(
-        r"decrease for \{K\} consecutive iterations \(default (\d+)\)",
-        goal_doc_template,
-    )
-    if not (n_default and k_default):
-        raise AssertionError(
-            "the goal-doc template dropped its own recorded guardrail defaults"
-        )
-
     return {
         "{GOAL-DOC PATH}": longest_path,
         "{BC-1..BC-n}": f"BC-1..BC-{max_bc}",
-        "{N}": n_default.group(1),
-        "{K}": k_default.group(1),
     }
 
 
@@ -243,3 +228,78 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "string is the sharper case against the same ceiling goal-loop.md "
             "states — a reason, not a number",
         )
+
+    def test_phase_delivery_dispatch_keeps_bootstrap_and_blocked_state_visible(
+        self,
+    ) -> None:
+        collapsed = " ".join(self.goal_loop_text.split())
+        self.assertIn(
+            "**MUST** read and dispatch to "
+            "`references/prototype-delivery-phase-machine.md`",
+            collapsed,
+        )
+        for obligation in (
+            "active bootstrap invocation",
+            "complete per-phase printout",
+            "immutable blocked ledger",
+            "never changes the delivery state to success",
+        ):
+            with self.subTest(obligation=obligation):
+                self.assertIn(obligation, collapsed)
+
+    def test_filled_delivery_condition_delegates_every_transition_to_phase_machine(
+        self,
+    ) -> None:
+        goal_docs = _tracked_goal_docs()
+        if not goal_docs:
+            self.skipTest("no tracked goal-doc to derive substitutions from")
+        filled = self.template
+        for placeholder, value in _worst_case_substitutions(goal_docs).items():
+            filled = filled.replace(placeholder, value)
+        collapsed = " ".join(filled.split())
+
+        self.assertNotRegex(filled, re.compile(r"ważon|weighted", re.IGNORECASE))
+        self.assertIn("references/review-cycle-phase-contract.py", filled)
+        for field in (
+            "entry_projection",
+            "root_sources",
+            "work_source",
+            "effect_source",
+            "outcome_pending",
+            "effect_queue",
+            "current_effect_source",
+            "closure_guide",
+            "current_guide",
+            "latest_impl_report",
+            "verification_chain_head",
+            "repair_cards",
+            "invocation_interface_cards",
+            "target_open_refs",
+            "O(n)",
+            "left(n)",
+            "entered(n)",
+            "target_subset",
+            "subject/cycle count/cost",
+            "delivery_round",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, filled)
+        self.assertLess(
+            filled.index("clean cumulative verify"),
+            filled.index("Każdy\noryginalny root"),
+        )
+        self.assertLess(filled.index("roots\nzmierzone"), filled.index("state=BLOCKED"))
+        self.assertIn("BLOCKED nigdy nie\njest sukcesem", filled)
+        self.assertIn("pierwsza próba = /start-impl <guide>", collapsed)
+        self.assertLess(
+            collapsed.index("Verification feedback: <exact-verify-report>"),
+            collapsed.index("/start-impl <guide> <repair-IDs>;"),
+        )
+        self.assertIn(
+            "/start-impl <guide> <repair-IDs> <exact-verify-report>", collapsed
+        )
+        self.assertLess(
+            collapsed.index("Implementation report under test: <exact-path>"),
+            collapsed.index("/impl-verify <guide>;"),
+        )
+        self.assertIn("/impl-verify <guide> <exact-impl-report>", collapsed)

@@ -3,8 +3,11 @@
 Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode runs, impl-guide produces a package you hand to Claude Code's built-in `/goal` command so it drives the implement → verify → re-plan loop autonomously until a verifiable end state.
 
 For a delivery package that carries selective repair, cumulative verification, multiple effect sources,
-or an outcome queue, read `references/prototype-delivery-phase-machine.md`; this file keeps the
-goal-specific handoff shape while that reference owns the delivery transitions.
+or an outcome queue, **MUST** read and dispatch to `references/prototype-delivery-phase-machine.md`.
+This file keeps the goal-specific handoff shape while that reference owns transitions, the active
+bootstrap invocation, the complete per-phase printout, and the immutable blocked ledger. Carry those
+requirements into the Goal condition without summarizing fields away. A binary evaluator ending on
+the blocked branch stops execution; it never changes the delivery state to success.
 
 `/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
 
@@ -19,7 +22,8 @@ These come from the `/goal` contract and they shape every template below:
 
 Two consequences are baked into the templates:
 
-1. **Every loop turn MUST surface its metrics into the reply** — iteration number, impl-verify completion %, open findings (crit/med/low), weighted open count, and the business-criteria pass/fail table. The evaluator is blind to anything not printed in the conversation.
+1. **Every loop turn MUST surface the complete phase snapshot and BC table into the reply.** The
+   evaluator is blind to anything not printed in the conversation.
 2. **Guardrails are encoded as "condition met = success OR provably stuck"** — because `/goal` is binary (met / keep going). Without the stuck-branch the loop runs to the iteration cap on every plateau. The stop branch makes Claude print a `BLOCKED` summary and the evaluator returns "yes", ending the loop cleanly.
 
 ## The verifiable-condition requirement (MUST, do this first)
@@ -33,7 +37,8 @@ If the goal is loose (work is fine to describe loosely — the **success criteri
 
 ## Outputs (two files + one string)
 
-1. **The first impl-guide** — normal impl-guide output (cards, workstreams, execution plan). This file **churns**: each loop iteration regenerates it from the latest verify-report.
+1. **The first impl-guide** — normal impl-guide output. A dirty planned card stays on that guide;
+   only a newly emitted target finding is re-planned from its exact report into a new guide.
 2. **The stable goal-doc** — `docs/impl-guides/{report-or-goal-name}-goal.md`. Persists across all iterations; the condition points at it. Holds the acceptance criteria, playbook, and guardrails. Template below.
 3. **The paste-ready condition string** — display in chat for the user to paste after `/goal`. Template below.
 
@@ -61,30 +66,33 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 | BC-2 | ... | ... |
 
 ## Loop playbook (what each turn does)
-1. `/start-impl` on the current guide.
-2. `/impl-verify` — record completion %, open findings (crit/med/low).
-3. **Business-verify** — check every BC above (run the app if runnable; otherwise a
-   behavioral check via integration/inspection). Print a BC pass/fail table.
-4. If open findings or unmet BC remain → `/impl-guide` (normal mode) on the latest
-   `*-verify-report-*.md` to generate the next iteration's cards. Then continue.
+1. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
+   its legal next phase and print its complete snapshot.
+2. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
+   report, using the bootstrap or gated invocation selected by the interface cards.
+3. Dirty verification repairs only its exact selection. Clean verification may enter outcome only
+   with empty target OP/IV/EFF, complete global checks, and the supplied closing chain head.
+4. Measure ordered original roots against that same head, then drain effect branches in order. An
+   emitted EFF replaces only its branch head; achieved emits nothing.
+5. Run **Business-verify** for every BC and print the pass/fail table before success.
 
 ## Surface every turn (so the evaluator can judge)
-- Iteration number.
-- impl-verify dashboard: completion %, findings crit/med/low.
-- Weighted open findings = `3*crit + 2*med + 1*low`.
+- The complete mandatory phase snapshot from `references/prototype-delivery-phase-machine.md`,
+  including all pointers, queues, global sets, target subset, and entering-ref accounting.
 - BC pass/fail table.
 - Test count (must not drop vs previous iteration).
 
 ## Guardrails
-- Max iterations: {N} (default 5).
-- Stall: stop if weighted open findings did not strictly decrease for {K} consecutive iterations (default 2).
-- Regression: a previously-passing test now failing, or a new critical finding introduced this iteration → stop.
+- Max delivery iterations: 5; reaching it is `BLOCKED`.
+- Stall: two consecutive iterations with globally empty `left(n)` is `BLOCKED`.
+- Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
+- Scope, recurrence, material-decision, and operator gates are `BLOCKED`, never success.
 
-## Iteration ledger (Claude appends one row per turn)
-| Iter | Cards ✅/❌ | Completion | Open crit/med/low | Weighted | BC met | Regressions | Decision |
-|------|-----------|------------|-------------------|----------|--------|-------------|----------|
+## Iteration ledger (printed each turn; immutable handover artifact on stop)
+| Iter | Phase | Exact snapshot | BC met | Global gates | State |
+|---|---|---|---|---|---|
 ```
 
 ## Condition-string template
@@ -95,29 +103,41 @@ verbatim. The condition string is Polish operator-facing output under
 (commands, paths, IDs, field names, exact states).
 
 ```text
-Prowadź pętlę implementacyjną z {GOAL-DOC PATH}. Każda tura = jedna iteracja:
-/start-impl na bieżącym przewodniku implementacyjnym, potem /impl-verify, potem
-zweryfikuj kryteria biznesowe {BC-1..BC-n} z tego goal-doc (uruchom aplikację
-jeśli się da, inaczej sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji,
-podsumowanie /impl-verify (completion %, ustalenia crit/med/low), ważoną liczbę
-otwartych ustaleń (3*crit+2*med+low), tabelę pass/fail dla BC oraz liczbę testów.
-Jeśli zostają otwarte ustalenia lub niespełnione BC — odpal /impl-guide (tryb
-normalny) na najnowszym *-verify-report-*.md, by wygenerować karty następnej
-iteracji, i kontynuuj. Nigdy nie usuwaj ani nie osłabiaj testów; liczba testów
-nie może spaść między iteracjami. WARUNEK SPEŁNIONY gdy ALBO (sukces)
-completion=100% z 0 ustaleń krytycznych ORAZ wszystkie {BC-1..BC-n} zielone jak
-wyżej, ALBO (stop) minęło {N} iteracji, lub ważona liczba ustaleń nie spadła
-przez {K} iteracje z rzędu, lub /start-impl wdrożył 0 kart — w przypadku stop
-wypisz podsumowanie BLOCKED z tym, co nierozwiązane.
+Prowadź dostawę z {GOAL-DOC PATH} wyłącznie według
+references/prototype-delivery-phase-machine.md i wykonywalnego
+references/review-cycle-phase-contract.py. W każdej turze wyznacz legalną fazę i
+wypisz: entry_projection, root_sources, work_source, effect_source, outcome_pending, effect_queue,
+current_effect_source, closure_guide, current_guide, latest_impl_report,
+verification_chain_head, repair_cards, invocation_interface_cards, target_open_refs,
+globalne O(n), left(n), entered(n), target_subset, dla każdego entering ref jego
+subject/cycle count/cost oraz delivery_round. Implement: pierwsza próba = /start-impl
+<guide>. Repair przed bramą najpierw otwiera i wypisuje „Verification feedback:
+<exact-verify-report>”, potem używa /start-impl <guide> <repair-IDs>; po bramie używa
+/start-impl <guide> <repair-IDs> <exact-verify-report>. Nie uruchamiaj verify bez
+nowszego exact impl-reportu: przy bootstrap najpierw otwórz i wypisz „Implementation report under
+test: <exact-path>”, potem /impl-verify <guide>; po otwarciu bramy użyj /impl-verify
+<guide> <exact-impl-report>. Dirty naprawia tylko exact repair_cards, ale zawsze
+uruchamia pełną regresję, quality gates i holistic audit. Outcome wolno zacząć tylko
+po clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates. Każdy
+oryginalny root zmierz osobno w świeżej sesji przeciw temu samemu exact chain head,
+potem opróżniaj effect_queue kolejno: EFF zastępuje tylko head własnej gałęzi,
+achieved nic nie emituje. Sprawdź {BC-1..BC-n} i wypisz tabelę pass/fail; nie osłabiaj
+testów. SUKCES wyłącznie gdy automat ma state=success: target_open_refs puste, roots
+zmierzone, effect_queue pusta, latest outcome każdej gałęzi nie emituje EFF, global
+gates i wszystkie BC zielone. Piąta runda, dwa kolejne globalnie puste left(n),
+recurrence, scope/operator/material-decision gate, niezielony global gate albo zero
+wdrożonych kart kończy state=BLOCKED z nowym immutable handoverem; BLOCKED nigdy nie
+jest sukcesem, choć kończy binarną pętlę Goal.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.
 
 ## Guardrail defaults — rationale (challenge these per project)
 
-- **Max iterations = 5:** a well-scoped goal converges in 2–3; 5 gives a buffer. Beyond that the goal is mis-scoped and needs human re-scoping, not more grinding. Configurable.
-- **Stall window = 2:** one non-improving iteration is noise (a hard finding split into two); two in a row is a real plateau. Waiting for 3 burns a whole extra expensive iteration to confirm what 2 already shows. Configurable.
-- **Success at completion = 100% + 0 critical** (not "≥ 95%"): the goal-level BC are the real gate, so we can demand full per-card completion here without the thrashing risk that a code-only loop would have. Drop to a threshold only if the user asks.
+- **Max delivery iterations = 5:** beyond that the package needs a new operator-bounded run.
+- **Global-empty-left stall = 2:** the executable phase contract measures identity movement, not a derived count.
+- **Success is the phase machine's success state:** global legacy remains reported but does not block;
+  any target OP/IV/EFF, pending root/effect outcome, or incomplete global gate does.
 - **No test-count drop / no test weakening:** the loop's main failure mode is reward-hacking the verifier (deleting or softening tests to raise completion). Business-verify against real app behavior plus this integrity rule are the defenses.
 
 ## Business-verify (the BC step) — not a separate skill

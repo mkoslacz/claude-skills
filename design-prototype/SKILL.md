@@ -256,7 +256,7 @@ Deep-link params win over storage; storage wins over defaults. Cross-screen link
 
 **The data model must be deterministic.** Derive prices, availability and totals from a pure function of the state (seasonality, day-of-week, party size) seeded with real production numbers. Same inputs → same output on every screen, in both languages, on desktop and mobile. Random or hardcoded-per-screen numbers get caught immediately and destroy trust in everything else on the page.
 
-**Interactions worth building**, in the order they pay off: search/query editor with a real calendar and per-day prices → filters + sort + active-filter chips + a real empty state → gallery lightbox → the selection stepper and the action bar that rises after the first pick → promo code → payment split and consent gating → the confirmation state. Toast anything unbuilt as `In prototype: {label}` rather than leaving a dead link.
+**Visible actions.** Bind generated `implementation-spec`+canonical API in `protoTools.init({ actions: ... })`. Every `data-action-id` has canonical action/use-case; reject missing or unavailable controls. Only navigation, mutation, validation, download, or a rendered result completes; terminal/no-op/stale/toast-only fails. Test DOM/URL language, viewport, auth, density, inventory, empty/loading/error/permission; keep static/no-framework.
 
 **Engine conventions that prevent the recurring bugs:**
 

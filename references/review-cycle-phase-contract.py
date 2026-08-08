@@ -55,6 +55,8 @@ class StopReason(StrEnum):
     BOUND = "round bound"
     STALL = "stall"
     RECURRENCE = "subject recurrence"
+    MATERIAL_DECISION = "material decision"
+    GLOBAL_GATE = "global gate"
     OPERATOR_GATE = "operator gate"
     SCOPE_GATE = "scope gate"
 
@@ -125,8 +127,9 @@ class GlobalChecks:
     quality_gates: bool
     holistic_audit: bool
 
-    def require_complete(self) -> None:
-        missing = [
+    @property
+    def missing(self) -> tuple[str, ...]:
+        return tuple(
             label
             for label, passed in (
                 ("full regression", self.full_regression),
@@ -134,30 +137,253 @@ class GlobalChecks:
                 ("holistic audit", self.holistic_audit),
             )
             if not passed
-        ]
-        if missing:
+        )
+
+    def require_complete(self) -> None:
+        if self.missing:
             raise EvidenceViolation(
                 "every verification, including a selective pass, requires: "
-                + ", ".join(missing)
+                + ", ".join(self.missing)
             )
 
 
 @dataclass(frozen=True)
+class EffectBatch:
+    """One effect branch, with a stable origin and replaceable latest source."""
+
+    branch_origin: str
+    source_report: str
+    refs: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.branch_origin, kind="effect branch origin")
+        _exact_markdown_path(self.source_report, kind="effect source")
+        if not self.refs:
+            raise EvidenceViolation("an effect batch must contain at least one EFF ref")
+        for ref in self.refs:
+            _exact_ref(ref, prefix="EFF-")
+            if ref.rpartition("#")[0] != self.source_report:
+                raise EvidenceViolation(
+                    "every emitted EFF ref must belong to its exact outcome report"
+                )
+
+
+@dataclass(frozen=True)
+class EnteringRefAccounting:
+    ref: str
+    subject: str
+    prior_cycle_count: int
+    current_cycle_cost: int
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.ref)
+        if not self.subject.strip():
+            raise EvidenceViolation("entering-ref subject must be non-empty")
+        if self.prior_cycle_count < 0:
+            raise EvidenceViolation("prior cycle count must be non-negative")
+        if self.current_cycle_cost < 1:
+            raise EvidenceViolation("current cycle cost must be positive")
+
+
+class VerificationRoute(StrEnum):
+    INITIAL = "initial"
+    SELECTIVE_REPAIR = "selective repair"
+    PARTIAL_REPAIR = "partial repair"
+
+
+class ImplementationRoute(StrEnum):
+    INITIAL = "initial"
+    REPAIR = "repair"
+
+
+@dataclass(frozen=True)
+class ImplementationInvocation:
+    route: ImplementationRoute
+    guide: str
+    repair_cards: frozenset[str]
+    verification_feedback: str | None
+    interface_gate_open: bool
+    prelude: str | None
+    command: str
+
+
+@dataclass(frozen=True)
+class VerificationInvocation:
+    route: VerificationRoute
+    guide: str
+    implementation_report: str
+    implementation_order: int
+    chain_head_implementation_order: int
+    interface_gate_open: bool
+    prelude: str
+    command: str
+
+
+def invocation_interface_gate_open(
+    *,
+    interface_cards: frozenset[str],
+    independently_verified_cards: frozenset[str],
+    phase_contract_tests_green: bool,
+) -> bool:
+    """Open the target signatures only on independent closure plus green tests."""
+
+    for card in interface_cards | independently_verified_cards:
+        _exact_ref(card, prefix="IMPL-")
+    return (
+        bool(interface_cards)
+        and phase_contract_tests_green
+        and interface_cards <= independently_verified_cards
+    )
+
+
+def plan_implementation_invocation(
+    *,
+    route: ImplementationRoute | str,
+    guide: str,
+    repair_cards: frozenset[str] = frozenset(),
+    verification_feedback: str | None = None,
+    interface_gate_open: bool,
+) -> ImplementationInvocation:
+    """Return the exact initial or gate-aware selective-repair invocation."""
+
+    try:
+        exact_route = ImplementationRoute(route)
+    except ValueError as error:
+        raise EvidenceViolation(f"unknown implementation route {route!r}") from error
+    _exact_markdown_path(guide, kind="implementation guide")
+    for card in repair_cards:
+        _exact_ref(card, prefix="IMPL-")
+        if card.rpartition("#")[0] != guide:
+            raise ScopeViolation("repair card belongs to another guide")
+    if exact_route is ImplementationRoute.INITIAL:
+        if repair_cards or verification_feedback is not None:
+            raise EvidenceViolation(
+                "initial implementation accepts no repair cards or verification feedback"
+            )
+        return ImplementationInvocation(
+            route=exact_route,
+            guide=guide,
+            repair_cards=frozenset(),
+            verification_feedback=None,
+            interface_gate_open=interface_gate_open,
+            prelude=None,
+            command=f"/start-impl {guide}",
+        )
+    if not repair_cards or verification_feedback is None:
+        raise EvidenceViolation(
+            "repair implementation requires exact cards and verification feedback"
+        )
+    _exact_markdown_path(
+        verification_feedback,
+        kind="repair verification feedback",
+        marker="-verify-report-",
+    )
+    repair_ids = ",".join(sorted(card.rpartition("#")[2] for card in repair_cards))
+    prelude = f"Verification feedback: {verification_feedback}"
+    command = f"/start-impl {guide} {repair_ids}"
+    if interface_gate_open:
+        command += f" {verification_feedback}"
+    return ImplementationInvocation(
+        route=exact_route,
+        guide=guide,
+        repair_cards=repair_cards,
+        verification_feedback=verification_feedback,
+        interface_gate_open=interface_gate_open,
+        prelude=prelude,
+        command=command,
+    )
+
+
+def plan_verification_invocation(
+    *,
+    route: VerificationRoute | str,
+    guide: str,
+    implementation_report: str,
+    implementation_order: int,
+    chain_head_implementation_order: int,
+    interface_gate_open: bool,
+) -> VerificationInvocation:
+    """Return the only legal command form; every route requires exact evidence."""
+
+    try:
+        exact_route = VerificationRoute(route)
+    except ValueError as error:
+        raise EvidenceViolation(f"unknown verification route {route!r}") from error
+    _exact_markdown_path(guide, kind="verification guide")
+    _exact_markdown_path(
+        implementation_report,
+        kind="verification implementation report",
+        marker="-impl-report-",
+    )
+    if implementation_order < 1 or chain_head_implementation_order < 0:
+        raise EvidenceViolation("implementation evidence order is invalid")
+    if implementation_order <= chain_head_implementation_order:
+        raise EvidenceViolation(
+            "every verification route requires implementation evidence newer "
+            "than the verification-chain head"
+        )
+    prelude = f"Implementation report under test: {implementation_report}"
+    command = (
+        f"/impl-verify {guide} {implementation_report}"
+        if interface_gate_open
+        else f"/impl-verify {guide}"
+    )
+    return VerificationInvocation(
+        route=exact_route,
+        guide=guide,
+        implementation_report=implementation_report,
+        implementation_order=implementation_order,
+        chain_head_implementation_order=chain_head_implementation_order,
+        interface_gate_open=interface_gate_open,
+        prelude=prelude,
+        command=command,
+    )
+
+
+@dataclass(frozen=True)
 class PhasePointers:
+    entry_projection: str | None
     root_sources: tuple[str, ...]
     work_source: str
-    effect_source: str
+    effect_source: str | None
+    closure_guide: str
     current_guide: str
     latest_implementation_report: str | None = None
     verification_chain_head: str | None = None
+    outcome_pending: tuple[str, ...] = ()
+    effect_queue: tuple[EffectBatch, ...] = ()
+    current_effect_source: str | None = None
+    repair_cards: frozenset[str] = frozenset()
+    invocation_interface_cards: frozenset[str] = frozenset()
+    target_open_refs: frozenset[str] = frozenset()
+    global_open_set: frozenset[str] = frozenset()
+    global_left: frozenset[str] = frozenset()
+    global_entered: frozenset[str] = frozenset()
+    target_subset: frozenset[str] = frozenset()
+    entering_ref_accounting: tuple[EnteringRefAccounting, ...] = ()
+    delivery_round: int = 0
 
     def __post_init__(self) -> None:
+        if self.entry_projection is not None:
+            _exact_markdown_path(self.entry_projection, kind="entry projection")
         if not self.root_sources:
             raise EvidenceViolation("root_sources must contain at least one report")
+        if len(set(self.root_sources)) != len(self.root_sources):
+            raise EvidenceViolation("root_sources must be ordered and duplicate-free")
         for source in self.root_sources:
             _exact_markdown_path(source, kind="root source")
+        if (
+            self.entry_projection is not None
+            and len(self.root_sources) > 1
+            and self.entry_projection in self.root_sources
+        ):
+            raise EvidenceViolation("a combined entry projection is not a root source")
         _exact_markdown_path(self.work_source, kind="work source")
-        _exact_markdown_path(self.effect_source, kind="effect source")
+        if self.effect_source is not None:
+            _exact_markdown_path(self.effect_source, kind="effect source")
+            if self.effect_source == self.entry_projection:
+                raise EvidenceViolation("an entry projection is never an effect source")
+        _exact_markdown_path(self.closure_guide, kind="closure guide")
         _exact_markdown_path(self.current_guide, kind="current guide")
         if self.latest_implementation_report is not None:
             _exact_markdown_path(
@@ -171,6 +397,100 @@ class PhasePointers:
                 kind="verification chain head",
                 marker="-verify-report-",
             )
+        for source in self.outcome_pending:
+            _exact_markdown_path(source, kind="pending outcome source")
+        expected_pending = (
+            self.root_sources[-len(self.outcome_pending) :]
+            if self.outcome_pending
+            else ()
+        )
+        if self.outcome_pending != expected_pending:
+            raise EvidenceViolation("outcome_pending must be an ordered root suffix")
+        branch_origins = tuple(batch.branch_origin for batch in self.effect_queue)
+        if len(set(branch_origins)) != len(branch_origins):
+            raise EvidenceViolation("effect queue contains duplicate branches")
+        if self.current_effect_source is not None:
+            _exact_markdown_path(
+                self.current_effect_source, kind="current effect source"
+            )
+        if self.effect_source is None and self.current_effect_source is not None:
+            raise EvidenceViolation(
+                "current_effect_source requires an exact effect_source"
+            )
+        if (
+            self.current_effect_source is not None
+            and self.current_effect_source != self.effect_source
+        ):
+            raise EvidenceViolation(
+                "current_effect_source must equal the active effect_source"
+            )
+        for card in self.repair_cards | self.invocation_interface_cards:
+            _exact_ref(card, prefix="IMPL-")
+        for ref in (
+            self.target_open_refs
+            | self.global_open_set
+            | self.global_left
+            | self.global_entered
+            | self.target_subset
+        ):
+            _exact_ref(ref)
+        if self.target_open_refs != self.target_subset:
+            raise ScopeViolation(
+                "target_open_refs must equal the current target subset"
+            )
+        if not self.target_subset <= self.global_open_set:
+            raise ScopeViolation("target subset must be contained in global O(n)")
+        accounting_refs = tuple(item.ref for item in self.entering_ref_accounting)
+        if len(set(accounting_refs)) != len(accounting_refs):
+            raise EvidenceViolation("entering-ref accounting contains duplicate refs")
+        if set(accounting_refs) != set(self.global_entered):
+            raise EvidenceViolation(
+                "every globally entering ref requires exactly one accounting row"
+            )
+        if self.delivery_round < 0 or self.delivery_round > 5:
+            raise EvidenceViolation("delivery round must be between zero and five")
+
+    def render(self) -> str:
+        def shown(values: object) -> str:
+            if isinstance(values, (frozenset, set)):
+                return "[" + ", ".join(sorted(values)) + "]"
+            if isinstance(values, tuple):
+                return "[" + ", ".join(str(value) for value in values) + "]"
+            return "none" if values is None else str(values)
+
+        effect_queue = tuple(
+            f"{batch.branch_origin}->{batch.source_report}#"
+            f"{{{','.join(ref.rpartition('#')[2] for ref in batch.refs)}}}"
+            for batch in self.effect_queue
+        )
+        accounting = tuple(
+            f"{item.ref}|{item.subject}|{item.prior_cycle_count}|"
+            f"{item.current_cycle_cost}"
+            for item in self.entering_ref_accounting
+        )
+        rows = (
+            ("entry_projection", self.entry_projection),
+            ("root_sources", self.root_sources),
+            ("work_source", self.work_source),
+            ("effect_source", self.effect_source),
+            ("outcome_pending", self.outcome_pending),
+            ("effect_queue", effect_queue),
+            ("current_effect_source", self.current_effect_source),
+            ("closure_guide", self.closure_guide),
+            ("current_guide", self.current_guide),
+            ("latest_impl_report", self.latest_implementation_report),
+            ("verification_chain_head", self.verification_chain_head),
+            ("repair_cards", self.repair_cards),
+            ("invocation_interface_cards", self.invocation_interface_cards),
+            ("target_open_refs", self.target_open_refs),
+            ("O(n)", self.global_open_set),
+            ("left(n)", self.global_left),
+            ("entered(n)", self.global_entered),
+            ("target_subset", self.target_subset),
+            ("entering_ref_accounting", accounting),
+            ("delivery_round", f"{self.delivery_round}/5"),
+        )
+        return "\n".join(f"{label}: {shown(value)}" for label, value in rows)
 
 
 @dataclass(frozen=True)
@@ -360,31 +680,15 @@ class IterationSnapshot:
         )
 
 
-@dataclass(frozen=True)
-class EffectBatch:
-    source_report: str
-    refs: tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _exact_markdown_path(self.source_report, kind="effect source")
-        if not self.refs:
-            raise EvidenceViolation("an effect batch must contain at least one EFF ref")
-        for ref in self.refs:
-            _exact_ref(ref, prefix="EFF-")
-            if ref.rpartition("#")[0] != self.source_report:
-                raise EvidenceViolation(
-                    "every emitted EFF ref must belong to its exact outcome report"
-                )
-
-
 @dataclass
 class OutcomeQueue:
-    """Ordered root measurements followed by only the effect batches they emit."""
+    """Ordered roots, then ordered branches whose head is replaced in place."""
 
     root_pending: list[str]
     effect_pending: list[EffectBatch] = field(default_factory=list)
     current_source: str | None = None
     current_kind: str | None = None
+    current_effect: EffectBatch | None = None
 
     @classmethod
     def from_roots(cls, roots: tuple[str, ...]) -> OutcomeQueue:
@@ -403,9 +707,10 @@ class OutcomeQueue:
             self.current_source = self.root_pending.pop(0)
             self.current_kind = "root"
         elif self.effect_pending:
-            batch = self.effect_pending.pop(0)
+            batch = self.effect_pending[0]
             self.current_source = batch.source_report
             self.current_kind = "effect"
+            self.current_effect = batch
         else:
             raise TransitionViolation("outcome queue is empty")
         return self.current_source
@@ -417,11 +722,33 @@ class OutcomeQueue:
             raise TransitionViolation("no outcome is currently running")
         _exact_markdown_path(outcome_report, kind="outcome report")
         batch = None
-        if emitted_effect_refs:
-            batch = EffectBatch(outcome_report, emitted_effect_refs)
-            self.effect_pending.append(batch)
+        if self.current_kind == "root":
+            if emitted_effect_refs:
+                batch = EffectBatch(
+                    branch_origin=self.current_source,
+                    source_report=outcome_report,
+                    refs=emitted_effect_refs,
+                )
+                self.effect_pending.append(batch)
+        elif self.current_kind == "effect":
+            if self.current_effect is None or not self.effect_pending:
+                raise TransitionViolation("effect outcome lost its current branch")
+            if self.effect_pending[0] != self.current_effect:
+                raise TransitionViolation("effect branch order changed while measuring")
+            if emitted_effect_refs:
+                batch = EffectBatch(
+                    branch_origin=self.current_effect.branch_origin,
+                    source_report=outcome_report,
+                    refs=emitted_effect_refs,
+                )
+                self.effect_pending[0] = batch
+            else:
+                self.effect_pending.pop(0)
+        else:
+            raise TransitionViolation("outcome kind is missing")
         self.current_source = None
         self.current_kind = None
+        self.current_effect = None
         return batch
 
     @property
@@ -433,8 +760,44 @@ class OutcomeQueue:
         )
 
 
+@dataclass(frozen=True)
+class BlockedHandover:
+    stop_reason: StopReason
+    phase_at_stop: Phase
+    snapshot: PhasePointers
+    triggering_evidence: str
+    failed_global_checks: tuple[str, ...]
+    unresolved_target_refs: frozenset[str]
+    next_action: str
+
+    def __post_init__(self) -> None:
+        if not self.triggering_evidence.strip():
+            raise EvidenceViolation("blocked handover needs triggering evidence")
+        if not self.next_action.strip():
+            raise EvidenceViolation("blocked handover needs one concrete next action")
+
+    def render(self) -> str:
+        failed = ", ".join(self.failed_global_checks) or "none"
+        unresolved = ", ".join(sorted(self.unresolved_target_refs)) or "none"
+        return "\n".join(
+            (
+                "state: BLOCKED",
+                f"stop_reason: {self.stop_reason}",
+                f"phase_at_stop: {self.phase_at_stop}",
+                f"triggering_evidence: {self.triggering_evidence}",
+                f"failed_global_checks: {failed}",
+                f"unresolved_target_refs: {unresolved}",
+                f"next_action: {self.next_action}",
+                self.snapshot.render(),
+            )
+        )
+
+
 class DeliveryPhaseMachine:
     """Validate one guide's implementation/verification chain in memory."""
+
+    MAX_DELIVERY_ITERATIONS = 5
+    GLOBAL_STALL_WINDOW = 2
 
     def __init__(
         self,
@@ -449,18 +812,124 @@ class DeliveryPhaseMachine:
             _exact_ref(card, prefix="IMPL-")
         for finding in target_findings:
             _exact_ref(finding)
+        if pointers.outcome_pending != pointers.root_sources:
+            raise EvidenceViolation(
+                "a new delivery chain starts with every ordered root outcome pending"
+            )
+        if pointers.effect_source is not None:
+            raise EvidenceViolation(
+                "effect_source must be none before an EFF branch is dequeued"
+            )
+        if pointers.current_effect_source is not None or pointers.effect_queue:
+            raise EvidenceViolation(
+                "a new delivery chain cannot start inside an effect"
+            )
         self.pointers = pointers
         self.target_cards = target_cards
         self.target_findings = target_findings
         self.phase = Phase.IMPLEMENT
         self.terminal_reason: StopReason | None = None
+        self.blocked_handover: BlockedHandover | None = None
         self.latest_measured_outcomes: dict[str, CardOutcome] = {}
         self.cumulative_outcomes: dict[str, CardOutcome] = {}
         self.open_target_ivs: dict[str, frozenset[str]] = {}
         self._latest_implementation: ImplementationEvidence | None = None
         self._last_verified_implementation_order = 0
         self._last_global_checks: GlobalChecks | None = None
-        self.outcomes = OutcomeQueue.from_roots(pointers.root_sources)
+        self._outcome_closing_head: str | None = None
+        self._empty_left_streak = 0
+        self.outcomes = OutcomeQueue.from_roots(pointers.outcome_pending)
+
+    def _sync_outcome_pointers(self) -> None:
+        self.pointers = replace(
+            self.pointers,
+            outcome_pending=tuple(self.outcomes.root_pending),
+            effect_queue=tuple(self.outcomes.effect_pending),
+            current_effect_source=(
+                self.outcomes.current_source
+                if self.outcomes.current_kind == "effect"
+                else None
+            ),
+        )
+
+    def record_iteration(
+        self,
+        snapshot: IterationSnapshot,
+        *,
+        entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
+        repair_cards: frozenset[str] = frozenset(),
+        recurrence_refs: frozenset[str] = frozenset(),
+    ) -> BlockedHandover | None:
+        """Record one global derivation and apply automatic cycle terminators."""
+
+        if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
+            raise TransitionViolation(f"delivery is already terminal: {self.phase}")
+        expected_iteration = self.pointers.delivery_round + 1
+        if snapshot.iteration != expected_iteration:
+            raise EvidenceViolation(
+                f"expected delivery iteration {expected_iteration}, "
+                f"got {snapshot.iteration}"
+            )
+        accounting_refs = {item.ref for item in entering_ref_accounting}
+        if accounting_refs != set(snapshot.entered):
+            raise EvidenceViolation(
+                "every globally entering ref requires exact subject/cycle/cost accounting"
+            )
+        if recurrence_refs - snapshot.entered:
+            raise EvidenceViolation(
+                "recurrence refs must be entering refs in this iteration"
+            )
+        for card in repair_cards:
+            _exact_ref(card, prefix="IMPL-")
+        self.pointers = replace(
+            self.pointers,
+            repair_cards=repair_cards,
+            target_open_refs=snapshot.target_subset,
+            global_open_set=snapshot.open_set,
+            global_left=snapshot.left,
+            global_entered=snapshot.entered,
+            target_subset=snapshot.target_subset,
+            entering_ref_accounting=entering_ref_accounting,
+            delivery_round=snapshot.iteration,
+        )
+        entered_legacy = snapshot.entered - snapshot.target_subset
+        if entered_legacy:
+            return self.stop(
+                StopReason.SCOPE_GATE,
+                triggering_evidence=(
+                    f"entered({snapshot.iteration}) outside target lineage: "
+                    + ", ".join(sorted(entered_legacy))
+                ),
+                next_action="operator must explicitly approve a new scoped run",
+            )
+        if recurrence_refs:
+            return self.stop(
+                StopReason.RECURRENCE,
+                triggering_evidence=(
+                    "non-converging entering subjects: "
+                    + ", ".join(sorted(recurrence_refs))
+                ),
+                next_action="operator must decide whether the subject gets another cycle",
+            )
+        self._empty_left_streak = (
+            self._empty_left_streak + 1 if not snapshot.left else 0
+        )
+        if self._empty_left_streak >= self.GLOBAL_STALL_WINDOW:
+            return self.stop(
+                StopReason.STALL,
+                triggering_evidence=(
+                    f"global left(n) was empty for {self._empty_left_streak} "
+                    "consecutive delivery iterations"
+                ),
+                next_action="operator must re-scope or end the work",
+            )
+        if snapshot.iteration >= self.MAX_DELIVERY_ITERATIONS:
+            return self.stop(
+                StopReason.BOUND,
+                triggering_evidence="cycle-wide delivery iteration bound reached: 5",
+                next_action="operator must open a new bounded run",
+            )
+        return None
 
     def required_implementation_cards(
         self, *, changed_declared_scope: frozenset[str] = frozenset()
@@ -478,6 +947,52 @@ class DeliveryPhaseMachine:
             latest_measured_outcomes=self.latest_measured_outcomes,
             changed_declared_scope=changed_declared_scope,
         )
+
+    def accept_effect_guide(
+        self,
+        *,
+        guide: str,
+        target_cards: frozenset[str],
+        invocation_interface_cards: frozenset[str],
+    ) -> None:
+        """Enter the next queued EFF branch without resetting cycle-wide bounds."""
+
+        if self.phase is not Phase.EFFECT_PLAN or not self.outcomes.effect_pending:
+            raise TransitionViolation("effect guide requires the next queued branch")
+        _exact_markdown_path(guide, kind="effect guide")
+        if not target_cards:
+            raise ScopeViolation("effect guide must plan its emitted EFF refs")
+        for card in target_cards | invocation_interface_cards:
+            _exact_ref(card, prefix="IMPL-")
+        batch = self.outcomes.effect_pending[0]
+        self.target_cards = target_cards
+        self.target_findings = frozenset(batch.refs)
+        self.latest_measured_outcomes = {}
+        self.cumulative_outcomes = {}
+        self.open_target_ivs = {}
+        self._latest_implementation = None
+        self._last_global_checks = None
+        self._outcome_closing_head = None
+        all_effect_refs = frozenset(
+            ref for pending in self.outcomes.effect_pending for ref in pending.refs
+        )
+        global_open = self.pointers.global_open_set | all_effect_refs
+        target_open = self.pointers.target_open_refs | all_effect_refs
+        self.pointers = replace(
+            self.pointers,
+            work_source=batch.source_report,
+            effect_source=batch.source_report,
+            current_effect_source=batch.source_report,
+            current_guide=guide,
+            latest_implementation_report=None,
+            verification_chain_head=None,
+            repair_cards=frozenset(),
+            invocation_interface_cards=invocation_interface_cards,
+            target_open_refs=target_open,
+            global_open_set=global_open,
+            target_subset=target_open,
+        )
+        self.phase = Phase.IMPLEMENT
 
     def accept_implementation(
         self,
@@ -513,11 +1028,19 @@ class DeliveryPhaseMachine:
             )
         self._latest_implementation = evidence
         self.pointers = replace(
-            self.pointers, latest_implementation_report=evidence.report
+            self.pointers,
+            latest_implementation_report=evidence.report,
+            repair_cards=(
+                evidence.attempted_cards
+                if self.latest_measured_outcomes
+                else frozenset()
+            ),
         )
         self.phase = Phase.VERIFY
 
-    def accept_verification(self, evidence: VerificationEvidence) -> None:
+    def accept_verification(
+        self, evidence: VerificationEvidence
+    ) -> BlockedHandover | None:
         if self.phase is not Phase.VERIFY or self._latest_implementation is None:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
@@ -543,7 +1066,16 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "verification must name the exact previous verification-chain head"
             )
-        evidence.global_checks.require_complete()
+        if evidence.global_checks.missing:
+            return self.stop(
+                StopReason.GLOBAL_GATE,
+                triggering_evidence=(
+                    "verification global checks incomplete: "
+                    + ", ".join(evidence.global_checks.missing)
+                ),
+                failed_global_checks=evidence.global_checks.missing,
+                next_action="fix the failed global gates before a new verification run",
+            )
         outcomes = _normalise_outcomes(evidence.outcomes)
         target_open_ivs = _normalise_iv_cards(evidence.target_open_ivs)
         if set(outcomes) != set(self.target_cards):
@@ -608,6 +1140,7 @@ class DeliveryPhaseMachine:
             if clean_cards and not self.open_target_ivs
             else Phase.VERIFY_DIRTY
         )
+        return None
 
     def enter_outcome(self) -> None:
         if self.phase is not Phase.VERIFY_CLEAN:
@@ -628,18 +1161,76 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "outcome requires every target card to be verified"
             )
+        current_branch_open = self.pointers.target_open_refs & self.target_findings
+        if current_branch_open:
+            raise TransitionViolation(
+                "outcome requires an empty target-open OP/IV/EFF subset for "
+                "the current branch"
+            )
         self.phase = Phase.OUTCOME
 
-    def begin_next_outcome(self) -> str:
+    def begin_next_outcome(self, closing_verification_chain_head: str) -> str:
         if self.phase is not Phase.OUTCOME:
             raise TransitionViolation("outcome queue can run only in the outcome phase")
-        return self.outcomes.begin_next()
+        _exact_markdown_path(
+            closing_verification_chain_head,
+            kind="outcome closing verification-chain head",
+            marker="-verify-report-",
+        )
+        if self.pointers.verification_chain_head is None:
+            raise EvidenceViolation("outcome requires a verification-chain head")
+        if closing_verification_chain_head != self.pointers.verification_chain_head:
+            raise EvidenceViolation(
+                "outcome must bind the exact current verification-chain head"
+            )
+        if self._outcome_closing_head is None:
+            self._outcome_closing_head = closing_verification_chain_head
+        elif closing_verification_chain_head != self._outcome_closing_head:
+            raise EvidenceViolation(
+                "all original root outcomes must share one closing chain head"
+            )
+        source = self.outcomes.begin_next()
+        self._sync_outcome_pointers()
+        return source
 
     def finish_outcome(
-        self, *, outcome_report: str, emitted_effect_refs: tuple[str, ...]
+        self,
+        *,
+        outcome_report: str,
+        emitted_effect_refs: tuple[str, ...],
+        entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
     ) -> None:
+        if self.outcomes.current_source is None:
+            raise TransitionViolation("no outcome is currently running")
+        old_effect_refs = (
+            frozenset(self.outcomes.current_effect.refs)
+            if self.outcomes.current_kind == "effect"
+            and self.outcomes.current_effect is not None
+            else frozenset()
+        )
+        new_effect_refs = frozenset(emitted_effect_refs)
+        if {item.ref for item in entering_ref_accounting} != set(new_effect_refs):
+            raise EvidenceViolation(
+                "every emitted EFF requires exact subject/cycle/cost accounting"
+            )
         self.outcomes.finish_current(
             outcome_report=outcome_report, emitted_effect_refs=emitted_effect_refs
+        )
+        self._sync_outcome_pointers()
+        target_open = (
+            self.pointers.target_open_refs - old_effect_refs
+        ) | new_effect_refs
+        global_open = (
+            self.pointers.global_open_set - old_effect_refs
+        ) | new_effect_refs
+        self.pointers = replace(
+            self.pointers,
+            target_open_refs=frozenset(target_open),
+            global_open_set=frozenset(global_open),
+            global_left=old_effect_refs,
+            global_entered=new_effect_refs,
+            target_subset=frozenset(target_open),
+            entering_ref_accounting=entering_ref_accounting,
         )
         if not self.outcomes.root_pending and self.outcomes.effect_pending:
             next_batch = self.outcomes.effect_pending[0]
@@ -647,14 +1238,33 @@ class DeliveryPhaseMachine:
                 self.pointers,
                 work_source=next_batch.source_report,
                 effect_source=next_batch.source_report,
+                current_effect_source=next_batch.source_report,
             )
             self.phase = Phase.EFFECT_PLAN
 
-    def stop(self, reason: StopReason) -> None:
+    def stop(
+        self,
+        reason: StopReason,
+        *,
+        triggering_evidence: str,
+        failed_global_checks: tuple[str, ...] = (),
+        next_action: str,
+    ) -> BlockedHandover:
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
+        phase_at_stop = self.phase
         self.terminal_reason = reason
         self.phase = Phase.BLOCKED
+        self.blocked_handover = BlockedHandover(
+            stop_reason=reason,
+            phase_at_stop=phase_at_stop,
+            snapshot=self.pointers,
+            triggering_evidence=triggering_evidence,
+            failed_global_checks=failed_global_checks,
+            unresolved_target_refs=self.pointers.target_open_refs,
+            next_action=next_action,
+        )
+        return self.blocked_handover
 
     def declare_success(self) -> None:
         if self.phase is Phase.BLOCKED:
@@ -665,4 +1275,11 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "success requires completed outcomes after a cumulative clean chain"
             )
+        if self.pointers.target_open_refs:
+            raise TransitionViolation(
+                "success requires an empty target-open OP/IV/EFF subset"
+            )
+        if self._last_global_checks is None:
+            raise EvidenceViolation("success requires completed global checks")
+        self._last_global_checks.require_complete()
         self.phase = Phase.SUCCESS

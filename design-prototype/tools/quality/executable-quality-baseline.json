@@ -1,7 +1,7 @@
 {
   "schema": "design-prototype/executable-quality-baseline/v1",
   "node": {
-    "minimum_tests": 258,
+    "minimum_tests": 273,
     "required_files": {
       "build-changelog.js": {
         "lines": 79.31,

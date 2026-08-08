@@ -19,6 +19,7 @@ FIXTURE = (
     / "api-backed-v1"
     / "product-contract.json"
 )
+BEHAVIOR_TEST = TOOLS / "test" / "behavior" / "action-behavior.test.js"
 
 
 class DesignPrototypeProductContractTests(unittest.TestCase):
@@ -65,6 +66,45 @@ class DesignPrototypeProductContractTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("fail 0", result.stdout)
+
+    def test_browser_action_behavior_suite_is_green(self) -> None:
+        result = subprocess.run(
+            ["node", "--test", "test/behavior/action-behavior.test.js"],
+            cwd=TOOLS,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("fail 0", result.stdout)
+
+    def test_behavior_suite_consumes_the_canonical_api_and_real_effect_contract(
+        self,
+    ) -> None:
+        raw = BEHAVIOR_TEST.read_text(encoding="utf-8")
+        for fragment in (
+            "assertVisibleActionEquality",
+            "validateContract",
+            "visibleActionInventory",
+            "canonicalBinding",
+            "generatedPayload",
+            "projectionDigest",
+            "ACTION_CANONICAL_PROJECTION_STALE",
+            "ACTION_ID_MISSING",
+            "ACTION_BINDING_REQUIRED",
+            "ACTION_TOAST_ONLY",
+            "ACTION_NO_OP",
+            "ACTION_STALE_OUTPUT",
+            "state mutation changes the canonical state object and persists the result",
+            "navigation and generated downloads use real browser seams",
+            "validated workflow renders a validation failure",
+            "rendered results execute through every relevant product and demo-state variant",
+            "persistence, download and validation failures execute against real DOM and URL variants",
+            "static audit scans every visible interactive control",
+            "canonical generated binding rejects raw, minimal and stale caller clones",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, raw)
 
 
 if __name__ == "__main__":

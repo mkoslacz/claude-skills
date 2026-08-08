@@ -158,6 +158,22 @@ class PrototypeScaffoldContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.reference)
 
+    def test_visible_actions_are_bound_to_real_canonical_effects(self) -> None:
+        for fragment in (
+            "**Visible actions.** Bind generated `implementation-spec`+canonical API in",
+            "`protoTools.init({ actions: ... })`.",
+            "Every `data-action-id` has canonical action/use-case; reject missing or unavailable controls.",
+            "navigation, mutation, validation, download, or a rendered result",
+            "terminal/no-op/stale/toast-only fails.",
+            "Test DOM/URL language, viewport, auth, density, inventory, empty/loading/error/permission;",
+            "keep static/no-framework.",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.raw)
+
+        self.assertNotIn("Toast anything unbuilt", self.raw)
+        self.assertNotIn("In prototype: {label}", self.raw)
+
 
 if __name__ == "__main__":  # pragma: no cover - convenience entry point
     unittest.main()

@@ -10,8 +10,12 @@ the object, append state to this file, or introduce a registry, receipt, cache, 
 
 The current snapshot carries:
 
-- ordered `root_sources`, plus exact `work_source` and `effect_source` report paths;
+- exact `entry_projection`, ordered `root_sources`, exact `work_source`, and optional
+  `effect_source` (`none` before a queued EFF branch becomes current); a merge projection is never
+  a root or effect source;
 - the current guide, latest implementation report, and verification-chain head;
+- the immutable closure guide, exact repair cards, invocation-interface cards, outcome pending list,
+  effect queue, current effect source, and target-open refs;
 - exact target source findings and guide cards;
 - implementation evidence with a caller-resolved Git order and the attempted-card set;
 - verification evidence naming that exact implementation report and previous chain head;
@@ -23,6 +27,41 @@ The current snapshot carries:
 An exact path is a repository-relative `.md` path without discovery syntax or a grouped fragment.
 The caller establishes evidence order from Git; a timestamp or filename sort is not authority.
 
+## Mandatory phase printout
+
+After the guide, every implementation and verification pass, each outcome measurement, and every
+terminal transition, print this complete snapshot into the reply. Values are exact paths, refs, or
+ordered sets; `none` and the empty set are explicit values, never omitted fields.
+
+```text
+entry_projection: {exact presentation path | none}
+root_sources: [{ordered exact original source-report paths}]
+work_source: {exact report path}
+effect_source: {exact latest effect-branch report path | none before EFF}
+outcome_pending: [{ordered unmeasured original source-report paths}]
+effect_queue: [{ordered exact outcome-report paths with emitted EFF refs}]
+current_effect_source: {exact outcome-report path | none}
+closure_guide: {exact initial closing guide path}
+current_guide: {exact guide path}
+latest_impl_report: {exact implementation-report path | none}
+verification_chain_head: {exact verification-report path | none}
+repair_cards: [{exact card refs}]
+invocation_interface_cards: [{exact card refs}]
+target_open_refs: [{exact target OP/IV/EFF refs}]
+O(n): [{all exact globally open refs}]
+left(n): [{all exact globally departed refs}]
+entered(n): [{all exact globally entering refs}]
+target_subset: [{exact open refs in this cycle's fixed lineage}]
+entering_ref_accounting: [{ref, subject, prior_cycle_count, current_cycle_cost}]
+delivery_round: {n}/5
+```
+
+`O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
+be narrow; the global sets, regression, quality gates, and consistency audit may not. Account for
+every entering ref separately even when two refs share a subject. Legacy refs remain visible in the
+global sets but never become target cards without an operator-confirmed scope change, which ends the
+current run as blocked before a new run may adopt them.
+
 ## Conformance phases
 
 | Current phase | Required evidence | Legal next phase |
@@ -32,6 +71,7 @@ The caller establishes evidence order from Git; a timestamp or filename sort is 
 | `verify` | a fresh report bound to that implementation report and the chain head | `verify clean` or `verify dirty` |
 | `verify clean` | every target card cumulatively verified, no target IV open, global checks complete | `outcome` |
 | `outcome` | every ordered root measurement and then every emitted effect batch | `success` or `effect plan` |
+| `effect plan` | a guide rooted only in the first queued branch head | `implement` |
 | any nonterminal phase | bound, stall, recurrence, scope, or operator gate | `blocked` |
 
 `VERIFY_DIRTY -> OUTCOME` is always illegal. Re-running verification without a newer exact
@@ -88,15 +128,54 @@ gate before carding and ends the run as `blocked` unless the operator explicitly
 
 ## Outcome queue
 
-Measure ordered root sources first against the same clean verification-chain head. An achieved effect
-emits no row and never re-enters. An outcome report that emits `EFF-nn` rows contributes one ordered
-effect batch; after all roots are measured, that exact report becomes both `work_source` and
-`effect_source` for a new ordinary plan. Re-measure only the emitted batch after its own conformance
-chain is clean. A later batch cannot restore an already achieved effect.
+For a combined-source delivery, measure every ordered original root separately in a fresh session,
+only after cumulative conformance is clean. Every outcome admission supplies the exact closing
+verification-chain head; missing, stale, or different evidence is rejected, and both original roots
+use the same head. The entry projection is not measured. An achieved effect emits no row and never enters a queue. An
+outcome report that emits `EFF-nn` rows contributes one ordered effect branch.
+
+After every original root has been measured, process effect branches one at a time. The dequeued
+outcome report becomes both `work_source` and `effect_source`; its plan, implementation, and selective
+verification target only its own emitted EFF refs. Its next outcome measures only that latest effect
+source after the branch has its own clean conformance chain. A newly emitted EFF report replaces only
+that branch in its original queue position and is processed before the next sibling; it cannot
+replace a root or sibling branch. An achieved measurement removes that branch without emitting
+anything. No later batch can restore an already achieved effect. Every emitted EFF supplies its own
+subject, prior-cycle count, and current-cycle cost before it enters the snapshot.
+An effect branch may enter its own outcome when its target refs are closed even while later sibling
+branches remain queued; only terminal success requires the whole target-open set to be empty.
+
+## Invocation-interface gate
+
+Carry the exact `invocation_interface_cards` in every phase printout. Until every one is independently
+`verified` and the phase-contract test is green, use the bootstrap forms: before repair, open and
+print `Verification feedback: {exact verify report}`, then invoke `/start-impl {guide} {repair IDs}`;
+before fresh verification, open and print `Implementation report under test: {exact impl report}`,
+then invoke `/impl-verify {guide}`. The future three-argument repair and two-argument verification
+forms, `/start-impl {guide} {repair IDs} {exact verify report}` and
+`/impl-verify {guide} {exact impl report}`, become active only when that gate is proven in the
+current chain. Documentation or passing tests without independent card verification do not open it.
+
+## Blocked ledger
+
+The cycle-wide implementation bound is five rounds. Two consecutive iterations with globally empty
+`left(n)`, the bound, subject recurrence, a scope or operator gate, a material unresolved decision,
+or any incomplete regression, quality-gate, or consistency-audit result immediately ends the current
+run as `blocked`. Once a stop fires, do not implement, verify, measure outcome, or declare success.
+
+The executable oracle returns one frozen `BlockedHandover`; write it as one new immutable,
+minute-stamped ledger artifact. It contains the complete mandatory phase
+printout above, stop reason and triggering evidence, unresolved target refs and queues, every failed
+global gate, exact latest evidence paths, and one concrete next action or operator question. A binary
+Goal evaluator may stop after seeing this handover; that evaluator result does not convert `blocked`
+into success.
 
 ## Terminal states
 
-Round bound, two-round stall, subject recurrence, scope, and operator gates are terminal `blocked`
-states. They are not successful exhaustion. Once any fires, no later `declare_success` call is legal.
-Success requires a clean cumulative chain, an empty target-IV set, all global checks, and a fully
-drained outcome queue.
+Round bound, two-round global stall, subject recurrence, scope, material-decision, operator, and
+global-check gates are terminal `blocked` states with the immutable handover above. They are not
+successful exhaustion. Once any fires, no later `declare_success` call is legal. Success requires a
+clean cumulative chain, an empty target OP/IV/EFF set, all global checks, both initial root outcomes,
+and a fully drained effect queue whose latest measurement on every branch emits no further EFF.
+Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopted and not a success
+condition.

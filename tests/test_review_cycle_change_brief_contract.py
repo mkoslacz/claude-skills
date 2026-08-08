@@ -404,6 +404,38 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             entry_reference,
         )
 
+    def test_multi_source_delivery_dispatches_without_adopting_legacy_work(
+        self,
+    ) -> None:
+        skill = normalized(read(SKILL_PATH))
+        phase_reference = normalized(
+            read(ROOT / "references" / "prototype-delivery-phase-machine.md")
+        )
+        self.assertIn(
+            "**MUST** dispatch to `references/prototype-delivery-phase-machine.md`",
+            skill,
+        )
+        self.assertIn("a combined projection closes through original refs", skill)
+        self.assertIn("it is never an effect source", skill)
+        self.assertIn("Legacy refs remain visible", phase_reference)
+        self.assertIn("never become target cards", phase_reference)
+        self.assertIn("ends the current run as blocked", phase_reference)
+
+    def test_cycle_plan_emits_the_complete_start_and_verify_interface_matrix(
+        self,
+    ) -> None:
+        skill = normalized(read(SKILL_PATH))
+        for required in (
+            "initial: /start-impl {current guide path}",
+            "print/open Verification feedback: {exact verify report}",
+            "/start-impl {current guide path} {repair IDs}",
+            "/start-impl {current guide path} {repair IDs} {exact verify report}",
+            "print/open newer impl report, then /impl-verify {current guide path}",
+            "/impl-verify {current guide path} {newer impl report}",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, skill)
+
     def test_every_iteration_prints_exact_open_set_deltas_and_target_refs(self) -> None:
         skill = read(SKILL_PATH)
         progress = normalized(

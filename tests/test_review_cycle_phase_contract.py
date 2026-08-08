@@ -20,6 +20,9 @@ SPEC.loader.exec_module(CONTRACT)
 
 SOURCE = "docs/audits/source.md"
 SOURCE_OP_01 = f"{SOURCE}#OP-01"
+SECOND_SOURCE = "docs/audits/second.md"
+SECOND_SOURCE_OP_01 = f"{SECOND_SOURCE}#OP-01"
+ENTRY_PROJECTION = "docs/audits/merged.md"
 GUIDE = "docs/impl-guides/guide.md"
 CARD_A = f"{GUIDE}#IMPL-01"
 CARD_B = f"{GUIDE}#IMPL-02"
@@ -30,15 +33,44 @@ IMPL_2 = "docs/impl-guides/guide-impl-report-20260808-1202.md"
 VERIFY_2 = "docs/impl-guides/guide-verify-report-20260808-1203.md"
 CHECKS = CONTRACT.GlobalChecks(True, True, True)
 REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
+MANDATORY_PHASE_FIELDS = (
+    "entry_projection",
+    "root_sources",
+    "work_source",
+    "effect_source",
+    "outcome_pending",
+    "effect_queue",
+    "current_effect_source",
+    "closure_guide",
+    "current_guide",
+    "latest_impl_report",
+    "verification_chain_head",
+    "repair_cards",
+    "invocation_interface_cards",
+    "target_open_refs",
+    "O(n)",
+    "left(n)",
+    "entered(n)",
+    "target_subset",
+    "entering_ref_accounting",
+    "delivery_round",
+)
 
 
 def machine() -> object:
     return CONTRACT.DeliveryPhaseMachine(
         pointers=CONTRACT.PhasePointers(
+            entry_projection=None,
             root_sources=(SOURCE,),
             work_source=SOURCE,
-            effect_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
             current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            invocation_interface_cards=CARDS,
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
@@ -92,6 +124,36 @@ def first_dirty_pass(subject: object) -> None:
     )
 
 
+def record_target_closed(
+    subject: object,
+    *,
+    iteration: int = 1,
+    remaining_global: frozenset[str] = frozenset(),
+    remaining_target: frozenset[str] = frozenset(),
+) -> None:
+    previous = subject.pointers.global_open_set
+    subject.record_iteration(
+        CONTRACT.IterationSnapshot.derive(
+            iteration=iteration,
+            previous_open=previous,
+            current_open=remaining_global,
+            target_subset=remaining_target,
+        )
+    )
+
+
+def entering_accounting(*refs: str) -> tuple[object, ...]:
+    return tuple(
+        CONTRACT.EnteringRefAccounting(
+            ref=ref,
+            subject=f"effect subject {index}",
+            prior_cycle_count=0,
+            current_cycle_cost=1,
+        )
+        for index, ref in enumerate(refs, start=1)
+    )
+
+
 class CumulativeClosureTests(unittest.TestCase):
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,
@@ -123,6 +185,7 @@ class CumulativeClosureTests(unittest.TestCase):
             },
         )
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        record_target_closed(subject)
         subject.enter_outcome()
         self.assertEqual(subject.phase, CONTRACT.Phase.OUTCOME)
         self.assertEqual(subject.pointers.latest_implementation_report, IMPL_2)
@@ -181,6 +244,198 @@ class ContractShapeTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
+    def test_every_phase_printout_carries_all_pointers_sets_and_costs(self) -> None:
+        text = REFERENCE.read_text(encoding="utf-8")
+        start = text.index("## Mandatory phase printout")
+        end = text.index("## Conformance phases", start)
+        printout = text[start:end]
+        collapsed = " ".join(printout.split())
+
+        for field in MANDATORY_PHASE_FIELDS:
+            with self.subTest(field=field):
+                self.assertIn(f"{field}:", printout)
+        self.assertIn("After the guide", collapsed)
+        self.assertIn("every implementation and verification pass", collapsed)
+        self.assertIn("each outcome measurement", collapsed)
+        self.assertIn("every terminal transition", collapsed)
+        self.assertIn("Legacy refs remain visible", collapsed)
+        self.assertIn("never become target cards", collapsed)
+
+    def test_interface_gate_keeps_target_signatures_inactive_until_verified(
+        self,
+    ) -> None:
+        text = REFERENCE.read_text(encoding="utf-8")
+        start = text.index("## Invocation-interface gate")
+        end = text.index("## Blocked ledger", start)
+        gate = " ".join(text[start:end].split())
+
+        for active_bootstrap in (
+            "Verification feedback: {exact verify report}",
+            "/start-impl {guide} {repair IDs}",
+            "Implementation report under test: {exact impl report}",
+            "/impl-verify {guide}",
+        ):
+            with self.subTest(active_bootstrap=active_bootstrap):
+                self.assertIn(active_bootstrap, gate)
+        for gated_target in (
+            "/start-impl {guide} {repair IDs} {exact verify report}",
+            "/impl-verify {guide} {exact impl report}",
+        ):
+            with self.subTest(gated_target=gated_target):
+                self.assertIn(gated_target, gate)
+        self.assertIn("become active only when that gate is proven", gate)
+        self.assertIn(
+            "passing tests without independent card verification do not open it", gate
+        )
+
+    def test_all_verification_routes_require_exact_newer_implementation_evidence(
+        self,
+    ) -> None:
+        self.assertFalse(
+            CONTRACT.invocation_interface_gate_open(
+                interface_cards=CARDS,
+                independently_verified_cards=frozenset({CARD_A}),
+                phase_contract_tests_green=True,
+            )
+        )
+        self.assertFalse(
+            CONTRACT.invocation_interface_gate_open(
+                interface_cards=CARDS,
+                independently_verified_cards=CARDS,
+                phase_contract_tests_green=False,
+            )
+        )
+        gate_open = CONTRACT.invocation_interface_gate_open(
+            interface_cards=CARDS,
+            independently_verified_cards=CARDS,
+            phase_contract_tests_green=True,
+        )
+        self.assertTrue(gate_open)
+        for route in CONTRACT.VerificationRoute:
+            with self.subTest(route=route, interface="bootstrap"):
+                invocation = CONTRACT.plan_verification_invocation(
+                    route=route,
+                    guide=GUIDE,
+                    implementation_report=IMPL_1,
+                    implementation_order=1,
+                    chain_head_implementation_order=0,
+                    interface_gate_open=False,
+                )
+                self.assertEqual(
+                    invocation.prelude,
+                    f"Implementation report under test: {IMPL_1}",
+                )
+                self.assertEqual(invocation.command, f"/impl-verify {GUIDE}")
+                self.assertNotIn(IMPL_1, invocation.command)
+            with self.subTest(route=route, interface="gated"):
+                invocation = CONTRACT.plan_verification_invocation(
+                    route=route,
+                    guide=GUIDE,
+                    implementation_report=IMPL_1,
+                    implementation_order=1,
+                    chain_head_implementation_order=0,
+                    interface_gate_open=gate_open,
+                )
+                self.assertEqual(invocation.command, f"/impl-verify {GUIDE} {IMPL_1}")
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "implementation report"
+        ):
+            CONTRACT.plan_verification_invocation(
+                route=CONTRACT.VerificationRoute.PARTIAL_REPAIR,
+                guide=GUIDE,
+                implementation_report="",
+                implementation_order=1,
+                chain_head_implementation_order=0,
+                interface_gate_open=False,
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "newer"):
+            CONTRACT.plan_verification_invocation(
+                route=CONTRACT.VerificationRoute.PARTIAL_REPAIR,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=2,
+                chain_head_implementation_order=2,
+                interface_gate_open=True,
+            )
+
+    def test_implementation_phase_matrix_covers_initial_and_both_repair_forms(
+        self,
+    ) -> None:
+        initial = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.INITIAL,
+            guide=GUIDE,
+            interface_gate_open=False,
+        )
+        self.assertIsNone(initial.prelude)
+        self.assertEqual(initial.command, f"/start-impl {GUIDE}")
+
+        bootstrap = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.REPAIR,
+            guide=GUIDE,
+            repair_cards=frozenset({CARD_B}),
+            verification_feedback=VERIFY_1,
+            interface_gate_open=False,
+        )
+        self.assertEqual(bootstrap.prelude, f"Verification feedback: {VERIFY_1}")
+        self.assertEqual(bootstrap.command, f"/start-impl {GUIDE} IMPL-02")
+        self.assertNotIn(VERIFY_1, bootstrap.command)
+
+        gated = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.REPAIR,
+            guide=GUIDE,
+            repair_cards=frozenset({CARD_B}),
+            verification_feedback=VERIFY_1,
+            interface_gate_open=True,
+        )
+        self.assertEqual(gated.command, f"/start-impl {GUIDE} IMPL-02 {VERIFY_1}")
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "repair cards"):
+            CONTRACT.plan_implementation_invocation(
+                route=CONTRACT.ImplementationRoute.INITIAL,
+                guide=GUIDE,
+                repair_cards=frozenset({CARD_B}),
+                interface_gate_open=False,
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "requires exact"):
+            CONTRACT.plan_implementation_invocation(
+                route=CONTRACT.ImplementationRoute.REPAIR,
+                guide=GUIDE,
+                repair_cards=frozenset({CARD_B}),
+                interface_gate_open=False,
+            )
+
+    def test_phase_pointer_snapshot_is_exact_and_effect_source_starts_empty(
+        self,
+    ) -> None:
+        subject = machine()
+        self.assertIsNone(subject.pointers.effect_source)
+        rendered = subject.pointers.render()
+        for field in MANDATORY_PHASE_FIELDS:
+            with self.subTest(field=field):
+                self.assertIn(f"{field}:", rendered)
+        self.assertIn("effect_source: none", rendered)
+        self.assertIn(f"root_sources: [{SOURCE}]", rendered)
+        self.assertIn(f"outcome_pending: [{SOURCE}]", rendered)
+        self.assertIn(f"target_open_refs: [{SOURCE_OP_01}]", rendered)
+
+        bad = CONTRACT.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=SOURCE,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "before an EFF"):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=bad,
+                target_cards=CARDS,
+                target_findings=frozenset({SOURCE_OP_01}),
+            )
+
     def test_path_and_identity_mutations_fail_closed(self) -> None:
         cases = (
             ("/tmp/guide.md", "repository-relative"),
@@ -213,9 +468,11 @@ class ContractShapeTests(unittest.TestCase):
             implementation(IMPL_1, 1, frozenset())
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "root_sources"):
             CONTRACT.PhasePointers(
+                entry_projection=None,
                 root_sources=(),
                 work_source=SOURCE,
-                effect_source=SOURCE,
+                effect_source=None,
+                closure_guide=GUIDE,
                 current_guide=GUIDE,
             )
 
@@ -316,19 +573,30 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 }
                 values[field] = False
                 checks = CONTRACT.GlobalChecks(**values)
-                with self.assertRaisesRegex(
-                    CONTRACT.EvidenceViolation, field.replace("_", " ")
-                ):
-                    subject.accept_verification(
-                        verification(
-                            report=VERIFY_2,
-                            implementation_report=IMPL_2,
-                            implementation_order=2,
-                            previous=VERIFY_1,
-                            outcomes={CARD_A: "not checked", CARD_B: "verified"},
-                            checks=checks,
-                        )
+                handover = subject.accept_verification(
+                    verification(
+                        report=VERIFY_2,
+                        implementation_report=IMPL_2,
+                        implementation_order=2,
+                        previous=VERIFY_1,
+                        outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                        checks=checks,
                     )
+                )
+                self.assertIsNotNone(handover)
+                assert handover is not None
+                self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+                self.assertEqual(handover.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
+                self.assertEqual(
+                    handover.failed_global_checks, (field.replace("_", " "),)
+                )
+                rendered = handover.render()
+                self.assertIn("state: BLOCKED", rendered)
+                self.assertIn(
+                    f"failed_global_checks: {field.replace('_', ' ')}", rendered
+                )
+                for pointer in MANDATORY_PHASE_FIELDS:
+                    self.assertIn(f"{pointer}:", rendered)
 
     def test_scope_changed_card_is_measured_while_unselected_cards_abstain(
         self,
@@ -401,39 +669,353 @@ class OpenSetAndLineageTests(unittest.TestCase):
 
 
 class OutcomeAndTerminalTests(unittest.TestCase):
-    def test_outcome_queue_measures_roots_before_narrowed_effects(self) -> None:
-        second = "docs/audits/second.md"
-        queue = CONTRACT.OutcomeQueue.from_roots((SOURCE, second))
-        self.assertEqual(queue.begin_next(), SOURCE)
-        batch = queue.finish_current(
-            outcome_report="docs/audits/outcome-source-20260808-1210.md",
-            emitted_effect_refs=(
-                "docs/audits/outcome-source-20260808-1210.md#EFF-01",
-                "docs/audits/outcome-source-20260808-1210.md#EFF-02",
+    def combined_machine(self) -> object:
+        target_refs = frozenset({SOURCE_OP_01, SECOND_SOURCE_OP_01})
+        return CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=ENTRY_PROJECTION,
+                root_sources=(SOURCE, SECOND_SOURCE),
+                work_source=ENTRY_PROJECTION,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(SOURCE, SECOND_SOURCE),
+                invocation_interface_cards=CARDS,
+                target_open_refs=target_refs,
+                global_open_set=target_refs,
+                target_subset=target_refs,
             ),
+            target_cards=CARDS,
+            target_findings=target_refs,
         )
-        self.assertIsNotNone(batch)
-        self.assertEqual(queue.begin_next(), second)
-        queue.finish_current(
+
+    def make_clean(self, subject: object) -> None:
+        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(subject)
+        subject.enter_outcome()
+
+    def test_two_original_sources_share_one_clean_head_before_effect_work(
+        self,
+    ) -> None:
+        subject = self.combined_machine()
+        self.assertEqual(subject.outcomes.root_pending, [SOURCE, SECOND_SOURCE])
+        self.assertIsNone(subject.pointers.effect_source)
+        self.make_clean(subject)
+
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+        first_outcome = "docs/audits/outcome-source-20260808-1210.md"
+        first_effect = f"{first_outcome}#EFF-01"
+        subject.finish_outcome(
+            outcome_report=first_outcome,
+            emitted_effect_refs=(first_effect,),
+            entering_ref_accounting=entering_accounting(first_effect),
+        )
+        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SECOND_SOURCE)
+        subject.finish_outcome(
             outcome_report="docs/audits/outcome-second-20260808-1211.md",
             emitted_effect_refs=(),
         )
-        self.assertEqual(
-            queue.begin_next(), "docs/audits/outcome-source-20260808-1210.md"
-        )
+
+        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
+        self.assertEqual(subject.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertEqual(subject.pointers.work_source, first_outcome)
+        self.assertEqual(subject.pointers.effect_source, first_outcome)
+        self.assertEqual(subject.pointers.current_effect_source, first_outcome)
+
+    def test_outcome_rejects_missing_wrong_or_stale_closing_head(self) -> None:
+        subject = machine()
+        self.make_clean(subject)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact Markdown path"):
+            subject.begin_next_outcome("")
+        wrong = "docs/impl-guides/wrong-verify-report-20260808-1204.md"
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact current"):
+            subject.begin_next_outcome(wrong)
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+    def test_effect_branch_head_replaces_in_place_a_then_a2_before_b(self) -> None:
+        queue = CONTRACT.OutcomeQueue.from_roots((SOURCE, SECOND_SOURCE))
+        outcome_a = "docs/audits/outcome-a.md"
+        outcome_b = "docs/audits/outcome-b.md"
+        outcome_a2 = "docs/audits/outcome-a2.md"
+        self.assertEqual(queue.begin_next(), SOURCE)
         queue.finish_current(
-            outcome_report="docs/audits/outcome-effect-20260808-1212.md",
+            outcome_report=outcome_a,
+            emitted_effect_refs=(f"{outcome_a}#EFF-01",),
+        )
+        self.assertEqual(queue.begin_next(), SECOND_SOURCE)
+        queue.finish_current(
+            outcome_report=outcome_b,
+            emitted_effect_refs=(f"{outcome_b}#EFF-01",),
+        )
+        self.assertEqual(
+            [
+                (batch.branch_origin, batch.source_report)
+                for batch in queue.effect_pending
+            ],
+            [(SOURCE, outcome_a), (SECOND_SOURCE, outcome_b)],
+        )
+
+        self.assertEqual(queue.begin_next(), outcome_a)
+        queue.finish_current(
+            outcome_report=outcome_a2,
+            emitted_effect_refs=(f"{outcome_a2}#EFF-01",),
+        )
+        self.assertEqual(
+            [
+                (batch.branch_origin, batch.source_report)
+                for batch in queue.effect_pending
+            ],
+            [(SOURCE, outcome_a2), (SECOND_SOURCE, outcome_b)],
+        )
+        self.assertEqual(queue.begin_next(), outcome_a2)
+        queue.finish_current(
+            outcome_report="docs/audits/achieved-a.md", emitted_effect_refs=()
+        )
+        self.assertEqual(queue.begin_next(), outcome_b)
+        queue.finish_current(
+            outcome_report="docs/audits/achieved-b.md", emitted_effect_refs=()
+        )
+        self.assertTrue(queue.empty, "achieved branches emit and re-enter nothing")
+
+    def test_delivery_machine_drains_a_a2_then_b_before_success(self) -> None:
+        subject = self.combined_machine()
+        self.make_clean(subject)
+        outcome_a = "docs/audits/outcome-a.md"
+        outcome_b = "docs/audits/outcome-b.md"
+        effect_a = f"{outcome_a}#EFF-01"
+        effect_b = f"{outcome_b}#EFF-01"
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report=outcome_a,
+            emitted_effect_refs=(effect_a,),
+            entering_ref_accounting=entering_accounting(effect_a),
+        )
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report=outcome_b,
+            emitted_effect_refs=(effect_b,),
+            entering_ref_accounting=entering_accounting(effect_b),
+        )
+
+        subject.accept_effect_guide(
+            guide=GUIDE,
+            target_cards=CARDS,
+            invocation_interface_cards=CARDS,
+        )
+        subject.accept_implementation(implementation(IMPL_2, 2, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(
+            subject,
+            iteration=2,
+            remaining_global=frozenset({effect_b}),
+            remaining_target=frozenset({effect_b}),
+        )
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(VERIFY_2), outcome_a)
+        outcome_a2 = "docs/audits/outcome-a2.md"
+        effect_a2 = f"{outcome_a2}#EFF-01"
+        subject.finish_outcome(
+            outcome_report=outcome_a2,
+            emitted_effect_refs=(effect_a2,),
+            entering_ref_accounting=entering_accounting(effect_a2),
+        )
+
+        impl_3 = "docs/impl-guides/guide-impl-report-20260808-1204.md"
+        verify_3 = "docs/impl-guides/guide-verify-report-20260808-1205.md"
+        subject.accept_effect_guide(
+            guide=GUIDE,
+            target_cards=CARDS,
+            invocation_interface_cards=CARDS,
+        )
+        subject.accept_implementation(implementation(impl_3, 3, CARDS))
+        subject.accept_verification(
+            verification(
+                report=verify_3,
+                implementation_report=impl_3,
+                implementation_order=3,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(
+            subject,
+            iteration=3,
+            remaining_global=frozenset({effect_b}),
+            remaining_target=frozenset({effect_b}),
+        )
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(verify_3), outcome_a2)
+        subject.finish_outcome(
+            outcome_report="docs/audits/achieved-a2.md",
             emitted_effect_refs=(),
         )
-        self.assertTrue(queue.empty, "an achieved effect must not re-enter the queue")
 
-    def test_machine_enters_effect_plan_after_all_root_outcomes(self) -> None:
+        impl_4 = "docs/impl-guides/guide-impl-report-20260808-1206.md"
+        verify_4 = "docs/impl-guides/guide-verify-report-20260808-1207.md"
+        subject.accept_effect_guide(
+            guide=GUIDE,
+            target_cards=CARDS,
+            invocation_interface_cards=CARDS,
+        )
+        subject.accept_implementation(implementation(impl_4, 4, CARDS))
+        subject.accept_verification(
+            verification(
+                report=verify_4,
+                implementation_report=impl_4,
+                implementation_order=4,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(subject, iteration=4)
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(verify_4), outcome_b)
+        subject.finish_outcome(
+            outcome_report="docs/audits/achieved-b.md",
+            emitted_effect_refs=(),
+        )
+        subject.declare_success()
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertTrue(subject.outcomes.empty)
+        self.assertEqual(subject.pointers.target_open_refs, frozenset())
+
+    def test_effect_branch_lineage_cannot_adopt_a_sibling_effect(self) -> None:
+        branch_a = "docs/audits/outcome-a.md#EFF-01"
+        branch_b = "docs/audits/outcome-b.md#EFF-01"
+        branch_a_card = "docs/impl-guides/effect-a.md#IMPL-01"
+        branch_b_card = "docs/impl-guides/effect-b.md#IMPL-01"
+        classification = CONTRACT.classify_open_lineage(
+            open_refs=frozenset({branch_a, branch_b}),
+            target_sources=frozenset({branch_a}),
+            card_sources={
+                branch_a_card: frozenset({branch_a}),
+                branch_b_card: frozenset({branch_b}),
+            },
+            iv_cards={},
+        )
+        self.assertEqual(classification.target_open, frozenset({branch_a}))
+        self.assertEqual(classification.target_cards, frozenset({branch_a_card}))
+        self.assertEqual(classification.legacy_open, frozenset({branch_b}))
+
+    def test_every_terminal_gate_is_blocked_and_cannot_become_success(self) -> None:
+        for reason in CONTRACT.StopReason:
+            with self.subTest(reason=reason):
+                subject = machine()
+                failed = (
+                    ("quality gates",)
+                    if reason is CONTRACT.StopReason.GLOBAL_GATE
+                    else ()
+                )
+                handover = subject.stop(
+                    reason,
+                    triggering_evidence=f"test trigger: {reason}",
+                    failed_global_checks=failed,
+                    next_action="operator must start a new bounded run",
+                )
+                self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+                self.assertEqual(handover.snapshot, subject.pointers)
+                with self.assertRaisesRegex(
+                    CONTRACT.TransitionViolation, "never success"
+                ):
+                    subject.declare_success()
+
+    def test_two_global_empty_left_rounds_block_automatically_with_handover(
+        self,
+    ) -> None:
+        subject = machine()
+        first = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset({SOURCE_OP_01}),
+            current_open=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        )
+        second = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=first.open_set,
+            current_open=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        )
+        self.assertIsNone(subject.record_iteration(first))
+        handover = subject.record_iteration(second)
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.STALL)
+        rendered = handover.render()
+        self.assertIn("state: BLOCKED", rendered)
+        self.assertIn("global left(n) was empty for 2 consecutive", rendered)
+        for pointer in MANDATORY_PHASE_FIELDS:
+            self.assertIn(f"{pointer}:", rendered)
+
+    def test_fifth_delivery_iteration_blocks_automatically(self) -> None:
+        subject = machine()
+        previous = frozenset({SOURCE_OP_01})
+        handover = None
+        for iteration in range(1, 6):
+            entered = (
+                f"docs/impl-guides/round-{iteration}-verify-report-20260808-12"
+                f"{iteration:02d}.md#IV-01"
+            )
+            current = frozenset({entered})
+            snapshot = CONTRACT.IterationSnapshot.derive(
+                iteration=iteration,
+                previous_open=previous,
+                current_open=current,
+                target_subset=current,
+            )
+            handover = subject.record_iteration(
+                snapshot,
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=entered,
+                        subject="same delivery subject",
+                        prior_cycle_count=iteration - 1,
+                        current_cycle_cost=1,
+                    ),
+                ),
+            )
+            previous = current
+            if iteration < 5:
+                self.assertIsNone(handover)
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.snapshot.delivery_round, 5)
+
+    def test_success_ignores_global_legacy_but_requires_empty_target_and_queue(
+        self,
+    ) -> None:
+        legacy = "docs/audits/legacy.md#CR-09"
         subject = CONTRACT.DeliveryPhaseMachine(
             pointers=CONTRACT.PhasePointers(
-                root_sources=(SOURCE, "docs/audits/second.md"),
+                entry_projection=None,
+                root_sources=(SOURCE,),
                 work_source=SOURCE,
-                effect_source=SOURCE,
+                effect_source=None,
+                closure_guide=GUIDE,
                 current_guide=GUIDE,
+                outcome_pending=(SOURCE,),
+                invocation_interface_cards=CARDS,
+                target_open_refs=frozenset({SOURCE_OP_01}),
+                global_open_set=frozenset({SOURCE_OP_01, legacy}),
+                target_subset=frozenset({SOURCE_OP_01}),
             ),
             target_cards=CARDS,
             target_findings=frozenset({SOURCE_OP_01}),
@@ -448,67 +1030,20 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 outcomes={CARD_A: "verified", CARD_B: "verified"},
             )
         )
-        subject.enter_outcome()
-        subject.begin_next_outcome()
-        effect_report = "docs/audits/outcome-source-20260808-1210.md"
-        subject.finish_outcome(
-            outcome_report=effect_report,
-            emitted_effect_refs=(f"{effect_report}#EFF-01",),
-        )
-        self.assertEqual(subject.phase, CONTRACT.Phase.OUTCOME)
-        subject.begin_next_outcome()
-        subject.finish_outcome(
-            outcome_report="docs/audits/outcome-second-20260808-1211.md",
-            emitted_effect_refs=(),
-        )
-        self.assertEqual(subject.phase, CONTRACT.Phase.EFFECT_PLAN)
-        self.assertEqual(subject.pointers.work_source, effect_report)
-        self.assertEqual(subject.pointers.effect_source, effect_report)
-
-    def test_every_terminal_gate_is_blocked_and_cannot_become_success(self) -> None:
-        for reason in CONTRACT.StopReason:
-            with self.subTest(reason=reason):
-                subject = machine()
-                subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
-                subject.accept_verification(
-                    verification(
-                        report=VERIFY_1,
-                        implementation_report=IMPL_1,
-                        implementation_order=1,
-                        previous=None,
-                        outcomes={CARD_A: "verified", CARD_B: "verified"},
-                    )
-                )
-                subject.enter_outcome()
-                subject.stop(reason)
-                self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
-                with self.assertRaisesRegex(
-                    CONTRACT.TransitionViolation, "never success"
-                ):
-                    subject.declare_success()
-
-    def test_success_requires_clean_chain_and_drained_outcome_queue(self) -> None:
-        subject = machine()
-        subject.accept_implementation(implementation(IMPL_1, 1, CARDS))
-        subject.accept_verification(
-            verification(
-                report=VERIFY_1,
-                implementation_report=IMPL_1,
-                implementation_order=1,
-                previous=None,
-                outcomes={CARD_A: "verified", CARD_B: "verified"},
-            )
-        )
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "target-open"):
+            subject.enter_outcome()
+        record_target_closed(subject, remaining_global=frozenset({legacy}))
         subject.enter_outcome()
         with self.assertRaises(CONTRACT.TransitionViolation):
             subject.declare_success()
-        subject.begin_next_outcome()
+        subject.begin_next_outcome(VERIFY_1)
         subject.finish_outcome(
             outcome_report="docs/audits/outcome-source-20260808-1210.md",
             emitted_effect_refs=(),
         )
         subject.declare_success()
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertEqual(subject.pointers.global_open_set, frozenset({legacy}))
 
 
 if __name__ == "__main__":
