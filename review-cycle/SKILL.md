@@ -106,9 +106,11 @@ The lists below are plan text for the harness, never current-session invocations
 report → `/outcome-review`, looped under the same terminators. It runs no opening review or
 `/redo-code-review`; this is a round already in flight.
 
-When dispatched, a combined projection closes through original refs and measures each original
-source separately against one clean head; it is never an effect source. The plan and Goal condition
-carry the reference's phase printout and blocked ledger.
+For dispatch, a combined projection closes through original refs: pass the guide's ordered original
+`root_sources` to the phase machine. It is initial work only, never a root, and it is never an effect
+source. After one clean common head, the
+harness measures each root in a fresh session. An `EFF-nn` replaces only its branch; `achieved`
+emits none. Carry the phase reference's printout and blocked ledger.
 
 **Every verification needs newer implementation evidence.** There is no verify-only shortcut for a
 `partial`, `failed`, or `blocked` card. Repair the phase reference's exact selection first and emit a
@@ -362,10 +364,10 @@ planning scope. For other modes: scope from the entry artifact.}
 ## Steps
 | # | Step | Invocation | Fresh session | Notes |
 |---|---|---|---|---|
-| 1 | plan | `/impl-guide {exact source report path}` | no | print the emitted exact path and make it the current guide |
+| 1 | plan | `/impl-guide {exact source report path}` | no | print its exact path and original root set |
 | 2 | implement | `{initial: /start-impl {current guide path}; repair bootstrap: print/open Verification feedback: {exact verify report}, then /start-impl {current guide path} {repair IDs}; repair gated: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | resolve and print cost first |
 | 3 | verify | `{bootstrap: print/open newer impl report, then /impl-verify {current guide path}; gated: /impl-verify {current guide path} {newer impl report}}` | yes | every route requires newer exact implementation evidence |
-| 4 | measure | `/outcome-review {source report path} {closing report path}` | yes | only after clean admission; drain ordered roots/effect branches |
+| 4 | measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md}` | no | its output replaces the current guide; continue at step 2 |
 
 For a convergent dirty card, skip only re-planning: repair it on the same guide, emit a newer exact
@@ -377,6 +379,7 @@ implementation report, then run the gate-appropriate verification. Goal and manu
 | source report | exact at emission |
 | baseline commit | exact at emission; `git cat-file -t {SHA}` returned `commit` |
 | current guide | exact entry guide, or deferred only until step 1 emits it; replace after every re-plan |
+| original roots | ordered guide source paths; never substitute a projection or package |
 | newest implementation report | exact, newer than the chain head, before every verification |
 | newest verification report | deferred only until step 3 emits it |
 | cost | exact after the current guide exists and before implementation |

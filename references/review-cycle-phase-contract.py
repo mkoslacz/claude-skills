@@ -374,7 +374,6 @@ class PhasePointers:
             _exact_markdown_path(source, kind="root source")
         if (
             self.entry_projection is not None
-            and len(self.root_sources) > 1
             and self.entry_projection in self.root_sources
         ):
             raise EvidenceViolation("a combined entry projection is not a root source")

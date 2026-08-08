@@ -126,13 +126,27 @@ Print the exact identities in all four sets; counts never replace them. A legacy
 in `O(n-1)` remains visible and outside target planning. A newly entered legacy ref fires the scope
 gate before carding and ends the run as `blocked` unless the operator explicitly changes scope.
 
+## Projection and package-admission binding
+
+A merge is a presentation projection only. It preserves active native `OP-nn`, `IV-nn`, and
+`EFF-nn` refs (and every established review type), is never copied into `root_sources` or
+`effect_source`, and may be the initial `entry_projection`/`work_source` only. The guide records
+the ordered original report paths and exact target refs; this executable oracle receives those
+Markdown-derived facts and no projection state.
+
+Package admission likewise contributes its ordinary emitted `OP-nn` report, not the package. A
+combined guide can retain that OP report beside other original reports, but no package stable ID,
+projection row, or admission helper becomes an outcome source. No caller recreates an executor or
+queue: `DeliveryPhaseMachine` remains the only conditional dispatch model.
+
 ## Outcome queue
 
 For a combined-source delivery, measure every ordered original root separately in a fresh session,
 only after cumulative conformance is clean. Every outcome admission supplies the exact closing
-verification-chain head; missing, stale, or different evidence is rejected, and both original roots
-use the same head. The entry projection is not measured. An achieved effect emits no row and never enters a queue. An
-outcome report that emits `EFF-nn` rows contributes one ordered effect branch.
+verification-chain head; missing, stale, or different evidence is rejected, and all original roots
+use the same head. The entry projection and package are not measured. An achieved effect emits no
+row and never enters a queue. An outcome report that emits `EFF-nn` rows contributes one ordered
+effect branch.
 
 After every original root has been measured, process effect branches one at a time. The dequeued
 outcome report becomes both `work_source` and `effect_source`; its plan, implementation, and selective

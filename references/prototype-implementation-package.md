@@ -160,3 +160,14 @@ or repeat the already-current research evidence. After the ordinary OP report an
 guide are saved, run the normal lifecycle check. The next action stays the usual
 `/start-impl {exact guide path}`; package admission does not change implementation or
 verification invocation signatures.
+
+## Combined delivery binding
+
+If the admitted OP report is consolidated with other active reports, the resulting merge is a
+presentation projection only. The guide retains the exact ordered original report paths and every
+native finding ref; it never turns the package, a package trace, or the merge into an outcome
+source. Only one clean common verification-chain head conditionally dispatches one fresh outcome
+measurement per original report. Only an `EFF-nn` emitted by one of those measurements may become
+that branch's next `work_source` and `effect_source`; it replaces only its own queued branch, and
+an achieved reading emits nothing. Use `references/prototype-delivery-phase-machine.md` for this
+conditional dispatch and its global gates rather than duplicating queue or executor state here.

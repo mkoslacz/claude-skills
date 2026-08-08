@@ -62,6 +62,12 @@ how to read it, and its value at emission. An inadmissible expected effect is a 
 finding, not the implementation, and `outcome-review` measures it without closing or mutating any
 prior outcome.
 
+A merge projection and a prototype implementation package are evidence/plan inputs, never effect
+sources. A combined delivery keeps its exact ordered original report paths, reaches one clean common
+verification-chain head, and only then conditionally measures each root in a fresh session. Any
+emitted `EFF-nn` replaces only its own branch; `references/prototype-delivery-phase-machine.md` owns
+that queue and its blocked gates, so no skill or package adds a second executor or state store.
+
 ## Skill map
 
 | Skill | Responsibility |

@@ -17,6 +17,9 @@ FIXTURES = TOOLS / "test" / "implementation-package" / "fixtures" / "api-backed-
 IMPL_GUIDE = ROOT / "impl-guide" / "SKILL.md"
 ADMISSION = ROOT / "references" / "prototype-implementation-package.md"
 INTAKE = ROOT / "references" / "operator-intake-research.md"
+MERGE_SKILL = ROOT / "merge-reviews" / "SKILL.md"
+CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+PHASE_MACHINE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 
 PACKAGE_ADMISSION_FIXTURE = r"""
 {
@@ -170,6 +173,111 @@ CARD_SOURCE = re.compile(r"^\*\*Source:\*\* `(?P<source>[^`]+)`$", re.MULTILINE)
 CARD_SPECIFICATION = re.compile(
     r"^\*\*Specification refs:\*\* (?P<refs>.+)$", re.MULTILINE
 )
+
+ACTIVE_PROJECTION_ROWS = {
+    "docs/audits/operator-findings-root.md#OP-01": ("OP", "medium"),
+    "docs/impl-guides/root-verify-report.md#IV-01": ("IV", "high"),
+    "docs/audits/outcome-review-root.md#EFF-01": ("EFF", "low"),
+}
+MERGE_PROJECTION_FORWARD_FIXTURE = """\
+# Merged Review forward fixture
+
+## Finding projection
+
+| Source finding | Native type | Area | Severity |
+|---|---|---|---|
+| `docs/audits/operator-findings-root.md#OP-01` | `[OP]` | intake | `medium` |
+| `docs/impl-guides/root-verify-report.md#IV-01` | `[IV]` | verification | `high` |
+| `docs/audits/outcome-review-root.md#EFF-01` | `[EFF]` | outcome | `low` |
+
+## Projection boundary
+
+- entry_projection: `docs/audits/merged-review-v9.md`
+- root_sources: `docs/audits/operator-findings-root.md`, `docs/audits/source-b.md`
+- initial_work_source: `docs/audits/merged-review-v9.md`
+- effect_source: `none`
+"""
+PROJECTION_ROW = re.compile(
+    r"^\| `(?P<ref>[^`]+#[A-Z]+-\d+)` \| `\[(?P<kind>[A-Z]+)\]` \| "
+    r"[^|]+ \| `(?P<severity>critical|high|medium|low)` \|$",
+    re.MULTILINE,
+)
+PROJECTION_BINDING = re.compile(
+    r"^- (?P<name>entry_projection|root_sources|initial_work_source|effect_source): "
+    r"(?P<value>.+)$",
+    re.MULTILINE,
+)
+
+
+def active_projection_errors(text: str) -> list[str]:
+    """Validate a merge fixture without assigning it any lifecycle state."""
+    errors: list[str] = []
+    rows = list(PROJECTION_ROW.finditer(text))
+    seen = [row.group("ref") for row in rows]
+    if set(seen) != set(ACTIVE_PROJECTION_ROWS):
+        errors.append("projection does not preserve the exact active source ref set")
+    if len(seen) != len(set(seen)):
+        errors.append("projection duplicates a native source ref")
+    for row in rows:
+        ref = row.group("ref")
+        expected = ACTIVE_PROJECTION_ROWS.get(ref)
+        if expected is None:
+            errors.append(f"projection rewrites or invents {ref}")
+            continue
+        kind, severity = expected
+        if row.group("kind") != kind:
+            errors.append(f"projection changes the native type for {ref}")
+        if row.group("severity") != severity:
+            errors.append(f"projection changes the native severity for {ref}")
+
+    bindings = {
+        match.group("name"): match.group("value")
+        for match in PROJECTION_BINDING.finditer(text)
+    }
+    entry = bindings.get("entry_projection", "")
+    roots = bindings.get("root_sources", "")
+    initial_work = bindings.get("initial_work_source", "")
+    effect = bindings.get("effect_source", "")
+    if not entry or not roots or not initial_work or effect == "":
+        errors.append("projection binding is incomplete")
+    if entry and entry in roots:
+        errors.append("projection became a root source")
+    if entry and initial_work != f"`{entry.strip('`')}`":
+        errors.append("projection is not the initial work source")
+    if effect != "`none`":
+        errors.append("projection became an effect source")
+    return errors
+
+
+def documented_projection_errors(text: str) -> list[str]:
+    """Require a parseable projection contract, not a list of optional prose claims."""
+    errors: list[str] = []
+    output = text.split("## Output", 1)[-1]
+    required_columns = (
+        "Source finding",
+        "Native type",
+        "Area",
+        "Severity",
+        "Location",
+        "Problem/evidence",
+        "Recommendation",
+    )
+    header = next(
+        (line for line in output.splitlines() if line.startswith("| Source finding |")),
+        "",
+    )
+    if tuple(part.strip() for part in header.strip("|").split("|")) != required_columns:
+        errors.append("projection output has no lossless native-row schema")
+    boundary = text.split("## Projection boundary", 1)
+    if len(boundary) != 2:
+        errors.append("projection output has no explicit lifecycle boundary")
+    else:
+        compact = " ".join(boundary[1].split())
+        if "never a root or effect source" not in compact:
+            errors.append("projection may be promoted to root or effect source")
+        if "initial entry projection/work source" not in compact:
+            errors.append("initial projection work source is not explicit")
+    return errors
 
 
 def package_invocation(tokens: list[str]) -> dict[str, object]:
@@ -716,6 +824,77 @@ class ImplementationPackageAdmissionContractTests(unittest.TestCase):
                 self.assertIn(token, self.admission)
                 mutated = self.admission.replace(token, "")
                 self.assertTrue(self.admission_contract_errors(mutated))
+
+
+class ActiveMergeProjectionContractTests(unittest.TestCase):
+    """A projection preserves active native rows but cannot acquire phase ownership."""
+
+    def test_forward_fixture_preserves_op_iv_eff_identity_and_native_severity(
+        self,
+    ) -> None:
+        self.assertEqual([], active_projection_errors(MERGE_PROJECTION_FORWARD_FIXTURE))
+
+    def test_projection_fixture_rejects_loss_rewrite_severity_and_effect_mutations(
+        self,
+    ) -> None:
+        op_row = (
+            "| `docs/audits/operator-findings-root.md#OP-01` | `[OP]` | intake | "
+            "`medium` |\n"
+        )
+        mutations = {
+            "drop OP row": MERGE_PROJECTION_FORWARD_FIXTURE.replace(op_row, ""),
+            "rewrite IV identity": MERGE_PROJECTION_FORWARD_FIXTURE.replace(
+                "root-verify-report.md#IV-01", "root-verify-report.md#IV-99"
+            ),
+            "rewrite EFF native type": MERGE_PROJECTION_FORWARD_FIXTURE.replace(
+                "`[EFF]`", "`[IV]`"
+            ),
+            "drift OP severity": MERGE_PROJECTION_FORWARD_FIXTURE.replace(
+                "| `[OP]` | intake | `medium` |", "| `[OP]` | intake | `low` |"
+            ),
+            "projection becomes root": MERGE_PROJECTION_FORWARD_FIXTURE.replace(
+                "`docs/audits/operator-findings-root.md`, `docs/audits/source-b.md`",
+                "`docs/audits/merged-review-v9.md`, `docs/audits/source-b.md`",
+            ),
+            "projection becomes effect source": MERGE_PROJECTION_FORWARD_FIXTURE.replace(
+                "- effect_source: `none`",
+                "- effect_source: `docs/audits/merged-review-v9.md`",
+            ),
+        }
+        for mutation, fixture in mutations.items():
+            with self.subTest(mutation=mutation):
+                self.assertTrue(active_projection_errors(fixture))
+
+    def test_documented_merge_shape_fails_if_a_boundary_or_native_column_is_removed(
+        self,
+    ) -> None:
+        merge = MERGE_SKILL.read_text(encoding="utf-8")
+        self.assertEqual([], documented_projection_errors(merge))
+        for mutation, token in {
+            "native source type column": "Native type",
+            "root/effect prohibition": "never a root or effect source",
+            "initial projection work source": "initial entry projection/work source",
+        }.items():
+            with self.subTest(mutation=mutation):
+                self.assertTrue(
+                    documented_projection_errors(merge.replace(token, "", 1))
+                )
+
+    def test_package_and_cycle_delegate_combined_dispatch_to_the_one_phase_machine(
+        self,
+    ) -> None:
+        package = ADMISSION.read_text(encoding="utf-8")
+        cycle = CYCLE_SKILL.read_text(encoding="utf-8")
+        phase = PHASE_MACHINE.read_text(encoding="utf-8")
+        route = " ".join((package, cycle, phase)).replace("\n", " ")
+        for required in (
+            "one clean common verification-chain head",
+            "one fresh outcome measurement per original report",
+            "replaces only its own queued branch",
+            "`DeliveryPhaseMachine` remains the only conditional dispatch model",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, route)
 
 
 if __name__ == "__main__":

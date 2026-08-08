@@ -56,6 +56,42 @@ MANDATORY_PHASE_FIELDS = (
     "delivery_round",
 )
 
+FORWARD_ROOT_A = (
+    "docs/audits/operator-findings-20260808-1253-review-cycle-prototype-research.md"
+)
+FORWARD_ROOT_B = (
+    "docs/audits/operator-findings-20260808-1341-prototype-implementation-spec.md"
+)
+FORWARD_ENTRY_PROJECTION = "docs/audits/merged-review-v2.md"
+FORWARD_GUIDE = "docs/impl-guides/forward-seven-source-guide.md"
+FORWARD_INITIAL_IMPL = (
+    "docs/impl-guides/forward-seven-source-guide-impl-report-20260808-1300.md"
+)
+FORWARD_INITIAL_VERIFY = (
+    "docs/impl-guides/forward-seven-source-guide-verify-report-20260808-1301.md"
+)
+FORWARD_REPAIR_IMPL = (
+    "docs/impl-guides/forward-seven-source-guide-impl-report-20260808-1302.md"
+)
+FORWARD_REPAIR_VERIFY = (
+    "docs/impl-guides/forward-seven-source-guide-verify-report-20260808-1303.md"
+)
+FORWARD_TARGET_REFS = frozenset(
+    {
+        *(f"{FORWARD_ROOT_A}#OP-0{number}" for number in range(1, 6)),
+        *(f"{FORWARD_ROOT_B}#OP-0{number}" for number in range(1, 3)),
+    }
+)
+FORWARD_INITIAL_CARDS = frozenset(
+    f"{FORWARD_GUIDE}#IMPL-{number:02d}" for number in range(1, 8)
+)
+FORWARD_INTERFACE_CARDS = frozenset(
+    {
+        f"{FORWARD_GUIDE}#IMPL-02",
+        f"{FORWARD_GUIDE}#IMPL-03",
+    }
+)
+
 
 def machine() -> object:
     return CONTRACT.DeliveryPhaseMachine(
@@ -434,6 +470,36 @@ class ContractShapeTests(unittest.TestCase):
                 pointers=bad,
                 target_cards=CARDS,
                 target_findings=frozenset({SOURCE_OP_01}),
+            )
+
+    def test_projection_is_legal_initial_work_but_never_a_singleton_root(self) -> None:
+        initial = CONTRACT.PhasePointers(
+            entry_projection=ENTRY_PROJECTION,
+            root_sources=(SOURCE,),
+            work_source=ENTRY_PROJECTION,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        )
+        self.assertEqual(initial.work_source, ENTRY_PROJECTION)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "projection is not a root"
+        ):
+            CONTRACT.PhasePointers(
+                entry_projection=ENTRY_PROJECTION,
+                root_sources=(ENTRY_PROJECTION,),
+                work_source=ENTRY_PROJECTION,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(ENTRY_PROJECTION,),
+                target_open_refs=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
+                global_open_set=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
+                target_subset=frozenset({f"{ENTRY_PROJECTION}#OP-01"}),
             )
 
     def test_path_and_identity_mutations_fail_closed(self) -> None:
@@ -1044,6 +1110,349 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         subject.declare_success()
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertEqual(subject.pointers.global_open_set, frozenset({legacy}))
+
+
+class SevenSourceForwardDeliveryTests(unittest.TestCase):
+    """A real seven-ref delivery: two roots, then branch-local EFF replacement."""
+
+    def make_machine(self) -> object:
+        return CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=FORWARD_ENTRY_PROJECTION,
+                root_sources=(FORWARD_ROOT_A, FORWARD_ROOT_B),
+                work_source=FORWARD_ENTRY_PROJECTION,
+                effect_source=None,
+                closure_guide=FORWARD_GUIDE,
+                current_guide=FORWARD_GUIDE,
+                outcome_pending=(FORWARD_ROOT_A, FORWARD_ROOT_B),
+                invocation_interface_cards=FORWARD_INTERFACE_CARDS,
+                target_open_refs=FORWARD_TARGET_REFS,
+                global_open_set=FORWARD_TARGET_REFS,
+                target_subset=FORWARD_TARGET_REFS,
+            ),
+            target_cards=FORWARD_INITIAL_CARDS,
+            target_findings=FORWARD_TARGET_REFS,
+        )
+
+    def close_effect_branch(
+        self,
+        subject: object,
+        *,
+        guide: str,
+        card: str,
+        implementation_report: str,
+        verification_report: str,
+        order: int,
+        iteration: int,
+        remaining_open: frozenset[str],
+    ) -> None:
+        subject.accept_effect_guide(
+            guide=guide,
+            target_cards=frozenset({card}),
+            invocation_interface_cards=FORWARD_INTERFACE_CARDS,
+        )
+        subject.accept_implementation(
+            CONTRACT.ImplementationEvidence(
+                report=implementation_report,
+                guide=guide,
+                order=order,
+                attempted_cards=frozenset({card}),
+            )
+        )
+        self.assertIsNone(
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=verification_report,
+                    guide=guide,
+                    implementation_report=implementation_report,
+                    implementation_order=order,
+                    previous_verification_report=None,
+                    outcomes={card: "verified"},
+                    target_open_ivs={},
+                    global_checks=CHECKS,
+                )
+            )
+        )
+        previous_open = subject.pointers.global_open_set
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=iteration,
+                    previous_open=previous_open,
+                    current_open=remaining_open,
+                    target_subset=remaining_open,
+                )
+            )
+        )
+        subject.enter_outcome()
+
+    def test_exact_seven_ref_forward_chain_keeps_roots_separate_and_drains_branches(
+        self,
+    ) -> None:
+        subject = self.make_machine()
+        self.assertEqual(len(FORWARD_TARGET_REFS), 7)
+        self.assertEqual(subject.pointers.work_source, FORWARD_ENTRY_PROJECTION)
+        self.assertNotIn(FORWARD_ENTRY_PROJECTION, subject.pointers.root_sources)
+        self.assertIsNone(subject.pointers.effect_source)
+        self.assertFalse(
+            CONTRACT.invocation_interface_gate_open(
+                interface_cards=FORWARD_INTERFACE_CARDS,
+                independently_verified_cards=frozenset(),
+                phase_contract_tests_green=True,
+            )
+        )
+
+        repair_card = f"{FORWARD_GUIDE}#IMPL-07"
+        subject.accept_implementation(
+            CONTRACT.ImplementationEvidence(
+                report=FORWARD_INITIAL_IMPL,
+                guide=FORWARD_GUIDE,
+                order=1,
+                attempted_cards=FORWARD_INITIAL_CARDS,
+            )
+        )
+        self.assertIsNone(
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=FORWARD_INITIAL_VERIFY,
+                    guide=FORWARD_GUIDE,
+                    implementation_report=FORWARD_INITIAL_IMPL,
+                    implementation_order=1,
+                    previous_verification_report=None,
+                    outcomes={
+                        card: "partial" if card == repair_card else "verified"
+                        for card in FORWARD_INITIAL_CARDS
+                    },
+                    target_open_ivs={},
+                    global_checks=CHECKS,
+                )
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(
+            subject.required_implementation_cards(), frozenset({repair_card})
+        )
+        bootstrap_repair = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.REPAIR,
+            guide=FORWARD_GUIDE,
+            repair_cards=frozenset({repair_card}),
+            verification_feedback=FORWARD_INITIAL_VERIFY,
+            interface_gate_open=False,
+        )
+        self.assertEqual(
+            bootstrap_repair.prelude,
+            f"Verification feedback: {FORWARD_INITIAL_VERIFY}",
+        )
+        self.assertEqual(
+            bootstrap_repair.command, f"/start-impl {FORWARD_GUIDE} IMPL-07"
+        )
+        bootstrap_verify = CONTRACT.plan_verification_invocation(
+            route=CONTRACT.VerificationRoute.SELECTIVE_REPAIR,
+            guide=FORWARD_GUIDE,
+            implementation_report=FORWARD_REPAIR_IMPL,
+            implementation_order=2,
+            chain_head_implementation_order=1,
+            interface_gate_open=False,
+        )
+        self.assertEqual(
+            bootstrap_verify.prelude,
+            f"Implementation report under test: {FORWARD_REPAIR_IMPL}",
+        )
+        self.assertEqual(bootstrap_verify.command, f"/impl-verify {FORWARD_GUIDE}")
+        subject.accept_implementation(
+            CONTRACT.ImplementationEvidence(
+                report=FORWARD_REPAIR_IMPL,
+                guide=FORWARD_GUIDE,
+                order=2,
+                attempted_cards=frozenset({repair_card}),
+                feedback_verification=FORWARD_INITIAL_VERIFY,
+            )
+        )
+        self.assertIsNone(
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=FORWARD_REPAIR_VERIFY,
+                    guide=FORWARD_GUIDE,
+                    implementation_report=FORWARD_REPAIR_IMPL,
+                    implementation_order=2,
+                    previous_verification_report=FORWARD_INITIAL_VERIFY,
+                    outcomes={
+                        card: "verified" if card == repair_card else "not checked"
+                        for card in FORWARD_INITIAL_CARDS
+                    },
+                    target_open_ivs={},
+                    global_checks=CHECKS,
+                )
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertTrue(
+            all(
+                outcome is CONTRACT.CardOutcome.VERIFIED
+                for outcome in subject.cumulative_outcomes.values()
+            )
+        )
+        initial_open = subject.pointers.global_open_set
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=initial_open,
+                    current_open=frozenset(),
+                    target_subset=frozenset(),
+                )
+            )
+        )
+        subject.enter_outcome()
+
+        outcome_a = "docs/audits/outcome-review-forward-root-a.md"
+        outcome_b = "docs/audits/outcome-review-forward-root-b.md"
+        effect_a = f"{outcome_a}#EFF-01"
+        effect_b = f"{outcome_b}#EFF-01"
+        self.assertEqual(
+            subject.begin_next_outcome(FORWARD_REPAIR_VERIFY), FORWARD_ROOT_A
+        )
+        subject.finish_outcome(
+            outcome_report=outcome_a,
+            emitted_effect_refs=(effect_a,),
+            entering_ref_accounting=entering_accounting(effect_a),
+        )
+        self.assertEqual(
+            subject.begin_next_outcome(FORWARD_REPAIR_VERIFY), FORWARD_ROOT_B
+        )
+        subject.finish_outcome(
+            outcome_report=outcome_b,
+            emitted_effect_refs=(effect_b,),
+            entering_ref_accounting=entering_accounting(effect_b),
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.EFFECT_PLAN)
+        self.assertEqual(subject.pointers.effect_source, outcome_a)
+        self.assertEqual(
+            [
+                (batch.branch_origin, batch.source_report)
+                for batch in subject.outcomes.effect_pending
+            ],
+            [(FORWARD_ROOT_A, outcome_a), (FORWARD_ROOT_B, outcome_b)],
+        )
+
+        effect_a_guide = "docs/impl-guides/forward-effect-a-guide.md"
+        effect_a_card = f"{effect_a_guide}#IMPL-01"
+        effect_a_impl = "docs/impl-guides/forward-effect-a-impl-report-20260808-1304.md"
+        effect_a_verify = (
+            "docs/impl-guides/forward-effect-a-verify-report-20260808-1305.md"
+        )
+        self.close_effect_branch(
+            subject,
+            guide=effect_a_guide,
+            card=effect_a_card,
+            implementation_report=effect_a_impl,
+            verification_report=effect_a_verify,
+            order=3,
+            iteration=2,
+            remaining_open=frozenset({effect_b}),
+        )
+        self.assertEqual(subject.begin_next_outcome(effect_a_verify), outcome_a)
+        outcome_a2 = "docs/audits/outcome-review-forward-root-a2.md"
+        effect_a2 = f"{outcome_a2}#EFF-01"
+        subject.finish_outcome(
+            outcome_report=outcome_a2,
+            emitted_effect_refs=(effect_a2,),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=effect_a2,
+                    subject="forward root A unresolved effect",
+                    prior_cycle_count=1,
+                    current_cycle_cost=2,
+                ),
+            ),
+        )
+        self.assertEqual(subject.pointers.effect_source, outcome_a2)
+        self.assertEqual(
+            [
+                (batch.branch_origin, batch.source_report)
+                for batch in subject.outcomes.effect_pending
+            ],
+            [(FORWARD_ROOT_A, outcome_a2), (FORWARD_ROOT_B, outcome_b)],
+        )
+
+        effect_a2_guide = "docs/impl-guides/forward-effect-a2-guide.md"
+        effect_a2_card = f"{effect_a2_guide}#IMPL-01"
+        effect_a2_impl = (
+            "docs/impl-guides/forward-effect-a2-impl-report-20260808-1306.md"
+        )
+        effect_a2_verify = (
+            "docs/impl-guides/forward-effect-a2-verify-report-20260808-1307.md"
+        )
+        self.close_effect_branch(
+            subject,
+            guide=effect_a2_guide,
+            card=effect_a2_card,
+            implementation_report=effect_a2_impl,
+            verification_report=effect_a2_verify,
+            order=4,
+            iteration=3,
+            remaining_open=frozenset({effect_b}),
+        )
+        self.assertEqual(subject.begin_next_outcome(effect_a2_verify), outcome_a2)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-review-forward-root-a-achieved.md",
+            emitted_effect_refs=(),
+        )
+
+        effect_b_guide = "docs/impl-guides/forward-effect-b-guide.md"
+        effect_b_card = f"{effect_b_guide}#IMPL-01"
+        effect_b_impl = "docs/impl-guides/forward-effect-b-impl-report-20260808-1308.md"
+        effect_b_verify = (
+            "docs/impl-guides/forward-effect-b-verify-report-20260808-1309.md"
+        )
+        self.close_effect_branch(
+            subject,
+            guide=effect_b_guide,
+            card=effect_b_card,
+            implementation_report=effect_b_impl,
+            verification_report=effect_b_verify,
+            order=5,
+            iteration=4,
+            remaining_open=frozenset(),
+        )
+        self.assertEqual(subject.begin_next_outcome(effect_b_verify), outcome_b)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-review-forward-root-b-achieved.md",
+            emitted_effect_refs=(),
+        )
+        subject.declare_success()
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertTrue(subject.outcomes.empty)
+        self.assertEqual(subject.pointers.target_open_refs, frozenset())
+        self.assertEqual(subject.pointers.delivery_round, 4)
+
+    def test_foreign_entering_ref_stops_the_fixed_seven_ref_scope(self) -> None:
+        subject = self.make_machine()
+        foreign = "docs/audits/legacy-backlog.md#CR-99"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=FORWARD_TARGET_REFS,
+            current_open=FORWARD_TARGET_REFS | frozenset({foreign}),
+            target_subset=FORWARD_TARGET_REFS,
+        )
+        handover = subject.record_iteration(
+            snapshot,
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=foreign,
+                    subject="foreign legacy backlog",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.SCOPE_GATE)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertIn(foreign, handover.snapshot.global_open_set)
+        self.assertNotIn(foreign, handover.snapshot.target_subset)
 
 
 if __name__ == "__main__":
