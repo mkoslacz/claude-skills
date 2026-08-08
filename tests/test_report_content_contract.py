@@ -203,7 +203,7 @@ PRE_RULE_REPORT_FLOOR = 8
 # not merely the defective ones, so an entry cannot silently widen to absorb a *second*
 # defect in the same file as the report gains rows (IV-03: `"row": ""` used to satisfy
 # `startswith` for every row and heal both red tests without reddening anything —
-# `IV-P8`, a green control). `finding` is the open finding that carries the defect
+# `IV-P8`, a green control). `finding` is the canonical OP row that carries the defect
 # forward as work.
 TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
     "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
@@ -217,6 +217,31 @@ TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
             "can never be repaired in place"
         ),
         "finding": "docs/audits/operator-findings-20260804-1033.md#OP-02",
+    },
+}
+
+# A row exception cannot cover a report whose *entire* field names no model: the whole-field
+# assertion deliberately catches that older shape before it considers individual rows. There is
+# now one real post-rule instance, committed at `c166383` before the content guard was rerun.
+# It cannot be repaired in place, so its separately named carry-forward OP records an exact,
+# field-scoped exception. This is intentionally a distinct map rather than a boolean added to a
+# row waiver: field-level waivers are rarer, semantically different, and must identify the complete
+# normalized field byte-for-byte. The paired bijection below rejects both a stale entry and any
+# unrecorded whole-field defect; it is not a general "historical report" escape hatch.
+TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {
+    "docs/impl-guides/outcome-review-operator-findings-20260807-1235-"
+    "review-cycle-capability-entry-20260807-1657-impl-guide-20260807-1702-"
+    "verify-report-20260807-1722.md": {
+        "field": "- **Reasoning tier applied:** high (implementing tier: high)",
+        "reason": (
+            "the complete field resolves the tier but names no model; the report was "
+            "committed and is immutable, so the exact prospective content guard and "
+            "this carry-forward exception are the only legal repair"
+        ),
+        "finding": (
+            "docs/audits/operator-findings-20260808-2003-immutable-named-model-"
+            "carry-forward.md#OP-01"
+        ),
     },
 }
 
@@ -429,7 +454,12 @@ class NamedModelInReportsTests(unittest.TestCase):
         )
         rows_read = 0
         for record, rows in post:
-            waiver = TIER_ROW_EXCEPTIONS.get(record)
+            row_waiver = TIER_ROW_EXCEPTIONS.get(record)
+            field_waiver = TIER_FIELD_EXCEPTIONS.get(record)
+            rendered_field = " ".join(rows)
+            field_is_exactly_waived = (
+                field_waiver is not None and rendered_field == field_waiver["field"]
+            )
             # Counted before anything can fail, so a defect in one report cannot make
             # the floor below report a second, spurious failure about the parser.
             rows_read += len(rows_resolving_a_tier(rows))
@@ -438,15 +468,19 @@ class NamedModelInReportsTests(unittest.TestCase):
                 # ("standard (Workstream A); no degradation") stated as a rule: such a
                 # field resolves no effort anywhere, so the row check below passes over
                 # it vacuously. Unwaivable on purpose — a committed report whose entire
-                # tier field names no model would need a second exception shape, and
-                # inventing one before it exists would only weaken this.
+                # tier field names no model needs an explicit *field* exception rather
+                # than a row waiver. The one real historical instance is constrained
+                # below by a complete-field equality and a canonical carry-forward
+                # finding; no unlisted report gets this route.
                 self.assertTrue(
-                    names_a_model(" ".join(rows)),
+                    names_a_model(rendered_field) or field_is_exactly_waived,
                     f"{record}: the `Reasoning tier applied` field names no model at "
                     "all; a tier resolves to a named model and a named effort",
                 )
                 for row in rows_naming_no_model(rows):
-                    if waiver is not None and row.startswith(waiver["row"]):
+                    if field_is_exactly_waived:
+                        continue
+                    if row_waiver is not None and row.startswith(row_waiver["row"]):
                         continue
                     self.fail(
                         f"{record}: a `Reasoning tier applied` row resolves a tier "
@@ -472,20 +506,43 @@ class NamedModelInReportsTests(unittest.TestCase):
         # renamed, deleted or pre-rule fails here too.
         post, _ = self.reports()
         rows_by_report = dict(post)
-        justified = {record for record, rows in post if rows_naming_no_model(rows)}
+        row_justified = {record for record, rows in post if rows_naming_no_model(rows)}
+        field_justified = {
+            record for record, rows in post if not names_a_model(" ".join(rows))
+        }
+        self.assertFalse(
+            set(TIER_ROW_EXCEPTIONS) & set(TIER_FIELD_EXCEPTIONS),
+            "a report must use either an exact row exception or an exact whole-field "
+            "exception, never both",
+        )
         self.assertEqual(
-            sorted(set(TIER_ROW_EXCEPTIONS) - justified),
+            sorted(set(TIER_ROW_EXCEPTIONS) - row_justified),
             [],
             "a recorded exception the corpus no longer justifies: its report is "
             "compliant, missing, renamed, or outside the post-rule subject set. Remove "
             "the TIER_ROW_EXCEPTIONS entry",
         )
         self.assertEqual(
-            sorted(justified - set(TIER_ROW_EXCEPTIONS)),
+            sorted(
+                row_justified - set(TIER_ROW_EXCEPTIONS) - set(TIER_FIELD_EXCEPTIONS)
+            ),
             [],
             "a committed report carries a defective tier row that no exception "
             "records; fix it before it is committed, or record it with the finding "
             "that carries it forward",
+        )
+        self.assertEqual(
+            sorted(set(TIER_FIELD_EXCEPTIONS) - field_justified),
+            [],
+            "a recorded whole-field exception the corpus no longer justifies: its "
+            "report names a model, is missing, renamed, or outside the post-rule "
+            "subject set. Remove the TIER_FIELD_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(field_justified - set(TIER_FIELD_EXCEPTIONS)),
+            [],
+            "a committed report's entire `Reasoning tier applied` field names no "
+            "model and no exact field exception records the carry-forward defect",
         )
         for record, waiver in TIER_ROW_EXCEPTIONS.items():
             with self.subTest(report=record):
@@ -532,6 +589,64 @@ class NamedModelInReportsTests(unittest.TestCase):
                     finding_id,
                     source.read_text(encoding="utf-8"),
                     f"{record}: {finding_path} carries no {finding_id} row",
+                )
+        for record, waiver in TIER_FIELD_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertEqual(
+                    set(waiver),
+                    {"field", "reason", "finding"},
+                    f"{record}: whole-field exception has an unexpected shape",
+                )
+                self.assertTrue(
+                    waiver["field"].strip(),
+                    f"{record}: blank whole-field exception payload",
+                )
+                all_rows = rows_by_report[record]
+                rendered_field = " ".join(all_rows)
+                self.assertEqual(
+                    rendered_field,
+                    waiver["field"],
+                    f"{record}: whole-field exception does not identify the complete "
+                    "normalized `Reasoning tier applied` field exactly",
+                )
+                self.assertFalse(
+                    names_a_model(rendered_field),
+                    f"{record}: a whole-field exception names a model and is stale",
+                )
+                self.assertTrue(
+                    rows_naming_no_model(all_rows),
+                    f"{record}: whole-field exception has no defective resolved row",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, _, finding_id = waiver["finding"].partition("#")
+                source = ROOT / finding_path
+                self.assertTrue(
+                    finding_path.startswith("docs/audits/") and source.is_file(),
+                    f"{record}: {finding_path} is not a source finding report",
+                )
+                source_text = source.read_text(encoding="utf-8")
+                finding_rows = [
+                    line
+                    for line in section_body(source_text, "## Findings").splitlines()
+                    if re.match(rf"^\|\s*{re.escape(finding_id)}\s*\|", line)
+                ]
+                self.assertEqual(
+                    len(finding_rows),
+                    1,
+                    f"{record}: {waiver['finding']} is not exactly one canonical "
+                    "finding row",
+                )
+                self.assertIn(
+                    f"`{waiver['finding']}`",
+                    section_body(source_text, "## Expected effects"),
+                    f"{record}: {waiver['finding']} has no carry-forward expected "
+                    "effect in its source report",
+                )
+                self.assertIn(
+                    finding_id,
+                    section_body(source_text, "## Handoff"),
+                    f"{record}: {waiver['finding']} is absent from its source "
+                    "report Handoff scope",
                 )
 
     def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
