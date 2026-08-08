@@ -609,18 +609,92 @@ class VerificationEvidence:
 
 
 @dataclass(frozen=True)
+class CarriedTargetIVProvenance:
+    """One narrow, immutable transitive lineage for a current target-IV replan.
+
+    The direct IV remains the finding emitted by the active dirty verification.
+    A predecessor IV may be carried only when the current dirty verification's
+    complete parent set names its exact report, and one canonical OP may
+    accompany it only when that OP's complete parent set names this direct
+    current IV.  The caller derives all of these facts from committed Markdown;
+    this value only freezes and validates them in memory.
+    """
+
+    current_head: str
+    direct_current_iv: str
+    predecessor_report: str
+    current_head_predecessor_reports: frozenset[str] | set[str] | tuple[str, ...]
+    carried_predecessor_iv: str
+    canonical_op: str
+    canonical_op_parents: frozenset[str] | set[str] | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(
+            self.current_head,
+            kind="carried target-IV current dirty verification report",
+            marker="-verify-report-",
+        )
+        _exact_ref(self.direct_current_iv, prefix="IV-")
+        _exact_markdown_path(
+            self.predecessor_report,
+            kind="carried target-IV predecessor report",
+            marker="-verify-report-",
+        )
+        exact_current_predecessors = frozenset(
+            _exact_markdown_path(
+                report,
+                kind="carried target-IV current-head predecessor report",
+                marker="-verify-report-",
+            )
+            for report in self.current_head_predecessor_reports
+        )
+        _exact_ref(self.carried_predecessor_iv, prefix="IV-")
+        _exact_ref(self.canonical_op, prefix="OP-")
+        if not self.canonical_op.rpartition("#")[0].startswith("docs/audits/"):
+            raise EvidenceViolation(
+                "canonical OP must be one exact docs/audits source finding"
+            )
+        exact_parents = frozenset(
+            _exact_ref(parent, prefix="IV-") for parent in self.canonical_op_parents
+        )
+        if self.direct_current_iv.rpartition("#")[0] != self.current_head:
+            raise EvidenceViolation(
+                "direct current IV must belong to its exact current dirty verification report"
+            )
+        if self.carried_predecessor_iv.rpartition("#")[0] != self.predecessor_report:
+            raise EvidenceViolation(
+                "carried predecessor IV must belong to its exact predecessor report"
+            )
+        if exact_current_predecessors != frozenset({self.predecessor_report}):
+            raise EvidenceViolation(
+                "current dirty verification parent set must contain only the exact predecessor report"
+            )
+        if exact_parents != frozenset({self.direct_current_iv}):
+            raise EvidenceViolation(
+                "canonical OP parent set must contain only the direct current IV"
+            )
+        object.__setattr__(
+            self, "current_head_predecessor_reports", exact_current_predecessors
+        )
+        object.__setattr__(self, "canonical_op_parents", exact_parents)
+
+
+@dataclass(frozen=True)
 class TargetIVReplanEvidence:
     """Immutable Markdown-derived lineage for one target-IV replan guide.
 
-    The caller extracts the guide's complete ``Source:`` facts from committed
-    Markdown.  This oracle validates those already-derived facts in memory; it
-    never opens a path, discovers artifacts, or persists a second lifecycle
-    store.
+    ``source_reports`` is the guide's direct root only.  A carried predecessor
+    IV and canonical OP are typed transitive provenance, never second direct
+    roots, even though a card retains all three reader-visible ``Source:``
+    refs.  The caller derives those facts from committed Markdown; this oracle
+    validates them in memory and never opens a path, discovers artifacts, or
+    persists a second lifecycle store.
     """
 
     guide: str
     source_reports: frozenset[str] | set[str] | tuple[str, ...]
     card_sources: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
+    carried_provenance: CarriedTargetIVProvenance | None = None
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="target IV replan guide")
@@ -632,6 +706,22 @@ class TargetIVReplanEvidence:
             raise EvidenceViolation(
                 "target IV replan evidence requires complete guide source reports"
             )
+        carried = self.carried_provenance
+        if carried is not None and not isinstance(carried, CarriedTargetIVProvenance):
+            raise EvidenceViolation(
+                "carried target-IV provenance must be immutable CarriedTargetIVProvenance"
+            )
+        transitive_reports = (
+            frozenset(
+                {
+                    carried.predecessor_report,
+                    carried.canonical_op.rpartition("#")[0],
+                }
+            )
+            if carried is not None
+            else frozenset()
+        )
+        permitted_reports = exact_source_reports | transitive_reports
         exact_card_sources: dict[str, frozenset[str]] = {}
         for card, sources in self.card_sources.items():
             exact_card = _exact_ref(card, prefix="IMPL-")
@@ -642,9 +732,9 @@ class TargetIVReplanEvidence:
                 )
             if {
                 source.rpartition("#")[0] for source in exact_sources
-            } - exact_source_reports:
+            } - permitted_reports:
                 raise EvidenceViolation(
-                    "target IV replan card sources must belong to its guide source reports"
+                    "target IV replan card sources must belong to its direct or typed transitive provenance reports"
                 )
             exact_card_sources[exact_card] = exact_sources
         object.__setattr__(self, "source_reports", exact_source_reports)
@@ -1246,10 +1336,6 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "target IV guide requires a verification-chain head"
             )
-        if evidence.source_reports != frozenset({chain_head}):
-            raise EvidenceViolation(
-                "target IV guide sources must equal the exact dirty verification report"
-            )
         if set(evidence.card_sources) != set(admitted_cards):
             raise EvidenceViolation(
                 "target IV replan evidence must map exactly every admitted card"
@@ -1259,20 +1345,82 @@ class DeliveryPhaseMachine:
                 "every target IV replan card must belong to its proposed guide"
             )
         card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
-        if any(sources - target_ivs for sources in card_sources.values()):
-            raise EvidenceViolation(
-                "target IV replan card sources may name only current emitted target IV refs"
+        carried = getattr(evidence, "carried_provenance", None)
+        if carried is None:
+            # Preserve the original direct-only route exactly.  A current dirty
+            # head remains its sole guide source and its IVs remain the sole
+            # card sources and next target findings.
+            if evidence.source_reports != frozenset({chain_head}):
+                raise EvidenceViolation(
+                    "target IV guide sources must equal the exact dirty verification report"
+                )
+            if any(sources - target_ivs for sources in card_sources.values()):
+                raise EvidenceViolation(
+                    "target IV replan card sources may name only current emitted target IV refs"
+                )
+            target_iv_sources = frozenset().union(
+                *(card_sources[card] for card in target_cards)
             )
-        target_iv_sources = frozenset().union(
-            *(card_sources[card] for card in target_cards)
-        )
-        if target_iv_sources != target_ivs:
-            raise EvidenceViolation(
-                "target IV replan target-card sources must cover every emitted target IV"
+            if target_iv_sources != target_ivs:
+                raise EvidenceViolation(
+                    "target IV replan target-card sources must cover every emitted target IV"
+                )
+            if {finding.rpartition("#")[0] for finding in target_ivs} != {chain_head}:
+                raise EvidenceViolation(
+                    "target IV guide must be rooted only in the exact dirty verification report"
+                )
+            next_target_findings = target_ivs
+        else:
+            # This is deliberately not a generic multi-source route.  The one
+            # carried form has one current IV, one predecessor IV from the exact
+            # previous chain head, and one canonical OP parented only by that
+            # current IV.  Every fact is frozen in ``carried`` before admission.
+            if carried.current_head != chain_head:
+                raise EvidenceViolation(
+                    "carried target-IV current report must equal the exact dirty verification head"
+                )
+            if target_ivs != frozenset({carried.direct_current_iv}):
+                raise EvidenceViolation(
+                    "carried target-IV replan requires exactly one direct current IV"
+                )
+            if carried.direct_current_iv.rpartition("#")[0] != chain_head:
+                raise EvidenceViolation(
+                    "carried target-IV direct IV must belong to the exact dirty verification report"
+                )
+            if carried.predecessor_report != self.pointers.work_source:
+                raise EvidenceViolation(
+                    "carried target-IV predecessor report is not in the current verification chain"
+                )
+            if carried.carried_predecessor_iv not in self.target_findings:
+                raise EvidenceViolation(
+                    "carried target-IV predecessor is not an active target finding"
+                )
+            if carried.carried_predecessor_iv not in self.pointers.target_open_refs:
+                raise EvidenceViolation(
+                    "carried target-IV predecessor is not open in the current target subset"
+                )
+            current_direct_sources = frozenset({chain_head})
+            if evidence.source_reports != current_direct_sources:
+                raise EvidenceViolation(
+                    "carried target-IV guide direct sources must equal the exact dirty verification report"
+                )
+            carried_card_sources = frozenset(
+                {
+                    carried.direct_current_iv,
+                    carried.carried_predecessor_iv,
+                    carried.canonical_op,
+                }
             )
-        if {finding.rpartition("#")[0] for finding in target_ivs} != {chain_head}:
-            raise EvidenceViolation(
-                "target IV guide must be rooted only in the exact dirty verification report"
+            if any(sources - carried_card_sources for sources in card_sources.values()):
+                raise EvidenceViolation(
+                    "carried target-IV card sources may name only the exact direct IV, predecessor IV, and canonical OP"
+                )
+            if any(card_sources[card] != carried_card_sources for card in target_cards):
+                raise EvidenceViolation(
+                    "every carried target-IV target card must name the exact direct IV, predecessor IV, and canonical OP"
+                )
+            next_target_findings = target_ivs | frozenset(
+                {carried.carried_predecessor_iv}
             )
         if not target_ivs <= self.pointers.target_open_refs:
             raise EvidenceViolation(
@@ -1281,7 +1429,7 @@ class DeliveryPhaseMachine:
         self._reset_for_replanned_guide(
             guide=guide,
             target_cards=target_cards,
-            target_findings=target_ivs,
+            target_findings=next_target_findings,
             invocation_interface_cards=invocation_interface_cards,
             work_source=chain_head,
             target_open_refs=self.pointers.target_open_refs,

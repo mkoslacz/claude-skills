@@ -176,6 +176,7 @@ def target_iv_replan_evidence(
     guide: str,
     source_reports: frozenset[str] | set[str] | tuple[str, ...],
     card_sources: dict[str, frozenset[str] | set[str] | tuple[str, ...]],
+    carried_provenance: object | None = None,
 ) -> object:
     """Build the immutable facts a caller derives from one IV guide's Markdown."""
 
@@ -183,6 +184,7 @@ def target_iv_replan_evidence(
         guide=guide,
         source_reports=source_reports,
         card_sources=card_sources,
+        carried_provenance=carried_provenance,
     )
 
 
@@ -256,6 +258,151 @@ def dirty_target_iv_subject(
     if handover is not None:
         raise AssertionError("target-IV setup unexpectedly hit a terminal gate")
     return subject
+
+
+def carried_target_iv_subject(
+    contract: object,
+) -> tuple[object, str, str, str, str]:
+    """Reach a true current-IV → predecessor-IV chain, not a forged snapshot.
+
+    The first IV replan is the existing direct-only route.  Its fresh dirty
+    verification then emits the current IV while retaining the predecessor as
+    the active target finding and exact work source.  The next guide can prove
+    that relationship only by reading these committed-Markdown-derived facts.
+    """
+
+    predecessor_report = (
+        "docs/impl-guides/carried-predecessor-verify-report-20260808-2311.md"
+    )
+    predecessor_iv = f"{predecessor_report}#IV-01"
+    intermediate_guide = "docs/impl-guides/carried-predecessor-iv-guide.md"
+    intermediate_card = f"{intermediate_guide}#IMPL-01"
+    intermediate_impl = (
+        "docs/impl-guides/carried-predecessor-iv-impl-report-20260808-2312.md"
+    )
+    current_report = "docs/impl-guides/carried-current-verify-report-20260808-2313.md"
+    current_iv = f"{current_report}#IV-01"
+
+    subject = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            invocation_interface_cards=CARDS,
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        ),
+        target_cards=CARDS,
+        target_findings=frozenset({SOURCE_OP_01}),
+    )
+    initial = contract.ImplementationEvidence(
+        report=IMPL_1,
+        guide=GUIDE,
+        order=1,
+        attempted_cards=CARDS,
+    )
+    if (
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        is not None
+    ):
+        raise AssertionError("carried target-IV setup unexpectedly hit a terminal gate")
+    subject.accept_implementation(initial)
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=predecessor_report,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+            target_open_ivs={predecessor_iv: frozenset({CARD_A})},
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    if (
+        subject.record_iteration(
+            contract.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=frozenset({SOURCE_OP_01}),
+                current_open=frozenset({predecessor_iv}),
+                target_subset=frozenset({predecessor_iv}),
+            ),
+            entering_ref_accounting=(
+                contract.EnteringRefAccounting(
+                    ref=predecessor_iv,
+                    subject="carried target-IV predecessor",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+        is not None
+    ):
+        raise AssertionError("carried predecessor unexpectedly hit a terminal gate")
+    subject.accept_target_iv_guide(
+        evidence=target_iv_replan_evidence(
+            contract,
+            guide=intermediate_guide,
+            source_reports=frozenset({predecessor_report}),
+            card_sources={intermediate_card: frozenset({predecessor_iv})},
+        ),
+        target_cards=frozenset({intermediate_card}),
+        invocation_interface_cards=frozenset(),
+    )
+    if (
+        subject.begin_implementation_attempt(
+            guide=intermediate_guide,
+            attempted_cards=frozenset({intermediate_card}),
+        )
+        is not None
+    ):
+        raise AssertionError("intermediate carried-IV attempt unexpectedly blocked")
+    subject.accept_implementation(
+        contract.ImplementationEvidence(
+            report=intermediate_impl,
+            guide=intermediate_guide,
+            order=1,
+            attempted_cards=frozenset({intermediate_card}),
+        )
+    )
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=current_report,
+            guide=intermediate_guide,
+            implementation_report=intermediate_impl,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={intermediate_card: "partial"},
+            target_open_ivs={current_iv: frozenset({intermediate_card})},
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    if (
+        subject.record_iteration(
+            contract.IterationSnapshot.derive(
+                iteration=2,
+                previous_open=frozenset({predecessor_iv}),
+                current_open=frozenset({predecessor_iv, current_iv}),
+                target_subset=frozenset({predecessor_iv, current_iv}),
+            ),
+            entering_ref_accounting=(
+                contract.EnteringRefAccounting(
+                    ref=current_iv,
+                    subject="current carried target-IV",
+                    prior_cycle_count=1,
+                    current_cycle_cost=2,
+                ),
+            ),
+        )
+        is not None
+    ):
+        raise AssertionError("current carried IV unexpectedly hit a terminal gate")
+    return subject, predecessor_report, predecessor_iv, current_report, current_iv
 
 
 def first_dirty_pass(subject: object) -> None:
@@ -1494,6 +1641,416 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                             evidence=evidence,
                             target_cards=target_cards,
                             invocation_interface_cards=invocation_cards,
+                        )
+                finally:
+                    sys.modules.pop(module_name, None)
+
+    def test_carried_target_iv_replan_requires_one_direct_chain_and_parented_op(
+        self,
+    ) -> None:
+        """The sole carried route closes current + predecessor IVs, nothing else."""
+
+        canonical_op_report = "docs/audits/carried-canonical-op.md"
+        canonical_op = f"{canonical_op_report}#OP-01"
+        carried_guide = "docs/impl-guides/carried-current-iv-guide.md"
+        carried_card = f"{carried_guide}#IMPL-01"
+        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2314.md"
+        foreign_iv = f"{foreign_report}#IV-01"
+
+        (
+            subject,
+            predecessor_report,
+            predecessor_iv,
+            current_report,
+            current_iv,
+        ) = carried_target_iv_subject(CONTRACT)
+
+        def evidence_for(
+            contract: object,
+            *,
+            source_reports: frozenset[str] | None = None,
+            current_predecessors: frozenset[str] | None = None,
+            predecessor: str | None = None,
+            carried_iv: str | None = None,
+            op_parents: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+        ) -> object:
+            exact_predecessor = predecessor or predecessor_report
+            exact_carried_iv = carried_iv or predecessor_iv
+            provenance = contract.CarriedTargetIVProvenance(
+                current_head=current_report,
+                direct_current_iv=current_iv,
+                predecessor_report=exact_predecessor,
+                current_head_predecessor_reports=(
+                    current_predecessors
+                    if current_predecessors is not None
+                    else frozenset({exact_predecessor})
+                ),
+                carried_predecessor_iv=exact_carried_iv,
+                canonical_op=canonical_op,
+                canonical_op_parents=(
+                    op_parents if op_parents is not None else frozenset({current_iv})
+                ),
+            )
+            return target_iv_replan_evidence(
+                contract,
+                guide=carried_guide,
+                source_reports=(
+                    source_reports
+                    if source_reports is not None
+                    else frozenset({current_report})
+                ),
+                card_sources={
+                    carried_card: (
+                        card_sources
+                        if card_sources is not None
+                        else frozenset({current_iv, predecessor_iv, canonical_op})
+                    )
+                },
+                carried_provenance=provenance,
+            )
+
+        subject.accept_target_iv_guide(
+            evidence=evidence_for(CONTRACT),
+            target_cards=frozenset({carried_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.current_guide, carried_guide)
+        self.assertEqual(subject.pointers.work_source, current_report)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertEqual(
+            subject.target_findings, frozenset({current_iv, predecessor_iv})
+        )
+        self.assertEqual(
+            subject.pointers.target_open_refs, frozenset({current_iv, predecessor_iv})
+        )
+
+        def assert_refused(build_evidence: object) -> None:
+            (
+                fresh,
+                fresh_predecessor_report,
+                fresh_predecessor_iv,
+                fresh_current_report,
+                fresh_current_iv,
+            ) = carried_target_iv_subject(CONTRACT)
+            self.assertEqual(fresh_predecessor_report, predecessor_report)
+            self.assertEqual(fresh_predecessor_iv, predecessor_iv)
+            self.assertEqual(fresh_current_report, current_report)
+            self.assertEqual(fresh_current_iv, current_iv)
+            before = (
+                fresh.pointers,
+                fresh.target_cards,
+                fresh.target_findings,
+                dict(fresh.open_target_ivs),
+                fresh.phase,
+            )
+            with self.assertRaises(
+                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
+            ):
+                fresh.accept_target_iv_guide(
+                    evidence=build_evidence,
+                    target_cards=frozenset({carried_card}),
+                    invocation_interface_cards=frozenset(),
+                )
+            self.assertEqual(
+                (
+                    fresh.pointers,
+                    fresh.target_cards,
+                    fresh.target_findings,
+                    dict(fresh.open_target_ivs),
+                    fresh.phase,
+                ),
+                before,
+            )
+
+        assert_refused(
+            evidence_for(
+                CONTRACT,
+                source_reports=frozenset({current_report, foreign_report}),
+            )
+        )
+        for parents in (
+            frozenset(),
+            frozenset({foreign_report}),
+            frozenset({predecessor_report, foreign_report}),
+        ):
+            with (
+                self.subTest(current_head_parents=parents),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation, "current dirty verification parent set"
+                ),
+            ):
+                evidence_for(CONTRACT, current_predecessors=parents)
+        for parents in (
+            frozenset({current_iv, predecessor_iv}),
+            frozenset({foreign_iv}),
+        ):
+            with (
+                self.subTest(op_parents=parents),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation, "canonical OP parent set"
+                ),
+            ):
+                evidence_for(CONTRACT, op_parents=parents)
+        assert_refused(
+            evidence_for(
+                CONTRACT,
+                card_sources=frozenset({current_iv, predecessor_iv}),
+            )
+        )
+        forged_current_head = evidence_for(CONTRACT)
+        assert forged_current_head.carried_provenance is not None
+        object.__setattr__(
+            forged_current_head.carried_provenance, "current_head", foreign_report
+        )
+        # The phase pointer still names the true predecessor.  This must refuse
+        # the forged typed snapshot because its current head is not the dirty
+        # verification chain head; ``work_source`` is only a consistency check.
+        assert_refused(forged_current_head)
+        foreign_predecessor = f"{foreign_report}#IV-02"
+        assert_refused(
+            evidence_for(
+                CONTRACT,
+                predecessor=foreign_report,
+                carried_iv=foreign_predecessor,
+                current_predecessors=frozenset({foreign_report}),
+                card_sources=frozenset({current_iv, foreign_predecessor, canonical_op}),
+            )
+        )
+
+    def test_carried_target_iv_guards_have_failure_oriented_mutations(self) -> None:
+        """Every carried-link guard must be capable of admitting its bad mutation."""
+
+        source = CONTRACT_PATH.read_text(encoding="utf-8")
+        canonical_op = "docs/audits/carried-canonical-op.md#OP-01"
+        carried_guide = "docs/impl-guides/carried-current-mutation-guide.md"
+        carried_card = f"{carried_guide}#IMPL-01"
+        foreign_report = "docs/impl-guides/foreign-verify-report-20260808-2315.md"
+        foreign_iv = f"{foreign_report}#IV-01"
+
+        def valid_evidence(
+            contract: object,
+            *,
+            predecessor_report: str,
+            predecessor_iv: str,
+            current_report: str,
+            current_iv: str,
+            current_predecessors: frozenset[str] | None = None,
+            op_parents: frozenset[str] | None = None,
+            source_reports: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+        ) -> object:
+            return target_iv_replan_evidence(
+                contract,
+                guide=carried_guide,
+                source_reports=(
+                    source_reports
+                    if source_reports is not None
+                    else frozenset({current_report})
+                ),
+                card_sources={
+                    carried_card: (
+                        card_sources
+                        if card_sources is not None
+                        else frozenset({current_iv, predecessor_iv, canonical_op})
+                    )
+                },
+                carried_provenance=contract.CarriedTargetIVProvenance(
+                    current_head=current_report,
+                    direct_current_iv=current_iv,
+                    predecessor_report=predecessor_report,
+                    current_head_predecessor_reports=(
+                        current_predecessors
+                        if current_predecessors is not None
+                        else frozenset({predecessor_report})
+                    ),
+                    carried_predecessor_iv=predecessor_iv,
+                    canonical_op=canonical_op,
+                    canonical_op_parents=(
+                        op_parents
+                        if op_parents is not None
+                        else frozenset({current_iv})
+                    ),
+                ),
+            )
+
+        def current_subject(contract: object) -> tuple[object, str, str, str, str]:
+            return carried_target_iv_subject(contract)
+
+        def forged_current_head_evidence(
+            contract: object, values: tuple[object, str, str, str, str]
+        ) -> object:
+            evidence = valid_evidence(
+                contract,
+                predecessor_report=values[1],
+                predecessor_iv=values[2],
+                current_report=values[3],
+                current_iv=values[4],
+            )
+            assert evidence.carried_provenance is not None
+            object.__setattr__(
+                evidence.carried_provenance, "current_head", foreign_report
+            )
+            return evidence
+
+        mutations = (
+            (
+                "current-head-parent-set",
+                "        if exact_current_predecessors != frozenset({self.predecessor_report}):",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=values[1],
+                    predecessor_iv=values[2],
+                    current_report=values[3],
+                    current_iv=values[4],
+                    current_predecessors=frozenset(),
+                ),
+                lambda _subject, _values: None,
+            ),
+            (
+                "canonical-op-parent-set",
+                "        if exact_parents != frozenset({self.direct_current_iv}):",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=values[1],
+                    predecessor_iv=values[2],
+                    current_report=values[3],
+                    current_iv=values[4],
+                    op_parents=frozenset({values[4], values[2]}),
+                ),
+                lambda _subject, _values: None,
+            ),
+            (
+                "current-head-equality",
+                "            if carried.current_head != chain_head:",
+                forged_current_head_evidence,
+                lambda _subject, _values: None,
+            ),
+            (
+                "one-direct-source",
+                "            if evidence.source_reports != current_direct_sources:",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=values[1],
+                    predecessor_iv=values[2],
+                    current_report=values[3],
+                    current_iv=values[4],
+                    source_reports=frozenset({values[3], foreign_report}),
+                ),
+                lambda _subject, _values: None,
+            ),
+            (
+                "one-direct-current-iv",
+                "            if target_ivs != frozenset({carried.direct_current_iv}):",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=values[1],
+                    predecessor_iv=values[2],
+                    current_report=values[3],
+                    current_iv=values[4],
+                ),
+                lambda subject, values: (
+                    setattr(
+                        subject,
+                        "open_target_ivs",
+                        {
+                            values[4]: frozenset({carried_card}),
+                            f"{values[3]}#IV-02": frozenset({carried_card}),
+                        },
+                    ),
+                    setattr(
+                        subject,
+                        "pointers",
+                        CONTRACT.replace(
+                            subject.pointers,
+                            target_open_refs=frozenset(
+                                {values[2], values[4], f"{values[3]}#IV-02"}
+                            ),
+                            global_open_set=frozenset(
+                                {values[2], values[4], f"{values[3]}#IV-02"}
+                            ),
+                            target_subset=frozenset(
+                                {values[2], values[4], f"{values[3]}#IV-02"}
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            (
+                "predecessor-chain-consistency",
+                "            if carried.predecessor_report != self.pointers.work_source:",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=foreign_report,
+                    predecessor_iv=foreign_iv,
+                    current_report=values[3],
+                    current_iv=values[4],
+                    current_predecessors=frozenset({foreign_report}),
+                    card_sources=frozenset({values[4], foreign_iv, canonical_op}),
+                ),
+                lambda subject, values: (
+                    setattr(subject, "target_findings", frozenset({foreign_iv})),
+                    setattr(
+                        subject,
+                        "pointers",
+                        CONTRACT.replace(
+                            subject.pointers,
+                            target_open_refs=frozenset({values[4], foreign_iv}),
+                            global_open_set=frozenset({values[4], foreign_iv}),
+                            target_subset=frozenset({values[4], foreign_iv}),
+                        ),
+                    ),
+                ),
+            ),
+            (
+                "complete-card-provenance",
+                "            if any(card_sources[card] != carried_card_sources for card in target_cards):",
+                lambda contract, values: valid_evidence(
+                    contract,
+                    predecessor_report=values[1],
+                    predecessor_iv=values[2],
+                    current_report=values[3],
+                    current_iv=values[4],
+                    card_sources=frozenset({values[4], values[2]}),
+                ),
+                lambda _subject, _values: None,
+            ),
+        )
+
+        for index, (label, guard, build_evidence, prepare) in enumerate(
+            mutations, start=1
+        ):
+            with self.subTest(mutation=label):
+                self.assertEqual(source.count(guard), 1, guard)
+                first_guard_line = guard.splitlines()[0]
+                indent = first_guard_line[
+                    : len(first_guard_line) - len(first_guard_line.lstrip())
+                ]
+                mutated_source = source.replace(guard, f"{indent}if False:", 1)
+                module_name = f"carried_target_iv_mutant_{index}"
+                mutant = types.ModuleType(module_name)
+                mutant.__file__ = str(CONTRACT_PATH)
+                sys.modules[module_name] = mutant
+                try:
+                    exec(
+                        compile(mutated_source, str(CONTRACT_PATH), "exec"),
+                        mutant.__dict__,
+                    )
+                    values = current_subject(mutant)
+                    subject = values[0]
+                    prepare(subject, values)
+                    evidence = build_evidence(mutant, values)
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(
+                            (mutant.EvidenceViolation, mutant.ScopeViolation)
+                        ),
+                    ):
+                        subject.accept_target_iv_guide(
+                            evidence=evidence,
+                            target_cards=frozenset({carried_card}),
+                            invocation_interface_cards=frozenset(),
                         )
                 finally:
                     sys.modules.pop(module_name, None)

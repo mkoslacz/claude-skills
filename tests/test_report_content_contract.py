@@ -160,6 +160,15 @@ TIER_NAME_RESOLVED = re.compile(
     rf"|\|{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}\|",
     re.IGNORECASE,
 )
+# A factual row may resolve a tier without repeating the word "tier": the
+# implementation-report form `Workstream A: high` pairs a named workstream with
+# one calibration value.  Keep this structured rather than accepting any
+# arbitrary `word: high` phrase, which would turn priority prose into runtime
+# metadata.
+WORKSTREAM_TIER_RESOLVED = re.compile(
+    rf"\bworkstream\s+[a-z0-9][a-z0-9 _-]*\s*:\s*\b{TIER_VOCABULARY}\b",
+    re.IGNORECASE,
+)
 # The whitespace before the marker is load-bearing: it keeps a coordinate word *inside* a
 # code span ("carried a per-agent `effort` on all nine cards") from reading as a value bound
 # to that coordinate.
@@ -228,6 +237,15 @@ TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
 # row waiver: field-level waivers are rarer, semantically different, and must identify the complete
 # normalized field byte-for-byte. The paired bijection below rejects both a stale entry and any
 # unrecorded whole-field defect; it is not a general "historical report" escape hatch.
+CURRENT_IMMUTABLE_FIELD_REPORT = (
+    "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
+    "semantics-impl-guide-20260808-2137-verify-report-20260808-2200-impl-guide-"
+    "20260808-2208-impl-report-20260808-2233.md"
+)
+CURRENT_IMMUTABLE_FIELD_FINDING = (
+    "docs/audits/operator-findings-20260808-2310-current-immutable-named-model-"
+    "carry-forward.md#OP-01"
+)
 TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {
     "docs/impl-guides/outcome-review-operator-findings-20260807-1235-"
     "review-cycle-capability-entry-20260807-1657-impl-guide-20260807-1702-"
@@ -242,6 +260,18 @@ TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {
             "docs/audits/operator-findings-20260808-2003-immutable-named-model-"
             "carry-forward.md#OP-01"
         ),
+    },
+    CURRENT_IMMUTABLE_FIELD_REPORT: {
+        "field": (
+            "- **Reasoning tier applied:** Workstream A: high. No execution record "
+            "independently names a model or effort, so neither is inferred here."
+        ),
+        "reason": (
+            "the complete field truthfully records unavailable execution metadata in "
+            "a committed immutable report; this exact current carry-forward is the "
+            "only legal repair and does not waive any future report"
+        ),
+        "finding": CURRENT_IMMUTABLE_FIELD_FINDING,
     },
 }
 
@@ -388,6 +418,7 @@ def resolves_a_tier(row: str) -> bool:
     """
     return bool(
         TIER_NAME_RESOLVED.search(row)
+        or WORKSTREAM_TIER_RESOLVED.search(row)
         or COORDINATE_BOUND_TO_VALUE.search(row)
         or COORDINATE_IDENTIFIED.search(row)
     )
@@ -597,6 +628,12 @@ class NamedModelInReportsTests(unittest.TestCase):
                     {"field", "reason", "finding"},
                     f"{record}: whole-field exception has an unexpected shape",
                 )
+                if record == CURRENT_IMMUTABLE_FIELD_REPORT:
+                    self.assertEqual(
+                        waiver["finding"],
+                        CURRENT_IMMUTABLE_FIELD_FINDING,
+                        f"{record}: the current field exception must stay bound to its canonical OP",
+                    )
                 self.assertTrue(
                     waiver["field"].strip(),
                     f"{record}: blank whole-field exception payload",
@@ -808,6 +845,11 @@ class NamedModelInReportsTests(unittest.TestCase):
         self.assertTrue(resolves_a_tier("**B** — the `high` tier, first-listed."))
         self.assertTrue(resolves_a_tier("*Round 2* — `economy` → **Haiku 4.5**."))
         self.assertTrue(
+            resolves_a_tier(
+                "Workstream A: high. No execution record independently names a model."
+            )
+        )
+        self.assertTrue(
             resolves_a_tier("| B R1 | IMPL-1 | high | Opus 5 | per-agent |")
         )
         self.assertTrue(
@@ -824,6 +866,105 @@ class NamedModelInReportsTests(unittest.TestCase):
         self.assertFalse(
             resolves_a_tier("`Workflow` resolves effort per agent, never two tiers.")
         )
+        self.assertFalse(resolves_a_tier("Workstream A is high priority."))
+        self.assertFalse(resolves_a_tier("High priority for Workstream A."))
+
+    def test_current_field_exception_is_exact_immutable_and_mutation_resistant(
+        self,
+    ) -> None:
+        """The current carry-forward waives one complete field and canonical OP only."""
+
+        path = ROOT / CURRENT_IMMUTABLE_FIELD_REPORT
+        block = tier_field_block(path.read_text(encoding="utf-8"))
+        if block is None:
+            self.fail(f"{CURRENT_IMMUTABLE_FIELD_REPORT} carries no tier field")
+        rendered_field = " ".join(tier_rows(block))
+        original = dict(TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT])
+        self.assertEqual(set(original), {"field", "reason", "finding"})
+        self.assertEqual(rendered_field, original["field"])
+        self.assertEqual(original["finding"], CURRENT_IMMUTABLE_FIELD_FINDING)
+        self.assertTrue(rows_naming_no_model(tier_rows(block)))
+
+        unchanged = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(ROOT),
+                "diff",
+                "--exit-code",
+                "HEAD",
+                "--",
+                CURRENT_IMMUTABLE_FIELD_REPORT,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            unchanged.returncode,
+            0,
+            "the immutable target report was modified instead of carried forward",
+        )
+
+        mutations = {
+            "short": {**original, "field": original["field"][:-1]},
+            "broad": {**original, "field": original["field"] + " unrelated"},
+            "stale": {
+                **original,
+                "field": original["field"].replace("high", "high → **Opus 5**"),
+            },
+            "foreign": {
+                **original,
+                "finding": (
+                    "docs/audits/operator-findings-20260808-2003-immutable-named-"
+                    "model-carry-forward.md#OP-01"
+                ),
+            },
+            "unbacked": {
+                **original,
+                "finding": "docs/audits/unbacked-carry-forward.md#OP-01",
+            },
+        }
+        for label, mutated in mutations.items():
+            with self.subTest(mutation=label):
+                TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT] = mutated
+                try:
+                    result = unittest.TestResult()
+                    NamedModelInReportsTests(
+                        "test_the_recorded_exception_still_names_a_live_defect"
+                    ).run(result)
+                    self.assertFalse(
+                        result.wasSuccessful(),
+                        f"{label} exception mutation left the live-defect contract green",
+                    )
+                finally:
+                    TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT] = original
+
+    def test_structured_workstream_resolution_is_narrow_and_mutation_visible(
+        self,
+    ) -> None:
+        """A factual workstream-tier row is a resolution, not generic priority prose."""
+
+        target_row = "Workstream A: high. No execution record names a model."
+        self.assertTrue(resolves_a_tier(target_row))
+        self.assertEqual(rows_naming_no_model([target_row]), [target_row])
+        self.assertFalse(resolves_a_tier("Workstream A is high priority."))
+        self.assertFalse(resolves_a_tier("High priority for Workstream A."))
+
+        original = WORKSTREAM_TIER_RESOLVED
+        globals()["WORKSTREAM_TIER_RESOLVED"] = re.compile(r"$^")
+        try:
+            self.assertFalse(rows_naming_no_model([target_row]))
+            result = unittest.TestResult()
+            NamedModelInReportsTests(
+                "test_the_recorded_exception_still_names_a_live_defect"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "removing the structured workstream parser left the live-defect contract green",
+            )
+        finally:
+            globals()["WORKSTREAM_TIER_RESOLVED"] = original
 
 
 # --- confirmation-style measurement evidence ------------------------------------------
