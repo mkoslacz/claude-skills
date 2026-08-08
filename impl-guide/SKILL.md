@@ -43,6 +43,9 @@ Accepts an argument — the path to the source report:
 - `docs/audits/product-review-report-v1.md`
 - Or the word `conversation` — first persist actionable chat items as an operator findings report
 
+A loose actionable description in chat is `conversation` input for this procedure, not an unnamed
+report. It therefore follows the same researched-intake gate before any operator finding exists.
+
 ### Validated implementation-readiness package
 
 The package route is explicit and fail-closed; a JSON file is never treated as an ordinary report
@@ -94,17 +97,27 @@ package gate creates no cards and does not fall back to planning only the option
 
 ### Step 1: Parse the source report
 
-1. For `conversation` or a legacy report, first save
+1. For `conversation` or a loose description in chat, **MUST** first read and complete
+   `references/operator-intake-research.md` before allocating an operator-findings report path,
+   deriving a finding, or writing an `OP-nn` row. Preserve its brief coverage,
+   evidence/conflict/assumption ledgers, deterministic web use/skip decision, and cleared gate
+   decisions in the one ordinary report it specifies. If any material intake gate remains open,
+   surface that gate and stop without an artifact. Only after that intake clears, save
    `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with one `OP-nn` row per actionable item in a
    canonical `## Findings` table, one `## Expected effects` row per `OP-nn` in the shape
-   `references/review-lifecycle.md` fixes, and a complete Handoff. Run the lossless check, then use
-   that file as the source. Do not silently summarize multiple items into one row.
-2. Read every resulting active source report in full.
-3. List every finding/proposal with ID, severity/priority, area, and description. Discard only
+   `references/review-lifecycle.md` fixes, one matching execution-preview row, and a complete
+   Handoff. Run the lossless check, then use that file as the source. Do not silently summarize
+   multiple items into one row.
+2. For a legacy report, first import its selected actionable rows into a new
+   `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with the same canonical Findings, Expected
+   effects, and Handoff shape, then use that file as the source. The conversational intake dispatch
+   is not a way to re-research an exact existing report, guide, or validated package route.
+3. Read every resulting active source report in full.
+4. List every finding/proposal with ID, severity/priority, area, and description. Discard only
    informational rows (`OK` / no action needed).
-4. If a severity filter was provided, create cards only above the threshold and record the filter.
+5. If a severity filter was provided, create cards only above the threshold and record the filter.
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
-5. **Triage each finding that clears the severity filter above: a card, or a proposed rejection —
+6. **Triage each finding that clears the severity filter above: a card, or a proposed rejection —
    never silent prose.** A finding you judge not worth doing is proposed to the operator, in this
    conversation, with its reason and its `Revisit when` trigger. `impl-guide` never writes a
    `## Finding decisions` row itself — write one, in the shape `references/review-lifecycle.md`
@@ -114,7 +127,7 @@ package gate creates no cards and does not fall back to planning only the option
    An unconfirmed proposal gets no row and no card: it stays open and the guide reports it as open,
    same as a finding nobody triaged. This is a merit judgment on rows the filter above already let
    through, not a second filter — rows the filter itself excludes stay open and unproposed.
-6. **Count the cycles this finding's subject has already consumed, before it becomes a card.** A
+7. **Count the cycles this finding's subject has already consumed, before it becomes a card.** A
    finding carries an identity; a subject does not — so a subject that has already eaten three
    rounds under three different IDs arrives looking like three first attempts, and no open-set
    measurement can say otherwise. Walk the source report's lineage and write one line per prior
@@ -128,9 +141,9 @@ package gate creates no cards and does not fall back to planning only the option
    evidence of is that **the subject is not converging** — not that the next cycle will land it,
    and not that the work does not matter. The accumulated cost is the consequence; nothing here
    scores a finding on impact or value.
-7. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+8. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
-8. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+9. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
    for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context

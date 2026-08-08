@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "references" / "operator-intake-research.md"
 ENTRY_PATH = ROOT / "references" / "review-cycle-change-entry.md"
+IMPL_GUIDE_PATH = ROOT / "impl-guide" / "SKILL.md"
 ROUTING_PATH = ROOT / "tests" / "fixtures" / "skill-behaviour" / "routing-briefs.json"
 
 
@@ -45,6 +46,43 @@ def fixture() -> dict[str, Any]:
 
 
 class OperatorIntakeResearchContractTests(unittest.TestCase):
+    def assert_impl_guide_conversation_dispatch(self) -> None:
+        """Exercise the actual consumer, not only the shared reference's claim.
+
+        The runnable surface here is Markdown instruction order.  The assertions bind the
+        `conversation` call site to the same intake reference that the Review Cycle change-entry
+        uses and make direct OP creation unreachable until the intake has cleared.
+        """
+        route = section(read(IMPL_GUIDE_PATH), "### Step 1: Parse the source report")
+        intake = "`references/operator-intake-research.md`"
+        direct_op = "save\n   `docs/audits/operator-findings-YYYYMMDD-HHMM.md`"
+
+        self.assertIn(
+            "For `conversation` or a loose description in chat, **MUST** first read and complete",
+            route,
+        )
+        self.assertIn(intake, route)
+        self.assertIn(
+            "before allocating an operator-findings report path,\n   deriving a finding, or writing an `OP-nn` row",
+            route,
+        )
+        self.assertIn("If any material intake gate remains open", route)
+        self.assertIn("stop without an artifact", route)
+        self.assertIn("Only after that intake clears", route)
+        self.assertIn("one matching execution-preview row", route)
+        self.assertIn(
+            "The conversational intake dispatch\n   is not a way to re-research an exact existing report, guide, or validated package route.",
+            route,
+        )
+        before_clear = route[: route.index("Only after that intake clears")]
+        self.assertNotIn("docs/audits/operator-findings-", before_clear)
+        self.assertLess(
+            route.index(intake), route.index("Only after that intake clears")
+        )
+        self.assertLess(
+            route.index("Only after that intake clears"), route.index(direct_op)
+        )
+
     def test_dispatch_is_conditional_mandatory_and_precedes_emission(self) -> None:
         contract = normalized(
             section(read(CONTRACT_PATH), "## Mandatory conditional dispatch")
@@ -63,6 +101,62 @@ class OperatorIntakeResearchContractTests(unittest.TestCase):
         self.assertIn("before deriving or minting any source finding", entry)
         self.assertIn("not used for `delivery`", entry)
         self.assertIn("stops without an artifact", entry)
+
+    def test_impl_guide_conversation_consumes_the_shared_intake_before_op_emission(
+        self,
+    ) -> None:
+        self.assert_impl_guide_conversation_dispatch()
+
+    def test_impl_guide_conversation_dispatch_mutations_fail_closed(self) -> None:
+        original_read = read
+        mutations = (
+            (
+                "remove the consumer dispatch",
+                "For `conversation` or a loose description in chat, **MUST** first read and complete\n   `references/operator-intake-research.md`",
+                "For `conversation`, begin planning immediately",
+            ),
+            (
+                "let loose chat bypass the shared intake",
+                "For `conversation` or a loose description in chat, **MUST** first read and complete",
+                "For `conversation`, **MUST** first read and complete",
+            ),
+            (
+                "permit direct OP creation before intake",
+                "Only after that intake clears, save",
+                "Save immediately before the intake clears",
+            ),
+            (
+                "place an OP path before the cleared intake",
+                "`references/operator-intake-research.md` before allocating",
+                "`docs/audits/operator-findings-YYYYMMDD-HHMM.md`\n   `references/operator-intake-research.md` before allocating",
+            ),
+            (
+                "turn an intake gate into an artifact-emitting path",
+                "stop without an artifact",
+                "emit a partial operator-findings artifact",
+            ),
+        )
+
+        for name, old, new in mutations:
+            with self.subTest(mutation=name):
+                self.assertIn(old, original_read(IMPL_GUIDE_PATH))
+
+                def mutated_read(
+                    path: Path,
+                    *,
+                    needle: str = old,
+                    replacement: str = new,
+                ) -> str:
+                    text = original_read(path)
+                    if path == IMPL_GUIDE_PATH:
+                        return text.replace(needle, replacement, 1)
+                    return text
+
+                with (
+                    mock.patch(f"{__name__}.read", side_effect=mutated_read),
+                    self.assertRaises(AssertionError),
+                ):
+                    self.assert_impl_guide_conversation_dispatch()
 
     def test_brief_and_ledger_identities_are_stable_and_hypotheses_stay_labeled(
         self,
