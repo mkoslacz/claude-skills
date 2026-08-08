@@ -2752,12 +2752,12 @@ class DowngradeVocabularyTests(unittest.TestCase):
 
 
 class ReMeasurementBranchTests(unittest.TestCase):
-    """OP-01/IMPL-7 — `impl-verify` and `review-cycle` must each state the short closure
-    path for a `partial` card that can still converge together with its own boundary: a
-    finding no card plans, and a card that `failed` on a blocker, still need a new guide.
-    Checked per file (one `subTest` per skill) so one file's compliance cannot cover the
-    other's gap — a revert probe deleting the boundary sentence from only one file must
-    redden only that file's subtest."""
+    """OP-01/IMPL-7 — keep review-cycle's historical re-measurement boundary pinned.
+
+    IMPL-03 deliberately removes `impl-verify` from this set: dirty current-guide cards now
+    route to exact selective repair, while only emitted target IV lineage creates a new guide.
+    `ImplVerifyInvocationContractTests` pins that stricter replacement contract below.
+    """
 
     BOUNDARY_SENTENCE = (
         "A finding no card plans, and a card that `failed` on a blocker, "
@@ -2768,7 +2768,7 @@ class ReMeasurementBranchTests(unittest.TestCase):
     # assert its membership instead of only iterating it: an emptied or trimmed tuple
     # still passes `test_each_skill_states_the_branch_and_its_own_boundary` with zero (or
     # fewer) `subTest`s, because running fewer checks is not itself a unittest failure.
-    SKILLS = ("impl-verify", "review-cycle")
+    SKILLS = ("review-cycle",)
 
     def test_each_skill_states_the_branch_and_its_own_boundary(self) -> None:
         files = skill_files()
@@ -2877,6 +2877,152 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
                     "re-measurement pass's scope — the scoping half without this half "
                     "is worse than shipping neither",
                 )
+
+
+class ImplVerifyInvocationContractTests(unittest.TestCase):
+    """IMPL-03 — bind each fresh verify to exact, newer implementation evidence.
+
+    The target two-argument grammar is deliberately gated. These tests pin both sides of that
+    transition so documenting the future interface cannot silently activate it before IMPL-02 and
+    IMPL-03 have independent verification and the phase-contract suite is green.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = read(skill_files()["impl-verify"])
+        cls.prose = re.sub(r"\s+", " ", cls.text)
+
+    def test_bootstrap_keeps_the_current_signature_until_the_exact_gate_opens(
+        self,
+    ) -> None:
+        for token in (
+            "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
+            "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
+            "delivery phase-contract tests are green",
+            "The active invocation remains `/impl-verify {guide}`",
+            "Implementation report under test: {exact path}",
+            "Apply the same lineage, Git-order, attempted-scope, and chain-head checks",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.prose)
+        bootstrap = self.text.index("## BOOTSTRAP INVOCATION")
+        target = self.text.index("## TARGET INPUT CONTRACT")
+        self.assertLess(bootstrap, target)
+        self.assertIn(
+            "GATED, NOT THE ACTIVE INVOCATION", self.text[target : target + 120]
+        )
+
+    def test_every_input_surface_forbids_automatic_discovery(self) -> None:
+        frontmatter = self.text.split("---", 2)[1]
+        input_contract = re.sub(
+            r"\s+",
+            " ",
+            self.text.split("## INPUT", 1)[1].split("## PROCEDURE", 1)[0],
+        )
+        self.assertIn("Path discovery is forbidden in both modes", frontmatter)
+        self.assertIn(
+            "there is no omitted-path mode and no automatic selection", input_contract
+        )
+        for retired in (
+            "automatic selection is allowed",
+            "accepts an optional argument",
+            "If no argument",
+            "select one only when unambiguous",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, self.text)
+
+    def test_target_grammar_fails_closed_without_linked_newer_evidence(self) -> None:
+        target = self.text.split("## TARGET INPUT CONTRACT", 1)[1].split("## INPUT", 1)[
+            0
+        ]
+        for required in (
+            "/impl-verify {guide} {latest-impl-report}",
+            "exact guide",
+            "attempted-card set",
+            "Previous verification-chain head: none",
+            "Git ancestry proves",
+            "fail closed",
+            "Reusing the same implementation report",
+            "produces `blocked`",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, target)
+
+    def test_selective_walk_and_cumulative_union_are_lossless(self) -> None:
+        for required in (
+            "newer implementation report's attempted-card set",
+            "previously `verified` card only",
+            "declared scope actually changed",
+            "Every other guide card gets an explicit `not checked` row",
+            "cumulative verified set is the union",
+            "later `not checked` abstention never erases an earlier closure",
+            "emits the required target `IV-nn`",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, self.prose)
+
+    def test_dirty_cards_repair_the_same_guide_and_only_target_iv_replans(self) -> None:
+        dirty_route = self.text.split("**Dirty-route boundary.**", 1)[1].split(
+            "Only an actually emitted target", 1
+        )[0]
+        for required in (
+            "`partial`, `failed`, or `blocked` remains on",
+            "repair only that set",
+            "Verification feedback: {exact path}",
+            "/start-impl {same-guide} {comma-separated-repair-card-IDs}",
+            "/start-impl {same-guide} {comma-separated-repair-card-IDs} {exact-verify-report}",
+            "folds over the cumulative chain",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, dirty_route)
+        self.assertNotIn("/impl-guide", dirty_route)
+
+        target_iv_route = self.text.split("Only an actually emitted target", 1)[
+            1
+        ].split("### Step 2", 1)[0]
+        self.assertIn("`IV-nn` is new finding lineage", target_iv_route)
+        self.assertIn("`/impl-guide {exact-verify-report} low`", target_iv_route)
+        self.assertIn("ordinary dirty card row does not", target_iv_route)
+
+    def test_selective_pass_never_scopes_the_global_checks(self) -> None:
+        selective = self.text.split("Under the gated two-argument contract", 1)[1]
+        global_sweep = re.sub(r"\s+", " ", selective.split("## REPORT FORMAT", 1)[0])
+        for required in (
+            "The regression sweep is never scoped by this mode",
+            "the full test suite",
+            "the full quality-gate block",
+            "the holistic regression audit run whole, every time",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, global_sweep)
+
+    def test_report_shape_records_the_exact_chain_binding(self) -> None:
+        report = self.text.split("## REPORT FORMAT", 1)[1]
+        for required in (
+            "**Implementation report:** {exact path; missing evidence blocks the verification}",
+            "**Previous verification-chain head:** {exact verification-report path | none}",
+            "**Attempted cards:**",
+            "## Verification chain",
+            "Report under test:",
+            "Previous verification-chain head:",
+            "New head:",
+            "Cumulative verified set:",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, report)
+        self.assertNotIn("Previous head:", report)
+
+    def test_report_routes_dirty_and_iv_outcomes_without_conflating_them(self) -> None:
+        report = self.text.split("## REPORT FORMAT", 1)[1]
+        recommendation = report.split("## Recommendation", 1)[1].split(
+            "## Suggested CLAUDE.md Updates", 1
+        )[0]
+        self.assertIn("**Selective repair required**", recommendation)
+        self.assertIn("/start-impl {same-guide}", recommendation)
+        self.assertIn("**New target IV planning required**", recommendation)
+        self.assertIn("/impl-guide {this exact report path} low", recommendation)
+        self.assertIn("do not use this route for dirty card rows alone", recommendation)
 
 
 class FindingVocabularyTests(unittest.TestCase):

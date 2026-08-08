@@ -92,6 +92,10 @@
     <a href="docs/usecases.md">docs/usecases.md</a> — this page cites it rather than duplicating it.
   </p>
 
+  <p class="rp-note" id="uc-contract">
+    Contract revision and digest load with the generated use-case payload.
+  </p>
+
   <main class="rp-main rp-needs-url">
     <section class="rp-section">
       <h2>Situations <span class="rp-sub" id="uc-count"></span></h2>
@@ -116,6 +120,7 @@
   var listEl = document.getElementById('uc-list');
   var countEl = document.getElementById('uc-count');
   var statesEl = document.getElementById('uc-states');
+  var contractEl = document.getElementById('uc-contract');
   /* A capture pass for this page too: no thumbnail affordance and no overlay
      chrome get built under it, so an exported frame can never contain one. */
   var EXPORT = new URLSearchParams(location.search).has('nopanel');
@@ -225,6 +230,7 @@
        item's position: usecases.json is reordered and extended between rounds,
        and a comment has to survive that. */
     if (usecase.id) item.setAttribute('data-c', 'uc-' + usecase.id);
+    if (Array.isArray(usecase.stableIds)) item.setAttribute('data-stable-ids', usecase.stableIds.join(' '));
 
     var head = el('div', 'uc-head');
     head.appendChild(el('span', 'uc-id', usecase.id || 'UC'));
@@ -322,6 +328,55 @@
   function render(data) {
     var usecases = data && Array.isArray(data.usecases) ? data.usecases : null;
     var states = data && data.states && typeof data.states === 'object' ? data.states : {};
+    var contract = data && data.contract;
+    if (contract) {
+      if (!contract.contractId || !contract.revision || !/^sha256:[a-f0-9]{64}$/.test(contract.digest || '')) {
+        throw new Error('The use-case payload has stale or incomplete contract metadata.');
+      }
+      var stableUsecaseIds =
+        data.stableIds && Array.isArray(data.stableIds.useCases) ? data.stableIds.useCases : null;
+      var view = data.view;
+      var declaredUsecaseIds =
+        view && Array.isArray(view.declaredUsecaseIds) ? view.declaredUsecaseIds : null;
+      var selectedUsecaseIds =
+        view && Array.isArray(view.selectedUsecaseIds) ? view.selectedUsecaseIds : null;
+      var renderedUsecaseIds = (usecases || []).map(function (usecase) { return usecase.id; });
+      function exactIds(left, right) {
+        return left.length === right.length &&
+          left.every(function (id) { return right.includes(id); }) &&
+          right.every(function (id) { return left.includes(id); }) &&
+          new Set(left).size === left.length && new Set(right).size === right.length;
+      }
+      if (!stableUsecaseIds || !declaredUsecaseIds ||
+          declaredUsecaseIds.some(function (id) { return !stableUsecaseIds.includes(id); })) {
+        throw new Error('The use-case payload dropped stable IDs from the canonical contract.');
+      }
+      if (!selectedUsecaseIds || !exactIds(selectedUsecaseIds, renderedUsecaseIds) ||
+          selectedUsecaseIds.some(function (id) { return !declaredUsecaseIds.includes(id); })) {
+        throw new Error('The use-case payload view does not match its rendered canonical records.');
+      }
+      if (view.scope !== 'full' && view.scope !== 'scoped') {
+        throw new Error('The use-case payload has no explicit full/scoped projection status.');
+      }
+      if (view.scope === 'full' && !exactIds(declaredUsecaseIds, stableUsecaseIds)) {
+        throw new Error('The use-case payload claims a full projection but its declared IDs differ from the canonical set.');
+      }
+      if (view.scope === 'full' && !exactIds(renderedUsecaseIds, declaredUsecaseIds)) {
+        throw new Error('The use-case payload claims a full projection but omits or adds canonical records.');
+      }
+      document.documentElement.setAttribute('data-contract-revision', contract.revision);
+      document.documentElement.setAttribute('data-contract-digest', contract.digest);
+      document.documentElement.setAttribute('data-contract-view', view.scope);
+      if (contractEl) {
+        contractEl.textContent =
+          'Product contract ' + contract.contractId + '@' + contract.revision + ' · ' + contract.digest +
+          (view.scope === 'scoped'
+            ? ' · Scoped projection: incomplete and not publish-ready.'
+            : ' · Complete product projection.');
+      }
+    } else {
+      if (contractEl) contractEl.textContent = 'Legacy use-case projection; no canonical product contract is configured.';
+    }
 
     listEl.textContent = '';
     if (!usecases) {

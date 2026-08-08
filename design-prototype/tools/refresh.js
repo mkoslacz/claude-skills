@@ -47,7 +47,6 @@ const {
   executionOptInGranted,
   resolveContainedPath,
 } = require('./converter-policy.js');
-
 class RefreshError extends Error {}
 
 const ROOT = path.resolve(__dirname, '..');
@@ -70,8 +69,9 @@ Options:
                 ${EXECUTION_OPT_IN.env} in the environment).
   --help        Show this help.
 
-Use cases are opt-in: without usecases.json that step is reported as skipped. The
-Figma export is also opt-in: it needs prototype.json and its declared schema donor.
+Use cases are opt-in for legacy prototypes. A configured product-contract.json
+always regenerates the product and technical projections; usecases.json is then a
+generated compatibility view. The Figma export needs prototype.json and its schema donor.
 Hub preview generation must call a renderer already provided by the prototype:
 declare refresh.previews.command in prototype.json as ["node", "<script inside the
 prototype root>", ...arguments], or add a refresh:previews script to package.json or
@@ -129,6 +129,14 @@ function loadManifest() {
   const manifest = loadJson(file, 'prototype.json');
   if (!isPlainObject(manifest)) throw new RefreshError('prototype.json must contain an object');
   return { file, manifest };
+}
+
+function contractTools() {
+  return require('./build-implementation-spec.js');
+}
+
+function usecaseTools() {
+  return require('./build-usecases.js');
 }
 
 function positiveTimeout(value, label) {
@@ -352,24 +360,76 @@ async function refreshChangelog(options, summary) {
   summary.changelog = { status: stateChanged(before, fingerprint(output)) };
 }
 
-async function refreshUsecases(options, summary) {
+function canonicalContract(manifest, root = ROOT, loadTools = contractTools) {
+  const declared =
+    manifest && manifest.manifest && Object.prototype.hasOwnProperty.call(manifest.manifest, 'productContract');
+  const defaultFile = path.join(root, 'product-contract.json');
+  if (!declared && !fs.existsSync(defaultFile)) return null;
+  return loadTools().loadCanonicalContract(root);
+}
+
+async function refreshUsecases(options, summary, canonical, dependencies = {}) {
+  const root = dependencies.root || ROOT;
+  const run = dependencies.run || spawnStep;
+  const loadTools = dependencies.contractTools || contractTools;
+  const loadUsecaseTools = dependencies.usecaseTools || usecaseTools;
   if (!shouldRun(options, 'usecases')) return skip(summary, 'usecases', 'not selected by --only');
-  if (!fs.existsSync(path.join(ROOT, 'usecases.json')))
+  if (!canonical && !fs.existsSync(path.join(root, 'usecases.json')))
     return skip(summary, 'usecases', 'usecases.json is not configured');
   const files = [
-    path.join(ROOT, 'usecases.built.json'),
-    path.join(ROOT, 'docs', 'usecases.md'),
-    path.join(ROOT, 'docs', 'usecases'),
+    path.join(root, 'usecases.built.json'),
+    path.join(root, 'docs', 'usecases.md'),
+    path.join(root, 'docs', 'usecases'),
   ];
+  if (canonical) {
+    files.push(path.join(root, 'implementation-spec.built.json'));
+    files.push(path.join(root, 'implementation-tests.built.json'));
+    files.push(path.join(root, 'docs', 'implementation-spec.md'));
+  }
   const before = files.map(fingerprint).join('|');
+  if (canonical) {
+    await run(
+      'implementation-spec generator',
+      process.execPath,
+      [scriptPath('build-implementation-spec.js')],
+      positiveTimeout(process.env.REFRESH_IMPLEMENTATION_SPEC_TIMEOUT_MS, 'REFRESH_IMPLEMENTATION_SPEC_TIMEOUT_MS'),
+      root
+    );
+  }
   const args = [scriptPath('build-usecases.js')];
   if (options.fast) args.push('--no-capture');
-  await spawnStep(
+  await run(
     'use-case generator',
     process.execPath,
     args,
-    positiveTimeout(process.env.REFRESH_USECASES_TIMEOUT_MS, 'REFRESH_USECASES_TIMEOUT_MS')
+    positiveTimeout(process.env.REFRESH_USECASES_TIMEOUT_MS, 'REFRESH_USECASES_TIMEOUT_MS'),
+    root
   );
+  if (canonical) {
+    const { assertGeneratedJsonFresh } = loadTools();
+    loadUsecaseTools().assertProductProjectionFresh(
+      canonical.contract,
+      path.join(root, 'usecases.built.json'),
+      'usecases.built.json',
+      { root, requireFull: true }
+    );
+    assertGeneratedJsonFresh(
+      canonical.contract,
+      path.join(root, 'implementation-spec.built.json'),
+      'implementation-spec.built.json'
+    );
+    assertGeneratedJsonFresh(
+      canonical.contract,
+      path.join(root, 'implementation-tests.built.json'),
+      'implementation-tests.built.json'
+    );
+    loadUsecaseTools().assertProductProjectionFresh(
+      canonical.contract,
+      path.join(root, 'docs', 'usecases', 'captures.manifest.json'),
+      'captures.manifest.json',
+      { root, requireFull: true }
+    );
+  }
   summary.usecases = {
     status: stateChanged(before, files.map(fingerprint).join('|')),
     detail: options.fast ? 'captures skipped by --fast' : undefined,
@@ -399,30 +459,154 @@ async function refreshPreviews(options, summary, manifest, run = spawnStep, look
   };
 }
 
-async function refreshFig(options, summary, manifest) {
+async function refreshFig(options, summary, manifest, canonical, dependencies = {}) {
+  const root = dependencies.root || ROOT;
+  const run = dependencies.run || spawnStep;
+  const resolve = dependencies.resolve || ((value, label) => resolveContainedPath(root, value, label, { fs, path }));
+  const loadTools = dependencies.contractTools || contractTools;
   if (!shouldRun(options, 'fig')) return skip(summary, 'fig', 'not selected by --only');
   if (options.fast) return skip(summary, 'fig', '--fast skips browser work');
   if (!manifest) return skip(summary, 'fig', 'prototype.json is not configured');
   const schemaFrom = manifest.manifest.schemaFrom == null ? 'tools/.schema/canvas.fig' : manifest.manifest.schemaFrom;
-  const donor = relativePath(schemaFrom, 'prototype.json schemaFrom');
-  if (!fs.existsSync(donor))
-    return skip(summary, 'fig', 'schema donor is not configured at ' + path.relative(ROOT, donor));
+  const donor = resolve(schemaFrom, 'prototype.json schemaFrom');
+  if (!fs.existsSync(donor)) {
+    const message = 'schema donor is not configured at ' + path.relative(root, donor);
+    if (canonical) throw new RefreshError(message + '; refusing a contract-bound refresh with a stale .fig');
+    return skip(summary, 'fig', message);
+  }
   const out = manifest.manifest.out == null ? 'prototype.fig' : manifest.manifest.out;
-  const output = relativePath(out, 'prototype.json out');
+  const output = resolve(out, 'prototype.json out');
   const before = fingerprint(output);
-  await spawnStep(
+  await run(
     'frame dump',
     process.execPath,
-    [scriptPath('dump-frames.js'), path.relative(ROOT, manifest.file)],
-    positiveTimeout(process.env.REFRESH_DUMP_TIMEOUT_MS, 'REFRESH_DUMP_TIMEOUT_MS')
+    [scriptPath('dump-frames.js'), path.relative(root, manifest.file)],
+    positiveTimeout(process.env.REFRESH_DUMP_TIMEOUT_MS, 'REFRESH_DUMP_TIMEOUT_MS'),
+    root
   );
-  await spawnStep(
+  await run(
     'Figma generator',
     process.execPath,
-    [scriptPath('generate-fig.js'), path.relative(ROOT, manifest.file), path.relative(ROOT, output)],
-    positiveTimeout(process.env.REFRESH_FIG_TIMEOUT_MS, 'REFRESH_FIG_TIMEOUT_MS')
+    [scriptPath('generate-fig.js'), path.relative(root, manifest.file), path.relative(root, output)],
+    positiveTimeout(process.env.REFRESH_FIG_TIMEOUT_MS, 'REFRESH_FIG_TIMEOUT_MS'),
+    root
   );
-  summary.fig = { status: stateChanged(before, fingerprint(output)) };
+  const bindingFile = output + '.contract.json';
+  if (canonical) {
+    loadTools().writeArtifactBinding(canonical.contract, output, bindingFile, root);
+    loadTools().assertArtifactBindingFresh(canonical.contract, output, bindingFile, root);
+  }
+  summary.fig = {
+    status: stateChanged(before, fingerprint(output)),
+    detail: canonical ? 'bound to ' + path.relative(root, bindingFile) : undefined,
+  };
+}
+
+function assertMarkdownFresh(contract, file, label, loadTools = contractTools, dependencies = {}) {
+  if (!fs.existsSync(file)) throw new RefreshError(label + ' is missing after regeneration');
+  const text = fs.readFileSync(file, 'utf8');
+  let expected;
+  if (path.basename(file) === 'implementation-spec.md') {
+    expected = loadTools().markdown(contract);
+  } else if (path.basename(file) === 'usecases.md') {
+    const root = dependencies.root || path.dirname(path.dirname(file));
+    const loadUsecaseTools = dependencies.usecaseTools || usecaseTools;
+    const product = loadJson(path.join(root, 'usecases.built.json'), 'usecases.built.json');
+    const captures = loadJson(path.join(root, 'docs', 'usecases', 'captures.manifest.json'), 'captures.manifest.json');
+    expected = loadUsecaseTools().expectedProductMarkdown(contract, root, file, product, captures);
+  } else {
+    throw new RefreshError(label + ' has no canonical Markdown projection validator');
+  }
+  if (text !== expected) {
+    throw new RefreshError(label + ' is structurally stale or differs from the canonical generated projection');
+  }
+}
+
+function writePackageHistory(canonical, manifest, options, dependencies = {}) {
+  if (!canonical || options.only) return null;
+  const root = dependencies.root || ROOT;
+  const loadTools = dependencies.contractTools || contractTools;
+  const loadUsecaseTools = dependencies.usecaseTools || usecaseTools;
+  const resolve = dependencies.resolve || ((value, label) => resolveContainedPath(root, value, label, { fs, path }));
+  const contract = canonical.contract;
+  const required = [
+    ['usecases.built.json', path.join(root, 'usecases.built.json')],
+    ['implementation-spec.built.json', path.join(root, 'implementation-spec.built.json')],
+    ['implementation-tests.built.json', path.join(root, 'implementation-tests.built.json')],
+    ['captures.manifest.json', path.join(root, 'docs', 'usecases', 'captures.manifest.json')],
+  ];
+  const { assertGeneratedJsonFresh, contractMetadata, fileDigest, sealGeneratedPayload, stableIds, writeAtomic } =
+    loadTools();
+  for (const [label, file] of required) assertGeneratedJsonFresh(contract, file, label);
+  loadUsecaseTools().assertProductProjectionFresh(
+    contract,
+    path.join(root, 'usecases.built.json'),
+    'usecases.built.json',
+    { root, requireFull: true }
+  );
+  loadUsecaseTools().assertProductProjectionFresh(
+    contract,
+    path.join(root, 'docs', 'usecases', 'captures.manifest.json'),
+    'captures.manifest.json',
+    { root, requireFull: true }
+  );
+  const markdownDependencies = { root, usecaseTools: loadUsecaseTools };
+  assertMarkdownFresh(
+    contract,
+    path.join(root, 'docs', 'usecases.md'),
+    'docs/usecases.md',
+    loadTools,
+    markdownDependencies
+  );
+  assertMarkdownFresh(
+    contract,
+    path.join(root, 'docs', 'implementation-spec.md'),
+    'docs/implementation-spec.md',
+    loadTools,
+    markdownDependencies
+  );
+  const captures = loadJson(path.join(root, 'docs', 'usecases', 'captures.manifest.json'), 'captures.manifest.json');
+  if (!options.fast && captures.captureMode !== 'complete') {
+    throw new RefreshError('capture manifest is not complete after a publishable refresh');
+  }
+
+  const artifacts = required.map(([label, file]) => ({ path: label, digest: fileDigest(file) }));
+  for (const relative of ['docs/usecases.md', 'docs/implementation-spec.md']) {
+    const file = path.join(root, relative);
+    artifacts.push({ path: relative, digest: fileDigest(file) });
+  }
+  if (manifest) {
+    const out = manifest.manifest.out == null ? 'prototype.fig' : manifest.manifest.out;
+    const fig = resolve(out, 'prototype.json out');
+    const donor = resolve(
+      manifest.manifest.schemaFrom == null ? 'tools/.schema/canvas.fig' : manifest.manifest.schemaFrom,
+      'prototype.json schemaFrom'
+    );
+    if (!options.fast && fs.existsSync(donor)) {
+      if (!fs.existsSync(fig) || !fs.existsSync(fig + '.contract.json')) {
+        throw new RefreshError('contract-bound .fig or its binding is missing after regeneration');
+      }
+      loadTools().assertArtifactBindingFresh(contract, fig, fig + '.contract.json', root);
+      artifacts.push({ path: path.relative(root, fig), digest: fileDigest(fig) });
+      artifacts.push({ path: path.relative(root, fig + '.contract.json'), digest: fileDigest(fig + '.contract.json') });
+    }
+  }
+  const history = sealGeneratedPayload({
+    _generated: true,
+    contract: contractMetadata(contract),
+    stableIds: stableIds(contract),
+    lineage: {
+      previousRevision: contract.lineage.previousRevision,
+      previousDigest: contract.lineage.previousDigest,
+      changeId: contract.lineage.changeId,
+      evidence: contract.lineage.evidence,
+    },
+    artifacts: artifacts.sort((left, right) => left.path.localeCompare(right.path)),
+  });
+  const output = path.join(root, 'prototype-package-history.json');
+  writeAtomic(output, JSON.stringify(history, null, 2) + '\n');
+  assertGeneratedJsonFresh(contract, output, 'prototype-package-history.json');
+  return output;
 }
 
 function printSummary(summary) {
@@ -444,10 +628,12 @@ async function main() {
       return;
     }
     const manifest = loadManifest();
+    const canonical = canonicalContract(manifest);
     await refreshChangelog(options, summary);
-    await refreshUsecases(options, summary);
+    await refreshUsecases(options, summary, canonical);
     await refreshPreviews(options, summary, manifest);
-    await refreshFig(options, summary, manifest);
+    await refreshFig(options, summary, manifest, canonical);
+    writePackageHistory(canonical, manifest, options);
     printSummary(summary);
   } catch (error) {
     const target = options && options.only;
@@ -466,11 +652,16 @@ if (require.main === module) main();
 
 module.exports = {
   RefreshError,
+  assertMarkdownFresh,
+  canonicalContract,
   parseArgs,
   declaredPreviewCommand,
   describeCommand,
   fingerprint,
   fingerprintPreviews,
   packagePreviewCommand,
+  refreshFig,
   refreshPreviews,
+  refreshUsecases,
+  writePackageHistory,
 };

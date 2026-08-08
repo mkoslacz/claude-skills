@@ -370,15 +370,54 @@ class PrototypeRefreshWorkflowContractTests(unittest.TestCase):
 
         required = (
             "*.fig",
+            "*.fig.contract.json",
             "changelog.json",
             "usecases.built.json",
+            "implementation-spec.built.json",
+            "implementation-tests.built.json",
+            "prototype-package-history.json",
             "docs/usecases.md",
+            "docs/usecases",
+            "docs/implementation-spec.md",
         )
         for name in required:
             with self.subTest(required=name):
                 self.assertIn(
                     name, entries, f"no declared include entry names {name!r}"
                 )
+
+    def test_contract_views_are_regenerated_once_before_package_assembly(self) -> None:
+        data = self._data()
+        jobs = data.get("jobs", {})
+        build = jobs.get("build")
+        self.assertIsInstance(build, dict)
+        steps = _steps(build)
+        refresh_indexes = [
+            index
+            for index, step in enumerate(steps)
+            if step.get("run") == "node tools/refresh.js"
+        ]
+        package_indexes = [
+            index
+            for index, step in enumerate(steps)
+            if isinstance(step.get("env"), dict) and "PACKAGE_INCLUDE" in step["env"]
+        ]
+        self.assertEqual(1, len(refresh_indexes))
+        self.assertEqual(1, len(package_indexes))
+        self.assertLess(refresh_indexes[0], package_indexes[0])
+
+        entries = [entry for _, entry in _declared_include_entries(data)]
+        for contract_view in (
+            "usecases.built.json",
+            "implementation-spec.built.json",
+            "implementation-tests.built.json",
+            "prototype-package-history.json",
+            "docs/usecases.md",
+            "docs/implementation-spec.md",
+            "*.fig.contract.json",
+        ):
+            with self.subTest(contract_view=contract_view):
+                self.assertIn(contract_view, entries)
 
     def test_the_generated_fig_reaches_the_published_package(self) -> None:
         data = self._data()

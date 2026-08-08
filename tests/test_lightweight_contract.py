@@ -1412,5 +1412,258 @@ class AllowlistContractTests(unittest.TestCase):
         )
 
 
+class StartImplRepairInvocationContractTests(unittest.TestCase):
+    """IMPL-02: the target repair grammar is explicit without activating itself.
+
+    This is a contract over the shipped instruction, not a second lifecycle state store:
+    the phase oracle still decides whether a concrete report and subset are admissible.
+    """
+
+    TARGET_FORM = "/start-impl {guide} {repair-card-IDs} {latest-verification-report}"
+    BOOTSTRAP_FORM = "/start-impl {guide} {repair-card-IDs}"
+    TARGET_VERIFY_FORM = "/impl-verify {guide} {latest-impl-report}"
+    BOOTSTRAP_VERIFY_FORM = "/impl-verify {guide}"
+    INTERFACE_CARDS = {
+        "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
+        "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
+    }
+    ADMISSION_INVARIANTS = {
+        "feedback_path=exact",
+        "feedback_guide=current",
+        "feedback_head=current",
+        "repair_selection=exact",
+        "repair_scope=target",
+        "prior_implementation=newest",
+    }
+
+    def skill_text(self) -> str:
+        return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+
+    def section(self, text: str, start: str, end: str) -> str:
+        start_at = text.index(start)
+        return text[start_at : text.index(end, start_at)]
+
+    def contract_errors(self, text: str) -> list[str]:
+        """Return structural omissions without interpreting lifecycle evidence."""
+        errors: list[str] = []
+        try:
+            input_section = self.section(text, "## INPUT", "## BEFORE YOU START")
+            admission = self.section(
+                input_section,
+                "### Repair admission — atomic and fail closed",
+                "### Invocation-interface bootstrap — binding",
+            )
+            bootstrap = input_section[
+                input_section.index("### Invocation-interface bootstrap — binding") :
+            ]
+        except ValueError as error:
+            return [f"missing input-contract section: {error}"]
+
+        input_flat = " ".join(input_section.split())
+        bootstrap_flat = " ".join(bootstrap.split())
+
+        if input_section.count(self.TARGET_FORM) != 1:
+            errors.append("target form must occur exactly once in INPUT")
+        if "third argument is valid only for a repair" not in input_flat.lower():
+            errors.append("third argument is not repair-only")
+        if (
+            "An initial/full invocation that supplies a third feedback argument is rejected"
+            not in input_flat
+        ):
+            errors.append("initial/full third argument is not refused")
+        if "file discovery is not identity" not in input_flat:
+            errors.append("report discovery is not refused")
+        if "verification_chain_head" not in input_flat:
+            errors.append("latest report is not bound to the chain head")
+
+        labels = set(re.findall(r"`([a-z_]+=[a-z]+)`:", admission))
+        if labels != self.ADMISSION_INVARIANTS:
+            errors.append(f"admission invariants differ: {sorted(labels)}")
+        errors.extend(
+            f"repair does not reject {feedback_state} feedback"
+            for feedback_state in ("stale", "unrelated", "reused")
+            if feedback_state not in admission
+        )
+        required_rules = (
+            "partial`/`failed`/`blocked`",
+            "previously `verified` card only when",
+            "`not checked` abstains",
+            "already consumed",
+            "stop without attempting cards or emitting a lifecycle report",
+            "duplicate-free list",
+            "Fold the whole verification chain",
+            "open target `IV-nn`",
+        )
+        errors.extend(
+            f"missing fail-closed rule: {required}"
+            for required in required_rules
+            if required not in input_flat
+        )
+
+        if "**inactive**" not in bootstrap:
+            errors.append("target form is not explicitly inactive")
+        errors.extend(
+            f"bootstrap omits {card}"
+            for card in self.INTERFACE_CARDS
+            if card not in bootstrap
+        )
+        if (
+            "python3 -m unittest tests.test_review_cycle_phase_contract"
+            not in bootstrap
+        ):
+            errors.append("bootstrap omits the phase-test gate")
+        if (
+            "Verification feedback: {exact latest verification-report path}"
+            not in bootstrap_flat
+        ):
+            errors.append("bootstrap does not print the exact feedback path")
+        if bootstrap.count(self.BOOTSTRAP_FORM) != 1:
+            errors.append("bootstrap current form must occur exactly once")
+        if self.TARGET_FORM in bootstrap:
+            errors.append("bootstrap activates the target form")
+        if "not a positional argument during bootstrap" not in bootstrap_flat:
+            errors.append("bootstrap does not keep the path out of argv")
+
+        # Mutations pass text directly, so re-extract its fenced Markdown locally.
+        report_blocks = [
+            block
+            for block in ANY_FENCED_BLOCK.findall(text)
+            if block.startswith("# Implementation Report")
+        ]
+        if len(report_blocks) != 1:
+            errors.append("implementation report template is not unique")
+        else:
+            report = report_blocks[0]
+            report_fields = (
+                "**Invocation mode:**",
+                "**Verification feedback:**",
+                "**Previous verification-chain head:**",
+                "**Newest prior implementation evidence:**",
+                "**Attempted card subset:**",
+            )
+            errors.extend(
+                f"implementation report omits {field}"
+                for field in report_fields
+                if field not in report
+            )
+            if "same exact admitted set" not in text:
+                errors.append("report rows and Handoff may broaden the admitted subset")
+            if "first pass records\n`none`" not in text:
+                errors.append(
+                    "report does not give the first pass a canonical chain head"
+                )
+            handoff_rules = (
+                "**Bootstrap gate closed:**",
+                "Implementation report under test: {this exact implementation-report path}",
+                self.BOOTSTRAP_VERIFY_FORM,
+                "both interface cards are independently",
+                "phase-contract tests are green",
+                "**Interface gate open:**",
+                self.TARGET_VERIFY_FORM,
+            )
+            errors.extend(
+                f"implementation report omits gate-aware handoff: {rule}"
+                for rule in handoff_rules
+                if rule not in report
+            )
+            handoff_next_rules = (
+                "bootstrap gate closed: print/open this exact implementation report",
+                "/impl-verify {exact guide path}",
+                "interface gate open: /impl-verify {exact guide path}",
+                "{this exact implementation-report path}",
+            )
+            errors.extend(
+                f"implementation-report Handoff Next omits: {rule}"
+                for rule in handoff_next_rules
+                if rule not in report
+            )
+            if "- Next: `/impl-verify {exact guide path}`" in report:
+                errors.append("implementation-report Handoff reverts to ungated verify")
+
+        try:
+            next_step = text[text.index("## NEXT STEP") :]
+        except ValueError:
+            errors.append("missing gate-aware NEXT STEP")
+        else:
+            next_step_flat = " ".join(next_step.split())
+            next_step_rules = (
+                "while the bootstrap gate is closed",
+                "/impl-verify {guide}",
+                "after the gate opens",
+                self.TARGET_VERIFY_FORM,
+            )
+            errors.extend(
+                f"NEXT STEP omits gate-aware handoff: {rule}"
+                for rule in next_step_rules
+                if rule not in next_step_flat
+            )
+            if "Next: /impl-verify to check compliance" in text:
+                errors.append("summary reverts to an ungated verification instruction")
+        return errors
+
+    def test_shipped_repair_contract_is_complete_and_bootstrapped(self) -> None:
+        self.assertEqual(self.contract_errors(self.skill_text()), [])
+
+    def test_interface_and_admission_mutations_fail_the_contract(self) -> None:
+        text = self.skill_text()
+        mutations = {
+            "drop third argument": (
+                self.TARGET_FORM,
+                self.BOOTSTRAP_FORM,
+            ),
+            "permit third argument on initial invocation": (
+                "An initial/full invocation that supplies a third\nfeedback argument is rejected",
+                "An initial/full invocation may supply a third\nfeedback argument",
+            ),
+            "broaden repair selection": (
+                "`repair_selection=exact`:",
+                "`repair_selection=subset`:",
+            ),
+            "activate before independent verification": ("**inactive**", "active"),
+            "drop the second interface card": (
+                "merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
+                "merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
+            ),
+            "drop exact feedback from report": (
+                "- **Verification feedback:**",
+                "- **Feedback summary:**",
+            ),
+            "permit discovered feedback": (
+                "file discovery is not identity",
+                "file discovery may resolve identity",
+            ),
+            "permit stale feedback": ("stale", "recent"),
+            "permit unrelated feedback": ("unrelated", "same-guide"),
+            "permit reused feedback": ("reused", "fresh"),
+            "drop chain head from implementation report": (
+                "- **Previous verification-chain head:**",
+                "- **Prior verification note:**",
+            ),
+            "ungate bootstrap verification handoff": (
+                "**Bootstrap gate closed:**",
+                "**Verification:**",
+            ),
+            "drop target verification argument": (
+                self.TARGET_VERIFY_FORM,
+                self.BOOTSTRAP_VERIFY_FORM,
+            ),
+            "ungate implementation-report Handoff Next": (
+                "bootstrap gate closed: print/open this exact implementation report",
+                "always verify without the implementation report",
+            ),
+            "ungate NEXT STEP": (
+                "while the bootstrap\ngate is closed",
+                "always",
+            ),
+        }
+        for name, (old, new) in mutations.items():
+            with self.subTest(mutation=name):
+                self.assertIn(old, text, f"mutation subject disappeared: {old}")
+                self.assertTrue(
+                    self.contract_errors(text.replace(old, new, 1)),
+                    f"{name} left the repair invocation contract green",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

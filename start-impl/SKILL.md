@@ -40,15 +40,73 @@ Optional second argument — comma-separated card IDs to implement:
 - If not provided — implement all cards (existing behavior)
 - Cards filter respects workstream grouping — only workstreams containing selected cards are launched. If a workstream has some selected and some unselected cards, the agent gets only the selected ones.
 
+Target repair form — exactly three positional arguments:
+
+```text
+/start-impl {guide} {repair-card-IDs} {latest-verification-report}
+```
+
+The third argument is valid only for a repair. An initial/full invocation that supplies a third
+feedback argument is rejected. It must be one exact committed repository-relative `.md` path equal to the current
+`verification_chain_head`; file discovery is not identity.
+
+### Repair admission — atomic and fail closed
+
+Only when the invocation is a repair, before editing, launching, or writing a report, read the
+feedback in full and `references/prototype-delivery-phase-machine.md`, then apply its in-memory phase
+contract: all invariants below must hold, or stop without attempting cards or emitting a lifecycle
+report.
+
+- `feedback_path=exact`: one exact committed report; no latest/glob/directory/timestamp inference.
+- `feedback_guide=current`: Source, Handoff, and card rows belong to the exact guide.
+- `feedback_head=current`: the report is the current head, not stale, unrelated, ambiguous, reused,
+  or already consumed.
+- `repair_selection=exact`: latest `partial`/`failed`/`blocked` cards, plus a previously `verified`
+  card only when its guide-declared file scope actually changed; `not checked` abstains.
+- `repair_scope=target`: every requested ID resolves to the guide; no broadening.
+- `prior_implementation=newest`: feedback names the exact newest implementation evidence, ordered
+  before this repair by Git.
+
+Admission is one transaction. Parse the second argument as a non-empty, duplicate-free list of
+stable card IDs and resolve each to an exact `{guide}#IMPL-nn` ref before comparing sets. Fold the
+whole verification chain in report order: `not checked` preserves the previous measurement, while
+the newest non-abstaining outcome determines whether a target card is dirty. A later downgrade of a
+previously verified card is admissible only with the open target `IV-nn` required by the lifecycle
+contract. Scope-change admission needs evidence of the exact guide-declared paths before and after;
+a changed implementation file outside that declaration does not qualify. Check committed
+implementation reports for prior use of the feedback path. These checks precede work and are
+reported as one refusal on any mismatch, so a caller cannot keep the checks that passed and retry
+only a failed remainder against different evidence.
+
+### Invocation-interface bootstrap — binding
+
+The target three-argument form above is documented but **inactive** until both
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
+`verified` **and** `python3 -m unittest tests.test_review_cycle_phase_contract` is green. Until all
+three conditions hold, every repair must first print and open:
+
+```text
+Verification feedback: {exact latest verification-report path}
+```
+
+and then use today's active invocation exactly:
+
+```text
+/start-impl {guide} {repair-card-IDs}
+```
+
+The printed path is evidence, not a positional argument during bootstrap. Text or tests alone never
+open the gate.
+
 ## BEFORE YOU START
 
-1. **Read the guide in FULL.** Understand every card, the execution plan, workstream dependencies, and the overall scope.
-2. **Read the source report** that the guide was generated from (code review, product review — path is in the guide metadata). You need the original context to understand WHY each finding exists, not just the card's summary.
-3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
-4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, testing expectations).
-5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
-6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
-7. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
+1. Read the guide **in full**: every card, dependency, workstream, and round.
+2. Read its source report for the finding's cause and context, then `CLAUDE.md` for project rules.
+3. Follow "How to Read Memory" in `references/memory-schema.md`; prioritize `feedback`.
+4. Run the existing tests; record count and pre-existing failures.
+5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
+   merged-card note, not parallel symptom patches.
 
 ## PARALLEL EXECUTION
 
@@ -139,14 +197,8 @@ These rules apply to every card, whether executed by you or by a sub-agent.
 
 ### Step 1: Diagnose the root cause
 
-The card points at a symptom. Before writing code, ask: WHY does this problem exist?
-
-- Missing input validation in an endpoint → is there no validation layer? Is middleware not wired? Is a validator being bypassed?
-- Inconsistent error handling → is there no shared error class? No error middleware? Are handlers catching and swallowing?
-- Duplicated parsing logic → is there no shared parser? Is there one that people don't know about?
-- Data integrity issue → is there no fail-early? Are inputs trusted without verification? Is validation too late in the pipeline?
-
-Find the SOURCE — the missing pattern, the broken architecture, the absent guard.
+The card points at a symptom. Find its source before editing: the missing shared layer, bypassed
+guard, swallowed error, duplicated parser, or validation applied too late.
 
 ### Step 2: Find all occurrences
 
@@ -252,12 +304,9 @@ After completing each card (or merged group), and again at every round boundary,
 
 ```
 IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
-  Root cause: no shared validation layer — each endpoint validated ad-hoc or not at all
-  Fix: extracted src/middleware/validate.ts, created src/schemas/shared.ts, migrated 5 endpoints
-  DoD: 3/3 met (IMPL-3), 2/2 met (IMPL-7)
-  Tests: 4 new, all passing
-  Files: src/middleware/validate.ts (new), src/schemas/shared.ts (new), 5 endpoint files
-  Warning: same ad-hoc date parsing in 2 places (src/utils/date.ts, src/api/reports.ts)
+  Root cause/Fix: no shared layer → one validator, 5 consumers migrated
+  DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
+  Warning: same separate two-occurrence pattern at exact paths
 
 Progress: 5/7 done | Round 1: 5/5 | Round 2: 0/2
 ✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7
@@ -277,45 +326,24 @@ Status symbols:
 
 This is the **full tier** run — all tests including integration and e2e, full mutation on all changed files.
 
-1. Run the full test suite (unit + integration + e2e).
-2. Run the linter on the entire project.
-3. Compare test count: baseline vs final.
-4. Verify no regressions — if tests that passed before now fail, fix them.
-5. Follow Fallback Hierarchy — run coverage and mutation (if configured) on all files changed during this implementation round. Record summary metrics (branch coverage %, mutation score %) for the implementation report.
+Run the full unit/integration/e2e suite and linter. Compare baseline/final counts and fix regressions.
+Follow Fallback Hierarchy for full coverage and configured mutation on every changed file; record
+branch coverage and mutation score.
 
 ### Update CLAUDE.md (mandatory)
 
-Update CLAUDE.md with what this implementation round produced. This is NOT optional — every implementation round changes the project in ways the next session must know about. Specifically:
-
-- **Architecture** — new layers, middleware, shared mechanisms
-- **Key Conventions** — new patterns that all future code should follow (e.g., "all input validation goes through src/middleware/validate.ts")
-- **Module Template** — if the module pattern changed
-- **Project Intelligence / Gotchas** — anything non-obvious about the new code
-- **Root causes found** — if multiple cards shared a root cause, document the problem and fix pattern in Project Intelligence > Gotchas (e.g., "No shared validation layer existed — created src/middleware/validate.ts. All endpoint validation goes through it.")
-- **Patterns extracted** — shared mechanisms (3+ occurrence rule) go in Key Conventions so future code uses them instead of reimplementing
-- **Known Issues & Tech Debt** — close the loop:
-  - **Remove** items that were fixed by implemented cards
-  - **Add** 2-occurrence patterns not yet extracted (warnings) as low priority
-  - **Add** failed cards (❌) as new issues if they represent real problems that need future attention
-
-This prevents the next session from bypassing your shared mechanisms and going back to ad-hoc patterns.
+Update CLAUDE.md every round. Record new architecture, shared mechanisms and conventions, changed
+module patterns, non-obvious gotchas, and shared root causes. Remove issues the cards fixed; add
+two-occurrence warnings and real failed-card debt. Future work must be able to find and reuse the
+new pattern instead of recreating the old one.
 
 ### Version bump (if versioning policy exists)
 
-Check CLAUDE.md for a Versioning section. If the project has a versioning policy:
-
-1. **Assess the scope** of changes in this implementation round:
-   - Breaking API/behavior changes → major bump
-   - New features / significant additions → minor bump
-   - Bug fixes / refactors only → patch bump
-2. **Ask the user**: "This implementation round included {scope summary}. Bump version from {current} to {proposed}? (yes / different version / skip)"
-3. If approved — bump the version in the manifest, update the display source if separate.
-4. **Update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header). Add a new entry `## [{version}] - {YYYY-MM-DD}` with implemented changes categorized as Added / Changed / Fixed based on card nature. Derive entries from completed cards — reference card IDs or summarize the change. Only include completed cards (not failed/skipped). Include `CHANGELOG.md` in the bump commit.
-5. Commit: `chore: bump version to {new version} [post-impl]`
-6. Tag the bump commit: `git tag v{new version}` — the wrap-up's version assessment reads the
-   newest `v*` tag, so the bump must write the tag that assessment reads. Tags stay local;
-   pushing them is the operator's decision.
-7. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
+If CLAUDE.md defines versioning, classify breaking behavior as major, features as minor, and fixes
+as patch; ask the user to approve the proposed bump. If approved, update manifest/display source
+and Keep-a-Changelog `CHANGELOG.md` using completed cards only, commit
+`chore: bump version to {new version} [post-impl]`, and create local tag `v{new version}`. If skipped,
+do not edit the changelog and record the skip in the implementation report.
 
 ### Implementation report
 
@@ -331,6 +359,11 @@ collide and fail closed on the immutability guard; write the second in the next 
 ## Summary
 - **Source guide:** {path}
 - **Source report:** {path}
+- **Invocation mode:** {initial/full | repair}
+- **Verification feedback:** {exact verification-report path | `none — initial/full attempt`}
+- **Previous verification-chain head:** {exact verification-report path | `none`}
+- **Newest prior implementation evidence:** {exact implementation-report path named by the feedback | `none — initial/full attempt`}
+- **Attempted card subset:** {every exact guide path#IMPL-ID attempted by this report}
 - **Result commit:** {SHA, or `uncommitted` with reason}
 - **Toolkit version:** {version from version.txt}
 - **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
@@ -352,6 +385,11 @@ collide and fail closed on the immutability guard; write the second in the next 
 
 Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
 exactly once. Add detailed per-card notes below this compact table when useful.
+For a repair, `Verification feedback` must equal the admitted verification-chain head,
+`Previous verification-chain head` must equal that same feedback path, and the first pass records
+`none`,
+`Newest prior implementation evidence` must equal the implementation report that feedback names,
+and `Attempted card subset`, Card results, and Handoff Scope must be the same exact admitted set.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
@@ -388,7 +426,14 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 [Omit this section if nothing personal was discovered.]
 
 ## Follow-up
-- Run `/impl-verify` to check DoD compliance
+
+- **Bootstrap gate closed:** start a fresh session, print and open
+  `Implementation report under test: {this exact implementation-report path}`, then run
+  `/impl-verify {guide}`. This is the active form until both interface cards are independently
+  verified and the phase-contract tests are green.
+- **Interface gate open:** in a fresh session run
+  `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never
+  discover or substitute it.
 - Run `/redo-code-review` if this was a major implementation round
 
 ## Handoff
@@ -396,7 +441,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 - Scope: `{every exact guide path#IMPL-ID attempted in Card results}`
 - State: `implemented | partial | blocked`
 - Evidence: `{result commit and strongest test command}`
-- Next: `/impl-verify {exact guide path}`
+- Next: `{bootstrap gate closed: print/open this exact implementation report, then /impl-verify {exact guide path}; interface gate open: /impl-verify {exact guide path} {this exact implementation-report path}}`
 ```
 
 Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
@@ -418,9 +463,12 @@ Implementation complete: X/Y cards done
   Warnings: N patterns to watch
   Tests: N passing (+M new)
   Report: docs/impl-guides/{name}-impl-report-YYYYMMDD-HHMM.md
-  Next: /impl-verify to check compliance
+  Next: fresh, gate-aware /impl-verify handoff recorded in the report
 ```
 
 ## NEXT STEP
 
-Suggest to the user: `/impl-verify` in a **new session** to verify DoD compliance with fresh eyes. If the implementation was large, also suggest `/redo-code-review` after verification to measure progress against the original audit.
+Suggest the report's gate-aware `/impl-verify` handoff in a **fresh session**: while the bootstrap
+gate is closed, print/open its exact implementation report then use `/impl-verify {guide}`; after
+the gate opens, use `/impl-verify {guide} {latest-impl-report}`. If implementation was large, also
+suggest `/redo-code-review` after verification to measure progress against the original audit.

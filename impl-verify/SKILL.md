@@ -4,14 +4,16 @@ description: >
   Verifies implementation against the plan (impl-guide), code review, and product
   review. Checks whether EVERY card was implemented according to its DoD, tests,
   layers, and endpoints. Also performs a holistic consistency audit. Output is
-  findings that can be passed to /impl-guide as input for the next iteration.
+  a cumulative verification result and, only when emitted, target IV findings
+  that can be passed to /impl-guide.
   Invoke when the user says: "impl verify", "check implementation", "verify",
   "is everything implemented", "verify the plan",
   "is the plan done", "implementation audit", "implementation check",
   "zweryfikuj implementację", "sprawdź czy wszystko wdrożone",
   "audyt implementacji", "czy plan jest zrobiony".
-  Argument: path to impl-guide; automatic selection is allowed only when one post-5.0 guide is
-  unambiguous.
+  Bootstrap input for verification: one exact impl-guide path plus the exact implementation report opened and
+  printed in fresh-session context. After the interface gate: two mandatory exact paths, the
+  impl-guide and its newer implementation report. Path discovery is forbidden in both modes.
 ---
 
 # Implementation Verification
@@ -32,19 +34,64 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 **This skill must be run in a fresh session** — not in the same session where implementation was done. A fresh context window is the only reliable way to get unbiased verification. If running in the same session, warn the user that results may be influenced by prior context.
 
+## BOOTSTRAP INVOCATION — ACTIVE UNTIL THE INTERFACE GATE OPENS
+
+The active invocation remains `/impl-verify {guide}` until both
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
+`verified` **and** the delivery phase-contract tests are green. While that gate is closed, do not
+pass the target second argument described below. Start a fresh session, open the exact newer
+implementation report, print `Implementation report under test: {exact path}`, and only then run
+`/impl-verify {guide}`. Apply the same lineage, Git-order, attempted-scope, and chain-head checks
+below to that opened report even though it is not yet a command argument. Discovery, a glob,
+`latest`, a filename timestamp, or an implementation report remembered from another session is not
+evidence.
+
+## TARGET INPUT CONTRACT — GATED, NOT THE ACTIVE INVOCATION
+
+After the interface gate above opens, the public grammar is:
+
+```text
+/impl-verify {guide} {latest-impl-report}
+```
+
+Both arguments are exact repository-relative Markdown paths. The second argument is mandatory for
+every fresh verification, including a selective re-measurement. Before measuring a card, validate
+all of the following and fail closed on any missing, stale, ambiguous, unrelated, or contradictory
+evidence:
+
+- the implementation report is committed, its `Source:` and `## Handoff` name the exact guide,
+  and every `## Card results` ref belongs to that guide;
+- its attempted-card set is explicit, has no duplicates or cards outside the guide, and equals all
+  initial target cards on the first pass or the phase machine's exact repair selection on a later
+  pass;
+- it names `Previous verification-chain head: none` for the first pass, or the exact previous
+  committed verification report for a later pass, and that report verifies the same guide; and
+- Git ancestry proves the implementation-report commit is newer than the guide commit on the first
+  pass, or newer than the named chain-head commit on every later pass. Path order, modification
+  time, filename time, and prose claiming “newer” never establish order.
+
+The verification report must bind itself to the exact report under test: record both arguments,
+the exact previous verification-chain head, and the attempted-card set in metadata and `Source:`.
+The emitted report becomes the new verification-chain head. Reusing the same implementation report
+for another verify, omitting the chain head, or silently substituting a discovered report is an
+operator gate and produces `blocked`, never a best-effort verification.
+
 ## INPUT
 
-This skill accepts an optional argument — the path to the impl-guide:
-- `docs/impl-guides/code-review-report-v3-impl-guide-20260802-2311.md`
-- If no argument — consider only guides whose `## Handoff` has Source, Scope, State, Evidence,
-  and Next; select one only when unambiguous
-- If no guide exists at all — inform the user and suggest `/impl-guide`
-- **Re-measurement of the same, original guide a second time is a first-class mode, not an
-  error and not a request to point at a different guide.** It is how a `partial` card that a
-  later commit repaired gets closed — see Step 1 for what it does and does not authorise.
+Input is fail-closed in both interface phases; there is no omitted-path mode and no automatic
+selection:
 
-Load only the source reports and implementation report linked from that exact guide and its handoff.
-For a pre-5.0 guide, require explicit source/report paths when they cannot be derived without guessing.
+- while bootstrap is active, require the exact guide argument and the exact implementation-report
+  path already opened and printed in fresh-session context as specified above;
+- after the gate opens, require both exact command arguments from the target grammar; and
+- reject a missing path, discovery syntax, multiple candidates, pre-5.0 lineage that needs guessing,
+  or any guide/report pair that fails the target validation checks.
+
+Load only the source reports and implementation report linked from those exact inputs. A
+re-measurement always names the same original guide; it is how a `partial`, `failed`, or `blocked`
+card repaired by a later implementation report can converge, never a request to discover or create
+a replacement guide.
 
 ## PROCEDURE
 
@@ -75,6 +122,15 @@ scope changed since the commit that report names; every other card abstains, and
 `not checked` — the abstention a non-re-measured card records, never a `partial`, and outside the
 downgrade rule. This needs no state beyond that commit — no manifest, cache or sidecar.
 
+Under the gated two-argument contract, the selective per-card walk is the union of (a) every card
+in the newer implementation report's attempted-card set and (b) a previously `verified` card only
+when at least one file in that card's declared scope actually changed since the commit evidenced by
+its previous verification. Every other guide card gets an explicit `not checked` row. Fold the
+current report over the exact prior chain: the cumulative verified set is the union of all earlier
+`verified` outcomes plus newly verified cards, so a later `not checked` abstention never erases an
+earlier closure. A genuine regression found by the global sweep still uses `partial`, `failed`, or
+`blocked` and emits the required target `IV-nn`; it is never hidden as `not checked`.
+
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
 block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
 needs that full look to catch a card an earlier committed report marked `verified` being regressed
@@ -82,11 +138,19 @@ by the very repair made for a `partial` one. Scoping the per-card walk without t
 **worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
 only one half can be written, write neither and say so.
 
-**The boundary.** Re-measurement closes a card that **can still converge**. A finding no card
-plans, and a card that `failed` on a blocker, still need a new guide — this mode never substitutes
-for planning either one. A card `partial` because its DoD names text inside a committed, immutable
-report can never converge here either; `discharged` is the right tool for that one, not
-re-measurement.
+**Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
+that guide. Compute the exact repair set from the phase contract and repair only that set; do not
+create a new guide merely because a card is dirty. During bootstrap, open the exact verification
+report, print `Verification feedback: {exact path}`, then run
+`/start-impl {same-guide} {comma-separated-repair-card-IDs}`. After the interface gate opens, run
+`/start-impl {same-guide} {comma-separated-repair-card-IDs} {exact-verify-report}`. The resulting
+newer implementation report binds to this verification-chain head, and the next selective verify
+folds over the cumulative chain.
+
+Only an actually emitted target `IV-nn` is new finding lineage and therefore goes through
+`/impl-guide {exact-verify-report} low`; an ordinary dirty card row does not mint or justify an IV
+merely to force re-planning. A card whose DoD names immutable committed-report text cannot converge
+by repair; `discharged` remains the applicable independently evidenced lifecycle decision.
 
 ### Step 2: Per-card verification
 
@@ -185,9 +249,10 @@ Quick check of new code specifically:
 Save as `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md` and display in chat. The
 minute stamp is the round's identity — a re-verification writes a **new** file and never edits or
 overwrites a committed one. `Source:` names the exact guide and implementation-report paths, plus the
-previous attempt's exact path when this round re-checks an earlier verification. Two rounds inside
-the same minute collide and fail closed on the immutability guard; write the second in the next
-minute.
+exact `Previous verification-chain head` path, or `none` on the first pass. Two rounds inside the
+same minute collide and fail closed on the immutability guard; write the second in the next minute.
+On every repeat, `Previous verification-chain head` is the previous attempt's exact path; it never
+means a discovered or merely latest report.
 
 ```markdown
 # Implementation Verification Report
@@ -197,7 +262,9 @@ minute.
 - **Branch:** {branch}
 - **Commit:** {SHA} — {message}
 - **Impl guide:** {path to guide}
-- **Implementation report:** {exact path, or missing}
+- **Implementation report:** {exact path; missing evidence blocks the verification}
+- **Previous verification-chain head:** {exact verification-report path | none}
+- **Attempted cards:** {exact guide path#IMPL-ID refs from the implementation report}
 - **Source reports:** {paths}
 - **Reviewer:** Claude (impl-verify skill)
 - **Toolkit version:** {version from version.txt}
@@ -238,6 +305,15 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 
 Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `failed`,
 `not checked`, `blocked`. Detailed sections below explain the rows; they do not replace them.
+
+## Verification chain
+
+- Report under test: `{exact implementation-report path}`
+- Previous verification-chain head: `{exact verification-report path | none}`
+- New head: `{this exact verification-report path}`
+- Attempted set: `{exact guide path#IMPL-ID refs}`
+- Re-measured set: `{attempted set plus only previously verified cards whose declared scope changed}`
+- Cumulative verified set: `{union through this new head; later not checked rows do not subtract}`
 
 ---
 
@@ -311,7 +387,8 @@ so it does not split the row.
 
 ## Findings (sorted by severity)
 
-Findings ready to be passed to `/impl-guide` as input for the next iteration.
+Only genuine new target `IV-nn` findings belong here and become input to `/impl-guide`. A dirty card
+row alone is repair evidence for the same guide, not a reason to emit a finding.
 
 | ID | Type | Severity | Source | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
@@ -336,9 +413,16 @@ originating card's Definition of Done, which `## Card verification` already cove
 ## Recommendation
 
 [One of:]
-- ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
-- ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
-- ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
+- ✅ **Implementation complete** — cumulative closure covers every target card, no target IV is
+  open, and all global checks are green.
+- ⚠️ **Selective repair required** — exact repair set `{IMPL-nn,...}` remains on `{same guide}`.
+  During bootstrap, open this exact report, print `Verification feedback: {this exact report path}`,
+  and run `/start-impl {same-guide} {comma-separated-repair-card-IDs}`. After the interface gate,
+  run `/start-impl {same-guide} {comma-separated-repair-card-IDs} {this exact report path}`.
+- ⚠️ **New target IV planning required** — this report emitted `{IV-nn,...}`. Run
+  `/impl-guide {this exact report path} low`; do not use this route for dirty card rows alone.
+- ❌ **Blocked** — name the exact operator, lineage, recurrence, round, or global-check gate and
+  stop with a complete handover.
 
 ## Suggested CLAUDE.md Updates
 [Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: ✅ cards addressing Known Issue → RESOLVED, ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
@@ -360,15 +444,18 @@ originating card's Definition of Done, which `## Card verification` already cove
 
 ## Next step
 
-To generate a fix plan from these findings, run:
-`/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md`
+Choose exactly one route from `## Recommendation`. Dirty current-guide cards go directly to the
+gate-appropriate selective `/start-impl` command. Use
+`/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md low` only when this report
+actually emitted target `IV-nn` lineage.
 
 ## Handoff
-- Source: `{exact guide and implementation-report paths}`
+- Source: `{exact guide, implementation-report, and Previous verification-chain head path | none}`
 - Scope: `{every exact guide path#IMPL-ID}`, {every new IV-nn finding ID}
 - State: `verified | partial | blocked`
 - Evidence: `{verified commit and strongest independent test command}`
-- Next: `none` or `/impl-guide {this exact report path}`
+- Next: `none`, the exact gate-appropriate selective `/start-impl` command, or — only for emitted
+  target IV lineage — `/impl-guide {this exact report path} low`
 ```
 
 Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
@@ -399,11 +486,16 @@ a colon here makes the checker demand a source finding for a heading that is onl
 - **Be fair with "differently than plan"** — if the dev/agent chose a better solution than the card suggested, that's OK. Evaluate WHETHER the goal is achieved, not WHETHER the instruction was followed literally.
 - **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
 - **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
-- **The verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+- **Only emitted target IV lineage is input for impl-guide** — ordinary dirty card rows route back
+  to selective repair of the same guide, while a real `IV-nn` must be self-contained enough for
+  `/impl-guide` without additional research.
 
 ## NEXT STEP
 
 Suggest based on the completion score:
 - **100% complete, no findings:** `/redo-code-review` in a **new session** to confirm overall improvement, then `/session-wrap-up` to close the iteration.
-- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md` in a **new session** to generate fix cards from the findings, then `/start-impl` to execute them.
-- **Requires significant work:** same as above, but flag to the user that another full iteration is needed.
+- **Dirty cards, no new target IV:** selectively repair the exact set on the same guide using the
+  gate-appropriate `/start-impl` signature, then verify against its newer implementation report.
+- **New target IV emitted:** `/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md low`
+  in a new session, then execute and independently verify that IV guide.
+- **Operator or global-check gate:** stop `BLOCKED` with the exact pointers and remaining sets.

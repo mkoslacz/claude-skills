@@ -1,12 +1,17 @@
 {
   "schema": "design-prototype/executable-quality-baseline/v1",
   "node": {
-    "minimum_tests": 243,
+    "minimum_tests": 258,
     "required_files": {
       "build-changelog.js": {
         "lines": 79.31,
         "branches": 79.41,
         "functions": 84.85
+      },
+      "build-implementation-spec.js": {
+        "lines": 79.44,
+        "branches": 76.7,
+        "functions": 95.24
       },
       "build-usecases.js": {
         "lines": 31.11,

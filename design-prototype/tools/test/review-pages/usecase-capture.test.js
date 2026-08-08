@@ -167,11 +167,14 @@ async function mountPage(options) {
   const listEl = new Node('div');
   const countEl = new Node('span');
   const statesEl = new Node('div');
+  const contractEl = new Node('p');
+  const documentElement = new Node('html');
   const body = new Node('body');
-  const elements = { 'uc-count': countEl, 'uc-list': listEl, 'uc-states': statesEl };
+  const elements = { 'uc-contract': contractEl, 'uc-count': countEl, 'uc-list': listEl, 'uc-states': statesEl };
 
   const document = {
     body,
+    documentElement,
     createElement: tag => new Node(tag),
     createTextNode: value => {
       const node = new Node('#text');
@@ -195,8 +198,47 @@ async function mountPage(options) {
   // Let the fetch → json → render → startComments → catch chain settle.
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 
-  return { body, countEl, listEl, statesEl };
+  return { body, contractEl, countEl, documentElement, listEl, statesEl };
 }
+
+test('a full contract view rejects an empty declared set while a matching full projection renders', async () => {
+  const canonicalId = 'USECASE-CHECKOUT';
+  const contract = {
+    contractId: 'PC-CHECKOUT',
+    revision: '1.0.0',
+    digest: 'sha256:' + 'a'.repeat(64),
+  };
+  const canonicalUsecase = usecase({ id: canonicalId, stableIds: [canonicalId] });
+  const valid = await mountPage({
+    payload: {
+      contract,
+      stableIds: { useCases: [canonicalId] },
+      states: {},
+      usecases: [canonicalUsecase],
+      view: {
+        scope: 'full',
+        declaredUsecaseIds: [canonicalId],
+        selectedUsecaseIds: [canonicalId],
+      },
+    },
+  });
+  assert.equal(valid.countEl.textContent, '1 use case');
+  assert.equal(valid.documentElement.getAttribute('data-contract-view'), 'full');
+
+  const dropped = await mountPage({
+    payload: {
+      contract,
+      stableIds: { useCases: [canonicalId] },
+      states: {},
+      usecases: [],
+      view: { scope: 'full', declaredUsecaseIds: [], selectedUsecaseIds: [] },
+    },
+  });
+  const failure = findAll(dropped.listEl, node => hasClass(node, 'rp-msg'))[0];
+  assert.ok(failure, 'the rejected full projection reaches the page failure state');
+  assert.match(failure.textContent, /payload could not be loaded/);
+  assert.equal(dropped.documentElement.getAttribute('data-contract-view'), null);
+});
 
 test('a use case renders its capture behind a clickable trigger, not a bare <img>', async () => {
   const page = await mountPage();

@@ -89,13 +89,18 @@ jobs:
             *.css
             *.js
             *.fig
+            *.fig.contract.json
             assets
             preview-*.png
             comments.config*.json
             changelog.json
             usecases.built.json
+            implementation-spec.built.json
+            implementation-tests.built.json
+            prototype-package-history.json
             docs/usecases.md
             docs/usecases
+            docs/implementation-spec.md
         run: |
           set -euo pipefail
           # nocaseglob so a .FIG export is not silently dropped; nullglob so an
