@@ -48,7 +48,7 @@ and the guard.
 - **`/kickstart`** bootstraps a real codebase with tests, CI and conventions. This skill deliberately ships **no build step, no framework, no tests** — plain HTML/CSS/JS that opens from `file://`. If the answer must survive as production code, the prototype is the spec and `/kickstart` (or the real repo) is the implementation.
 - **`/ux-review`, `/conversion-review`, `/legal-review`** audit what this skill builds. Run them **against the prototype** — all three explicitly accept a clickable prototype as the artifact. Do not pre-audit your own output here beyond the fact base of Phase 2; a self-graded prototype convinces no one.
 - **`/product-review`** owns which capabilities should exist. If a screen you were asked to design has no job, say so in one line and hand it over — do not invent a feature to fill a frame.
-- **`/impl-guide` / `/start-impl`** plan and execute production work. A prototype is never an impl-guide input by itself: it becomes one after a review turns it into findings.
+- **`/impl-guide` / `/start-impl`** plan and execute production work. A validated `IMPLEMENTATION_READY` package now enters `/impl-guide`; run its fixed package validator now.
 
 ---
 

@@ -1,0 +1,10 @@
+{
+  "schema": "design-prototype/api-observations/v1",
+  "endpoints": [
+    {
+      "endpointId": "ENDPOINT-BOOKING-CREATE",
+      "digest": "sha256:2d5bd10f4fe999063e836bc347fa005becc07a7fc39ed046d7296493d538e8f0",
+      "evidence": "api://booking/openapi@1111111111111111111111111111111111111111#/v1/bookings"
+    }
+  ]
+}

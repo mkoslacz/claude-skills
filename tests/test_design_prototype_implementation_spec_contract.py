@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "design-prototype" / "tools"
 SCHEMA = TOOLS / "product-contract.schema.json"
 MANIFEST = TOOLS / "prototype.example.json"
+PACKAGE_BUILDER = TOOLS / "build-implementation-package.js"
+PACKAGE_VALIDATOR = TOOLS / "validate-implementation-package.js"
 FIXTURE = (
     TOOLS
     / "test"
@@ -69,6 +71,25 @@ class DesignPrototypeImplementationSpecContractTests(unittest.TestCase):
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual("product-contract.json", manifest["productContract"])
         self.assertIn("only editable product/data/API source", manifest["_comment"])
+
+    def test_manifest_exposes_a_versioned_readiness_handoff_without_a_second_source(
+        self,
+    ) -> None:
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.assertIsNone(manifest["prototypeRevision"])
+        self.assertEqual(
+            {
+                "out": "implementation-package.json",
+                "handoff": "docs/implementation-readiness.md",
+                "targetObservations": "evidence/target-observations.json",
+                "apiObservations": "evidence/api-observations.json",
+            },
+            manifest["implementationPackage"],
+        )
+        for tool in (PACKAGE_BUILDER, PACKAGE_VALIDATOR):
+            text = tool.read_text(encoding="utf-8")
+            self.assertIn("product-contract", text)
+            self.assertNotIn("finding_guard", text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+{
+  "schema": "design-prototype/target-observations/v1",
+  "targets": [
+    {
+      "targetId": "TARGET-WEB-APP",
+      "baseline": "1111111111111111111111111111111111111111",
+      "evidence": "repository://acme/booking-web@1111111111111111111111111111111111111111"
+    }
+  ]
+}
