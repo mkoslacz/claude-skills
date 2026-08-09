@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 const puppeteer = require('puppeteer-core');
 
 const TEMPLATES = path.resolve(__dirname, '..', '..', '..', 'templates');
@@ -13,6 +14,16 @@ const COMMENTS_SOURCE = fs.readFileSync(path.join(TEMPLATES, 'proto-comments.js'
 const TOOLS_CSS = fs.readFileSync(path.join(TEMPLATES, 'proto-tools.css'), 'utf8');
 const COMMENTS_CSS = fs.readFileSync(path.join(TEMPLATES, 'proto-comments.css'), 'utf8');
 const SCHEMA = JSON.parse(fs.readFileSync(path.join(TEMPLATES, 'comments.config.schema.json'), 'utf8'));
+const POST_AWAIT_START_GUARD = `        // Startup ownership may have changed while the Firebase client loaded.
+        if (!this.canStart()) return false;
+`;
+const STALE_INIT_RESULT_GUARD = `      if (!started || !ownsCurrentGeneration()) {
+        layer.destroy();
+        return null;
+      }
+`;
+const BOUNDED_POPOVER_FALLBACK =
+  '        else if (this.positionPopoverWithinFreeSpace(anchorX, anchorY, controls, viewWidth, viewHeight, gap, gutter)) {';
 
 function chromeExecutable() {
   const candidates = [
@@ -49,7 +60,64 @@ function config() {
   };
 }
 
-async function localPage(t, browser, search = '') {
+function mutateOnce(source, before, after = '') {
+  assert.equal(source.split(before).length - 1, 1, 'the mutation target must occur exactly once');
+  return source.replace(before, after);
+}
+
+function nativeTemplateHarness() {
+  const listeners = new Map();
+  const notes = [];
+  const location = {
+    hash: '',
+    href: 'https://proto.example.test/index.html',
+    pathname: '/index.html',
+    protocol: 'https:',
+    search: '',
+  };
+  const document = {
+    body: {
+      dataset: {},
+      removeAttribute(name) {
+        if (name === 'data-commenting') delete this.dataset.commenting;
+      },
+    },
+    documentElement: { clientHeight: 320, clientWidth: 390 },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const browser = {
+    __PROTO_COMMENTS_TESTING__: true,
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    console: { error() {}, info: (...args) => notes.push(args.join(' ')) },
+    fetch: async () => ({ ok: false, status: 404 }),
+    innerHeight: 320,
+    innerWidth: 390,
+    location,
+    removeEventListener(type, listener) {
+      if (listeners.has(type)) listeners.get(type).delete(listener);
+    },
+  };
+  vm.runInNewContext(
+    COMMENTS_SOURCE,
+    {
+      URL,
+      URLSearchParams,
+      document,
+      history: { replaceState() {} },
+      location,
+      setTimeout,
+      window: browser,
+    },
+    { filename: path.join(TEMPLATES, 'proto-comments.js') }
+  );
+  return { api: browser.protoComments, document, listeners, notes };
+}
+
+async function localPage(t, browser, search = '', commentsSource = COMMENTS_SOURCE) {
   const server = http.createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     response.end(
@@ -69,7 +137,7 @@ async function localPage(t, browser, search = '') {
   await page.evaluate(() => {
     window.__PROTO_COMMENTS_TESTING__ = true;
   });
-  await page.addScriptTag({ content: COMMENTS_SOURCE });
+  await page.addScriptTag({ content: commentsSource });
   return page;
 }
 
@@ -98,6 +166,247 @@ function thread(id, selector) {
     updatedAt: '2026-08-08T12:00:00.000Z',
   };
 }
+
+async function observeInitializationRace(page) {
+  return page.evaluate(
+    async (commentsConfig, schema) => {
+      window.protoTools.init({ comments: true, noActions: true });
+      const trackedTypes = ['pagehide', 'resize', 'scroll'];
+      const listenerAdds = Object.fromEntries(trackedTypes.map(type => [type, 0]));
+      const activeListeners = Object.fromEntries(trackedTypes.map(type => [type, new Set()]));
+      const originalAddEventListener = window.addEventListener;
+      const originalRemoveEventListener = window.removeEventListener;
+      window.addEventListener = function addEventListener(type, listener, options) {
+        if (activeListeners[type]) {
+          listenerAdds[type] += 1;
+          activeListeners[type].add(listener);
+        }
+        return originalAddEventListener.call(this, type, listener, options);
+      };
+      window.removeEventListener = function removeEventListener(type, listener, options) {
+        if (activeListeners[type]) activeListeners[type].delete(listener);
+        return originalRemoveEventListener.call(this, type, listener, options);
+      };
+
+      const metrics = {
+        first: { authSubscriptions: 0, authUnsubscribes: 0, dataSubscriptions: 0, dataUnsubscribes: 0 },
+        second: { authSubscriptions: 0, authUnsubscribes: 0, dataSubscriptions: 0, dataUnsubscribes: 0 },
+      };
+      const makeClient = observed => ({
+        observeUser(callback) {
+          observed.authSubscriptions += 1;
+          callback({ email: 'person@acme.example', emailVerified: false, uid: 'reviewer-uid' });
+          return () => {
+            observed.authUnsubscribes += 1;
+          };
+        },
+        signIn: async () => {},
+        store: {
+          add: async () => 'new-thread',
+          list: async () => [],
+          reply: async () => {},
+          resolve: async () => {},
+          subscribe() {
+            observed.dataSubscriptions += 1;
+            return () => {
+              observed.dataUnsubscribes += 1;
+            };
+          },
+        },
+      });
+
+      let releaseFirst;
+      let markFirstRequested;
+      const firstRequested = new Promise(resolve => {
+        markFirstRequested = resolve;
+      });
+      const firstClient = makeClient(metrics.first);
+      const firstInit = window.protoComments.init({
+        config: commentsConfig,
+        createFirebaseClient: () => {
+          markFirstRequested();
+          return new Promise(resolve => {
+            releaseFirst = () => resolve(firstClient);
+          });
+        },
+        schema,
+      });
+      await firstRequested;
+      const pendingRootBeforePagehide = document.querySelectorAll('.pt-comments-controls').length;
+      window.dispatchEvent(new window.Event('pagehide'));
+      const pendingRootAfterPagehide = document.querySelectorAll('.pt-comments-controls').length;
+
+      const second = await window.protoComments.init({
+        config: commentsConfig,
+        createFirebaseClient: async () => makeClient(metrics.second),
+        schema,
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const beforeRelease = { ...listenerAdds };
+      releaseFirst();
+      const first = await firstInit;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const afterRelease = { ...listenerAdds };
+
+      const beforeMissing = Object.fromEntries(trackedTypes.map(type => [type, activeListeners[type].size]));
+      const missing = await window.protoComments.init({
+        fetchConfig: async () => ({ ok: false, status: 404 }),
+      });
+      const afterMissing = Object.fromEntries(trackedTypes.map(type => [type, activeListeners[type].size]));
+
+      return {
+        activeListeners: afterMissing,
+        controlRoots: document.querySelectorAll('.pt-comments-controls').length,
+        firstReturned: first !== null,
+        metrics,
+        missingReturned: missing !== null,
+        oldLayerPreservedAfterMissing: Boolean(second && !second.destroyed && second.controlMount),
+        oldListenersPreservedAfterMissing: JSON.stringify(beforeMissing) === JSON.stringify(afterMissing),
+        pagehideDestroyedPendingRoot: pendingRootBeforePagehide === 1 && pendingRootAfterPagehide === 0,
+        secondReturned: second !== null,
+        staleListenerAdds: Object.fromEntries(
+          trackedTypes.map(type => [type, afterRelease[type] - beforeRelease[type]])
+        ),
+      };
+    },
+    config(),
+    SCHEMA
+  );
+}
+
+function assertRaceSafe(observed) {
+  assert.equal(observed.firstReturned, false, 'the stale initialization resolves to null');
+  assert.equal(observed.secondReturned, true, 'the latest initialization remains live');
+  assert.deepEqual(observed.metrics.first, {
+    authSubscriptions: 0,
+    authUnsubscribes: 0,
+    dataSubscriptions: 0,
+    dataUnsubscribes: 0,
+  });
+  assert.deepEqual(observed.staleListenerAdds, { pagehide: 0, resize: 0, scroll: 0 });
+  assert.deepEqual(observed.activeListeners, { pagehide: 1, resize: 1, scroll: 1 });
+  assert.equal(observed.controlRoots, 1, 'only the latest panel control root survives');
+  assert.equal(
+    observed.pagehideDestroyedPendingRoot,
+    true,
+    'pagehide cancels the pending layer before the client resolves'
+  );
+  assert.equal(observed.missingReturned, false, 'a later missing configuration stays quiet');
+  assert.equal(observed.oldLayerPreservedAfterMissing, true, 'missing configuration preserves the live layer');
+  assert.equal(observed.oldListenersPreservedAfterMissing, true, 'missing configuration preserves live listeners');
+}
+
+test('native lifecycle and bounded-placement seams execute without lowering coverage floors', async () => {
+  const harness = nativeTemplateHarness();
+  const observed = { authSubscriptions: 0, authUnsubscribes: 0 };
+  const client = {
+    observeUser() {
+      observed.authSubscriptions += 1;
+      return () => {
+        observed.authUnsubscribes += 1;
+      };
+    },
+    signIn: async () => {},
+    store: {},
+  };
+  const live = await harness.api.init({
+    config: config(),
+    createFirebaseClient: async () => client,
+    overview: true,
+    schema: SCHEMA,
+  });
+  assert.ok(live, harness.notes.join('\n'));
+  assert.equal(observed.authSubscriptions, 1);
+  assert.deepEqual(
+    Object.fromEntries(['pagehide', 'resize', 'scroll'].map(type => [type, harness.listeners.get(type).size])),
+    { pagehide: 1, resize: 1, scroll: 1 }
+  );
+  live.destroy();
+  assert.equal(observed.authUnsubscribes, 1);
+
+  assert.equal(await harness.api.init({ fetchConfig: async () => ({ ok: false, status: 404 }), overview: true }), null);
+  assert.equal(
+    await harness.api.init({
+      config: config(),
+      createFirebaseClient: async () => {
+        throw new Error('client unavailable');
+      },
+      overview: true,
+      schema: SCHEMA,
+    }),
+    null
+  );
+
+  let current = true;
+  let releaseClient;
+  let staleObserved = 0;
+  const delayed = new harness.api.__test.CommentLayer(
+    config(),
+    {
+      createFirebaseClient: () =>
+        new Promise(resolve => {
+          releaseClient = resolve;
+        }),
+      overview: true,
+    },
+    () => current
+  );
+  const delayedStart = delayed.start();
+  await Promise.resolve();
+  current = false;
+  releaseClient({
+    observeUser() {
+      staleObserved += 1;
+      return () => {};
+    },
+    store: {},
+  });
+  assert.equal(await delayedStart, false);
+  assert.equal(staleObserved, 0);
+
+  const controls = { bottom: 296, left: 194, right: 366, top: 174 };
+  const layer = new harness.api.__test.CommentLayer(config(), { store: {} });
+  layer.controlMount = { bounds: () => controls };
+  const style = {};
+  layer.popover = {
+    getBoundingClientRect() {
+      const width = Math.min(350, Number.parseFloat(style.maxWidth) || 350);
+      const height = Math.min(284, Number.parseFloat(style.maxHeight) || 284);
+      const left = Number.parseFloat(style.left) || 0;
+      const top = Number.parseFloat(style.top) || 0;
+      return { bottom: top + height, height, left, right: left + width, top, width };
+    },
+    style,
+  };
+  assert.equal(layer.positionPopoverWithinFreeSpace(300, 280, controls, 390, 320, 12, 18), true);
+  assert.equal(style.maxHeight, '144px');
+  const placed = layer.popover.getBoundingClientRect();
+  assert.equal(overlap(placed, controls), false);
+
+  layer.popover = {
+    getBoundingClientRect: () => ({ bottom: 1000, height: 1000, left: 0, right: 1000, top: 0, width: 1000 }),
+    style: {},
+  };
+  assert.equal(layer.positionPopoverWithinFreeSpace(300, 280, controls, 390, 320, 12, 18), false);
+});
+
+test('held stale initialization cannot acquire resources or return a live layer', async t => {
+  const executablePath = chromeExecutable();
+  if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template lifecycle proof.');
+  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+
+  assertRaceSafe(await observeInitializationRace(await localPage(t, browser)));
+
+  const mutations = [
+    ['post-await start guard', mutateOnce(COMMENTS_SOURCE, POST_AWAIT_START_GUARD)],
+    ['stale init result guard', mutateOnce(COMMENTS_SOURCE, STALE_INIT_RESULT_GUARD)],
+  ];
+  for (const [name, source] of mutations) {
+    const observed = await observeInitializationRace(await localPage(t, browser, '', source));
+    assert.throws(() => assertRaceSafe(observed), undefined, `${name} mutation must redden the race invariant`);
+  }
+});
 
 test('real templates keep all screen controls in one panel and clear mobile overlay geometry', async t => {
   const executablePath = chromeExecutable();
@@ -286,6 +595,122 @@ test('real templates keep all screen controls in one panel and clear mobile over
     SCHEMA
   );
   assert.deepEqual(afterReinit, { controls: 1, pins: 0, popovers: 1, trays: 1 });
+});
+
+async function observeShortMobileGeometry(page) {
+  await page.setViewport({ height: 320, width: 390 });
+  await page.evaluate(
+    async (commentsConfig, schema, attached, detached) => {
+      const switches = Array.from({ length: 7 }, (_, index) => ({
+        default: 'a',
+        key: `axis${index}`,
+        label: `Axis ${index}`,
+        options: [
+          ['a', 'First'],
+          ['b', 'Second'],
+        ],
+      }));
+      window.protoTools.init({ comments: true, noActions: true, switches });
+      window.shortLayer = await window.protoComments.init({
+        config: commentsConfig,
+        schema,
+        store: {
+          add: async () => 'new-thread',
+          list: async () => [],
+          reply: async () => {},
+          resolve: async () => {},
+          subscribe: () => () => {},
+        },
+        user: { email: 'person@acme.example', emailVerified: false, uid: 'reviewer-uid' },
+      });
+      const target = document.getElementById('target');
+      Object.assign(target.style, {
+        bottom: '18px',
+        height: '80px',
+        position: 'fixed',
+        right: '14px',
+        width: '130px',
+      });
+      attached.messages = Array.from({ length: 8 }, (_, index) => ({
+        author: { name: `Reviewer ${index}` },
+        body: `Message ${index} needs enough content to keep the constrained thread scrollable.`,
+        createdAt: `2026-08-08T12:00:0${index}.000Z`,
+        id: `message-${index}`,
+      }));
+      window.shortLayer.setThreads([attached, detached]);
+      window.shortLayer.showComposer(attached);
+      const panel = document.querySelector('.proto-tools');
+      panel.scrollTop = panel.scrollHeight;
+      window.shortLayer.positionPins();
+    },
+    config(),
+    SCHEMA,
+    thread('short-attached', '#target'),
+    thread('short-detached', '#missing')
+  );
+
+  const geometry = await page.evaluate(() => {
+    const rect = selector => {
+      const node = document.querySelector(selector);
+      const value = node.getBoundingClientRect();
+      return {
+        bottom: value.bottom,
+        height: value.height,
+        left: value.left,
+        right: value.right,
+        top: value.top,
+        width: value.width,
+      };
+    };
+    const popover = document.querySelector('.proto-comments-popover');
+    return {
+      controls: rect('.pt-comments-controls'),
+      pin: rect('.proto-comment-pin'),
+      popover: rect('.proto-comments-popover'),
+      popoverClientHeight: popover.clientHeight,
+      popoverFallbackMaxHeight: popover.style.maxHeight,
+      popoverFallbackMaxWidth: popover.style.maxWidth,
+      popoverOverflowY: getComputedStyle(popover).overflowY,
+      popoverScrollHeight: popover.scrollHeight,
+      tray: rect('.proto-comments-tray'),
+    };
+  });
+  await page.click('.pc-filter input');
+  geometry.controlActionWorked = await page.evaluate(() => window.shortLayer.showResolved);
+  return geometry;
+}
+
+function assertShortMobileSafe(geometry) {
+  assert.equal(overlap(geometry.controls, geometry.pin), false, 'short-mobile pin clears active controls');
+  assert.equal(overlap(geometry.controls, geometry.popover), false, 'short-mobile popover clears active controls');
+  assert.equal(overlap(geometry.controls, geometry.tray), false, 'short-mobile tray clears active controls');
+  assert.ok(geometry.popover.left >= 0 && geometry.popover.right <= 390, 'fallback stays horizontally bounded');
+  assert.ok(geometry.popover.top >= 0 && geometry.popover.bottom <= 320, 'fallback stays vertically bounded');
+  assert.match(geometry.popoverFallbackMaxHeight, /^\d+(?:\.\d+)?px$/, 'the bounded fallback constrained height');
+  assert.match(geometry.popoverFallbackMaxWidth, /^\d+(?:\.\d+)?px$/, 'the bounded fallback constrained width');
+  assert.equal(geometry.popoverOverflowY, 'auto');
+  assert.ok(
+    geometry.popoverScrollHeight > geometry.popoverClientHeight,
+    'the constrained fallback scrolls instead of covering controls'
+  );
+  assert.equal(geometry.controlActionWorked, true, 'the panel comment control remains actionable');
+}
+
+test('390x320 uses a bounded scrollable popover without masking panel controls', async t => {
+  const executablePath = chromeExecutable();
+  if (!executablePath) return t.skip('Chrome/Chromium is required for the short-mobile geometry proof.');
+  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+
+  assertShortMobileSafe(await observeShortMobileGeometry(await localPage(t, browser)));
+
+  const mutation = mutateOnce(COMMENTS_SOURCE, BOUNDED_POPOVER_FALLBACK, '        else if (false) {');
+  const observed = await observeShortMobileGeometry(await localPage(t, browser, '', mutation));
+  assert.throws(
+    () => assertShortMobileSafe(observed),
+    undefined,
+    'removing the bounded fallback must redden the real-template short-mobile invariant'
+  );
 });
 
 test('source mutations cannot restore a body toolbar, fixed control rule, panel fetch, or panel sheet', () => {

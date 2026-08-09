@@ -762,9 +762,10 @@
   }
 
   class CommentLayer {
-    constructor(config, options) {
+    constructor(config, options, startGuard) {
       this.config = config;
       this.options = options;
+      this.startGuard = typeof startGuard === 'function' ? startGuard : () => true;
       this.store = options.store || null;
       /* An overview page reads the same store through the same layer, but owns
          no anchors to pin against. Told so, the layer stops before every
@@ -807,12 +808,24 @@
       this.onDestroy = null;
     }
 
+    canStart() {
+      return !this.destroyed && this.startGuard();
+    }
+
     async start() {
       this.buildShell();
+      if (!this.canStart()) return false;
+      // A page can be left while Firebase is still loading. Register the one
+      // cancellation listener before that boundary; destroy removes it, and a
+      // stale continuation never replaces it with fresh resources.
+      global.addEventListener('pagehide', this.destroy);
       if (!this.store) {
-        this.client = await (this.options.createFirebaseClient || createFirebaseClient)(this.config);
-        this.store = this.client.store;
-        this.authUnsubscribe = this.client.observeUser(user => this.setUser(user));
+        const client = await (this.options.createFirebaseClient || createFirebaseClient)(this.config);
+        // Startup ownership may have changed while the Firebase client loaded.
+        if (!this.canStart()) return false;
+        this.client = client;
+        this.store = client.store;
+        this.authUnsubscribe = client.observeUser(user => this.setUser(user));
       } else {
         this.setUser(this.user);
       }
@@ -825,7 +838,7 @@
       });
       global.addEventListener('resize', this.positionPins);
       global.addEventListener('scroll', this.positionPins, true);
-      global.addEventListener('pagehide', this.destroy);
+      return true;
     }
 
     buildShell() {
@@ -1421,6 +1434,12 @@
       const viewWidth = (root && root.clientWidth) || global.innerWidth;
       const viewHeight = (root && root.clientHeight) || global.innerHeight;
 
+      // A prior constrained placement must not leak into an ordinary layout
+      // after the viewport grows or the panel moves.
+      this.popover.style.maxWidth = '';
+      this.popover.style.maxHeight = '';
+      this.popover.style.overflow = '';
+
       // Position first so the box has a layout to measure, then correct it. The
       // offset moves into left/top, so the transform is dropped: a translate
       // would move the measured result back out of the viewport.
@@ -1442,12 +1461,44 @@
         const beside = controls.left - box.width - gap;
         if (above >= gutter) top = above;
         else if (beside >= gutter) left = beside;
+        else if (this.positionPopoverWithinFreeSpace(anchorX, anchorY, controls, viewWidth, viewHeight, gap, gutter)) {
+          return;
+        }
       }
 
       // A box too large to satisfy both insets keeps the leading one: the head
       // of a thread is what has to be readable, and the popover scrolls.
       this.popover.style.left = left + 'px';
       this.popover.style.top = top + 'px';
+    }
+
+    positionPopoverWithinFreeSpace(anchorX, anchorY, controls, viewWidth, viewHeight, gap, gutter) {
+      const regions = [
+        { left: gutter, top: gutter, right: viewWidth - gutter, bottom: controls.top - gap },
+        { left: gutter, top: controls.bottom + gap, right: viewWidth - gutter, bottom: viewHeight - gutter },
+        { left: gutter, top: gutter, right: controls.left - gap, bottom: viewHeight - gutter },
+        { left: controls.right + gap, top: gutter, right: viewWidth - gutter, bottom: viewHeight - gutter },
+      ].map(region => Object.assign(region, {
+        height: region.bottom - region.top,
+        width: region.right - region.left,
+      })).filter(region => region.width > 0 && region.height > 0)
+        .sort((left, right) => right.width * right.height - left.width * left.height);
+
+      for (const region of regions) {
+        this.popover.style.maxWidth = region.width + 'px';
+        this.popover.style.maxHeight = region.height + 'px';
+        this.popover.style.overflow = 'auto';
+        const constrained = this.popover.getBoundingClientRect();
+        const left = Math.max(region.left, Math.min(anchorX - gap, region.right - constrained.width));
+        const top = Math.max(region.top, Math.min(anchorY + gap, region.bottom - constrained.height));
+        this.popover.style.left = left + 'px';
+        this.popover.style.top = top + 'px';
+        const placed = this.popover.getBoundingClientRect();
+        const bounded = placed.left >= region.left && placed.right <= region.right
+          && placed.top >= region.top && placed.bottom <= region.bottom;
+        if (bounded && !this.overlapsControls(placed.left, placed.top, placed.width, placed.height)) return true;
+      }
+      return false;
     }
 
     /* Two kinds of link live here and they must not share a base. In-page
@@ -1637,14 +1688,20 @@
       }
       if (generation != null && generation !== screenInitGeneration) return null;
       if (generation != null && activeScreenLayer) activeScreenLayer.destroy();
-      layer = new CommentLayer(config, options);
+      const ownsCurrentGeneration = () => generation == null
+        || (generation === screenInitGeneration && activeScreenLayer === layer);
+      layer = new CommentLayer(config, options, ownsCurrentGeneration);
       if (generation != null) {
         activeScreenLayer = layer;
         layer.onDestroy = () => {
           if (activeScreenLayer === layer) activeScreenLayer = null;
         };
       }
-      await layer.start();
+      const started = await layer.start();
+      if (!started || !ownsCurrentGeneration()) {
+        layer.destroy();
+        return null;
+      }
       return layer;
     } catch (error) {
       if (layer) layer.destroy();
