@@ -167,3 +167,69 @@ test('the browser validates the same inert contract and treats a missing JSON do
   );
   assert.equal(await api.loadCommentsConfig({ fetchConfig: async () => ({ ok: false, status: 404 }) }), null);
 });
+
+test('CLI and browser accept only canonicalizable literal DNS reviewer domains', () => {
+  const api = browserTestApi();
+  const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+  const accepted = [
+    [['acme.example'], ['acme.example']],
+    [['ACME.Example'], ['acme.example']],
+    [[], []],
+  ];
+  for (const [raw, expected] of accepted) {
+    const config = { ...validConfig(), allowedEmailDomains: raw };
+    assert.deepEqual(comments.validateCommentsConfig(config, schema).allowedEmailDomains, expected);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(api.validateCommentsConfig(config, schema).allowedEmailDomains)),
+      expected
+    );
+  }
+
+  const withoutDomains = { ...validConfig() };
+  delete withoutDomains.allowedEmailDomains;
+  assert.equal(comments.validateCommentsConfig(withoutDomains, schema).allowedEmailDomains, undefined);
+  assert.equal(api.validateCommentsConfig(withoutDomains, schema).allowedEmailDomains, undefined);
+
+  const malformed = [
+    '',
+    ' acme.example',
+    'acme.example ',
+    'person@acme.example',
+    '*.acme.example',
+    'acme..example',
+    '.acme.example',
+    'acme.example.',
+    '-acme.example',
+    'acme-.example',
+    'acme_example.test',
+    'acme\\.example',
+    'acme(example)',
+    'acme|example',
+    'acme[.]example',
+    'acmé.example',
+  ];
+  for (const domain of malformed) {
+    const config = { ...validConfig(), allowedEmailDomains: [domain] };
+    assert.throws(() => comments.validateCommentsConfig(config, schema), /COMMENTS_CONFIG_INVALID/);
+    assert.throws(() => api.validateCommentsConfig(config, schema), /COMMENTS_CONFIG_INVALID/);
+  }
+});
+
+test('canonical duplicate domains and unknown schema formats fail closed in both validators', () => {
+  const api = browserTestApi();
+  const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+  const duplicate = { ...validConfig(), allowedEmailDomains: ['acme.example', 'ACME.EXAMPLE'] };
+  assert.throws(() => comments.validateCommentsConfig(duplicate, schema), /must not contain duplicates/);
+  assert.throws(() => api.validateCommentsConfig(duplicate, schema), /must not contain duplicates/);
+
+  const mutatedSchema = JSON.parse(JSON.stringify(schema));
+  mutatedSchema.properties.allowedEmailDomains.items.format = 'regex-domain';
+  assert.throws(
+    () => comments.validateCommentsConfig(validConfig(), mutatedSchema),
+    /COMMENTS_CONFIG_SCHEMA_INVALID: .*unsupported format regex-domain/
+  );
+  assert.throws(
+    () => api.validateCommentsConfig(validConfig(), mutatedSchema),
+    /COMMENTS_CONFIG_SCHEMA_INVALID: .*unsupported format regex-domain/
+  );
+});

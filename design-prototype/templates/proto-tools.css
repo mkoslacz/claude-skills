@@ -7,6 +7,7 @@
    ============================================================ */
 .proto-tools {
   position: fixed; left: 18px; bottom: 18px; z-index: 9000; width: 194px;
+  box-sizing: border-box; max-height: calc(100vh - 36px); overflow-y: auto;
   background: #fff; border: 1px solid #D8D8D8; border-radius: 14px;
   box-shadow: 0 8px 28px rgba(20, 20, 20, .16); padding: 11px;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -17,6 +18,10 @@
 }
 .proto-tools .pt-row { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .proto-tools .pt-row + .pt-row { margin-top: 9px; }
+.proto-tools .pt-reviewer-controls {
+  display: grid; gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #D8D8D8;
+}
+.proto-tools .pt-comment-actions { display: grid; gap: 6px; }
 .proto-tools .pt-lbl { font-size: 12px; font-weight: 600; color: #3C3C3C; }
 .proto-tools .pt-seg {
   display: inline-flex; border: 1px solid #D8D8D8; border-radius: 8px; overflow: hidden; max-width: 100%;
@@ -83,7 +88,7 @@
 .proto-tools.up { bottom: 88px; }
 
 @media (max-width: 700px) {
-  .proto-tools { left: auto; right: 12px; bottom: 12px; width: 176px; }
+  .proto-tools { left: auto; right: 12px; bottom: 12px; width: 196px; max-height: calc(100vh - 24px); }
 }
 
 /* ============================================================

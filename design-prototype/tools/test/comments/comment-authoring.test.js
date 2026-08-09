@@ -248,6 +248,21 @@ test('cancel, Escape, error, sign-out, and repeated entry converge on one cleanu
   assert.equal(harness.listenerCount('click'), 0, 'sign-out cleans up');
 });
 
+test('selection ignores the complete prototype panel rather than only one comment button', () => {
+  const { harness, layer } = makeAuthoringLayer();
+  const panel = new Node('aside');
+  panel.className = 'proto-tools';
+  const nestedControl = new Node('button');
+  panel.appendChild(nestedControl);
+
+  layer.beginSelection();
+  harness.emit('click', clickEvent(nestedControl));
+  assert.equal(layer.selectionPrompt.hidden, false, 'panel interaction leaves selection active');
+  assert.equal(layer.popover.hidden, true, 'panel interaction never opens a composer');
+  assert.equal(harness.listenerCount('click'), 1, 'the next product target can still be selected');
+  layer.cleanupSelection();
+});
+
 test('browser and Admin validators agree on every trusted-boundary fixture row', () => {
   const { api } = browserHarness();
   for (const row of CASES) {

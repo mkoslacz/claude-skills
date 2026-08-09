@@ -34,18 +34,33 @@ const vm = require('node:vm');
 const PROTO_TOOLS_PATH = path.resolve(__dirname, '..', '..', '..', 'templates', 'proto-tools.js');
 
 function stubElement() {
+  const selectors = new Map();
   const el = {
     className: '',
     classList: { toggle() {}, contains: () => false },
     dataset: {},
     innerHTML: '',
     children: [],
+    parentElement: null,
     appendChild(child) {
+      child.parentElement = el;
       el.children.push(child);
       return child;
     },
-    querySelector: () => stubElement(),
+    getBoundingClientRect: () => ({ bottom: 80, height: 60, left: 10, right: 210, top: 20, width: 200 }),
+    querySelector(selector) {
+      if (!selectors.has(selector)) selectors.set(selector, stubElement());
+      return selectors.get(selector);
+    },
     querySelectorAll: () => [],
+    remove() {
+      if (el.parentElement) el.parentElement.removeChild(el);
+    },
+    removeChild(child) {
+      const index = el.children.indexOf(child);
+      if (index >= 0) el.children.splice(index, 1);
+      child.parentElement = null;
+    },
     setAttribute() {},
   };
   return el;
@@ -170,4 +185,57 @@ test('the review-page entries are plain links, not in-panel sheet toggles', () =
   // toggle button, no aria-expanded/aria-controls wiring, is built at all.
   assert.ok(!box.innerHTML.includes('pt-sheet'), 'no in-panel sheet markup remains');
   assert.ok(!box.innerHTML.includes('aria-expanded'), 'no toggle wiring remains');
+});
+
+test('the closed reviewer-control capability exposes only fixed controls after normal panel init', () => {
+  const { body, protoTools } = loadProtoTools();
+  const calls = [];
+  const callbacks = {
+    add: () => calls.push('add'),
+    loadOlder: () => calls.push('loadOlder'),
+    showResolved: checked => calls.push(`showResolved:${checked}`),
+    signIn: () => calls.push('signIn'),
+  };
+
+  assert.throws(
+    () => protoTools.mountReviewerControls('arbitrary', callbacks),
+    error => error.code === 'REVIEWER_CONTROLS_UNKNOWN'
+  );
+  assert.throws(
+    () => protoTools.mountReviewerControls('comments', callbacks),
+    error => error.code === 'REVIEWER_CONTROLS_PANEL_REQUIRED'
+  );
+  protoTools.init({ comments: true });
+  assert.throws(
+    () => protoTools.mountReviewerControls('comments', { ...callbacks, html: '<button>Injected</button>' }),
+    error => error.code === 'REVIEWER_CONTROLS_CALLBACKS_INVALID'
+  );
+
+  const capability = protoTools.mountReviewerControls('comments', callbacks);
+  const panel = body.children[0];
+  const root = panel.children[0];
+  const signIn = root.querySelector('.pc-signin');
+  const add = root.querySelector('.pc-add');
+  const loadOlder = root.querySelector('.pc-more');
+  const resolved = root.querySelector('.pc-filter input');
+  signIn.onclick();
+  add.onclick();
+  loadOlder.onclick();
+  resolved.onchange({ target: { checked: true } });
+  assert.deepEqual(calls, ['signIn', 'add', 'loadOlder', 'showResolved:true']);
+  assert.deepEqual(Object.keys(capability).sort(), ['bounds', 'destroy', 'setLoadOlderVisible', 'setSignedIn']);
+  assert.equal(Object.isFrozen(capability), true);
+  assert.equal('root' in capability, false);
+  assert.deepEqual({ ...capability.bounds() }, { bottom: 80, height: 60, left: 10, right: 210, top: 20, width: 200 });
+
+  capability.setSignedIn(true);
+  capability.setLoadOlderVisible(true);
+  assert.equal(signIn.hidden, true);
+  assert.equal(add.disabled, false);
+  assert.equal(loadOlder.hidden, false);
+
+  const replacement = protoTools.mountReviewerControls('comments', callbacks);
+  assert.equal(panel.children.length, 1, 'a replacement destroys the previous controls');
+  replacement.destroy();
+  assert.equal(panel.children.length, 0);
 });

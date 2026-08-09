@@ -28,6 +28,10 @@ COMMENTS_CONFIG_SCHEMA = (
     REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.schema.json"
 )
 COMMENTS_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "comments.js"
+COMMENTS_RULES_RENDERER = (
+    REPOSITORY_ROOT / "design-prototype" / "tools" / "render-comments-rules.js"
+)
+FIREBASE_CONFIG = REPOSITORY_ROOT / "design-prototype" / "tools" / "firebase.json"
 CHANGELOG_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-changelog.js"
 PANEL_TEMPLATE = REPOSITORY_ROOT / "design-prototype" / "templates" / "proto-tools.js"
 USECASES_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-usecases.js"
@@ -80,6 +84,10 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             COMMENTS_CONFIG_SCHEMA.read_text(encoding="utf-8")
         )
         self.comments_tool = COMMENTS_TOOL.read_text(encoding="utf-8")
+        self.comments_rules_renderer = COMMENTS_RULES_RENDERER.read_text(
+            encoding="utf-8"
+        )
+        self.firebase_config = json.loads(FIREBASE_CONFIG.read_text(encoding="utf-8"))
         self.changelog_tool = CHANGELOG_TOOL.read_text(encoding="utf-8")
         self.panel = PANEL_TEMPLATE.read_text(encoding="utf-8")
         self.usecases_tool = USECASES_TOOL.read_text(encoding="utf-8")
@@ -171,6 +179,30 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             'Remove every old `<script src="comments.config.js">` tag',
             self.phase_eleven,
         )
+
+    def test_reviewer_domains_have_one_validated_rendered_deploy_path(self) -> None:
+        domains = self.comments_schema["properties"]["allowedEmailDomains"]
+        self.assertNotIn("minItems", domains)
+        self.assertEqual("literal-dns-domain", domains["items"]["format"])
+        self.assertIn("function literalDnsDomain", self.comments_tool)
+        self.assertIn("function literalDnsDomain", self.comments_layer)
+        self.assertIn("PROTO_COMMENTS_RULES_TEMPLATE_V1", self.comments_rules)
+        self.assertIn("@@REVIEWER_DOMAIN_PREDICATE@@", self.comments_rules)
+        self.assertEqual(
+            "generated/comments.rules", self.firebase_config["firestore"]["rules"]
+        )
+        predeploy = self.firebase_config["firestore"]["predeploy"]
+        self.assertEqual(1, len(predeploy))
+        self.assertIn("render-comments-rules.js", predeploy[0])
+        self.assertIn("--template ../templates/comments.rules", predeploy[0])
+        self.assertTrue(COMMENTS_RULES.exists())
+        self.assertIn("validateDeployConfig", self.comments_rules_renderer)
+        phase = normalized(self.phase_eleven)
+        self.assertIn("Missing or `[]` grants no domain access.", phase)
+        self.assertIn(
+            "Reviewer-domain matching alone is case-insensitive and exact", phase
+        )
+        self.assertIn("owner lookup remains exact and case-sensitive", phase)
 
     def test_publishing_instructions_disclose_comment_privacy(self) -> None:
         phase = normalized(self.phase_nine)
@@ -298,15 +330,32 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertEqual(
             1, self.panel.count("function pageLinkConfig(value, defaults)")
         )
-        self.assertEqual(
-            0,
-            self.panel.count("global.fetch("),
+        self.assertIsNone(
+            re.search(r"\b(?:global\.)?fetch\s*\(", self.panel),
             "the panel fetches nothing: a fetch here is the in-panel rendering "
             "returning, which is the whole subject of the finding that removed it",
         )
         for gone in ("addContentSheet", "renderChangelog", "renderUsecases"):
             with self.subTest(removed=gone):
                 self.assertNotIn(gone, self.panel)
+
+    def test_screen_comment_controls_have_one_closed_panel_capability(self) -> None:
+        phase = normalized(self.phase_six)
+        for fragment in (
+            "closed `comments` reviewer-control capability",
+            "accepts no HTML or product UI",
+            "create no fallback toolbar",
+            "ordinary carried-state link to `comments.html`",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, phase)
+        self.assertEqual(
+            1, self.panel.count("function mountReviewerControls(type, callbacks)")
+        )
+        self.assertIn(
+            'const REVIEWER_CONTROL_TYPES = new Set(["comments"]);', self.panel
+        )
+        self.assertNotIn("proto-comments-tools", self.comments_layer)
 
     def test_documented_usecase_schema_is_contained_in_the_generator_and_page(
         self,

@@ -2,7 +2,6 @@
    Prototype · stakeholder comments — deliberately scaffolding,
    never a product component. Include after proto-tools.css.
    ============================================================ */
-.proto-comments-tools,
 .proto-comments-tray,
 .proto-comments-popover,
 .proto-comments-selection,
@@ -10,18 +9,18 @@
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   z-index: 9100;
 }
-.proto-comments-tools {
-  position: fixed; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 7px;
-  max-width: calc(100vw - 36px); padding: 9px; color: #313131; background: #FFF9E8;
-  border: 1px solid #E3C86A; border-radius: 12px; box-shadow: 0 8px 28px rgba(20,20,20,.16);
-}
-.proto-comments-tools button,
+.pt-comments-controls button,
 .proto-comments-tray button,
 .proto-comments-popover button {
   min-height: 28px; border: 1px solid #9C7A12; border-radius: 7px; padding: 0 9px;
   color: #342500; background: #FFF; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
 }
-.proto-comments-tools button:disabled { cursor: not-allowed; opacity: .52; }
+.pt-comments-controls button {
+  min-height: 30px; border: 1px solid #9C7A12; border-radius: 7px; padding: 5px 8px;
+  color: #342500; background: #FFF9E8; font: inherit; font-size: 11px; font-weight: 700;
+  text-align: left; cursor: pointer;
+}
+.pt-comments-controls button:disabled { cursor: not-allowed; opacity: .52; }
 .pc-filter { display: inline-flex; align-items: center; gap: 4px; color: #5C4A17; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .proto-comment-pin {
   position: fixed; width: 23px; height: 23px; margin: -11px 0 0 -11px; border: 2px solid #FFF;
@@ -43,7 +42,7 @@
   color: #FFF; background: transparent; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer;
 }
 .proto-comments-tray {
-  position: fixed; right: 18px; top: 18px; width: min(300px, calc(100vw - 36px)); padding: 12px;
+  position: fixed; right: 18px; top: 18px; box-sizing: border-box; width: min(300px, calc(100vw - 36px)); padding: 12px;
   color: #4A1720; background: #FFF1F3; border: 1px solid #E5A9B3; border-radius: 12px;
   box-shadow: 0 8px 28px rgba(20,20,20,.16);
 }
@@ -53,7 +52,7 @@
 .proto-comments-tray li + li { margin-top: 5px; }
 .proto-comments-tray button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-color: #C97987; white-space: nowrap; }
 .proto-comments-popover {
-  position: fixed; width: min(350px, calc(100vw - 36px)); max-height: min(560px, calc(100vh - 36px));
+  position: fixed; box-sizing: border-box; width: min(350px, calc(100vw - 36px)); max-height: min(560px, calc(100vh - 36px));
   overflow: auto; padding: 12px; color: #252525; background: #FFF; border: 1px solid #D1A526;
   border-radius: 12px; box-shadow: 0 12px 38px rgba(20,20,20,.25);
 }
@@ -71,20 +70,18 @@
 .pc-deleting { margin: 8px 0; color: #5A4A14; font-size: 13px; line-height: 1.4; }
 .pc-error { margin: 0; color: #8D1826; font-size: 13px; line-height: 1.4; }
 body[data-commenting="1"] * { cursor: crosshair !important; }
-body[data-commenting="1"] .proto-comments-tools,
+body[data-commenting="1"] .proto-tools,
 body[data-commenting="1"] .proto-comments-tray,
 body[data-commenting="1"] .proto-comments-popover,
 body[data-commenting="1"] .proto-comments-selection,
 body[data-commenting="1"] .proto-comments-selection * { cursor: default !important; }
 .proto-comment-target { outline: 3px solid #F3B81E !important; outline-offset: 3px; }
 @media (max-width: 700px) {
-  .proto-comments-tools { right: 12px; bottom: 12px; flex-wrap: wrap; justify-content: flex-end; }
   .proto-comments-tray { top: 12px; right: 12px; }
   .proto-comments-selection { top: 12px; gap: 10px; padding: 13px; }
   .proto-comments-selection strong { font-size: 16px; }
 }
 /* Export mode needs a belt-and-braces declaration even though init returns early. */
-body[data-export="1"] .proto-comments-tools,
 body[data-export="1"] .proto-comments-tray,
 body[data-export="1"] .proto-comments-popover,
 body[data-export="1"] .proto-comments-selection,

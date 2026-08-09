@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const renderer = require('../render-comments-rules.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const SUITES = Object.freeze({
@@ -16,6 +17,18 @@ const SUITES = Object.freeze({
     path.join(ROOT, 'test', 'comments', 'owner-deletion.test.js'),
     path.join(ROOT, 'test', 'comments', 'owner-rules.emulator.js'),
   ],
+  domain: [path.join(ROOT, 'test', 'comments', 'domain-rules.emulator.js')],
+});
+
+const FIXTURE_CONFIG = Object.freeze({
+  prototypeId: 'prototype-comments-emulator',
+  firebase: {
+    apiKey: 'public-test-key',
+    authDomain: 'prototype-comments-emulator.firebaseapp.com',
+    projectId: 'prototype-comments-emulator',
+    appId: '1:123:web:abc',
+  },
+  allowedEmailDomains: ['acme.example'],
 });
 
 function run(suiteName, overrides = {}) {
@@ -40,12 +53,20 @@ function run(suiteName, overrides = {}) {
   let result;
   let cleanupError = null;
   try {
-    fs.copyFileSync(path.resolve(ROOT, sourceConfig.firestore.rules), path.join(temporary, 'comments.rules'));
+    renderer.validateDeployConfig(sourceConfig);
+    const configPath = path.join(temporary, 'comments.config.json');
+    const schemaPath = path.join(temporary, 'comments.config.schema.json');
+    const templatePath = path.join(temporary, 'comments.rules.template');
+    const outputPath = path.join(temporary, 'generated', 'comments.rules');
+    const firebaseConfigPath = path.join(temporary, 'firebase.json');
+    fs.writeFileSync(configPath, JSON.stringify(overrides.fixtureConfig || FIXTURE_CONFIG), 'utf8');
+    fs.copyFileSync(path.resolve(ROOT, '..', 'templates', 'comments.config.schema.json'), schemaPath);
+    fs.copyFileSync(path.resolve(ROOT, '..', 'templates', 'comments.rules'), templatePath);
     fs.writeFileSync(
-      path.join(temporary, 'firebase.json'),
+      firebaseConfigPath,
       JSON.stringify(
         {
-          firestore: { rules: 'comments.rules' },
+          firestore: sourceConfig.firestore,
           emulators: {
             firestore: { host: '127.0.0.1', port, websocketPort: port + 1 },
             hub: { host: '127.0.0.1', port: port + 2 },
@@ -58,6 +79,7 @@ function run(suiteName, overrides = {}) {
         2
       )
     );
+    renderer.renderRules({ configPath, firebaseConfigPath, outputPath, schemaPath, templatePath });
     const testCommand = [
       JSON.stringify(process.execPath),
       '--test',

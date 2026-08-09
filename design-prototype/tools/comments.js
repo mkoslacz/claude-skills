@@ -231,12 +231,24 @@ function schemaProperties(schema, label) {
   return objectSchema;
 }
 
+function literalDnsDomain(value, label) {
+  if (value !== value.trim()) configError(`${label} must not contain leading or trailing whitespace.`);
+  if (value.length > 253) configError(`${label} exceeds the DNS name limit.`);
+  const canonical = value.toLowerCase();
+  const labels = canonical.split('.');
+  if (labels.some(part => !part || part.length > 63 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) {
+    configError(`${label} must be a literal DNS domain.`);
+  }
+  return canonical;
+}
+
 function validateConfigValue(value, schema, label) {
   const rule = schemaObject(schema, `${label} schema`);
   if (rule.type === 'string') {
     if (typeof value !== 'string') configError(`${label} must be a string.`);
     const normalized = value.trim();
     if (rule.minLength && normalized.length < rule.minLength) configError(`${label} must be a non-empty string.`);
+    if (rule.format === 'literal-dns-domain') return literalDnsDomain(value, label);
     if (rule.format === 'http-url-without-credentials') {
       try {
         const parsed = new URL(normalized);
@@ -246,7 +258,7 @@ function validateConfigValue(value, schema, label) {
       } catch (_error) {
         configError(`${label} must be an http(s) URL without credentials.`);
       }
-    }
+    } else if (rule.format != null) schemaError(`${label} schema has unsupported format ${String(rule.format)}.`);
     return normalized;
   }
 

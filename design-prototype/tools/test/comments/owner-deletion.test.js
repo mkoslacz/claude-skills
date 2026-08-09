@@ -454,13 +454,15 @@ test('the emulator runner isolates config, selects the exact suite, and cleans u
       spawnSync: (binary, args, options) => {
         successfulCall = { args, binary, options };
         const config = JSON.parse(fs.readFileSync(path.join(options.cwd, 'firebase.json'), 'utf8'));
-        assert.equal(config.firestore.rules, 'comments.rules');
+        assert.equal(config.firestore.rules, 'generated/comments.rules');
         assert.deepEqual(config.emulators.firestore, {
           host: '127.0.0.1',
           port: 8521,
           websocketPort: 8522,
         });
-        assert.ok(fs.existsSync(path.join(options.cwd, 'comments.rules')));
+        const generatedRules = fs.readFileSync(path.join(options.cwd, 'generated', 'comments.rules'), 'utf8');
+        assert.match(generatedRules, /PROTO_COMMENTS_RULES_GENERATED_V1/);
+        assert.doesNotMatch(generatedRules, /NON-DEPLOYABLE INPUT|@@REVIEWER_DOMAIN_PREDICATE@@/);
         return { status: 0, stderr: 'emulator warning\n', stdout: 'six tests passed\n' };
       },
       stderr: { write: value => stderr.push(value) },

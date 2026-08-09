@@ -7,6 +7,6 @@
     "projectId": "replace-with-project-id",
     "appId": "replace-with-firebase-app-id"
   },
-  "allowedEmailDomains": ["your-company.example"],
+  "allowedEmailDomains": [],
   "stateKeys": ["auth", "session", "density", "inv"]
 }

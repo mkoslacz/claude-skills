@@ -1,6 +1,9 @@
 {
   "firestore": {
-    "rules": "../templates/comments.rules"
+    "rules": "generated/comments.rules",
+    "predeploy": [
+      "node render-comments-rules.js --config ../comments.config.json --schema ../comments.config.schema.json --template ../templates/comments.rules --output generated/comments.rules --firebase-config firebase.json"
+    ]
   },
   "emulators": {
     "firestore": {

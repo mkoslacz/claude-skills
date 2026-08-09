@@ -1,6 +1,6 @@
-// Firestore rules for the prototype stakeholder comment layer.
-// Replace the example hosted domains before deploying. An empty domain list and
-// no allowed/{email} document deny everybody; there is deliberately no open mode.
+// PROTO_COMMENTS_RULES_TEMPLATE_V1 — NON-DEPLOYABLE INPUT.
+// Render this template with tools/render-comments-rules.js. firebase.json must
+// point only at the generated output; this marker and placeholder are refused.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -11,8 +11,7 @@ service cloud.firestore {
     }
 
     function hostedDomain() {
-      // Add real, escaped domains here when deploying; these example domains are not access.
-      return request.auth.token.email.matches('^[^@]+@(your-company\\.example|partner\\.example)$');
+      return @@REVIEWER_DOMAIN_PREDICATE@@;
     }
 
     function explicitlyAllowed() {

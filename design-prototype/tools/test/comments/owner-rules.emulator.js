@@ -68,7 +68,7 @@ test('owner authorization and deletion matrix is enforced server-side', { skip: 
   const ownerDb = auth(environment, 'owner-uid', ownerEmail);
   const ordinaryDb = auth(environment, 'ordinary-uid', 'ordinary@example.test');
   const malformedDb = auth(environment, 'malformed-uid', 'malformed@example.test');
-  const domainDb = auth(environment, 'domain-uid', 'person@your-company.example');
+  const domainDb = auth(environment, 'domain-uid', 'person@acme.example');
   const authorDb = auth(environment, 'author-uid', 'author@example.test');
   const unverifiedDb = auth(environment, 'owner-uid', ownerEmail, false);
   const wrongCaseDb = auth(environment, 'case-uid', 'Owner@example.test');

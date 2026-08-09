@@ -230,6 +230,17 @@ test('an overview row links to the pin on the origin the reviewer is reading fro
   assert.ok(!links[0].href.startsWith('https://published.example.test'), 'not the configured site');
 });
 
+test('comments.html remains an overview-only page with no panel or sheet client', () => {
+  const source = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert.match(source, /protoComments\.init\(\{ overview: true \}\)/);
+  assert.doesNotMatch(source, /protoTools\.init|proto-tools\.js|pt-sheet/);
+  assert.equal(
+    (source.match(/<script\s+src="proto-comments\.js"/g) || []).length,
+    1,
+    'the overview uses the one shared comment layer'
+  );
+});
+
 test('a delivered thread has its detail fetched through loadDetail, and history.replaceState is never touched', async () => {
   // loadDetail is the fetch without the navigation, the scroll or the
   // popover — CommentLayer.openThread carries all three, written for a pin on

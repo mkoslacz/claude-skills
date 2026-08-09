@@ -100,15 +100,26 @@ client**, because two clients mean two auth states and the reviewer gets to watc
 them disagree — and passes `overview: true`, for the same reason the document
 pages do.
 
+The overview is link-only from the settings panel. It never mounts that panel,
+its reviewer-control capability, a `pt-sheet`, or a second client. On ordinary
+prototype screens, the four screen controls live in the one existing panel;
+the pin, detached tray, selection instruction, and popover stay separate only
+because their position belongs to an anchor or active thread. At mobile width
+the panel scrolls as one surface and those overlays clear its active controls.
+Calling the screen layer before normal `protoTools.init()` is a visible safe
+failure, never permission to rebuild the retired fixed toolbar.
+
 **Owner controls, deletion, and anchors.**
 
 When deletion is enabled, create the exact Firestore record
 `allowed/{verified-email}` with `{ "user": "owner" }` by console or Admin SDK
-before deploying `templates/comments.rules`. This is a Firebase-project-wide
+after deploying the freshly rendered rules. This is a Firebase-project-wide
 role, not a `prototypeId` role: use a separate Firebase project where that
 scope is too broad. The signed-in account's verified email must match exactly;
 missing, malformed, stale, differently cased, hosted-domain, and ordinary
-allowlist records grant nothing. Publish `proto-comments.js`,
+allowlist records grant nothing. A configured reviewer domain is matched
+case-insensitively and exactly for reviewer actions only: it implies neither a
+subdomain nor any deletion or `allowed/` capability. Publish `proto-comments.js`,
 `proto-comments.css`, `proto-discussion.js`, `proto-discussion.css`,
 `comments.html`, and the review-page CSS, then smoke-test an owner and a
 reviewer. Remove legacy `comments.config.js`, `protoCommentsConfig`, and
@@ -159,9 +170,10 @@ Deletion is a persisted lifecycle rather than a client-side disappearance:
 removed in batches, and the parent document is deleted last. Interrupted work
 stays visible as **Retry deletion** and is safe to resume. A limited query
 dropping a row is not deletion evidence; only the authoritative listener for
-that thread document may remove it locally. Roll out in the safe order: create
-the exact owner record, deploy `comments.rules`, publish the comment and review
-page templates/assets, then smoke-test an owner and an ordinary reviewer.
+that thread document may remove it locally. Roll out in the safe order: render
+the validated configuration, deploy only `tools/generated/comments.rules`,
+create the exact owner record, publish the templates/assets, then smoke-test an
+owner, a domain reviewer, and an ordinary allowlisted reviewer.
 
 **Two link kinds, and they must not share a base.** `pageBase()`/`deepLink()`
 resolve against the origin the reviewer is on, and every in-page consumer takes
@@ -231,9 +243,13 @@ five places for one answer:
 
 1. **One-time Firebase setup** (PHASE 11): create the Firebase project,
    enable the Google sign-in provider, add the Pages domain to the provider's
-   authorized-domains list, create the exact project-wide owner record when
-   deletion is required, deploy `templates/comments.rules`, and configure
-   `comments.config.json` from the shipped example and its paired schema.
+   authorized-domains list, configure `comments.config.json` from the shipped
+   example and paired schema, render `templates/comments.rules` with
+   `tools/render-comments-rules.js`, deploy only
+   `tools/generated/comments.rules` through `tools/firebase.json`, then create
+   the exact owner record when needed and run reviewer/owner smoke tests.
+   Missing or empty `allowedEmailDomains` grants no domain access; malformed
+   literal-domain input fails before rendering.
 2. **`FIREBASE_SERVICE_ACCOUNT`** is a path to a Firebase Admin
    service-account JSON file — an inline key is refused. Point it at a file
    you never commit.

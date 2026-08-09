@@ -325,14 +325,16 @@ The standard rows, and why each earns its place:
 | **Use cases** | button → `usecases.html` | Same reason, plus what a panel drawer never fits: captures, grouping, and discussion under an entry |
 | **Comments** | button → `comments.html` | Every thread in one place — the question a workshop round opens with |
 
-The review-page rows are **links, not fake switches and not sheets**. The panel
-used to fetch each source and re-render it inside a lazily-toggled drawer: a
-second, cramped rendering of content that already had a dedicated page with its
-own affordances. One `pageLinkConfig` now normalises all three the same three
-ways (`true` | href string | object override) and builds a button; no configured
-page means no row, and the carried query string travels across the hop so the
-demo state the reviewer set survives. Keep the rows opt-in so an existing
-prototype still opens unchanged from `file://`.
+The review-page rows are **links, not fake switches and not sheets**.
+`pageLinkConfig` accepts `true`, an href, or an object override and carries demo
+state to the dedicated page; the panel never fetches or re-renders it.
+
+After `protoTools.init()`, screen comments use its closed `comments`
+reviewer-control capability: only Sign in, Add comment, Load older, and Show
+resolved; it accepts no HTML or product UI.
+Pre-panel init fails; export, missing config, and `overview: true` create no
+fallback toolbar. Anchor overlays stay separate. Comments remains an ordinary
+carried-state link to `comments.html`, never a panel client or sheet.
 
 Mechanics the template already enforces:
 
@@ -456,47 +458,46 @@ without this configuration remains an ordinary `file://`-openable artifact.
 ### One-time setup and drop-in
 
 1. Create the Firebase project, enable Firebase Authentication's Google
-   provider, deploy `templates/comments.rules`, and add the Pages domain to the
-   provider's authorized domains. The last step is essential: an unlisted
-   domain looks like an OAuth popup that simply closes.
+   provider, and add the Pages domain to the provider's authorized domains. An
+   unlisted domain looks like an OAuth popup that simply closes.
 2. Copy `templates/comments.config.example.json` to `comments.config.json` and
-   `templates/comments.config.schema.json` beside it. The committed schema is
-   the one declarative contract for both browser and CLI: do not edit it per
-   prototype. Set a distinct `prototypeId`, Firebase's public web config and
-   the allowed review domains in the config. The web config is public; the
-   Firestore rules and allowlist protect the threads. The configuration accepts
-   only the schema's JSON fields; it must never contain a service account,
-   private key, credential path or custom JavaScript.
-3. Copy `templates/proto-comments.js` and `templates/proto-comments.css`.
+   its schema beside it; that unedited schema governs browser and CLI. Set a
+   distinct `prototypeId`, public Firebase web config, and optional domains.
+   Each domain is one DNS literal: no address, whitespace, wildcard, regex,
+   empty label, or canonical duplicate. Missing or `[]` grants no domain access.
+   They are public; Authentication, rules, and exact-email records enforce
+   access. Never add secrets, credentials, or JavaScript.
+3. From `tools/`, render and deploy the same validated configuration:
+
+   ```bash
+   node render-comments-rules.js --config ../comments.config.json --schema ../comments.config.schema.json --template ../templates/comments.rules --output generated/comments.rules --firebase-config firebase.json
+   npx firebase deploy --config firebase.json --only firestore:rules
+   ```
+
+   The marker-bearing template is never deployed. `firebase.json` uses
+   `generated/comments.rules`; predeploy re-renders and fails closed. Create
+   exact owner/reviewer records. Reviewer-domain matching alone is
+   case-insensitive and exact; owner lookup remains exact and case-sensitive.
+4. Copy `templates/proto-comments.js` and `templates/proto-comments.css`.
    Remove every old `<script src="comments.config.js">` tag and every
-   `protoCommentsConfig` / `PROTO_COMMENTS_CONFIG` assignment. Publish the JSON
-   beside the prototype, initialize `protoTools`, then load the comment layer
-   and call `protoComments.init(...)` **after** the panel has populated
-   `body.dataset`; it fetches and validates `comments.config.json` against the
-   paired schema as data. The layer is a drop-in beside the panel, not an
-   application dependency.
-4. A reviewer signs in and enters comment mode. A persistent, high-contrast
-   instruction says to select a target; no composer opens until the reviewer
-   clicks one valid point. Cancel, Escape, sign-out, an error, or entering
-   comment mode again removes the selection state. After the target click, the
-   reviewer writes the thread, replies in the pin popover, and resolves it when
-   the answer is accepted. The layer subscribes to the store, so workshop pins
-   update for everyone in the room.
+   `protoCommentsConfig` / `PROTO_COMMENTS_CONFIG` assignment. Publish the JSON,
+   initialize `protoTools`, then call `protoComments.init(...)` **after** the
+   panel populates `body.dataset`. It validates JSON against the paired schema;
+   controls mount through the fixed panel capability, with no fallback.
+5. Sign in and select a target; no composer opens until the reviewer clicks one
+   valid point. Cancel, Escape, sign-out, an error, or re-entry clears selection.
+   Write, reply, and resolve in the popover; subscription keeps pins live.
 
-Only an exact owner gets **Delete thread**:
-`allowed/{verified-email}` with `{ "user": "owner" }`. Owner is a
-Firebase-project-wide role, not scoped by `prototypeId`; smoke-test one owner
-and one ordinary reviewer. It makes a one-way `open|resolved → deleting`
-transition: messages are deleted in bounded batches and the parent is deleted
-last; an authoritative listener on that thread document confirms it. Only when
-enabling owner deletion or review pages, read
-`references/design-prototype-review-pages.md` for the full contract.
+Only exact `allowed/{verified-email}` with `{ "user": "owner" }` may delete.
+Owner is a Firebase-project-wide role, not scoped by `prototypeId`; smoke-test
+one owner and one ordinary reviewer. It makes a one-way `open|resolved →
+deleting` transition: messages are deleted in bounded batches and the parent is
+deleted last; an authoritative listener on that thread document confirms it.
 
-`?nopanel=1` is export mode for this layer too: it returns before building a
-pin, detached tray or sign-in control. Missing `comments.config.json` and
-`file://` are intentional quiet no-ops; malformed or unknown configuration is
-rejected before Firebase starts. A present config also requires its paired
-`comments.config.schema.json`; use the published URL for OAuth.
+`?nopanel=1` is export mode for this layer too: it returns before building a pin,
+detached tray or sign-in control. Missing `comments.config.json` and `file://`
+are intentional quiet no-ops; malformed config fails before Firebase. Present
+config requires its paired schema, and OAuth requires the published URL.
 
 #### Anchor contract
 

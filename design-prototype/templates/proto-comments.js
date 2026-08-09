@@ -37,6 +37,8 @@
     text: 4000,
   });
   const STORE_PRIVATE = new WeakMap();
+  let activeScreenLayer = null;
+  let screenInitGeneration = 0;
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
 
@@ -157,12 +159,24 @@
     return objectSchema;
   }
 
+  function literalDnsDomain(value, label) {
+    if (value !== value.trim()) configError(label + ' must not contain leading or trailing whitespace.');
+    if (value.length > 253) configError(label + ' exceeds the DNS name limit.');
+    const canonical = value.toLowerCase();
+    const labels = canonical.split('.');
+    if (labels.some(part => !part || part.length > 63 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) {
+      configError(label + ' must be a literal DNS domain.');
+    }
+    return canonical;
+  }
+
   function validateConfigValue(value, schema, label) {
     const rule = schemaObject(schema, label + ' schema');
     if (rule.type === 'string') {
       if (typeof value !== 'string') configError(label + ' must be a string.');
       const normalized = value.trim();
       if (rule.minLength && normalized.length < rule.minLength) configError(label + ' must be a non-empty string.');
+      if (rule.format === 'literal-dns-domain') return literalDnsDomain(value, label);
       if (rule.format === 'http-url-without-credentials') {
         try {
           const parsed = new URL(normalized);
@@ -172,7 +186,7 @@
         } catch (error) {
           configError(label + ' must be an http(s) URL without credentials.');
         }
-      }
+      } else if (rule.format != null) schemaError(label + ' schema has unsupported format ' + String(rule.format) + '.');
       return normalized;
     }
 
@@ -775,6 +789,7 @@
       this.authoritativeUnsubscribe = null;
       this.deepLinkHandled = false;
       this.toolbar = null;
+      this.controlMount = null;
       this.tray = null;
       this.popover = null;
       this.selectionPrompt = null;
@@ -788,6 +803,8 @@
       this.deletionErrors = new Map();
       this.positionPins = this.positionPins.bind(this);
       this.destroy = this.destroy.bind(this);
+      this.destroyed = false;
+      this.onDestroy = null;
     }
 
     async start() {
@@ -819,13 +836,19 @@
          is null-guarded, so "no chrome" is a state the layer holds rather than a
          hole its callers step into. */
       if (this.overview) return;
-      this.toolbar = document.createElement('aside');
-      this.toolbar.className = 'proto-comments-tools';
-      this.toolbar.setAttribute('aria-label', 'Prototype comments');
-      this.toolbar.innerHTML = '<button type="button" class="pc-signin">Sign in to comment</button>'
-        + '<button type="button" class="pc-add" disabled>Add comment</button>'
-        + '<button type="button" class="pc-more" hidden>Load older comments</button>'
-        + '<label class="pc-filter"><input type="checkbox"> Show resolved</label>';
+      if (!global.protoTools || typeof global.protoTools.mountReviewerControls !== 'function') {
+        throw new Error('COMMENTS_PANEL_REQUIRED: call protoTools.init() before protoComments.init().');
+      }
+      this.controlMount = global.protoTools.mountReviewerControls('comments', {
+        add: () => this.beginSelection(),
+        loadOlder: () => this.loadOlderThreads(),
+        showResolved: checked => {
+          this.showResolved = checked;
+          this.renderThreads();
+        },
+        signIn: () => this.signIn(),
+      });
+      this.toolbar = this.controlMount;
       this.tray = document.createElement('aside');
       this.tray.className = 'proto-comments-tray';
       this.tray.hidden = true;
@@ -839,15 +862,8 @@
       this.selectionPrompt.setAttribute('aria-live', 'assertive');
       this.selectionPrompt.innerHTML = '<strong>Click the place on the page where you want to add the comment</strong>'
         + '<button type="button" class="pc-cancel-selection">Cancel</button>';
-      document.body.append(this.toolbar, this.tray, this.popover);
-      $('.pc-signin', this.toolbar).onclick = () => this.signIn();
-      $('.pc-add', this.toolbar).onclick = () => this.beginSelection();
-      $('.pc-more', this.toolbar).onclick = () => this.loadOlderThreads();
+      document.body.append(this.tray, this.popover);
       $('.pc-cancel-selection', this.selectionPrompt).onclick = () => this.cleanupSelection();
-      $('input', this.toolbar).onchange = event => {
-        this.showResolved = event.target.checked;
-        this.renderThreads();
-      };
     }
 
     async signIn() {
@@ -873,8 +889,7 @@
       // No toolbar on an overview page. The delivery below still has to happen:
       // that is the whole reason the page mounts the layer.
       if (this.toolbar) {
-        $('.pc-signin', this.toolbar).hidden = signedIn;
-        $('.pc-add', this.toolbar).disabled = !signedIn;
+        this.controlMount.setSignedIn(signedIn);
       }
       if (!signedIn) {
         this.setThreads([]);
@@ -930,6 +945,8 @@
     }
 
     destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true;
       ++this.authGeneration;
       this.cleanupSelection();
       if (this.unsubscribe) this.unsubscribe();
@@ -942,6 +959,19 @@
       global.removeEventListener('resize', this.positionPins);
       global.removeEventListener('scroll', this.positionPins, true);
       global.removeEventListener('pagehide', this.destroy);
+      $$('.proto-comment-pin').forEach(pin => pin.remove());
+      if (this.controlMount) this.controlMount.destroy();
+      [this.tray, this.popover, this.selectionPrompt].forEach(node => {
+        if (node && typeof node.remove === 'function') node.remove();
+      });
+      this.toolbar = null;
+      this.controlMount = null;
+      this.tray = null;
+      this.popover = null;
+      this.selectionPrompt = null;
+      this.activeThread = null;
+      this.capabilityListeners.clear();
+      if (this.onDestroy) this.onDestroy();
     }
 
     onCapabilitiesChanged(listener) {
@@ -955,8 +985,7 @@
     }
 
     updateLoadMoreControl() {
-      const more = this.toolbar && $('.pc-more', this.toolbar);
-      if (more) more.hidden = !this.hasNextPage;
+      if (this.controlMount) this.controlMount.setLoadOlderVisible(this.hasNextPage);
     }
 
     setThreads(threads, merge) {
@@ -1114,8 +1143,24 @@
 
     positionPin(pin, target, anchor) {
       const rect = target.getBoundingClientRect();
-      pin.style.left = (rect.left + rect.width * anchorCoordinate(anchor.rx)) + 'px';
-      pin.style.top = (rect.top + rect.height * anchorCoordinate(anchor.ry)) + 'px';
+      let left = rect.left + rect.width * anchorCoordinate(anchor.rx);
+      let top = rect.top + rect.height * anchorCoordinate(anchor.ry);
+      const controls = this.controlBounds();
+      const radius = 14;
+      if (
+        controls &&
+        left + radius > controls.left &&
+        left - radius < controls.right &&
+        top + radius > controls.top &&
+        top - radius < controls.bottom
+      ) {
+        left = Math.max(radius, controls.left - radius);
+        if (top + radius > controls.top && top - radius < controls.bottom) {
+          top = Math.max(radius, controls.top - radius);
+        }
+      }
+      pin.style.left = left + 'px';
+      pin.style.top = top + 'px';
     }
 
     positionPins() {
@@ -1124,7 +1169,37 @@
         const target = thread && elementFor(thread.anchor);
         if (thread && target) this.positionPin(pin, target, thread.anchor);
       });
+      this.positionTray();
       if (this.popover && this.activeThread && !this.popover.hidden) this.positionPopover(this.activeThread);
+    }
+
+    controlBounds() {
+      if (!this.controlMount || typeof this.controlMount.bounds !== 'function') return null;
+      try {
+        return this.controlMount.bounds();
+      } catch (error) {
+        return null;
+      }
+    }
+
+    overlapsControls(left, top, width, height) {
+      const controls = this.controlBounds();
+      return Boolean(
+        controls &&
+        left + width > controls.left &&
+        left < controls.right &&
+        top + height > controls.top &&
+        top < controls.bottom
+      );
+    }
+
+    positionTray() {
+      if (!this.tray || this.tray.hidden) return;
+      const controls = this.controlBounds();
+      if (!controls) return;
+      const top = this.tray.getBoundingClientRect().top;
+      this.tray.style.maxHeight = Math.max(0, controls.top - top - 12) + 'px';
+      this.tray.style.overflow = 'auto';
     }
 
     renderDetached(threads) {
@@ -1147,6 +1222,7 @@
         list.appendChild(item);
       });
       this.tray.append(title, detail, list);
+      this.positionTray();
     }
 
     beginSelection() {
@@ -1158,7 +1234,7 @@
       if (this.selectionPrompt && !this.selectionPrompt.parentElement) document.body.appendChild(this.selectionPrompt);
       if (this.selectionPrompt) this.selectionPrompt.hidden = false;
       this.selectionClick = event => {
-        if (event.target.closest('.proto-comments-tools, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin')) return;
+        if (event.target.closest('.proto-tools, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin')) return;
         event.preventDefault();
         event.stopPropagation();
         try {
@@ -1358,10 +1434,20 @@
       let top = anchorY + gap;
       if (top + box.height > viewHeight - gutter) top = anchorY - box.height - gap;
 
+      left = Math.max(gutter, Math.min(left, viewWidth - box.width - gutter));
+      top = Math.max(gutter, Math.min(top, viewHeight - box.height - gutter));
+      if (this.overlapsControls(left, top, box.width, box.height)) {
+        const controls = this.controlBounds();
+        const above = controls.top - box.height - gap;
+        const beside = controls.left - box.width - gap;
+        if (above >= gutter) top = above;
+        else if (beside >= gutter) left = beside;
+      }
+
       // A box too large to satisfy both insets keeps the leading one: the head
       // of a thread is what has to be readable, and the popover scrolls.
-      this.popover.style.left = Math.max(gutter, Math.min(left, viewWidth - box.width - gutter)) + 'px';
-      this.popover.style.top = Math.max(gutter, Math.min(top, viewHeight - box.height - gutter)) + 'px';
+      this.popover.style.left = left + 'px';
+      this.popover.style.top = top + 'px';
     }
 
     /* Two kinds of link live here and they must not share a base. In-page
@@ -1541,16 +1627,27 @@
       return null;
     }
     const options = optionBag(input);
+    const generation = options.overview ? null : ++screenInitGeneration;
+    let layer = null;
     try {
       const config = await loadCommentsConfig(options);
       if (!config) {
         note('no comments.config.json; comment layer not started.');
         return null;
       }
-      const layer = new CommentLayer(config, options);
+      if (generation != null && generation !== screenInitGeneration) return null;
+      if (generation != null && activeScreenLayer) activeScreenLayer.destroy();
+      layer = new CommentLayer(config, options);
+      if (generation != null) {
+        activeScreenLayer = layer;
+        layer.onDestroy = () => {
+          if (activeScreenLayer === layer) activeScreenLayer = null;
+        };
+      }
       await layer.start();
       return layer;
     } catch (error) {
+      if (layer) layer.destroy();
       note('not started: ' + (error && error.message || 'configuration error'));
       return null;
     }

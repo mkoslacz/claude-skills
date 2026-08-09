@@ -84,6 +84,9 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const qp = new URLSearchParams(location.search);
   const EXPORT = qp.has("nopanel");
+  const REVIEWER_CONTROL_TYPES = new Set(["comments"]);
+  const reviewerControlMounts = new Map();
+  let panelRoot = null;
 
   function actionError(code, message) {
     const error = new Error(code + ": " + message);
@@ -902,6 +905,104 @@
     return null;
   }
 
+  function reviewerControlError(code, message) {
+    const error = new Error(code + ": " + message);
+    error.name = "PrototypeReviewerControlError";
+    error.code = code;
+    return error;
+  }
+
+  /* Optional review features get one narrow extension boundary. Callers name a
+     known control family and receive only its fixed controls; they cannot pass
+     HTML, nodes, labels or a product component into the debug panel. */
+  function mountReviewerControls(type, callbacks) {
+    if (!REVIEWER_CONTROL_TYPES.has(type)) {
+      throw reviewerControlError(
+        "REVIEWER_CONTROLS_UNKNOWN",
+        String(type || "(missing)") + " is not a known reviewer-control family",
+      );
+    }
+    if (EXPORT || !panelRoot) {
+      throw reviewerControlError(
+        "REVIEWER_CONTROLS_PANEL_REQUIRED",
+        "call protoTools.init() normally before mounting reviewer controls",
+      );
+    }
+    const callbackNames = ["add", "loadOlder", "showResolved", "signIn"];
+    if (
+      !callbacks ||
+      typeof callbacks !== "object" ||
+      Array.isArray(callbacks) ||
+      Object.keys(callbacks).sort().join("\0") !==
+        callbackNames.slice().sort().join("\0") ||
+      callbackNames.some((name) => typeof callbacks[name] !== "function")
+    ) {
+      throw reviewerControlError(
+        "REVIEWER_CONTROLS_CALLBACKS_INVALID",
+        "comments controls require exactly the known callbacks",
+      );
+    }
+    const previous = reviewerControlMounts.get(type);
+    if (previous) previous.destroy();
+
+    const root = document.createElement("section");
+    root.className = "pt-reviewer-controls pt-comments-controls";
+    root.setAttribute("aria-label", "Prototype comments");
+    root.innerHTML =
+      '<span class="pt-lbl">Screen comments</span>' +
+      '<div class="pt-comment-actions">' +
+      '<button type="button" class="pc-signin">Sign in to comment</button>' +
+      '<button type="button" class="pc-add" disabled>Add comment</button>' +
+      '<button type="button" class="pc-more" hidden>Load older comments</button>' +
+      '<label class="pc-filter"><input type="checkbox"> Show resolved</label>' +
+      "</div>";
+    panelRoot.appendChild(root);
+
+    const controls = {
+      add: $(".pc-add", root),
+      loadOlder: $(".pc-more", root),
+      resolved: $(".pc-filter input", root),
+      signIn: $(".pc-signin", root),
+    };
+    controls.signIn.onclick = callbacks.signIn;
+    controls.add.onclick = callbacks.add;
+    controls.loadOlder.onclick = callbacks.loadOlder;
+    controls.resolved.onchange = (event) =>
+      callbacks.showResolved(Boolean(event.target.checked));
+    const mount = {
+      bounds: function bounds() {
+        const rect = root.getBoundingClientRect();
+        return Object.freeze({
+          bottom: rect.bottom,
+          height: rect.height,
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          width: rect.width,
+        });
+      },
+      destroy: function destroy() {
+        if (reviewerControlMounts.get(type) === mount)
+          reviewerControlMounts.delete(type);
+        controls.signIn.onclick = null;
+        controls.add.onclick = null;
+        controls.loadOlder.onclick = null;
+        controls.resolved.onchange = null;
+        if (typeof root.remove === "function") root.remove();
+        else if (root.parentElement) root.parentElement.removeChild(root);
+      },
+      setLoadOlderVisible: function setLoadOlderVisible(visible) {
+        controls.loadOlder.hidden = !visible;
+      },
+      setSignedIn: function setSignedIn(signedIn) {
+        controls.signIn.hidden = Boolean(signedIn);
+        controls.add.disabled = !signedIn;
+      },
+    };
+    reviewerControlMounts.set(type, mount);
+    return Object.freeze(mount);
+  }
+
   function init(cfg) {
     cfg = cfg || {};
     const actionCfg = cfg.actions || null;
@@ -1087,6 +1188,7 @@
     html += '<span class="pt-min" role="button" aria-label="Collapse">–</span>';
     box.innerHTML = html;
     document.body.appendChild(box);
+    panelRoot = box;
 
     $$(".pt-sw", box).forEach((segEl) => {
       const sw = switches[+segEl.dataset.sw];
@@ -1108,5 +1210,6 @@
     carryQS: carryQS,
     assertActionContract: assertActionContract,
     bindActions: bindActions,
+    mountReviewerControls: mountReviewerControls,
   };
 })(window);

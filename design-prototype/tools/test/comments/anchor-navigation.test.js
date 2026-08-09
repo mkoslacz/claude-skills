@@ -640,12 +640,16 @@ test('belongsToThisPage judges the page being viewed against pageBase(), not sha
 // a question with two answers rather than always the same one.
 function shellHarness(options = {}) {
   const appended = [];
+  const mounts = [];
   const node = tag => ({
     append(...nodes) {
       appended.push(...nodes);
     },
     children: [],
     querySelector: () => ({ disabled: false, hidden: false, onchange: null, onclick: null }),
+    replaceChildren(...nodes) {
+      this.children = nodes;
+    },
     setAttribute() {},
     style: {},
     tag,
@@ -661,11 +665,36 @@ function shellHarness(options = {}) {
       querySelector: () => null,
       querySelectorAll: () => [],
     },
-    window: { addEventListener() {} },
+    window: {
+      addEventListener() {},
+      removeEventListener() {},
+      ...(options.withPanel
+        ? {
+            protoTools: {
+              mountReviewerControls(type, callbacks) {
+                const mount = {
+                  bounds: () => ({ bottom: 800, height: 100, left: 200, right: 380, top: 700, width: 180 }),
+                  destroy() {
+                    mount.destroyed = true;
+                  },
+                  setLoadOlderVisible(visible) {
+                    mount.loadOlderVisible = visible;
+                  },
+                  setSignedIn(signedIn) {
+                    mount.signedIn = signedIn;
+                  },
+                };
+                mounts.push({ callbacks, mount, type });
+                return mount;
+              },
+            },
+          }
+        : {}),
+    },
   });
   const layer = new harness.api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {}, ...options });
   layer.buildShell();
-  return { appended, layer };
+  return { appended, layer, mounts };
 }
 
 test('an overview mount builds no pin chrome, and nothing that reads it breaks', () => {
@@ -686,9 +715,49 @@ test('an overview mount builds no pin chrome, and nothing that reads it breaks',
   overview.layer.showError('This comment could not be opened.');
   assert.equal(overview.layer.user.uid, 'u1', 'the delivery path the overview mounts for still runs');
 
-  const screen = shellHarness();
-  assert.equal(screen.appended.length, 3, 'a real screen still gets toolbar, tray and popover');
+  assert.throws(
+    () => shellHarness(),
+    /COMMENTS_PANEL_REQUIRED/,
+    'a screen initialized before the panel fails visibly and builds no fallback toolbar'
+  );
+
+  const screen = shellHarness({ withPanel: true });
+  assert.equal(screen.appended.length, 2, 'only the anchor tray and popover are appended to the body');
+  assert.equal(screen.mounts.length, 1, 'screen controls use the one panel capability');
+  assert.equal(screen.mounts[0].type, 'comments');
   assert.ok(screen.layer.toolbar && screen.layer.tray && screen.layer.popover);
+
+  const mounted = screen.mounts[0];
+  mounted.callbacks.showResolved(true);
+  assert.equal(screen.layer.showResolved, true, 'the fixed panel callback owns the resolved filter');
+  screen.layer.setUser(null);
+  assert.equal(mounted.mount.signedIn, false);
+  screen.layer.hasNextPage = true;
+  screen.layer.updateLoadMoreControl();
+  assert.equal(mounted.mount.loadOlderVisible, true);
+
+  const pin = { style: {} };
+  screen.layer.positionPin(
+    pin,
+    { getBoundingClientRect: () => ({ height: 40, left: 320, top: 720, width: 40 }) },
+    { rx: 0.5, ry: 0.5 }
+  );
+  assert.equal(pin.style.left, '186px', 'a pin is moved clear of the panel controls');
+  screen.layer.tray.hidden = false;
+  screen.layer.tray.getBoundingClientRect = () => ({ top: 600 });
+  screen.layer.positionTray();
+  assert.equal(screen.layer.tray.style.maxHeight, '88px', 'the tray cannot overlap controls');
+  assert.equal(screen.layer.overlapsControls(210, 710, 40, 40), true);
+  screen.layer.controlMount.bounds = () => {
+    throw new Error('detached panel');
+  };
+  assert.equal(screen.layer.controlBounds(), null, 'lost panel geometry fails safely');
+
+  screen.layer.destroy();
+  screen.layer.destroy();
+  assert.equal(mounted.mount.destroyed, true);
+  assert.equal(screen.layer.controlMount, null);
+  assert.equal(screen.layer.tray, null);
 });
 
 // A click target inside a marked block, with the geometry a browser would give.
