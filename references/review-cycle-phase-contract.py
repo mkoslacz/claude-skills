@@ -609,6 +609,59 @@ class VerificationEvidence:
 
 
 @dataclass(frozen=True)
+class DirectTargetIVOriginProvenance:
+    """One direct target IV linked to its original card and sole origin OP.
+
+    This is a finite bridge for the first direct-IV replan only.  The current
+    dirty verification remains the guide's sole direct root; the original card
+    and OP are frozen proof that lets the repair card retain the Markdown
+    closure source.  It is deliberately not an ancestry collection.
+    """
+
+    current_head: str
+    direct_current_iv: str
+    origin_card: str
+    direct_current_iv_cards: frozenset[str] | set[str] | tuple[str, ...]
+    origin_op: str
+    origin_card_sources: frozenset[str] | set[str] | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(
+            self.current_head,
+            kind="direct-origin target-IV current dirty verification report",
+            marker="-verify-report-",
+        )
+        _exact_ref(self.direct_current_iv, prefix="IV-")
+        _exact_ref(self.origin_card, prefix="IMPL-")
+        exact_direct_cards = frozenset(
+            _exact_ref(card, prefix="IMPL-") for card in self.direct_current_iv_cards
+        )
+        _exact_ref(self.origin_op, prefix="OP-")
+        exact_direct_origin_sources = frozenset(
+            _exact_ref(source, prefix="OP-") for source in self.origin_card_sources
+        )
+        if not self.origin_op.rpartition("#")[0].startswith("docs/audits/"):
+            raise EvidenceViolation(
+                "direct-origin OP must be one exact docs/audits source finding"
+            )
+        direct_origin_iv_report = self.direct_current_iv.rpartition("#")[0]
+        if direct_origin_iv_report != self.current_head:
+            raise EvidenceViolation(
+                "direct-origin current IV must belong to its exact dirty verification report"
+            )
+        if exact_direct_cards != frozenset({self.origin_card}):
+            raise EvidenceViolation(
+                "direct-origin current IV must name only the exact original guide card"
+            )
+        if exact_direct_origin_sources != frozenset({self.origin_op}):
+            raise EvidenceViolation(
+                "direct-origin original guide card must have the origin OP as its sole source"
+            )
+        object.__setattr__(self, "direct_current_iv_cards", exact_direct_cards)
+        object.__setattr__(self, "origin_card_sources", exact_direct_origin_sources)
+
+
+@dataclass(frozen=True)
 class CarriedTargetIVProvenance:
     """One narrow, immutable transitive lineage for a current target-IV replan.
 
@@ -830,16 +883,18 @@ class RecarriedTargetIVProvenance:
 class TargetIVReplanEvidence:
     """Immutable Markdown-derived lineage for one target-IV replan guide.
 
-    ``source_reports`` is the guide's direct root only.  The one-hop carried
-    form and the separate fixed five-ref re-carried form hold typed transitive
-    provenance, never additional direct roots.  The caller derives those facts
-    from committed Markdown; this oracle validates them in memory and never
-    opens a path, discovers artifacts, or persists a second lifecycle store.
+    ``source_reports`` is the guide's direct root only.  The direct-origin
+    form, one-hop carried form, and separate fixed five-ref
+    re-carried form hold typed transitive provenance, never additional direct
+    roots.  The caller derives those facts from committed Markdown; this oracle
+    validates them in memory and never opens a path, discovers artifacts, or
+    persists a second lifecycle store.
     """
 
     guide: str
     source_reports: frozenset[str] | set[str] | tuple[str, ...]
     card_sources: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
+    direct_origin_provenance: DirectTargetIVOriginProvenance | None = None
     carried_provenance: CarriedTargetIVProvenance | None = None
     recarried_provenance: RecarriedTargetIVProvenance | None = None
 
@@ -853,6 +908,13 @@ class TargetIVReplanEvidence:
             raise EvidenceViolation(
                 "target IV replan evidence requires complete guide source reports"
             )
+        direct_origin = self.direct_origin_provenance
+        if direct_origin is not None and not isinstance(
+            direct_origin, DirectTargetIVOriginProvenance
+        ):
+            raise EvidenceViolation(
+                "direct-origin target-IV provenance must be immutable DirectTargetIVOriginProvenance"
+            )
         carried = self.carried_provenance
         if carried is not None and not isinstance(carried, CarriedTargetIVProvenance):
             raise EvidenceViolation(
@@ -865,10 +927,21 @@ class TargetIVReplanEvidence:
             raise EvidenceViolation(
                 "re-carried target-IV provenance must be immutable RecarriedTargetIVProvenance"
             )
-        if carried is not None and recarried is not None:
+        provenance_forms = tuple(
+            provenance
+            for provenance in (direct_origin, carried, recarried)
+            if provenance is not None
+        )
+        if len(provenance_forms) > 1:
             raise EvidenceViolation(
-                "target-IV provenance must use either the one-carry or re-carry shape"
+                "target-IV provenance must use either one direct-origin, one-carry, "
+                "or re-carry shape, never more than one"
             )
+        direct_origin_reports = (
+            frozenset({direct_origin.origin_op.rpartition("#")[0]})
+            if direct_origin is not None
+            else frozenset()
+        )
         carried_reports = (
             frozenset(
                 {
@@ -891,7 +964,12 @@ class TargetIVReplanEvidence:
             if recarried is not None
             else frozenset()
         )
-        permitted_reports = exact_source_reports | carried_reports | recarried_reports
+        permitted_reports = (
+            exact_source_reports
+            | direct_origin_reports
+            | carried_reports
+            | recarried_reports
+        )
         exact_card_sources: dict[str, frozenset[str]] = {}
         for card, sources in self.card_sources.items():
             exact_card = _exact_ref(card, prefix="IMPL-")
@@ -1515,10 +1593,11 @@ class DeliveryPhaseMachine:
                 "every target IV replan card must belong to its proposed guide"
             )
         card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
+        direct_origin = getattr(evidence, "direct_origin_provenance", None)
         carried = getattr(evidence, "carried_provenance", None)
         recarried = getattr(evidence, "recarried_provenance", None)
         next_target_open_refs = self.pointers.target_open_refs
-        if carried is None and recarried is None:
+        if direct_origin is None and carried is None and recarried is None:
             # Preserve the original direct-only route exactly.  A current dirty
             # head remains its sole guide source and its IVs remain the sole
             # card sources and next target findings.
@@ -1542,6 +1621,67 @@ class DeliveryPhaseMachine:
                     "target IV guide must be rooted only in the exact dirty verification report"
                 )
             next_target_findings = target_ivs
+        elif direct_origin is not None:
+            # The finite direct-origin route binds one current IV to the exact
+            # original target card it names and that card's sole originating
+            # OP.  The dirty verification remains the only direct guide root;
+            # the card and OP are typed closure proof, not general ancestry.
+            assert isinstance(direct_origin, DirectTargetIVOriginProvenance)
+            if direct_origin.current_head != chain_head:
+                raise EvidenceViolation(
+                    "direct-origin target-IV current report must equal the exact dirty verification head"
+                )
+            if target_ivs != frozenset({direct_origin.direct_current_iv}):
+                raise EvidenceViolation(
+                    "direct-origin target-IV replan requires exactly one direct current IV"
+                )
+            if (
+                self.open_target_ivs[direct_origin.direct_current_iv]
+                != direct_origin.direct_current_iv_cards
+            ):
+                raise EvidenceViolation(
+                    "direct-origin current IV must name exactly its proven original guide card"
+                )
+            if direct_origin.origin_card not in self.target_cards:
+                raise EvidenceViolation(
+                    "direct-origin original guide card is not an active target card"
+                )
+            if (
+                direct_origin.origin_card.rpartition("#")[0]
+                != self.pointers.current_guide
+            ):
+                raise EvidenceViolation(
+                    "direct-origin original target card belongs to another guide"
+                )
+            if direct_origin.origin_op not in self.target_findings:
+                raise EvidenceViolation(
+                    "direct-origin OP is not an active target finding"
+                )
+            if direct_origin.origin_op not in self.pointers.target_open_refs:
+                raise EvidenceViolation(
+                    "direct-origin OP is not open in the current target subset"
+                )
+            exact_direct_origin_refs = frozenset(
+                {direct_origin.direct_current_iv, direct_origin.origin_op}
+            )
+            if not exact_direct_origin_refs <= self.pointers.global_open_set:
+                raise EvidenceViolation(
+                    "direct-origin IV and OP must remain open in global O(n)"
+                )
+            direct_origin_source_reports = frozenset({chain_head})
+            if evidence.source_reports != direct_origin_source_reports:
+                raise EvidenceViolation(
+                    "direct-origin target-IV guide direct sources must equal the exact dirty verification report"
+                )
+            if any(
+                card_sources[card] != exact_direct_origin_refs
+                for card in admitted_cards
+            ):
+                raise EvidenceViolation(
+                    "every direct-origin target-IV card must name exactly the current IV and origin OP"
+                )
+            next_target_findings = exact_direct_origin_refs
+            next_target_open_refs = exact_direct_origin_refs
         elif carried is not None:
             # This is deliberately not a generic multi-source route.  The one
             # carried form has one current IV, one predecessor IV from the exact

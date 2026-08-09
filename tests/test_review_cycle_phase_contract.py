@@ -180,6 +180,7 @@ def target_iv_replan_evidence(
     guide: str,
     source_reports: frozenset[str] | set[str] | tuple[str, ...],
     card_sources: dict[str, frozenset[str] | set[str] | tuple[str, ...]],
+    direct_origin_provenance: object | None = None,
     carried_provenance: object | None = None,
     recarried_provenance: object | None = None,
 ) -> object:
@@ -189,6 +190,7 @@ def target_iv_replan_evidence(
         guide=guide,
         source_reports=source_reports,
         card_sources=card_sources,
+        direct_origin_provenance=direct_origin_provenance,
         carried_provenance=carried_provenance,
         recarried_provenance=recarried_provenance,
     )
@@ -264,6 +266,78 @@ def dirty_target_iv_subject(
     if handover is not None:
         raise AssertionError("target-IV setup unexpectedly hit a terminal gate")
     return subject
+
+
+def direct_origin_target_iv_subject(
+    contract: object,
+    *,
+    chain_head: str = ("docs/impl-guides/direct-origin-verify-report-20260809-0300.md"),
+) -> tuple[object, str, str]:
+    """Reach a first direct IV with its original OP still open and targeted."""
+
+    target_iv = f"{chain_head}#IV-01"
+    subject = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            invocation_interface_cards=CARDS,
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        ),
+        target_cards=CARDS,
+        target_findings=frozenset({SOURCE_OP_01}),
+    )
+    if (
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        is not None
+    ):
+        raise AssertionError("direct-origin setup unexpectedly hit a terminal gate")
+    subject.accept_implementation(
+        contract.ImplementationEvidence(
+            report=IMPL_1,
+            guide=GUIDE,
+            order=1,
+            attempted_cards=CARDS,
+        )
+    )
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=chain_head,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            target_open_ivs={target_iv: frozenset({CARD_B})},
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    exact_open = frozenset({SOURCE_OP_01, target_iv})
+    handover = subject.record_iteration(
+        contract.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset({SOURCE_OP_01}),
+            current_open=exact_open,
+            target_subset=exact_open,
+        ),
+        entering_ref_accounting=(
+            contract.EnteringRefAccounting(
+                ref=target_iv,
+                subject="direct target-IV origin closure",
+                prior_cycle_count=1,
+                current_cycle_cost=2,
+            ),
+        ),
+    )
+    if handover is not None:
+        raise AssertionError("direct-origin setup unexpectedly hit a terminal gate")
+    return subject, chain_head, target_iv
 
 
 def carried_target_iv_subject(
@@ -1788,6 +1862,842 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                             target_cards=target_cards,
                             invocation_interface_cards=invocation_cards,
                         )
+                finally:
+                    sys.modules.pop(module_name, None)
+
+    def test_direct_origin_target_iv_requires_the_exact_two_ref_chain(self) -> None:
+        """One current IV may retain only its active card's sole origin OP."""
+
+        repair_guide = "docs/impl-guides/direct-origin-repair-guide.md"
+        repair_card = f"{repair_guide}#IMPL-01"
+        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
+        mutable_iv_cards = {CARD_B}
+        mutable_origin_sources = {SOURCE_OP_01}
+        provenance = CONTRACT.DirectTargetIVOriginProvenance(
+            current_head=chain_head,
+            direct_current_iv=target_iv,
+            origin_card=CARD_B,
+            direct_current_iv_cards=mutable_iv_cards,
+            origin_op=SOURCE_OP_01,
+            origin_card_sources=mutable_origin_sources,
+        )
+        mutable_iv_cards.add(CARD_A)
+        mutable_origin_sources.clear()
+        self.assertEqual(provenance.direct_current_iv_cards, frozenset({CARD_B}))
+        self.assertEqual(provenance.origin_card_sources, frozenset({SOURCE_OP_01}))
+        evidence = target_iv_replan_evidence(
+            CONTRACT,
+            guide=repair_guide,
+            source_reports=frozenset({chain_head}),
+            card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
+            direct_origin_provenance=provenance,
+        )
+        global_before = subject.pointers.global_open_set
+
+        subject.accept_target_iv_guide(
+            evidence=evidence,
+            target_cards=frozenset({repair_card}),
+            invocation_interface_cards=frozenset(),
+        )
+
+        exact_two = frozenset({target_iv, SOURCE_OP_01})
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.current_guide, repair_guide)
+        self.assertEqual(subject.pointers.work_source, chain_head)
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertIsNone(subject.pointers.verification_chain_head)
+        self.assertEqual(subject.target_cards, frozenset({repair_card}))
+        self.assertEqual(subject.target_findings, exact_two)
+        self.assertEqual(subject.pointers.target_open_refs, exact_two)
+        self.assertEqual(subject.pointers.target_subset, exact_two)
+        self.assertEqual(subject.pointers.global_open_set, global_before)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=repair_guide,
+                attempted_cards=frozenset({repair_card}),
+            )
+        )
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertEqual(
+            subject.pointers.pending_implementation_attempt.attempted_cards,
+            frozenset({repair_card}),
+        )
+
+    def test_direct_origin_target_iv_refusals_are_atomic(self) -> None:
+        """Malformed roots, relations, and card sources never reset the branch."""
+
+        repair_guide = "docs/impl-guides/direct-origin-refusal-guide.md"
+        repair_card = f"{repair_guide}#IMPL-01"
+        foreign_head = (
+            "docs/impl-guides/direct-origin-foreign-verify-report-20260809-0301.md"
+        )
+        foreign_iv = f"{foreign_head}#IV-01"
+        same_head_extra_iv = (
+            "docs/impl-guides/direct-origin-verify-report-20260809-0300.md#IV-02"
+        )
+        foreign_op = "docs/audits/direct-origin-foreign.md#OP-09"
+        same_guide_foreign_card = f"{GUIDE}#IMPL-99"
+        cross_guide_card = "docs/impl-guides/foreign-origin-guide.md#IMPL-01"
+
+        def provenance_for(
+            contract: object,
+            *,
+            current_head: str,
+            current_iv: str,
+            origin_card: str = CARD_B,
+            iv_cards: frozenset[str] | None = None,
+            origin_op: str = SOURCE_OP_01,
+            origin_sources: frozenset[str] | None = None,
+        ) -> object:
+            return contract.DirectTargetIVOriginProvenance(
+                current_head=current_head,
+                direct_current_iv=current_iv,
+                origin_card=origin_card,
+                direct_current_iv_cards=(
+                    iv_cards if iv_cards is not None else frozenset({origin_card})
+                ),
+                origin_op=origin_op,
+                origin_card_sources=(
+                    origin_sources
+                    if origin_sources is not None
+                    else frozenset({origin_op})
+                ),
+            )
+
+        def evidence_for(
+            contract: object,
+            *,
+            chain_head: str,
+            target_iv: str,
+            source_reports: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+            provenance: object | None = None,
+        ) -> object:
+            return target_iv_replan_evidence(
+                contract,
+                guide=repair_guide,
+                source_reports=(
+                    source_reports
+                    if source_reports is not None
+                    else frozenset({chain_head})
+                ),
+                card_sources={
+                    repair_card: (
+                        card_sources
+                        if card_sources is not None
+                        else frozenset({target_iv, SOURCE_OP_01})
+                    )
+                },
+                direct_origin_provenance=(
+                    provenance
+                    if provenance is not None
+                    else provenance_for(
+                        contract,
+                        current_head=chain_head,
+                        current_iv=target_iv,
+                    )
+                ),
+            )
+
+        def assert_refused(
+            build: object,
+            *,
+            prepare: object | None = None,
+        ) -> None:
+            subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
+            if prepare is not None:
+                prepare(subject, chain_head, target_iv)
+            before = (
+                subject.pointers,
+                subject.target_cards,
+                subject.target_findings,
+                dict(subject.open_target_ivs),
+                subject.phase,
+            )
+            evidence = build(chain_head, target_iv)
+            with self.assertRaises(
+                (CONTRACT.EvidenceViolation, CONTRACT.ScopeViolation)
+            ):
+                subject.accept_target_iv_guide(
+                    evidence=evidence,
+                    target_cards=frozenset({repair_card}),
+                    invocation_interface_cards=frozenset(),
+                )
+            self.assertEqual(
+                (
+                    subject.pointers,
+                    subject.target_cards,
+                    subject.target_findings,
+                    dict(subject.open_target_ivs),
+                    subject.phase,
+                ),
+                before,
+            )
+
+        refusal_cases = {
+            "multiple direct roots": lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                source_reports=frozenset({head, foreign_head}),
+            ),
+            "stale current head and IV": lambda _head, _iv: evidence_for(
+                CONTRACT,
+                chain_head=foreign_head,
+                target_iv=foreign_iv,
+                card_sources=frozenset({foreign_iv, SOURCE_OP_01}),
+            ),
+            "omitted origin source": lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                card_sources=frozenset({iv}),
+            ),
+            "extra current-head source": lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                card_sources=frozenset({iv, SOURCE_OP_01, same_head_extra_iv}),
+            ),
+            "foreign active-source claim": lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                card_sources=frozenset({iv, foreign_op}),
+                provenance=provenance_for(
+                    CONTRACT,
+                    current_head=head,
+                    current_iv=iv,
+                    origin_op=foreign_op,
+                ),
+            ),
+        }
+        for name, build in refusal_cases.items():
+            with self.subTest(case=name):
+                if name == "foreign active-source claim":
+                    assert_refused(
+                        build,
+                        prepare=lambda subject, _head, iv: setattr(
+                            subject,
+                            "pointers",
+                            CONTRACT.replace(
+                                subject.pointers,
+                                target_open_refs=frozenset({iv, foreign_op}),
+                                global_open_set=frozenset({iv, foreign_op}),
+                                target_subset=frozenset({iv, foreign_op}),
+                            ),
+                        ),
+                    )
+                else:
+                    assert_refused(build)
+
+        def card_prepare(card: str) -> object:
+            def prepare(subject: object, _head: str, target_iv: str) -> None:
+                subject.open_target_ivs = {target_iv: frozenset({card})}
+
+            return prepare
+
+        assert_refused(
+            lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                provenance=provenance_for(
+                    CONTRACT,
+                    current_head=head,
+                    current_iv=iv,
+                    origin_card=same_guide_foreign_card,
+                ),
+            ),
+            prepare=card_prepare(same_guide_foreign_card),
+        )
+
+        def cross_guide_prepare(subject: object, _head: str, target_iv: str) -> None:
+            subject.target_cards = frozenset({cross_guide_card})
+            subject.open_target_ivs = {target_iv: frozenset({cross_guide_card})}
+
+        assert_refused(
+            lambda head, iv: evidence_for(
+                CONTRACT,
+                chain_head=head,
+                target_iv=iv,
+                provenance=provenance_for(
+                    CONTRACT,
+                    current_head=head,
+                    current_iv=iv,
+                    origin_card=cross_guide_card,
+                ),
+            ),
+            prepare=cross_guide_prepare,
+        )
+        assert_refused(
+            lambda head, iv: evidence_for(CONTRACT, chain_head=head, target_iv=iv),
+            prepare=lambda subject, _head, iv: setattr(
+                subject,
+                "open_target_ivs",
+                {iv: frozenset({CARD_A})},
+            ),
+        )
+        assert_refused(
+            lambda head, iv: evidence_for(CONTRACT, chain_head=head, target_iv=iv),
+            prepare=lambda subject, _head, iv: setattr(
+                subject,
+                "pointers",
+                CONTRACT.replace(
+                    subject.pointers,
+                    target_open_refs=frozenset({iv}),
+                    target_subset=frozenset({iv}),
+                ),
+            ),
+        )
+
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "name only"):
+            provenance_for(
+                CONTRACT,
+                current_head=foreign_head,
+                current_iv=foreign_iv,
+                iv_cards=frozenset({CARD_A, CARD_B}),
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+            provenance_for(
+                CONTRACT,
+                current_head=foreign_head,
+                current_iv=foreign_iv,
+                origin_sources=frozenset(),
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+            provenance_for(
+                CONTRACT,
+                current_head=foreign_head,
+                current_iv=foreign_iv,
+                origin_sources=frozenset({SOURCE_OP_01, foreign_op}),
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "docs/audits"):
+            provenance_for(
+                CONTRACT,
+                current_head=foreign_head,
+                current_iv=foreign_iv,
+                origin_op="docs/impl-guides/not-an-origin.md#OP-01",
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "immutable"):
+            target_iv_replan_evidence(
+                CONTRACT,
+                guide=repair_guide,
+                source_reports=frozenset({foreign_head}),
+                card_sources={repair_card: frozenset({foreign_iv, SOURCE_OP_01})},
+                direct_origin_provenance=types.SimpleNamespace(),
+            )
+
+        valid_direct = provenance_for(
+            CONTRACT,
+            current_head=foreign_head,
+            current_iv=foreign_iv,
+        )
+        valid_carried = CONTRACT.CarriedTargetIVProvenance(
+            current_head=foreign_head,
+            direct_current_iv=foreign_iv,
+            predecessor_report=(
+                "docs/impl-guides/direct-origin-predecessor-verify-report-"
+                "20260809-0259.md"
+            ),
+            current_head_predecessor_reports=frozenset(
+                {
+                    "docs/impl-guides/direct-origin-predecessor-verify-report-"
+                    "20260809-0259.md"
+                }
+            ),
+            carried_predecessor_iv=(
+                "docs/impl-guides/direct-origin-predecessor-verify-report-"
+                "20260809-0259.md#IV-01"
+            ),
+            canonical_op=foreign_op,
+            canonical_op_parents=frozenset({foreign_iv}),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "either one"):
+            target_iv_replan_evidence(
+                CONTRACT,
+                guide=repair_guide,
+                source_reports=frozenset({foreign_head}),
+                card_sources={repair_card: frozenset({foreign_iv, SOURCE_OP_01})},
+                direct_origin_provenance=valid_direct,
+                carried_provenance=valid_carried,
+            )
+
+        pending_subject, pending_head, pending_iv = direct_origin_target_iv_subject(
+            CONTRACT
+        )
+        pending = CONTRACT.ImplementationAttemptAdmission(
+            guide=GUIDE,
+            delivery_round=2,
+            attempted_cards=frozenset({CARD_B}),
+            verification_feedback=pending_head,
+        )
+        pending_subject.pointers = CONTRACT.replace(
+            pending_subject.pointers,
+            delivery_round=2,
+            pending_implementation_attempt=pending,
+        )
+        pending_before = (
+            pending_subject.pointers,
+            pending_subject.target_cards,
+            pending_subject.target_findings,
+            dict(pending_subject.open_target_ivs),
+            pending_subject.phase,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation,
+            "cannot replace an admitted implementation attempt",
+        ):
+            pending_subject.accept_target_iv_guide(
+                evidence=evidence_for(
+                    CONTRACT,
+                    chain_head=pending_head,
+                    target_iv=pending_iv,
+                ),
+                target_cards=frozenset({repair_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        self.assertEqual(
+            (
+                pending_subject.pointers,
+                pending_subject.target_cards,
+                pending_subject.target_findings,
+                dict(pending_subject.open_target_ivs),
+                pending_subject.phase,
+            ),
+            pending_before,
+        )
+
+    def test_direct_origin_target_iv_guards_have_failure_oriented_mutations(
+        self,
+    ) -> None:
+        """Every finite provenance and admission relation can redden its test."""
+
+        source = CONTRACT_PATH.read_text(encoding="utf-8")
+        chain_head = "docs/impl-guides/direct-origin-verify-report-20260809-0300.md"
+        target_iv = f"{chain_head}#IV-01"
+        repair_guide = "docs/impl-guides/direct-origin-mutation-guide.md"
+        repair_card = f"{repair_guide}#IMPL-01"
+        foreign_head = (
+            "docs/impl-guides/direct-origin-foreign-verify-report-20260809-0302.md"
+        )
+        foreign_iv = f"{foreign_head}#IV-01"
+        foreign_op = "docs/audits/direct-origin-mutation-foreign.md#OP-09"
+        foreign_card = f"{GUIDE}#IMPL-99"
+        cross_guide_card = "docs/impl-guides/direct-origin-cross-guide.md#IMPL-01"
+
+        def load_mutant(label: str, guards: tuple[str, ...]) -> tuple[object, str]:
+            mutated = source
+            for guard in guards:
+                self.assertEqual(
+                    mutated.count(guard), 1, f"guard is not unique: {label}"
+                )
+                first_line = guard.splitlines()[0]
+                indent = first_line[: len(first_line) - len(first_line.lstrip())]
+                mutated = mutated.replace(guard, f"{indent}if False:", 1)
+            module_name = f"direct_origin_target_iv_mutant_{label}"
+            mutant = types.ModuleType(module_name)
+            mutant.__file__ = str(CONTRACT_PATH)
+            sys.modules[module_name] = mutant
+            exec(compile(mutated, str(CONTRACT_PATH), "exec"), mutant.__dict__)
+            return mutant, module_name
+
+        def provenance_for(
+            contract: object,
+            *,
+            current_head: str = chain_head,
+            current_iv: str = target_iv,
+            origin_card: str = CARD_B,
+            iv_cards: frozenset[str] | None = None,
+            origin_op: str = SOURCE_OP_01,
+            origin_sources: frozenset[str] | None = None,
+        ) -> object:
+            return contract.DirectTargetIVOriginProvenance(
+                current_head=current_head,
+                direct_current_iv=current_iv,
+                origin_card=origin_card,
+                direct_current_iv_cards=(
+                    iv_cards if iv_cards is not None else frozenset({origin_card})
+                ),
+                origin_op=origin_op,
+                origin_card_sources=(
+                    origin_sources
+                    if origin_sources is not None
+                    else frozenset({origin_op})
+                ),
+            )
+
+        def evidence_for(
+            contract: object,
+            *,
+            provenance: object | None = None,
+            source_reports: frozenset[str] | None = None,
+            card_sources: frozenset[str] | None = None,
+        ) -> object:
+            return target_iv_replan_evidence(
+                contract,
+                guide=repair_guide,
+                source_reports=(
+                    source_reports
+                    if source_reports is not None
+                    else frozenset({chain_head})
+                ),
+                card_sources={
+                    repair_card: (
+                        card_sources
+                        if card_sources is not None
+                        else frozenset({target_iv, SOURCE_OP_01})
+                    )
+                },
+                direct_origin_provenance=(
+                    provenance if provenance is not None else provenance_for(contract)
+                ),
+            )
+
+        construction_mutations = (
+            (
+                "iv_report",
+                "        if direct_origin_iv_report != self.current_head:",
+                {
+                    "current_head": chain_head,
+                    "current_iv": foreign_iv,
+                },
+            ),
+            (
+                "iv_card",
+                "        if exact_direct_cards != frozenset({self.origin_card}):",
+                {"iv_cards": frozenset()},
+            ),
+            (
+                "origin_source",
+                "        if exact_direct_origin_sources != frozenset({self.origin_op}):",
+                {"origin_sources": frozenset({foreign_op})},
+            ),
+            (
+                "origin_report",
+                '        if not self.origin_op.rpartition("#")[0].startswith("docs/audits/"): ',
+                {"origin_op": "docs/impl-guides/not-an-origin.md#OP-01"},
+            ),
+        )
+        for label, guard, overrides in construction_mutations:
+            with self.subTest(mutation=label):
+                exact_guard = guard.rstrip()
+                mutant, module_name = load_mutant(label, (exact_guard,))
+                try:
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(mutant.EvidenceViolation),
+                    ):
+                        provenance_for(mutant, **overrides)
+                finally:
+                    sys.modules.pop(module_name, None)
+
+        exclusivity_guard = "        if len(provenance_forms) > 1:"
+        exclusivity_mutant, exclusivity_name = load_mutant(
+            "exclusive_shape", (exclusivity_guard,)
+        )
+        try:
+            predecessor_report = (
+                "docs/impl-guides/direct-origin-predecessor-verify-report-"
+                "20260809-0259.md"
+            )
+            carried = exclusivity_mutant.CarriedTargetIVProvenance(
+                current_head=chain_head,
+                direct_current_iv=target_iv,
+                predecessor_report=predecessor_report,
+                current_head_predecessor_reports=frozenset({predecessor_report}),
+                carried_predecessor_iv=f"{predecessor_report}#IV-01",
+                canonical_op=foreign_op,
+                canonical_op_parents=frozenset({target_iv}),
+            )
+            with (
+                self.assertRaises(AssertionError),
+                self.assertRaises(exclusivity_mutant.EvidenceViolation),
+            ):
+                target_iv_replan_evidence(
+                    exclusivity_mutant,
+                    guide=repair_guide,
+                    source_reports=frozenset({chain_head}),
+                    card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
+                    direct_origin_provenance=provenance_for(exclusivity_mutant),
+                    carried_provenance=carried,
+                )
+        finally:
+            sys.modules.pop(exclusivity_name, None)
+
+        acceptance_mutations = (
+            (
+                "current_head",
+                ("            if direct_origin.current_head != chain_head:",),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "pointers",
+                        contract.replace(
+                            subject.pointers, verification_chain_head=foreign_head
+                        ),
+                    ),
+                    evidence_for(contract),
+                )[1],
+                lambda evidence: object.__setattr__(
+                    evidence, "source_reports", frozenset({foreign_head})
+                ),
+            ),
+            (
+                "one_current_iv",
+                (
+                    "            if target_ivs != frozenset({direct_origin.direct_current_iv}):",
+                ),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "open_target_ivs",
+                        {
+                            target_iv: frozenset({CARD_B}),
+                            f"{chain_head}#IV-02": frozenset({CARD_A}),
+                        },
+                    ),
+                    setattr(
+                        subject,
+                        "pointers",
+                        contract.replace(
+                            subject.pointers,
+                            target_open_refs=subject.pointers.target_open_refs
+                            | frozenset({f"{chain_head}#IV-02"}),
+                            global_open_set=subject.pointers.global_open_set
+                            | frozenset({f"{chain_head}#IV-02"}),
+                            target_subset=subject.pointers.target_subset
+                            | frozenset({f"{chain_head}#IV-02"}),
+                        ),
+                    ),
+                    evidence_for(contract),
+                )[2],
+                lambda _evidence: None,
+            ),
+            (
+                "iv_names_origin_card",
+                (
+                    "            if (\n"
+                    "                self.open_target_ivs[direct_origin.direct_current_iv]\n"
+                    "                != direct_origin.direct_current_iv_cards\n"
+                    "            ):",
+                ),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "open_target_ivs",
+                        {target_iv: frozenset({CARD_A})},
+                    ),
+                    evidence_for(contract),
+                )[1],
+                lambda _evidence: None,
+            ),
+            (
+                "origin_card_active",
+                ("            if direct_origin.origin_card not in self.target_cards:",),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "open_target_ivs",
+                        {target_iv: frozenset({foreign_card})},
+                    ),
+                    evidence_for(
+                        contract,
+                        provenance=provenance_for(
+                            contract,
+                            origin_card=foreign_card,
+                        ),
+                    ),
+                )[1],
+                lambda _evidence: None,
+            ),
+            (
+                "origin_card_guide",
+                (
+                    "            if (\n"
+                    '                direct_origin.origin_card.rpartition("#")[0]\n'
+                    "                != self.pointers.current_guide\n"
+                    "            ):",
+                ),
+                lambda contract, subject: (
+                    setattr(subject, "target_cards", frozenset({cross_guide_card})),
+                    setattr(
+                        subject,
+                        "open_target_ivs",
+                        {target_iv: frozenset({cross_guide_card})},
+                    ),
+                    evidence_for(
+                        contract,
+                        provenance=provenance_for(
+                            contract,
+                            origin_card=cross_guide_card,
+                        ),
+                    ),
+                )[2],
+                lambda _evidence: None,
+            ),
+            (
+                "origin_target_finding",
+                (
+                    "            if direct_origin.origin_op not in self.target_findings:",
+                ),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "pointers",
+                        contract.replace(
+                            subject.pointers,
+                            target_open_refs=frozenset({target_iv, foreign_op}),
+                            global_open_set=frozenset({target_iv, foreign_op}),
+                            target_subset=frozenset({target_iv, foreign_op}),
+                        ),
+                    ),
+                    evidence_for(
+                        contract,
+                        provenance=provenance_for(contract, origin_op=foreign_op),
+                        card_sources=frozenset({target_iv, foreign_op}),
+                    ),
+                )[1],
+                lambda _evidence: None,
+            ),
+            (
+                "origin_target_open",
+                (
+                    "            if direct_origin.origin_op not in self.pointers.target_open_refs:",
+                ),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "pointers",
+                        contract.replace(
+                            subject.pointers,
+                            target_open_refs=frozenset({target_iv}),
+                            target_subset=frozenset({target_iv}),
+                        ),
+                    ),
+                    evidence_for(contract),
+                )[1],
+                lambda _evidence: None,
+            ),
+            (
+                "singleton_root",
+                (
+                    "            if evidence.source_reports != direct_origin_source_reports:",
+                ),
+                lambda contract, _subject: evidence_for(contract),
+                lambda evidence: object.__setattr__(
+                    evidence,
+                    "source_reports",
+                    frozenset({chain_head, foreign_head}),
+                ),
+            ),
+            (
+                "exact_repair_sources",
+                (
+                    "            if any(\n"
+                    "                card_sources[card] != exact_direct_origin_refs\n"
+                    "                for card in admitted_cards\n"
+                    "            ):",
+                ),
+                lambda contract, _subject: evidence_for(
+                    contract, card_sources=frozenset({target_iv})
+                ),
+                lambda _evidence: None,
+            ),
+        )
+        for label, guards, prepare, mutate_evidence in acceptance_mutations:
+            with self.subTest(mutation=label):
+                mutant, module_name = load_mutant(label, guards)
+                try:
+                    subject, _, _ = direct_origin_target_iv_subject(mutant)
+                    evidence = prepare(mutant, subject)
+                    mutate_evidence(evidence)
+                    with (
+                        self.assertRaises(AssertionError),
+                        self.assertRaises(
+                            (mutant.EvidenceViolation, mutant.ScopeViolation)
+                        ),
+                    ):
+                        subject.accept_target_iv_guide(
+                            evidence=evidence,
+                            target_cards=frozenset({repair_card}),
+                            invocation_interface_cards=frozenset(),
+                        )
+                finally:
+                    sys.modules.pop(module_name, None)
+
+        global_guards = (
+            "            if not exact_direct_origin_refs <= self.pointers.global_open_set:",
+            "        if not self.target_subset <= self.global_open_set:",
+        )
+        global_mutant, global_name = load_mutant("global_open", global_guards)
+        try:
+            subject, _, _ = direct_origin_target_iv_subject(global_mutant)
+            object.__setattr__(
+                subject.pointers,
+                "global_open_set",
+                frozenset({target_iv}),
+            )
+            with (
+                self.assertRaises(AssertionError),
+                self.assertRaises(
+                    (global_mutant.EvidenceViolation, global_mutant.ScopeViolation)
+                ),
+            ):
+                subject.accept_target_iv_guide(
+                    evidence=evidence_for(global_mutant),
+                    target_cards=frozenset({repair_card}),
+                    invocation_interface_cards=frozenset(),
+                )
+        finally:
+            sys.modules.pop(global_name, None)
+
+        state_mutations = (
+            (
+                "target_findings_state",
+                "            next_target_findings = exact_direct_origin_refs",
+                "            next_target_findings = target_ivs",
+            ),
+            (
+                "target_open_state",
+                "            next_target_open_refs = exact_direct_origin_refs",
+                "            next_target_open_refs = target_ivs",
+            ),
+            (
+                "target_findings_state_missing_current_iv",
+                "            next_target_findings = exact_direct_origin_refs",
+                "            next_target_findings = frozenset({direct_origin.origin_op})",
+            ),
+            (
+                "target_open_state_missing_current_iv",
+                "            next_target_open_refs = exact_direct_origin_refs",
+                "            next_target_open_refs = frozenset({direct_origin.origin_op})",
+            ),
+        )
+        for label, guard, replacement in state_mutations:
+            with self.subTest(mutation=label):
+                self.assertEqual(source.count(guard), 1)
+                mutated_source = source.replace(guard, replacement, 1)
+                module_name = f"direct_origin_target_iv_mutant_{label}"
+                mutant = types.ModuleType(module_name)
+                mutant.__file__ = str(CONTRACT_PATH)
+                sys.modules[module_name] = mutant
+                try:
+                    exec(
+                        compile(mutated_source, str(CONTRACT_PATH), "exec"),
+                        mutant.__dict__,
+                    )
+                    subject, _, _ = direct_origin_target_iv_subject(mutant)
+                    subject.accept_target_iv_guide(
+                        evidence=evidence_for(mutant),
+                        target_cards=frozenset({repair_card}),
+                        invocation_interface_cards=frozenset(),
+                    )
+                    exact_two = frozenset({target_iv, SOURCE_OP_01})
+                    with self.assertRaises(AssertionError):
+                        self.assertEqual(subject.target_findings, exact_two)
+                        self.assertEqual(subject.pointers.target_open_refs, exact_two)
                 finally:
                     sys.modules.pop(module_name, None)
 

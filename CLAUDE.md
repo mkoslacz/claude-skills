@@ -57,6 +57,11 @@ still converge. Measured on the `…-1108` guide: `IMPL-3` and `IMPL-4` moved `p
 re-measurement, closing `OP-01` and `OP-02`, and no `IV-nn` row was owed because an upgrade is not a
 downgrade.
 
+A direct target-IV replan may retain its originating OP only through the finite typed provenance
+form in `references/review-cycle-phase-contract.py`: one dirty verification head, one IV, one active
+original guide card, and that card's sole OP source. The direct head remains the only guide root;
+there is no generic ancestry list, artifact discovery, or second lifecycle state store.
+
 Every emitted finding carries an expected effect (`references/review-lifecycle.md`): the observable,
 how to read it, and its value at emission. An inadmissible expected effect is a defect of the
 finding, not the implementation, and `outcome-review` measures it without closing or mutating any

@@ -1503,6 +1503,160 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.open_findings(analysis), [])
 
+    def test_direct_iv_repair_closes_both_exact_refs_only_when_verified(
+        self,
+    ) -> None:
+        """The repair card's direct two-source link closes both graph identities."""
+
+        source_path = "docs/audits/direct-origin.md"
+        origin_op = f"{source_path}#OP-01"
+        original_guide_path = "docs/impl-guides/direct-origin-original.md"
+        origin_card = f"{original_guide_path}#IMPL-01"
+        dirty_verify_path = (
+            "docs/impl-guides/direct-origin-original-verify-report-20260809-0300.md"
+        )
+        direct_iv = f"{dirty_verify_path}#IV-01"
+        repair_guide_path = "docs/impl-guides/direct-origin-repair.md"
+        repair_card = f"{repair_guide_path}#IMPL-01"
+        repair_verify_path = (
+            "docs/impl-guides/direct-origin-repair-verify-report-20260809-0301.md"
+        )
+        source = f"""# Direct origin source
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| OP-01 | high | origin remains open after the first partial card |
+
+## Handoff
+- Source: `operator request`
+- Scope: `OP-01`
+- State: `reviewed`
+- Evidence: `fixture`
+- Next: `/impl-guide {source_path}`
+"""
+        original_guide = f"""# Original guide
+
+### IMPL-01: Original card
+**Source:** `{origin_op}`
+
+## Handoff
+- Source: `{source_path}`
+- Scope: `{origin_op}`
+- State: `planned`
+- Evidence: `fixture`
+- Next: `/start-impl {original_guide_path}`
+"""
+        dirty_verification = f"""# Dirty verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{origin_card}` | partial | repair required |
+
+## Findings
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | medium | `{origin_card}` | direct repair finding |
+
+## Handoff
+- Source: `{original_guide_path}`
+- Scope: `{origin_card}`, `IV-01`
+- State: `partial`
+- Evidence: `fixture`
+- Next: `/impl-guide {dirty_verify_path}`
+"""
+
+        def repair_guide(sources: tuple[str, ...]) -> str:
+            source_rows = "\n".join(f"**Source:** `{ref}`" for ref in sources)
+            scope = ", ".join(f"`{ref}`" for ref in sources)
+            return f"""# Direct repair guide
+
+### IMPL-01: Close the direct IV and its origin
+{source_rows}
+
+## Handoff
+- Source: `{dirty_verify_path}`
+- Scope: {scope}
+- State: `planned`
+- Evidence: `fixture`
+- Next: `/start-impl {repair_guide_path}`
+"""
+
+        def repair_verification(outcome: str) -> str:
+            state = "verified" if outcome == "verified" else "partial"
+            return f"""# Direct repair verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{repair_card}` | {outcome} | fixture observation |
+
+## Handoff
+- Source: `{repair_guide_path}`
+- Scope: `{repair_card}`
+- State: `{state}`
+- Evidence: `fixture`
+- Next: `none`
+"""
+
+        cases = (
+            ("verified exact pair", (direct_iv, origin_op), "verified", frozenset()),
+            (
+                "partial exact pair",
+                (direct_iv, origin_op),
+                "partial",
+                frozenset({direct_iv, origin_op}),
+            ),
+            (
+                "abstaining exact pair",
+                (direct_iv, origin_op),
+                "not checked",
+                frozenset({direct_iv, origin_op}),
+            ),
+            (
+                "blocked exact pair",
+                (direct_iv, origin_op),
+                "blocked",
+                frozenset({direct_iv, origin_op}),
+            ),
+            (
+                "foreign-to-IV origin-only card",
+                (origin_op,),
+                "verified",
+                frozenset({direct_iv}),
+            ),
+            (
+                "foreign-to-origin IV-only card",
+                (direct_iv,),
+                "verified",
+                frozenset({origin_op}),
+            ),
+        )
+        for name, sources, outcome, expected_open in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, source_path, source)
+                self.write(root, original_guide_path, original_guide)
+                self.write(root, dirty_verify_path, dirty_verification)
+                self.write(root, repair_guide_path, repair_guide(sources))
+                self.write(
+                    root,
+                    repair_verify_path,
+                    repair_verification(outcome),
+                )
+
+                analysis = GUARD.analyze(root)
+
+                self.assertEqual(analysis.errors, [])
+                self.assertEqual(
+                    {
+                        finding
+                        for _state, finding, _evidence in GUARD.open_findings(analysis)
+                    },
+                    expected_open,
+                )
+
     def test_rejects_a_dangling_finding_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

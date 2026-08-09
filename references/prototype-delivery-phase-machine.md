@@ -100,6 +100,17 @@ not spend a round until `begin_implementation_attempt` admits that guide's `/sta
 agents run. An open target IV is never a same-guide repair: no ordinary repair admission,
 implementation report, or verification may replace it before that IV guide is admitted.
 
+One finite direct-origin route lets that first target-IV guide retain the OP needed for direct
+Markdown closure without adding a second guide root. Its frozen evidence names exactly the current
+dirty head and its sole current IV, the one still-targeted card named by that IV, and the one open
+`docs/audits/` OP that is the card's sole source. The current head remains the singleton direct
+`source_reports` value; every admitted repair card cites exactly `{current IV, origin OP}`. Both
+refs must already be in global `O(n)`, and the OP must remain in the active target findings and
+target-open subset. Only then does admission reset `target_findings`, `target_open_refs`, and the
+target subset to exactly those two refs. Missing, multiple, stale, foreign, cross-guide, or expanded
+relations fail before reset or implementation admission. This is a separate typed finite form, not
+a general ancestry collection; the direct-only, carried, and re-carried routes are unchanged.
+
 ## Cumulative closure and selective repair
 
 Fold the verification chain in order. `not checked` is an abstention: it changes neither the latest
