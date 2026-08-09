@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.3.0] - 2026-08-09
+
+### Added
+
+- `design-prototype` now turns its canonical product contract into a traceable implementation
+  specification and an `IMPLEMENTATION_READY` package for web and Flutter delivery planning.
+- Stakeholder comments can admit exact, verified reviewer email domains through generated Firestore
+  rules while retaining exact owner-only deletion.
+
+### Changed
+
+- Review Cycle counts one `delivery_round` per admitted implementation attempt followed by a fresh,
+  independent verification; guide, outcome and execution waves do not consume the five-attempt bound.
+- Target-IV replanning uses finite typed provenance to retain only the current IV and its exact source
+  work, preserving Markdown-authoritative closure without a second state store.
+
+### Fixed
+
+- Screen comment controls mount only inside the prototype panel, stale asynchronous initialisation
+  cannot recreate listeners, and constrained mobile popovers avoid covering the controls.
+- Process-group tests, immutable report metadata and target-IV carry-forward all fail closed on the
+  evidence that previously could be lost or misclassified.
+
 ## [7.2.0] - 2026-08-07
 
 ### Added

@@ -98,9 +98,12 @@ the implementation is sound.
 
 ## Design prototype boundary
 
-`design-prototype` is intentionally richer than the Markdown-only review skills. Preserve its current
+`design-prototype` is intentionally richer than the Markdown-only review skills. Preserve its
 tools, templates, stakeholder-comment loop, HTML ↔ `.fig` pipeline, Node tests, coverage ratchet,
-formatter, linter, and npm-audit policy. It produces an artifact that other skills may audit.
+formatter, linter, and npm-audit policy. It is both a reviewable running artifact and technical
+handoff: its canonical product contract generates implementation spec/behaviour tests; only a
+validated `IMPLEMENTATION_READY` package enters `/impl-guide` for web/Flutter implementation.
+The package is evidence, not production code or a lifecycle/effect source.
 
 ## Shared memory
 
@@ -240,7 +243,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `7.2.0`.
+- Version: `7.3.0`.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
@@ -249,26 +252,19 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   parses the YAML and is the first test that ever read it; migration for an existing prototype needs
   a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
   carry, which is what makes 7.0.0 breaking.
-- 20 discovered skills.
-- Review areas: code 24, UX 18, conversion 28, legal 24.
-- Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
-  graph remains recoverable from Git history.
-- Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
-  DNS/Tailscale/SSH and is independent from local memory.
+- 20 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24. Review state is
+  Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
+- New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
   unavailable or invalid input; native coverage is a Node 22 measurement contract.
   `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
   audit-policy exceptions remain reviewed and empty by default.
-- A decision row in `docs/audits/` is the only operator-driven closure besides independent
-  `verified`; `references/review-lifecycle.md` owns its validated vocabulary and convergence rules.
-- Every new finding carries a mutable expected effect; `outcome-review` re-reads it without changing
-  prior outcomes. A historical-only Class B with an exact verified prospective guard stays a visible
-  settled baseline; otherwise it emits a repairable `EFF-nn`.
-- `references/design-prototype-review-pages.md` is the on-demand home for review-page and
-  comment-loop documentation; reviewer-facing chrome is always English.
-- Stakeholder comments are anchor-first and fail closed at browser, Admin, and Firestore boundaries;
-  exact verified owner identity is the only deletion authority.
-- The demo panel navigates; `proto-tools.js` contains no `global.fetch(` call site.
+- `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.
+- `references/design-prototype-review-pages.md` owns review chrome and comment-loop documentation;
+  reviewer-facing chrome is English. Configured reviewer domains render into Firestore rules
+  (exact DNS-domain matching); exact verified owner identity alone may delete. Screen-comment
+  controls mount only through `protoTools`' closed panel capability; its generation-bound layer
+  prevents stale init/listeners and mobile panel overlap.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 - `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
@@ -330,10 +326,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills never invoke one another.
-  Review Cycle only emits a bounded, user-approved handoff: `capability` requires an exact target,
-  reference evidence, and checkable outcomes, while `direct-change` requires target and outcomes
-  without reference evidence. Both mint canonical English `OP-nn` source findings; legacy refs
-  remain out until the scope gate, and manual/Goal delivery re-plans from the latest verification.
+  Conversational `/impl-guide` and `review-cycle` `capability`/`direct-change` must first clear
+  `references/operator-intake-research.md`; one English `OP-nn` report follows only after its
+  material gates clear. `capability` needs reference evidence; `direct-change` does not. A
+  `delivery_round` is an admitted `/start-impl` → fresh independent `/impl-verify`, never a guide,
+  wave, phase, outcome, or `O(n)` observation; the phase machine enforces the five-attempt bound.
 - A missing finding in a later review is not evidence of resolution.
 - A quick review with actionable findings must save them; clean quick reviews stay chat-only.
 - `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
