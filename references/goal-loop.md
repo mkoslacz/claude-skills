@@ -5,7 +5,7 @@ Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode r
 For a delivery package that carries selective repair, cumulative verification, multiple effect sources,
 or an outcome queue, **MUST** read and dispatch to `references/prototype-delivery-phase-machine.md`.
 This file keeps the goal-specific handoff shape while that reference owns transitions, the active
-bootstrap invocation, the complete per-phase printout, and the immutable blocked ledger. Carry those
+invocation forms, the complete per-phase printout, and the immutable blocked ledger. Carry those
 requirements into the Goal condition without summarizing fields away. A binary evaluator ending on
 the blocked branch stops execution; it never changes the delivery state to success.
 
@@ -74,7 +74,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
    its legal next phase and print its complete snapshot.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
-   report, using the bootstrap or gated invocation selected by the interface cards.
+   report, named as `/impl-verify`'s second argument.
 4. Dirty verification with no target IV repairs only its exact selection. An open target IV is first
    recorded in `O(n)` and replanned through its exact IV guide before another implementation attempt.
    Clean verification may enter outcome only with empty target OP/IV/EFF, complete global checks,
@@ -123,12 +123,9 @@ verification_chain_head, repair_cards, invocation_interface_cards, target_open_r
 globalne O(n), left(n), entered(n), target_subset, dla każdego entering ref jego
 subject/cycle count/cost oraz delivery_round. Implement: przed każdym /start-impl wykonaj
 begin_implementation_attempt dla exact guide/cards; tylko admitted pending attempt uruchamia agentów,
-a impl-report jedynie ją akceptuje; pierwsza próba = /start-impl <guide>. Repair przed bramą najpierw otwiera i wypisuje „Verification feedback:
-<exact-verify-report>”, potem używa /start-impl <guide> <repair-IDs>; po bramie używa
+a impl-report jedynie ją akceptuje; pierwsza próba = /start-impl <guide>. Repair używa
 /start-impl <guide> <repair-IDs> <exact-verify-report>. Nie uruchamiaj verify bez
-nowszego exact impl-reportu: przy bootstrap najpierw otwórz i wypisz „Implementation report under
-test: <exact-path>”, potem /impl-verify <guide>; po otwarciu bramy użyj /impl-verify
-<guide> <exact-impl-report>. Dirty naprawia tylko exact repair_cards, ale zawsze
+nowszego exact impl-reportu: użyj /impl-verify <guide> <exact-impl-report>. Dirty naprawia tylko exact repair_cards, ale zawsze
 uruchamia pełną regresję, quality gates i holistic audit. Otwarty target IV najpierw wpisz do O(n) i
 przeplanuj przez jego exact IV guide — nie jest same-guide repair i blokuje kolejną próbę. Outcome wolno zacząć tylko
 po clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates. Każdy

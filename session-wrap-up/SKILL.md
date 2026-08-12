@@ -194,7 +194,9 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 
 **Detection — skip this phase silently when it does not apply.** Read `~/.config/brain-memory/config.json`. No file, no `vault_root`, or the path does not exist → this machine has no shared memory configured; say nothing and move on. Never guess a vault path and never copy one from another host.
 
-**Applicability.** Write only when the session produced something durable: a decision with a rationale, an artifact someone will look for later, a stable fact about the user's environment or organisation, a preference or correction they stated, or a dead end worth not repeating. A session of routine edits produces no note — an archive of non-events is worse than no archive.
+**A note is always written.** Once detection above finds a configured vault, this phase ends with exactly one new session note. There is no "nothing durable" exit, and judging a session unworthy of one is not a decision this skill offers. What varies is the note's **content**, never its existence: a session of routine edits gets a short note that says so and routes nothing, and that record earns its place, because the next session cannot otherwise distinguish *nothing happened here* from *nobody wrote it down*. The applicability judgment this replaced was the failure mode — it made the note the first thing to skip under time pressure, exactly when the context was least recoverable. The only skip remains the one above: no configured vault, no destination.
+
+**Routing stays conditional; the note does not.** Deciding that an item belongs in `AI/Working-Agreement.md`, `AI/Owner-Profile.md` or nowhere is still a judgment, and a note whose `## Routing pamięci` table routes nothing is a legitimate outcome — it is not a reason to withhold the note.
 
 **The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
 
@@ -274,7 +276,7 @@ Session wrap-up complete:
   N commits pushed
   CLAUDE.md updated: [which sections]
   Memory: [N new / N updated / no changes]
-  Brain memory: [routed to N canonical files + 1 session note / nothing durable / not configured]
+  Brain memory: [routed to N canonical files + 1 session note / 1 session note, nothing routed / not configured]
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
   Open review work: [N open — exact path#ID refs / none / not applicable]

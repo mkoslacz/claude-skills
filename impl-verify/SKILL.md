@@ -11,9 +11,8 @@ description: >
   "is the plan done", "implementation audit", "implementation check",
   "zweryfikuj implementację", "sprawdź czy wszystko wdrożone",
   "audyt implementacji", "czy plan jest zrobiony".
-  Bootstrap input for verification: one exact impl-guide path plus the exact implementation report opened and
-  printed in fresh-session context. After the interface gate: two mandatory exact paths, the
-  impl-guide and its newer implementation report. Path discovery is forbidden in both modes.
+  Input for verification: two mandatory exact paths, the impl-guide and its newer
+  implementation report. Path discovery is forbidden.
 ---
 
 # Implementation Verification
@@ -34,22 +33,16 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 **This skill must be run in a fresh session** — not in the same session where implementation was done. A fresh context window is the only reliable way to get unbiased verification. If running in the same session, warn the user that results may be influenced by prior context.
 
-## BOOTSTRAP INVOCATION — ACTIVE UNTIL THE INTERFACE GATE OPENS
+## INVOCATION CONTRACT
 
-The active invocation remains `/impl-verify {guide}` until both
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
-`verified` **and** the delivery phase-contract tests are green. While that gate is closed, do not
-pass the target second argument described below. Start a fresh session, open the exact newer
-implementation report, print `Implementation report under test: {exact path}`, and only then run
-`/impl-verify {guide}`. Apply the same lineage, Git-order, attempted-scope, and chain-head checks
-below to that opened report even though it is not yet a command argument. Discovery, a glob,
-`latest`, a filename timestamp, or an implementation report remembered from another session is not
-evidence.
+The interface gate opened on 2026-08-08: `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02`
+and `#IMPL-03` were independently `verified` in
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. The two-argument grammar
+below is the only invocation; the bootstrap prelude it replaced printed a path the caller already
+held, which proved nothing a fresh process could not be handed directly.
 
-## TARGET INPUT CONTRACT — GATED, NOT THE ACTIVE INVOCATION
-
-After the interface gate above opens, the public grammar is:
+The public grammar is:
 
 ```text
 /impl-verify {guide} {latest-impl-report}
@@ -79,14 +72,11 @@ operator gate and produces `blocked`, never a best-effort verification.
 
 ## INPUT
 
-Input is fail-closed in both interface phases; there is no omitted-path mode and no automatic
-selection:
+Input is fail-closed; there is no omitted-path mode and no automatic selection:
 
-- while bootstrap is active, require the exact guide argument and the exact implementation-report
-  path already opened and printed in fresh-session context as specified above;
-- after the gate opens, require both exact command arguments from the target grammar; and
+- require both exact command arguments from the grammar above; and
 - reject a missing path, discovery syntax, multiple candidates, pre-5.0 lineage that needs guessing,
-  or any guide/report pair that fails the target validation checks.
+  or any guide/report pair that fails the validation checks.
 
 Load only the source reports and implementation report linked from those exact inputs. A
 re-measurement always names the same original guide; it is how a `partial`, `failed`, or `blocked`
@@ -140,9 +130,7 @@ only one half can be written, write neither and say so.
 
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not
-create a new guide merely because a card is dirty. During bootstrap, open the exact verification
-report, print `Verification feedback: {exact path}`, then run
-`/start-impl {same-guide} {comma-separated-repair-card-IDs}`. After the interface gate opens, run
+create a new guide merely because a card is dirty. Run
 `/start-impl {same-guide} {comma-separated-repair-card-IDs} {exact-verify-report}`. The resulting
 newer implementation report binds to this verification-chain head, and the next selective verify
 folds over the cumulative chain.
@@ -228,6 +216,13 @@ If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — s
 **Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report-*.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
+- **One whole-suite run, not two.** `references/quality-feedback-loop.md` > Execution Ladder for
+  Implementation Work already rules that coverage replaces an otherwise identical normal test
+  command. Identical there means code, dependencies, configuration **and environment** — so a
+  coverage form that drops an environment guard or a selector the plain form carries measures a
+  different set, and both must run with the difference named. Read `Tests passing` from whichever
+  form you ran, record its exact command, and state any substitution: an unstated one silently
+  shrinks the measured set, which is the one thing a verification may never do.
 - Run coverage scoped to those files. Report branch coverage %.
 - Run mutation testing scoped to those files (if configured). Report mutation score %.
 - Compare with metrics from the implementation report if available.
@@ -416,9 +411,7 @@ originating card's Definition of Done, which `## Card verification` already cove
 - ✅ **Implementation complete** — cumulative closure covers every target card, no target IV is
   open, and all global checks are green.
 - ⚠️ **Selective repair required** — exact repair set `{IMPL-nn,...}` remains on `{same guide}`.
-  During bootstrap, open this exact report, print `Verification feedback: {this exact report path}`,
-  and run `/start-impl {same-guide} {comma-separated-repair-card-IDs}`. After the interface gate,
-  run `/start-impl {same-guide} {comma-separated-repair-card-IDs} {this exact report path}`.
+  Run `/start-impl {same-guide} {comma-separated-repair-card-IDs} {this exact report path}`.
 - ⚠️ **New target IV planning required** — this report emitted `{IV-nn,...}`. Run
   `/impl-guide {this exact report path} low`; do not use this route for dirty card rows alone.
 - ❌ **Blocked** — name the exact operator, lineage, recurrence, round, or global-check gate and

@@ -2565,6 +2565,41 @@ class AgentBriefBoundaryTests(unittest.TestCase):
             agent_brief_defects({"probe": text}, self.reference_text()), {}
         )
 
+    def test_the_boundary_says_an_injected_instruction_copy_may_be_stale(self) -> None:
+        """Measured: an agent's injected `CLAUDE.md` still held paragraphs the
+        session had already removed, so judging it from that copy would have filed
+        a finding against text no committed file contains — a fabricated defect,
+        the exact inverse of measuring the tree and refusing to invent.
+
+        The rule belongs here because this is the one file all 20 skills read on
+        the mandatory path and the one every fan-out brief must already name, so it
+        reaches a launched agent by a route that is enforced. Derived from the
+        artifact rather than pinned as a literal block: the paragraph is located by
+        the distinction it draws, so rewording is free and deleting the rule is not.
+        """
+        text = self.reference_text()
+        paragraphs = [
+            paragraph
+            for paragraph in text.split("\n\n")
+            if "from disk" in paragraph and "stale" not in paragraph.lower()[:0]
+        ]
+        self.assertTrue(
+            paragraphs,
+            "references/untrusted-content.md no longer tells a reader to open a "
+            "project instruction file from disk before judging it; an injected copy "
+            "can lag the tree and a finding against it would be fabricated.",
+        )
+        rule = " ".join(" ".join(paragraphs).split())
+        for required in ("lag the tree", "do not judge it", "`CLAUDE.md`"):
+            with self.subTest(required=required):
+                self.assertIn(required, rule)
+        # It must not live inside the operator-side sentence: that sentence's
+        # derived allowlist is asserted to be exactly {CLAUDE.md, references/}.
+        self.assertLess(
+            text.index("The test is **authorship**"),
+            text.index("An injected copy"),
+        )
+
     def test_the_boundary_itself_states_the_propagation_obligation(self) -> None:
         """`IV-13`'s second measured observable: `grep -c "agent"
         references/untrusted-content.md` printed 0. The boundary said nothing about the
@@ -2882,9 +2917,11 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
 class ImplVerifyInvocationContractTests(unittest.TestCase):
     """IMPL-03 — bind each fresh verify to exact, newer implementation evidence.
 
-    The target two-argument grammar is deliberately gated. These tests pin both sides of that
-    transition so documenting the future interface cannot silently activate it before IMPL-02 and
-    IMPL-03 have independent verification and the phase-contract suite is green.
+    The two-argument grammar was gated behind independent verification of IMPL-02 and IMPL-03 plus
+    a green phase-contract suite. Both halves were met on 2026-08-08, so these tests now pin the
+    open side: the gate's own evidence must stay named, and the retired bootstrap prelude must not
+    come back. A prelude that prints a path the caller already holds proves nothing a fresh process
+    cannot be handed directly, which is why it is retired rather than merely satisfied.
     """
 
     @classmethod
@@ -2892,24 +2929,35 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
         cls.text = read(skill_files()["impl-verify"])
         cls.prose = re.sub(r"\s+", " ", cls.text)
 
-    def test_bootstrap_keeps_the_current_signature_until_the_exact_gate_opens(
-        self,
-    ) -> None:
+    def test_the_opened_gate_keeps_naming_the_evidence_that_opened_it(self) -> None:
         for token in (
             "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
-            "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
-            "delivery phase-contract tests are green",
-            "The active invocation remains `/impl-verify {guide}`",
-            "Implementation report under test: {exact path}",
-            "Apply the same lineage, Git-order, attempted-scope, and chain-head checks",
+            "`#IMPL-03`",
+            "merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md",
+            "python3 -m unittest tests.test_review_cycle_phase_contract",
+            "The interface gate opened on 2026-08-08",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.prose)
-        bootstrap = self.text.index("## BOOTSTRAP INVOCATION")
-        target = self.text.index("## TARGET INPUT CONTRACT")
-        self.assertLess(bootstrap, target)
-        self.assertIn(
-            "GATED, NOT THE ACTIVE INVOCATION", self.text[target : target + 120]
+
+    def test_the_retired_bootstrap_prelude_does_not_come_back(self) -> None:
+        for retired in (
+            "## BOOTSTRAP INVOCATION",
+            "## TARGET INPUT CONTRACT",
+            "GATED, NOT THE ACTIVE INVOCATION",
+            "The active invocation remains `/impl-verify {guide}`",
+            "Implementation report under test:",
+            "Verification feedback:",
+            "delivery phase-contract tests are green",
+            "While that gate is closed",
+            "during bootstrap",
+            "During bootstrap",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, self.text)
+        self.assertIn("## INVOCATION CONTRACT", self.text)
+        self.assertLess(
+            self.text.index("## INVOCATION CONTRACT"), self.text.index("## INPUT")
         )
 
     def test_every_input_surface_forbids_automatic_discovery(self) -> None:
@@ -2919,7 +2967,7 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
             " ",
             self.text.split("## INPUT", 1)[1].split("## PROCEDURE", 1)[0],
         )
-        self.assertIn("Path discovery is forbidden in both modes", frontmatter)
+        self.assertIn("Path discovery is forbidden", frontmatter)
         self.assertIn(
             "there is no omitted-path mode and no automatic selection", input_contract
         )
@@ -2933,9 +2981,7 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
                 self.assertNotIn(retired, self.text)
 
     def test_target_grammar_fails_closed_without_linked_newer_evidence(self) -> None:
-        target = self.text.split("## TARGET INPUT CONTRACT", 1)[1].split("## INPUT", 1)[
-            0
-        ]
+        target = self.text.split("## INVOCATION CONTRACT", 1)[1].split("## INPUT", 1)[0]
         for required in (
             "/impl-verify {guide} {latest-impl-report}",
             "exact guide",
@@ -2948,6 +2994,39 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, target)
+
+    def test_the_coverage_arm_points_at_the_owning_rule_and_keeps_environment(
+        self,
+    ) -> None:
+        """A verifier ran the whole suite twice per pass; the rule against that
+        already lived in quality-feedback-loop.md and impl-verify never named the
+        section. What this pins is the pointer plus the precondition the ladder
+        states and a bare pointer would drop: `environment`. The measured session
+        substituted a coverage form that dropped `env -u LIVE_API`, so the two
+        commands ran different sets and the substitution was not safe."""
+        metrics = self.text.split("#### 3e. Quality metrics", 1)[1].split(
+            "#### 3f.", 1
+        )[0]
+        flat = re.sub(r"\s+", " ", metrics)
+        for required in (
+            "One whole-suite run, not two.",
+            "> Execution Ladder for Implementation Work",
+            "configuration **and environment**",
+            "measures a different set",
+            "both must run with the difference named",
+            "record its exact command",
+            "silently shrinks the measured set",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, flat)
+        ladder = read(ROOT / "references" / "quality-feedback-loop.md")
+        self.assertIn("## Execution Ladder for Implementation Work", ladder)
+        self.assertIn(
+            "Coverage replaces an otherwise identical normal test command", ladder
+        )
+        self.assertIn(
+            "code, dependencies, configuration, and environment are unchanged", ladder
+        )
 
     def test_selective_walk_and_cumulative_union_are_lossless(self) -> None:
         for required in (
@@ -2969,13 +3048,16 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
         for required in (
             "`partial`, `failed`, or `blocked` remains on",
             "repair only that set",
-            "Verification feedback: {exact path}",
-            "/start-impl {same-guide} {comma-separated-repair-card-IDs}",
             "/start-impl {same-guide} {comma-separated-repair-card-IDs} {exact-verify-report}",
             "folds over the cumulative chain",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, dirty_route)
+        # The repair route names the verification report as an argument, never as a
+        # prelude the caller prints before invoking: the gate that required the
+        # prelude opened on 2026-08-08 and the prelude proved nothing a validator
+        # cannot read from the argument itself.
+        self.assertNotIn("Verification feedback:", dirty_route)
         self.assertNotIn("/impl-guide", dirty_route)
 
         target_iv_route = self.text.split("Only an actually emitted target", 1)[

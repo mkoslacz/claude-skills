@@ -95,11 +95,11 @@ Practice that actually works:
 
 ## Mode: SAVE
 
-At session end, when the session produced something worth carrying forward.
+At session end. Whenever the vault resolves, the session ends with exactly one note — the question is what it says, not whether it exists.
 
-### What earns a file
+### What the note must capture
 
-Write one if the session produced any of:
+Capture whichever of these the session produced:
 
 - a decision, or a settled direction,
 - an artifact — with its path,
@@ -107,7 +107,7 @@ Write one if the session produced any of:
 - **something that failed, and why** — a negative result saves the next session a dead end,
 - a preference or correction from Mateusz (also propagate it — see UPDATE below).
 
-**Do not write** a file for purely executional sessions with no durable conclusion, or for anything readable from the files themselves. Memory cluttered with noise is worse than empty memory: search cost rises, signal falls.
+**Always write the note.** A session that ends with a configured vault ends with exactly one note under `AI/Sessions/` — the list above shapes what the note *says*, never whether it exists. A purely executional session gets a short note recording that, and no routed items; anything already readable from the files themselves is cited rather than copied. The judgment that used to gate the write is gone on purpose: it made the note the first casualty of a long session, which is precisely when the context is least recoverable from the artifacts. Keeping noise out is a job for brevity and for citing instead of copying, not for skipping the record.
 
 ### Distil and route before writing
 
@@ -141,7 +141,7 @@ that vault declares — never to a version this skill remembers. The contract bi
 only notes stamped from the cutover onward; anything older stays exactly as
 written.
 
-Every qualifying note carries a non-empty `## Routing pamięci` table recording
+Every note carries a non-empty `## Routing pamięci` table recording
 each durable item, its kind, its canonical home or session-only reason, and the
 action taken. On top of v2's `retrieval`, `source_refs` and `canonical_files`,
 `session_contract: 3` adds `record_type`, `delivery_state`, `semantic_summary`
@@ -206,8 +206,8 @@ durable preference, or the SAVE routing table identifies a canonical update.
 
 The portable bootstrap creates only global, marked pointer blocks in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; it does not create or assume project- or vault-root `CLAUDE.md` / `AGENTS.md` files.
 
-- **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes a qualifying session note itself before ending work.
-- **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes qualifying session notes consciously; no untrusted transcript is automatically summarised or written back.
+- **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes its session note itself before ending work.
+- **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes its session notes consciously; no untrusted transcript is automatically summarised or written back.
 - **`openclaw_memory`** is configured per client and can be deliberately skipped. Its status is not implied by the presence of the local vault: distinguish `configured`, `host-key-unverified`, `network-unverified`, and `skipped`.
 
 - **ChatGPT Work desktop** can work with the local vault only after the user grants that folder access; it is outside this bootstrap. ChatGPT Chat and cloud Work cannot read a local filesystem path or local stdio MCP. They need a separately approved remote MCP server (or Secure MCP Tunnel); never claim they are connected merely because Codex and Claude are.

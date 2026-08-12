@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.0.0] - 2026-08-12
+
+### Added
+
+- `landed` is a third `## Finding decisions` word, for a finding whose defect was repaired by a
+  direct commit outside the cycle. It carries three mandatory tail cells — `Delivery commit`,
+  `Read how`, `Value at decision` — and the checker resolves the commit in the repository rather
+  than accepting a commit-shaped token. `outcome-review` re-reads its reading, so the cells are
+  structural rather than an unchecked claim. It is no exception to the planned-work rule.
+- `finding_guard.py open` prints `Emitted` and `Severity` columns and an oldest/newest tally, so a
+  live defect is distinguishable from an old note. Severity is read from each table's own header and
+  carried verbatim; the date comes from the report's own minute stamp, with no clock or Git call.
+  It closes and expires nothing.
+- `references/untrusted-content.md` states that a project instruction file reaching an agent as
+  injected context may lag the tree, and must be read from disk before it is judged.
+
+### Changed
+
+- **BREAKING.** The invocation-interface gate is open and its bootstrap scaffolding is retired.
+  `/impl-verify {guide} {impl-report}` and `/start-impl {guide} {repair IDs} {verify report}` are the
+  only forms; the one- and two-argument variants and both printed preludes are gone. The gate's own
+  condition — two interface cards independently `verified` plus a green phase-contract suite — was
+  met on 2026-08-08.
+- **BREAKING.** A session note is now unconditional. `session-wrap-up` and `brain-memory` no longer
+  judge a session unworthy of one; with a configured vault the session ends with exactly one note,
+  and only its content varies. The managed pointer block and both `SessionStart` hook templates say
+  the same, so re-run `brain-memory/setup/setup.sh` to propagate it.
+- `impl-guide`'s recurrence gate gains a third arm: two consecutive cycles that changed only the
+  lineage's own reports, guides and ledger stop and ask the operator. The first two arms cannot see
+  that shape, because such a lineage converges every subject it names.
+- `impl-verify` points at the coverage-substitution rule that `references/quality-feedback-loop.md`
+  already owns, carrying the precondition a bare pointer drops: the two commands must match on
+  environment, not only on code and configuration.
+
+### Fixed
+
+- **BREAKING.** `## Card results` and `## Card verification` now refuse an abbreviated or bare card
+  ref by name, as `## Finding decisions` always has. Such a row previously recorded no outcome
+  silently, leaving the card open against an immutable report while the only visible error named the
+  Handoff.
+- A decision row conflicting with a planned card is stripped from the derived decisions instead of
+  only raising an error, so a refusal can never double as the closure it refuses. Latent, because
+  both CLI paths already failed closed.
+
 ## [7.3.0] - 2026-08-09
 
 ### Added
