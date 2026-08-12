@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import stat
+import re
 import subprocess
 import tempfile
 import unittest
@@ -35,7 +36,16 @@ VAULT = FIXTURES / "setup-vault"
 
 POINTER_START = "<!-- brain-memory:start -->"
 POINTER_END = "<!-- brain-memory:end -->"
-MANAGED_MARKER = "# brain-memory-managed: v2"
+# Derived from the template that emits it, never pinned: an installed hook newer
+# than this repo is a correct state, and a pinned literal turned that into a
+# failure the day the deployed hook reached v3.
+MANAGED_MARKER = re.search(
+    r"^# brain-memory-managed: v\d+$",
+    (
+        ROOT / "brain-memory" / "setup" / "templates" / "claude-session-start.sh"
+    ).read_text(encoding="utf-8"),
+    re.MULTILINE,
+).group(0)
 
 
 def tree_state(root: Path) -> dict[str, tuple[object, ...]]:
@@ -497,6 +507,19 @@ class MandatorySessionNoteContractTests(unittest.TestCase):
         # The old form made the write conditional on a durable outcome having
         # already happened, which is the judgment this change removes.
         self.assertNotIn("Po trwałym wyniku —", block)
+        self.assertNotIn("wyłącznie wtedy", block)
+        # Removing the gate must not cost the rules the deployed v3 block already
+        # carried: the artifact handle and the local-receipt route were richer in
+        # the installed copy than in this template, and re-running setup would
+        # have silently deleted them.
+        for kept in (
+            "artifact://docs/...",
+            "bezpośrednio lokalnie",
+            "nie kopiuj treści artefaktu ani streamu",
+            "granicę live/deploy",
+        ):
+            with self.subTest(kept=kept):
+                self.assertIn(kept, block)
 
     def test_both_session_start_hooks_carry_the_same_unconditional_rule(self) -> None:
         for template in ("claude-session-start.sh", "codex-session-start.sh"):
@@ -504,3 +527,22 @@ class MandatorySessionNoteContractTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertIn("Każdą sesję kończysz dokładnie jedną notatką", text)
                 self.assertNotIn("Po trwałym wyniku —", text)
+                self.assertNotIn("tylko wtedy, gdy potrzebny jest kontekst", text)
+                # The marker the templates emit and the versions setup.sh accepts
+                # must not drift: an installed hook newer than the template is a
+                # correct state, and hardcoding one version made doctor.sh fail it.
+                self.assertIn("# brain-memory-managed: v3", text)
+                self.assertIn("artifact://docs/...", text)
+                self.assertIn("bezpośrednio lokalnie", text)
+
+    def test_the_marker_check_is_derived_rather_than_pinned_to_one_version(
+        self,
+    ) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        doctor = self.read("brain-memory/setup/doctor.sh")
+        self.assertIn("^# brain-memory-managed: v[0-9]+$", setup)
+        self.assertIn("^# brain-memory-managed: v[0-9]+$", doctor)
+        for pinned in ("v[12]", "brain-memory-managed: v2'"):
+            with self.subTest(pinned=pinned):
+                self.assertNotIn(pinned, setup)
+                self.assertNotIn(pinned, doctor)

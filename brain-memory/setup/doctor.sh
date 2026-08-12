@@ -85,9 +85,18 @@ check_marker() {
   [ "$starts" = 1 ] && [ "$ends" = 1 ] && pass "$label: wskaźnik" || fail "$label: markery nie są dokładnie raz"
 }
 check_script() {
+  # Nie zaszywaj numeru wersji markera. Zaszyte `v2` zgłaszało FAIL na hooku v3,
+  # czyli na pliku **nowszym** niż to, co repo wtedy emitowało — a to jest stan
+  # poprawny, nie usterka. Ta sama zasada, co przy wersji kontraktu sesji:
+  # odczytaj ją, nie zgaduj.
   local file="$1" label="$2"
   [ -f "$file" ] || { fail "$label: brak $file"; return; }
-  grep -Fqx '# brain-memory-managed: v2' "$file" && [ -x "$file" ] && pass "$label" || fail "$label: brak markera v2 lub prawa wykonania"
+  if ! grep -Eq '^# brain-memory-managed: v[0-9]+$' "$file"; then
+    fail "$label: brak markera brain-memory"
+    return
+  fi
+  [ -x "$file" ] || { fail "$label: brak prawa wykonania"; return; }
+  pass "$label"
 }
 
 CODEX_SCRIPT="$TARGET_HOME/.codex/hooks/brain-memory-codex-session-start.sh"

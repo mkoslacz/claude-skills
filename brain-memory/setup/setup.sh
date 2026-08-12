@@ -131,7 +131,7 @@ backup_once() {
 owned_script_or_absent() {
   local path="$1"
   [ ! -e "$path" ] && return 0
-  grep -Eq '^# brain-memory-managed: v[12]$' "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
+  grep -Eq '^# brain-memory-managed: v[0-9]+$' "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
 }
 
 write_config() {
@@ -174,7 +174,9 @@ pointer_block() {
 
 Lokalna ścieżka vaultu jest w \`$CONFIG_FILE\` (\`vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
 
-Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj go do wyszukiwania znaczeniowego po całym vaulcie; gdy nie jest, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. **Każdą sesję kończysz dokładnie jedną notatką** według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\` — routowanie bywa puste, notatka nigdy; jedyny wyjątek to brak skonfigurowanego vaultu; nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. **Każdą sesję kończysz dokładnie jedną notatką** według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\` — routowanie bywa puste, notatka nigdy; jedyny wyjątek to brak skonfigurowanego vaultu. Notatka jest zwięzłym mostem między sesjami: nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+
+Dla Codexa i Claude Code kwalifikujący się wpis V3 zapisujesz **bezpośrednio lokalnie** w \`<vault_root>/AI/Sessions/\`: OpenClaw, \`openclaw_memory\`, host bota ani slot admission nie są warunkiem tego zapisu. Nie wysyłaj receiptu do \`Bot/Inbox\`, nie czekaj na pipeline i nie twórz zastępczego dispatchu. Reguły pipeline’u dotyczą wyłącznie aktora OpenClaw; gdy lokalny vault nie jest dostępny do zapisu, zgłoś dokładnie ten stan.
 
 Ta sekcja jest zarządzana przez \`brain-memory/setup/setup.sh\` dla $tool. Zmieniaj ją przez ponowne uruchomienie setupu, nie ręcznie.
 <!-- brain-memory:end -->

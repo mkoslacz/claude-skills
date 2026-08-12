@@ -18,10 +18,13 @@ Non-destructive commands that every project benefits from having pre-allowed. Gr
 "Bash(find . -type*)",
 "Bash(grep *)",
 "Bash(sed -n*)",
-"Bash(pwd)"
+"Bash(pwd)",
+"Bash(cmp *)",
+"Bash(gh run list*)",
+"Bash(gh run view*)"
 ```
 
-**Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection. `find` is narrowed to `-name`/`-type` queries rather than a bare `find *`, which admits `-exec`/`-delete` — arbitrary execution or deletion under a prefix approved as a read-only helper.
+**Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection. `find` is narrowed to `-name`/`-type` queries rather than a bare `find *`, which admits `-exec`/`-delete` — arbitrary execution or deletion under a prefix approved as a read-only helper. `gh` is narrowed to `run list`/`run view`: a bare `gh api*` or `gh *` would admit `-X DELETE` and every other mutation the GitHub API offers under a prefix approved for reading CI status.
 
 ## Tier 2 — Build/test (CPU cost, no file mutations)
 
@@ -43,6 +46,7 @@ Stack-detect and include only what exists in the project:
 ```
 "Bash(python -m pytest*)",
 "Bash(python -m mypy*)",
+"Bash(mypy*)",
 "Bash(ruff check*)",
 "Bash(python --version*)"
 ```
@@ -76,7 +80,8 @@ Stack-detect and include only what exists in the project:
 "Bash(git branch*)",
 "Bash(git worktree*)",
 "Bash(git tag*)",
-"Bash(mkdir *)"
+"Bash(mkdir *)",
+"Bash(ruff format*)"
 ```
 
 **Notes:** `git stash*` is narrowed to `push`/`list`/`show`/`pop` — `cp *` and `cd *` are dropped
