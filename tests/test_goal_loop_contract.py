@@ -239,7 +239,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             collapsed,
         )
         for obligation in (
-            "active bootstrap invocation",
+            "active invocation forms",
             "complete per-phase printout",
             "immutable blocked ledger",
             "never changes the delivery state to success",
@@ -291,15 +291,16 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertLess(filled.index("roots\nzmierzone"), filled.index("state=BLOCKED"))
         self.assertIn("BLOCKED nigdy nie\njest sukcesem", filled)
         self.assertIn("pierwsza próba = /start-impl <guide>", collapsed)
-        self.assertLess(
-            collapsed.index("Verification feedback: <exact-verify-report>"),
-            collapsed.index("/start-impl <guide> <repair-IDs>;"),
-        )
         self.assertIn(
             "/start-impl <guide> <repair-IDs> <exact-verify-report>", collapsed
         )
-        self.assertLess(
-            collapsed.index("Implementation report under test: <exact-path>"),
-            collapsed.index("/impl-verify <guide>;"),
-        )
         self.assertIn("/impl-verify <guide> <exact-impl-report>", collapsed)
+        # The gate opened on 2026-08-08, so the condition string names each path as
+        # an argument. A returning prelude would put the closed branch back into an
+        # operator-facing string nobody can correct mid-loop.
+        for retired in (
+            "Verification feedback:",
+            "Implementation report under test:",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, collapsed)

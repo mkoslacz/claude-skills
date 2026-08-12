@@ -197,14 +197,13 @@ branches remain queued; only terminal success requires the whole target-open set
 
 ## Invocation-interface gate
 
-Carry the exact `invocation_interface_cards` in every phase printout. Until every one is independently
-`verified` and the phase-contract test is green, use the bootstrap forms: before repair, open and
-print `Verification feedback: {exact verify report}`, then invoke `/start-impl {guide} {repair IDs}`;
-before fresh verification, open and print `Implementation report under test: {exact impl report}`,
-then invoke `/impl-verify {guide}`. The future three-argument repair and two-argument verification
-forms, `/start-impl {guide} {repair IDs} {exact verify report}` and
-`/impl-verify {guide} {exact impl report}`, become active only when that gate is proven in the
-current chain. Documentation or passing tests without independent card verification do not open it.
+Carry the exact `invocation_interface_cards` in every phase printout. The gate is open in the
+current chain: every named card is independently `verified` and the phase-contract test is green, so
+the three-argument repair and two-argument verification forms —
+`/start-impl {guide} {repair IDs} {exact verify report}` and
+`/impl-verify {guide} {exact impl report}` — are the active invocations. The bootstrap preludes they
+replaced printed a path the caller already held; the path is now an argument a validator reads.
+Documentation or passing tests without independent card verification never open a gate.
 
 ## Blocked ledger
 

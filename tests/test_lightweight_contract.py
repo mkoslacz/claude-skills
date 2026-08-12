@@ -1455,6 +1455,10 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
     BOOTSTRAP_FORM = "/start-impl {guide} {repair-card-IDs}"
     TARGET_VERIFY_FORM = "/impl-verify {guide} {latest-impl-report}"
     BOOTSTRAP_VERIFY_FORM = "/impl-verify {guide}"
+    OPENING_VERIFY_REPORT = (
+        "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514"
+        "-verify-report-20260808-1916.md"
+    )
     INTERFACE_CARDS = {
         "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
         "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
@@ -1483,16 +1487,16 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             admission = self.section(
                 input_section,
                 "### Repair admission — atomic and fail closed",
-                "### Invocation-interface bootstrap — binding",
+                "### Invocation-interface gate — open",
             )
-            bootstrap = input_section[
-                input_section.index("### Invocation-interface bootstrap — binding") :
+            interface = input_section[
+                input_section.index("### Invocation-interface gate — open") :
             ]
         except ValueError as error:
             return [f"missing input-contract section: {error}"]
 
         input_flat = " ".join(input_section.split())
-        bootstrap_flat = " ".join(bootstrap.split())
+        interface_flat = " ".join(interface.split())
 
         if input_section.count(self.TARGET_FORM) != 1:
             errors.append("target form must occur exactly once in INPUT")
@@ -1532,29 +1536,39 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             if required not in input_flat
         )
 
-        if "**inactive**" not in bootstrap:
-            errors.append("target form is not explicitly inactive")
+        # The gate opened on 2026-08-08. What this section must now carry is the
+        # evidence that opened it — both interface cards, the exact verification
+        # report that verified them, and the phase-test command — so that a later
+        # reader can re-check the claim rather than take the word "open" on trust.
+        if "**active**" not in interface:
+            errors.append("target form is not explicitly active")
         errors.extend(
-            f"bootstrap omits {card}"
+            f"interface section omits {card}"
             for card in self.INTERFACE_CARDS
-            if card not in bootstrap
+            if card not in interface
         )
         if (
             "python3 -m unittest tests.test_review_cycle_phase_contract"
-            not in bootstrap
+            not in interface
         ):
-            errors.append("bootstrap omits the phase-test gate")
+            errors.append("interface section omits the phase-test gate")
+        if self.OPENING_VERIFY_REPORT not in interface:
+            errors.append("interface section omits the report that opened the gate")
         if (
-            "Verification feedback: {exact latest verification-report path}"
-            not in bootstrap_flat
+            "Documentation or passing tests without independent card verification"
+            not in interface_flat
         ):
-            errors.append("bootstrap does not print the exact feedback path")
-        if bootstrap.count(self.BOOTSTRAP_FORM) != 1:
-            errors.append("bootstrap current form must occur exactly once")
-        if self.TARGET_FORM in bootstrap:
-            errors.append("bootstrap activates the target form")
-        if "not a positional argument during bootstrap" not in bootstrap_flat:
-            errors.append("bootstrap does not keep the path out of argv")
+            errors.append("interface section drops the never-open-on-text rule")
+        # The retired prelude must not return by any of its three surfaces.
+        errors.extend(
+            f"retired bootstrap prelude returned: {retired}"
+            for retired in (
+                "Verification feedback: {exact latest verification-report path}",
+                "**inactive**",
+                "not a positional argument during bootstrap",
+            )
+            if retired in interface_flat
+        )
 
         # Mutations pass text directly, so re-extract its fenced Markdown locally.
         report_blocks = [
@@ -1585,32 +1599,30 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                     "report does not give the first pass a canonical chain head"
                 )
             handoff_rules = (
-                "**Bootstrap gate closed:**",
-                "Implementation report under test: {this exact implementation-report path}",
-                self.BOOTSTRAP_VERIFY_FORM,
-                "both interface cards are independently",
-                "phase-contract tests are green",
-                "**Interface gate open:**",
+                "**Verify next:**",
                 self.TARGET_VERIFY_FORM,
+                "never\n  discover or substitute it",
             )
             errors.extend(
-                f"implementation report omits gate-aware handoff: {rule}"
+                f"implementation report omits the verification handoff: {rule}"
                 for rule in handoff_rules
                 if rule not in report
             )
             handoff_next_rules = (
-                "bootstrap gate closed: print/open this exact implementation report",
-                "/impl-verify {exact guide path}",
-                "interface gate open: /impl-verify {exact guide path}",
-                "{this exact implementation-report path}",
+                "- Next: `/impl-verify {exact guide path} "
+                "{this exact implementation-report path}`",
             )
             errors.extend(
                 f"implementation-report Handoff Next omits: {rule}"
                 for rule in handoff_next_rules
                 if rule not in report
             )
+            # Both halves of the retired branch: a Next that drops the report
+            # argument, and the closed-gate label that used to introduce it.
             if "- Next: `/impl-verify {exact guide path}`" in report:
-                errors.append("implementation-report Handoff reverts to ungated verify")
+                errors.append("implementation-report Handoff drops the report argument")
+            if "Bootstrap gate closed" in report:
+                errors.append("implementation report restores the closed-gate branch")
 
         try:
             next_step = text[text.index("## NEXT STEP") :]
@@ -1619,16 +1631,17 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
         else:
             next_step_flat = " ".join(next_step.split())
             next_step_rules = (
-                "while the bootstrap gate is closed",
-                "/impl-verify {guide}",
-                "after the gate opens",
+                "fresh session",
                 self.TARGET_VERIFY_FORM,
+                "naming its exact implementation report",
             )
             errors.extend(
-                f"NEXT STEP omits gate-aware handoff: {rule}"
+                f"NEXT STEP omits the verification handoff: {rule}"
                 for rule in next_step_rules
                 if rule not in next_step_flat
             )
+            if "bootstrap" in next_step_flat.lower():
+                errors.append("NEXT STEP restores the retired bootstrap branch")
             if "Next: /impl-verify to check compliance" in text:
                 errors.append("summary reverts to an ungated verification instruction")
         return errors
@@ -1651,10 +1664,24 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 "`repair_selection=exact`:",
                 "`repair_selection=subset`:",
             ),
-            "activate before independent verification": ("**inactive**", "active"),
+            "unstate that the target form is active": ("**active**", "documented"),
             "drop the second interface card": (
                 "merged-review-v2-impl-guide-20260808-1514.md#IMPL-03",
                 "merged-review-v2-impl-guide-20260808-1514.md#IMPL-02",
+            ),
+            "drop the report that opened the gate": (
+                self.OPENING_VERIFY_REPORT,
+                "the previous verification-chain head",
+            ),
+            "open the gate on documentation alone": (
+                "without independent card verification never open a gate",
+                "never open a gate",
+            ),
+            "restore the retired feedback prelude": (
+                "The prelude this replaced required printing",
+                "Before repair, print `Verification feedback: "
+                "{exact latest verification-report path}`. The prelude this replaced required "
+                "printing",
             ),
             "drop exact feedback from report": (
                 "- **Verification feedback:**",
@@ -1671,21 +1698,22 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 "- **Previous verification-chain head:**",
                 "- **Prior verification note:**",
             ),
-            "ungate bootstrap verification handoff": (
-                "**Bootstrap gate closed:**",
-                "**Verification:**",
+            "drop the verification handoff label": (
+                "**Verify next:**",
+                "**Optionally:**",
             ),
             "drop target verification argument": (
                 self.TARGET_VERIFY_FORM,
                 self.BOOTSTRAP_VERIFY_FORM,
             ),
-            "ungate implementation-report Handoff Next": (
-                "bootstrap gate closed: print/open this exact implementation report",
-                "always verify without the implementation report",
+            "drop the report argument from Handoff Next": (
+                "- Next: `/impl-verify {exact guide path} "
+                "{this exact implementation-report path}`",
+                "- Next: `/impl-verify {exact guide path}`",
             ),
-            "ungate NEXT STEP": (
-                "while the bootstrap\ngate is closed",
-                "always",
+            "restore the closed-gate branch in NEXT STEP": (
+                "naming its exact implementation report",
+                "or, while the bootstrap gate is closed, naming nothing",
             ),
         }
         for name, (old, new) in mutations.items():

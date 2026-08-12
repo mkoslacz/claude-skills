@@ -117,9 +117,13 @@ package gate creates no cards and does not fall back to planning only the option
    informational rows (`OK` / no action needed).
 5. If a severity filter was provided, create cards only above the threshold and record the filter.
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
-6. **Triage each finding that clears the severity filter above: a card, or a proposed rejection —
-   never silent prose.** A finding you judge not worth doing is proposed to the operator, in this
-   conversation, with its reason and its `Revisit when` trigger. `impl-guide` never writes a
+6. **Triage each finding that clears the severity filter above: a card, a proposed rejection, or a
+   proposed `landed` row — never silent prose.** A finding you judge not worth doing is proposed to
+   the operator, in this conversation, with its reason and its `Revisit when` trigger. A finding
+   whose work already went in as a direct commit is proposed as a `landed` row instead — but only
+   after you run that finding's own observable yourself, now, and record the commit, the command
+   and what it printed; a number recalled from a report is not a reading, and a finding any active
+   card plans is not eligible. `impl-guide` never writes a
    `## Finding decisions` row itself — write one, in the shape `references/review-lifecycle.md`
    already defines and this file does not restate, only for what the operator explicitly confirms
    right here. Save confirmed rows in a new `docs/audits/operator-decisions-YYYYMMDD-HHMM.md`
@@ -133,14 +137,22 @@ package gate creates no cards and does not fall back to planning only the option
    measurement can say otherwise. Walk the source report's lineage and write one line per prior
    cycle that named the same subject: what that cycle changed, and what it emitted about the
    subject afterwards. A round that recorded the subject as prose and declined to card it consumed
-   a cycle too, and counts. **Three or more prior cycles, or two prior cycles that each emitted a
-   fresh finding about the subject, stops the loop and asks the operator whether to continue at
+   a cycle too, and counts. **Three or more prior cycles, two prior cycles that each emitted a
+   fresh finding about the subject, or two consecutive cycles that changed only this lineage's own
+   reports, guides and ledger, stops the loop and asks the operator whether to continue at
    all** — before a card for it is written. That is an operator gate of the same class as a
    proposed rejection, a version bump, or a scope change: state the count, the per-cycle lines, and
    the cost they add up to, then wait for an answer in this conversation. What the count is
    evidence of is that **the subject is not converging** — not that the next cycle will land it,
    and not that the work does not matter. The accumulated cost is the consequence; nothing here
-   scores a finding on impact or value.
+   scores a finding on impact or value. The third arm reads the *what that cycle changed* half of
+   the lines you just wrote and nothing else, and it is a count of paths rather than a judgment of
+   worth: a cycle counts toward it only when every path it changed exists to produce or check this
+   lineage's own artifacts, so one changed test, tool, or product file breaks the run. Two
+   consecutive such cycles is a shape this family has already paid for — a lineage that spent six
+   rounds on the accuracy of its own reports, and on machinery to police that accuracy which
+   shipped two defects of its own before being deleted. The first two arms cannot see it, because
+   that lineage converged every subject it named.
 8. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
 9. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref

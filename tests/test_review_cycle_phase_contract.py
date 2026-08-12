@@ -984,31 +984,84 @@ class ContractShapeTests(unittest.TestCase):
         self.assertIn("Legacy refs remain visible", collapsed)
         self.assertIn("never become target cards", collapsed)
 
-    def test_interface_gate_keeps_target_signatures_inactive_until_verified(
-        self,
-    ) -> None:
+    def test_the_opened_interface_gate_retires_both_preludes(self) -> None:
         text = REFERENCE.read_text(encoding="utf-8")
         start = text.index("## Invocation-interface gate")
         end = text.index("## Blocked ledger", start)
         gate = " ".join(text[start:end].split())
 
-        for active_bootstrap in (
-            "Verification feedback: {exact verify report}",
-            "/start-impl {guide} {repair IDs}",
-            "Implementation report under test: {exact impl report}",
-            "/impl-verify {guide}",
-        ):
-            with self.subTest(active_bootstrap=active_bootstrap):
-                self.assertIn(active_bootstrap, gate)
-        for gated_target in (
+        for active_form in (
             "/start-impl {guide} {repair IDs} {exact verify report}",
             "/impl-verify {guide} {exact impl report}",
         ):
-            with self.subTest(gated_target=gated_target):
-                self.assertIn(gated_target, gate)
-        self.assertIn("become active only when that gate is proven", gate)
+            with self.subTest(active_form=active_form):
+                self.assertIn(active_form, gate)
+        for retired in (
+            "Verification feedback: {exact verify report}",
+            "Implementation report under test: {exact impl report}",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, gate)
+        self.assertIn("are the active invocations", gate)
         self.assertIn(
-            "passing tests without independent card verification do not open it", gate
+            "passing tests without independent card verification never open a gate",
+            gate,
+        )
+
+    def test_an_open_gate_emits_no_prelude_on_either_route(self) -> None:
+        """The machine half of the retirement: an argument replaces the announcement.
+
+        The closed branch keeps its prelude — there the path reaches the callee by
+        no other route — so both directions are asserted and neither can be
+        satisfied by deleting the field.
+        """
+        gate_open = CONTRACT.invocation_interface_gate_open(
+            interface_cards=CARDS,
+            independently_verified_cards=CARDS,
+            phase_contract_tests_green=True,
+        )
+        self.assertTrue(gate_open)
+
+        repair_open = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.REPAIR,
+            guide=GUIDE,
+            repair_cards=frozenset({CARD_B}),
+            verification_feedback=VERIFY_1,
+            interface_gate_open=True,
+        )
+        self.assertIsNone(repair_open.prelude)
+        self.assertIn(VERIFY_1, repair_open.command)
+
+        repair_closed = CONTRACT.plan_implementation_invocation(
+            route=CONTRACT.ImplementationRoute.REPAIR,
+            guide=GUIDE,
+            repair_cards=frozenset({CARD_B}),
+            verification_feedback=VERIFY_1,
+            interface_gate_open=False,
+        )
+        self.assertEqual(repair_closed.prelude, f"Verification feedback: {VERIFY_1}")
+
+        verify_open = CONTRACT.plan_verification_invocation(
+            route=CONTRACT.VerificationRoute.INITIAL,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            chain_head_implementation_order=0,
+            interface_gate_open=True,
+        )
+        self.assertIsNone(verify_open.prelude)
+        self.assertIn(IMPL_1, verify_open.command)
+
+        verify_closed = CONTRACT.plan_verification_invocation(
+            route=CONTRACT.VerificationRoute.INITIAL,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            chain_head_implementation_order=0,
+            interface_gate_open=False,
+        )
+        self.assertEqual(
+            verify_closed.prelude, f"Implementation report under test: {IMPL_1}"
         )
 
     def test_all_verification_routes_require_exact_newer_implementation_evidence(

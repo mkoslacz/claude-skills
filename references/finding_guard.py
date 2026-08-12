@@ -51,8 +51,15 @@ HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
 DECISION_ROOT = "docs/audits/"
 DISCHARGE_WORD = "discharged"
-DECISION_WORDS = {"rejected", DISCHARGE_WORD}
+LANDED_WORD = "landed"
+DECISION_WORDS = {"rejected", DISCHARGE_WORD, LANDED_WORD}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
+LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
+# A commit-shaped token is not a commit: `defaced` is seven hex characters. The
+# resolution below closes that with the *argument* coordinate only — a fixed argv
+# through `_git`, never a command read out of a report — which is the half of the
+# deleted report-accuracy ledger that was never the hole.
+COMMIT_TOKEN = re.compile(r"^[0-9a-f]{7,40}$")
 DISCHARGE_FIELD = "convergence evidence"
 EFFECT_FIELDS = ("observable", "read how", "value at emission")
 FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
@@ -61,6 +68,14 @@ FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
 CARD_ID = re.compile(rf"^{CARD_TOKEN}$")
 ANY_ID = re.compile(rf"\b(?:{FINDING_TOKEN}|{CARD_TOKEN})\b")
 CARD_HEADING = re.compile(rf"^###\s+({CARD_TOKEN}):")
+SEVERITY_HEADINGS = frozenset({"sev", "severity"})
+# The emitting report's own minute stamp is the only date this module reads: no
+# Git call, no filesystem time, no clock. A path without one prints `—` rather
+# than a date invented from an mtime a fresh checkout rewrites. `open` shows the
+# date rather than a computed age so the same tree prints the same table on any
+# day — the operator reads staleness off the column and the run stays testable.
+REPORT_STAMP = re.compile(r"-(\d{4})(\d{2})(\d{2})-\d{4}(?=[^/]*\.md$)")
+UNKNOWN_CELL = "—"
 HANDOFF_ITEM = re.compile(r"^-\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
 BACKTICK_REF = re.compile(
     rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
@@ -117,8 +132,10 @@ class Artifact:
     downgrade_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
+    severities: dict[str, str] = field(default_factory=dict)
     decisions: list[str] = field(default_factory=list)
     discharges: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    landed: dict[str, str] = field(default_factory=dict)
     effects: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
@@ -559,11 +576,32 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     so the downgrade simply vanished. Prose inside `## Findings`, header and
     separator lines, and malformed rows create no identity and carry nothing.
     """
+    severity_column: int | None = None
     for line in _finding_sections(lines):
         cells = _cells(line)
-        if not cells or not FINDING_ID.fullmatch(cells[0]):
+        if not cells:
+            continue
+        if not FINDING_ID.fullmatch(cells[0]):
+            # A header row carries the severity column's position for the rows
+            # beneath it. Read from the row's own header rather than a fixed
+            # index: an `OP-nn` table heads it `Sev` at index 1 and an `IV-nn`
+            # table heads it `Severity` at index 2, so a positional read returns
+            # a finding type or an area name as a severity.
+            heading = [cell.strip("* `").lower() for cell in cells]
+            if any(name in SEVERITY_HEADINGS for name in heading):
+                severity_column = next(
+                    index
+                    for index, name in enumerate(heading)
+                    if name in SEVERITY_HEADINGS
+                )
             continue
         artifact.findings.append(cells[0])
+        if severity_column is not None and severity_column < len(cells):
+            # Carried verbatim and never ordered: `ℹ️ answered` is a real cell in
+            # a committed report, and an ordering would have to decide silently
+            # whether it sorts above or below `❌ crit.`. Mapping a vocabulary
+            # onto the three-tier filter belongs to `references/severity-mapping.md`.
+            artifact.severities[cells[0]] = cells[severity_column].strip("* `")
         if not cells[0].startswith(DOWNGRADE_PREFIX):
             continue
         for cell in cells[1:]:
@@ -620,6 +658,24 @@ def _parse_outcomes(
             if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
         ]
         if not refs:
+            # An abbreviated first cell (`guide.md#IMPL-01`, or a bare `IMPL-01`)
+            # matches no ref pattern, so the row would record no outcome and the
+            # card would stay open against an immutable report. The only error a
+            # reader then sees names the *Handoff* — the block that was written
+            # correctly — or, when Scope is abbreviated too, nothing at all.
+            # `_parse_decisions` has refused a bare ID by name since it existed;
+            # this is that same refusal at the other identity-bearing table. A
+            # first cell naming no card ID is a header, a separator or prose, and
+            # still creates nothing.
+            named = sorted(
+                token for token in _bare_ids(cells[0]) if CARD_ID.fullmatch(token)
+            )
+            if named:
+                artifact.errors.append(
+                    f"{heading}: an abbreviated card ref records no outcome; name "
+                    f"the exact `docs/…/guide.md#{named[0]}` ref in row: "
+                    f"{line.strip()}"
+                )
             continue
         outcome = cells[1].strip("` ").lower()
         if outcome not in allowed:
@@ -777,6 +833,27 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 )
                 continue
             artifact.discharges[ref] = tuple(dict.fromkeys(cited))
+        if decision == LANDED_WORD:
+            if len(cells) < 8 or not all(cell.strip("` ") for cell in cells[5:8]):
+                artifact.errors.append(
+                    f"## Finding decisions: {ref} row is {LANDED_WORD} and needs three "
+                    f"more cells — {', '.join(LANDED_FIELDS)} — because this closure "
+                    "records a fact about the tree that a third party must be able to "
+                    "re-read; a reason cell cannot carry one"
+                )
+                continue
+            commits = {
+                token
+                for token in re.split(r"[^0-9a-zA-Z]+", cells[5])
+                if COMMIT_TOKEN.fullmatch(token)
+            }
+            if len(commits) != 1:
+                artifact.errors.append(
+                    f"## Finding decisions: {ref} row needs exactly one commit in "
+                    f"{LANDED_FIELDS[0]}; row names {len(commits)}"
+                )
+                continue
+            artifact.landed[ref] = commits.pop()
         artifact.decisions.append(ref)
     duplicates = sorted(
         ref for ref in set(artifact.decisions) if artifact.decisions.count(ref) > 1
@@ -1125,13 +1202,49 @@ def analyze(root: Path) -> Analysis:
         # lifecycle exists to prevent, so the conflict is an error on both sides.
         # A `discharged` row is the one declared exception, and it buys the
         # exemption only by re-deriving below what it claims about the graph.
+        conflicted = [
+            finding_ref
+            for finding_ref in artifact.decisions
+            if finding_ref in planned and finding_ref not in artifact.discharges
+        ]
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
             f"{', '.join(sorted(planned[finding_ref]))}; a rejection closes only "
             "work no active guide plans"
-            for finding_ref in artifact.decisions
-            if finding_ref in planned and finding_ref not in artifact.discharges
+            for finding_ref in conflicted
         )
+        # A refused row records no decision, exactly as the discharge refusal below
+        # already does: otherwise the refusal doubles as the closure it refuses and
+        # the derivation carries the finding as closed. Both CLI paths fail closed
+        # on the error, so this was latent rather than a live hole — but the rule
+        # the comment above states was not the rule the code applied.
+        artifact.decisions = [
+            ref for ref in artifact.decisions if ref not in set(conflicted)
+        ]
+        for finding_ref, commit in artifact.landed.items():
+            resolved = _git(
+                root,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                f"{commit}^{{commit}}",
+            )
+            if isinstance(resolved, str):
+                errors.append(f"{artifact.path}: {resolved}")
+                unresolved_commit = True
+            else:
+                unresolved_commit = resolved.returncode != 0
+            if not unresolved_commit:
+                continue
+            errors.append(
+                f"{artifact.path}: {LANDED_WORD} decision on {finding_ref} names "
+                f"{commit} in {LANDED_FIELDS[0]}, which is not a commit in this "
+                "repository; a commit-shaped token is not a commit"
+            )
+            artifact.decisions = [
+                ref for ref in artifact.decisions if ref != finding_ref
+            ]
         for finding_ref, cited in artifact.discharges.items():
             refusals = _discharge_errors(finding_ref, cited, cards, planned, verified)
             if not refusals:
@@ -1185,6 +1298,8 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
     - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
       `status --porcelain=v1 …`.
     - `_active_at_ref`: `show --end-of-options <base>:<path>`.
+    - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
+      once per `landed` decision row, resolving the argument coordinate only.
 
     Each site binds its result to one name and isinstance-checks that name
     against `str` before doing anything else with it. That shape is not just
@@ -1638,6 +1753,23 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     return errors
 
 
+def finding_dated(finding_ref: str) -> str:
+    """The emitting report's own stamp, as `YYYY-MM-DD`, or `—` when it has none."""
+
+    match = REPORT_STAMP.search(finding_ref.rsplit("#", 1)[0])
+    return f"{match[1]}-{match[2]}-{match[3]}" if match else UNKNOWN_CELL
+
+
+def finding_severity(analysis: Analysis, finding_ref: str) -> str:
+    """The severity the emitting report gave the row, verbatim, or `—`."""
+
+    path, _, finding = finding_ref.rpartition("#")
+    for artifact in analysis.artifacts:
+        if artifact.path == path and artifact.active:
+            return artifact.severities.get(finding) or UNKNOWN_CELL
+    return UNKNOWN_CELL
+
+
 def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     by_finding: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     attempts: dict[str, set[str]] = defaultdict(set)
@@ -1696,10 +1828,23 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
 def _print_open(analysis: Analysis) -> None:
     rows = open_findings(analysis)
     print(f"open findings: {len(rows)} / {len(analysis.findings)}")
-    print("| State | Finding | Evidence |")
-    print("|---|---|---|")
+    print("| State | Emitted | Severity | Finding | Evidence |")
+    print("|---|---|---|---|---|")
+    dated: list[str] = []
     for state, finding, evidence in rows:
-        print(f"| {state} | `{finding}` | {evidence} |")
+        emitted = finding_dated(finding)
+        if emitted != UNKNOWN_CELL:
+            dated.append(emitted)
+        severity = finding_severity(analysis, finding)
+        print(f"| {state} | {emitted} | {severity} | `{finding}` | {evidence} |")
+    # The triage line. It closes nothing and expires nothing — an age-based or
+    # severity-based auto-close needs its own measured failure first, and this is
+    # the display that makes one visible rather than the closure that pre-empts it.
+    if dated:
+        print(
+            f"oldest open: {min(dated)}; newest: {max(dated)}; "
+            f"emitted on {len(set(dated))} distinct days"
+        )
 
 
 def main() -> int:

@@ -1418,9 +1418,10 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         {
             "Count the cycles this finding's subject has already consumed, before it "
             "becomes a card.",
-            "Three or more prior cycles, or two prior cycles that each emitted a fresh "
-            "finding about the subject, stops the loop and asks the operator whether to "
-            "continue at all",
+            "Three or more prior cycles, two prior cycles that each emitted a fresh "
+            "finding about the subject, or two consecutive cycles that changed only "
+            "this lineage's own reports, guides and ledger, stops the loop and asks "
+            "the operator whether to continue at all",
             "the subject is not converging",
         }
     )
@@ -1484,6 +1485,19 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         )
         # A round that only warned still spent the cycle — the second measured case.
         self.assertIn("declined to card it consumed a cycle too, and counts", item)
+        # The third arm is a count of paths, not a judgment of worth, and it says so:
+        # without these needles the whole definition is non-bold prose the bold-span
+        # equality above cannot see — CLAUDE.md's sixth vacuous-guard shape.
+        for arm in (
+            "a count of paths rather than a judgment of worth",
+            "every path it changed exists to produce or check this lineage's own "
+            "artifacts",
+            "one changed test, tool, or product file breaks the run",
+            "six rounds on the accuracy of its own reports",
+            "The first two arms cannot see it",
+        ):
+            with self.subTest(third_arm=arm):
+                self.assertIn(arm, item)
         # The gate's class, named rather than implied.
         self.assertIn(
             "operator gate of the same class as a proposed rejection, a version bump, "

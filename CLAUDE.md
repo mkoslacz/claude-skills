@@ -38,6 +38,21 @@ after adding or renaming a skill.
 4. A verification report independently records one outcome per card.
 5. Only verification may say resolved.
 
+A finding fixed by a direct commit fits neither closure the toolkit had: `rejected` states the
+operator decided against work that was in fact done, and `discharged` needs exactly two card refs a
+cardless repair has none of. Measured in `szallasappsource` as `IV-04` — three correctly-fixed
+findings reported `unplanned … no guide` indefinitely, and the only escape was a retroactive guide
+plus implementation report plus a third verification. `landed` is the third decision word for it,
+authorized by the vocabulary clause that already said a new word "need[s] their own measured failure
+first". Still two closures, not three. Its bar is what separates it from `rejected`: three mandatory
+tail cells, a `Delivery commit` the checker **resolves** (`defaced` is seven hex characters, so
+shape alone would let every cell be typed from memory), a `Read how` a third party re-runs, and a
+`Value at decision` that `outcome-review` re-reads — which is what makes those cells structural
+rather than a claim nobody checks. It is no exception to the planned-work rule, so it can never drop
+planned work. Forbidding direct commits instead was weighed and rejected: the measured session fixed
+a money-relevant defect minutes after the verification found it, and a rule correct behaviour breaks
+within one turn is the wrong rule.
+
 `finding_guard.py` checks that every emitted finding remains addressable, every downstream ref
 resolves, every verification covers its guide, and committed artifacts are not rewritten. It builds
 an in-memory graph and writes no state. Do not add a registry, event log, hidden Git refs, generated
@@ -243,7 +258,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `7.3.0`.
+- Version: `8.0.0`.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
@@ -260,6 +275,24 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
   audit-policy exceptions remain reviewed and empty by default.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.
+- The invocation-interface gate is **open** and its bootstrap scaffolding is retired. Its own
+  written condition — `merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and `#IMPL-03`
+  independently `verified`, plus `tests.test_review_cycle_phase_contract` green — was met on
+  2026-08-08 and went unnoticed for four days while five files still named the closed arm as active.
+  A gate that retires itself is only retired when someone runs its condition; check one before
+  arguing about what it enforces. `/start-impl {guide} {repair IDs} {verify report}` and
+  `/impl-verify {guide} {impl report}` are the invocations, and `plan_*_invocation` emits no prelude
+  when the gate is open — the path is an argument a validator reads, not a line a caller prints.
+- `finding_guard.py open` prints `Emitted` and `Severity` columns plus an oldest/newest line.
+  Severity is read from each table's **own header** (an `OP-nn` table heads it `Sev` at index 1, an
+  `IV-nn` table `Severity` at index 2) and carried verbatim, never ordered. The date comes from the
+  report's own minute stamp — no clock, no mtime, no Git call — so the same tree prints the same
+  table on any day. It closes and expires nothing: an age- or severity-based auto-close still needs
+  its own measured failure, and this is the display that would make one visible.
+- A `rejected`/`landed` row conflicting with a planned card is now **stripped** from
+  `artifact.decisions`, not merely errored. The comment on the discharge path below it already
+  stated that rule ("a refusal never doubles as the closure it refuses"); the plain conflict path
+  did not apply it. Latent rather than live — both CLI paths fail closed on the error — but fixed.
 - `references/design-prototype-review-pages.md` owns review chrome and comment-loop documentation;
   reviewer-facing chrome is English. Configured reviewer domains render into Firestore rules
   (exact DNS-domain matching); exact verified owner identity alone may delete. Screen-comment
@@ -497,3 +530,21 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   force-push, `workflow_dispatch`). A base that does equal `HEAD` is announced with a `::notice::`
   rather than passing silently — an unannounced empty range is indistinguishable from a guard that
   ran and found nothing.
+- **Node 22 is a precondition of the Python suite, not only of the coverage arm.** The gate block's
+  own line says "for comparable native coverage", which reads as advice you can skip when you are
+  not measuring coverage. You cannot:
+  `tests/test_prototype_delivery_handoff_contract.py`'s
+  `test_node_readiness_suite_proves_build_validate_drift_and_safety` shells out to `node --test` and
+  asserts on `# pass 15`, which Node 26 renamed to `ℹ pass 15`. Under a newer Node it fails as a
+  broken contract test rather than as a toolchain mismatch, and the assertion message shows the new
+  format without naming the cause — measured on Node v26.0.0, green again on v22.22.3 with nothing
+  else changed. Homebrew's `node@22` is keg-only, so it is installed but not on PATH: prefix with
+  `/usr/local/opt/node@22/bin` before running the suite, not just the coverage command.
+- The documented gate block needs `ruff`, `mypy`, `coverage`, `markdown-it-py` and `PyYAML`, and a
+  bare Homebrew `python3` is `EXTERNALLY-MANAGED`, so `pip install` there fails under PEP 668. The
+  venv already in play is Claude Code's own `~/.claude/skills-runtime`, injected via `PYTHONPATH` —
+  that is where `markdown-it-py` already lives, so it is where the rest belong
+  (`~/.claude/skills-runtime/bin/python -m pip install ruff mypy coverage pyyaml`). Missing `yaml`
+  does not fail loudly: it surfaces as two `unittest.loader._FailedTest` import errors on
+  `test_design_prototype_stakeholder_loop` and `test_prototype_refresh_workflow_contract`, which
+  read like broken modules rather than an absent dependency.

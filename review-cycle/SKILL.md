@@ -116,8 +116,7 @@ emits none. Carry the phase reference's printout and blocked ledger.
 
 **Every verification needs newer implementation evidence.** There is no verify-only shortcut for a
 `partial`, `failed`, or `blocked` card. Repair the phase reference's exact selection first and emit a
-new implementation report. During bootstrap, print and open that exact report, then use
-`/impl-verify {guide}`; only after the interface gate opens use
+new implementation report, then use
 `/impl-verify {guide} {newer-impl-report}`. Unselected cards record `not checked`; full regression,
 quality gates, and holistic audit remain global.
 
@@ -273,7 +272,8 @@ produced.
 
 Five gates, enumerated; each ends the run `blocked` with complete state and an operator question:
 
-1. **A proposed rejection.** Only an operator-confirmed decision row closes a finding.
+1. **A proposed decision row (`rejected` or `landed`).** Only an operator-confirmed decision row
+   closes a finding.
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt a newly emitted ref beyond the entry artifact's refs silently.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.
@@ -329,8 +329,8 @@ planning scope. For other modes: scope from the entry artifact.}
 | # | Step | Invocation | Fresh session | Notes |
 |---|---|---|---|---|
 | 1 | plan | `/impl-guide {exact source report path}` | no | print its exact path and original root set |
-| 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair bootstrap: print/open Verification feedback: {exact verify report}, then /start-impl {current guide path} {repair IDs}; repair gated: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight/print admission before agents; then resolve cost |
-| 3 | verify | `{bootstrap: print/open newer impl report, then /impl-verify {current guide path}; gated: /impl-verify {current guide path} {newer impl report}}` | yes | every route requires newer exact implementation evidence |
+| 2 | implement | `{preflight: begin_implementation_attempt exact guide/cards; initial: /start-impl {current guide path}; repair: /start-impl {current guide path} {repair IDs} {exact verify report}}` | no | preflight admission before agents; then resolve cost |
+| 3 | verify | `/impl-verify {current guide path} {newer impl report}` | yes | every route requires newer exact implementation evidence |
 | 4 | measure | `/outcome-review {source report path} {closing report path}` | yes | clean common head; drain ordered effect branches |
 | 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md}` | no | its output replaces the current guide; continue at step 2 |
 
@@ -352,7 +352,7 @@ first implementation attempt.
 | newest implementation report | exact, newer than the chain head, before every verification |
 | newest verification report | deferred only until step 3 emits it |
 | cost | exact per executable `/start-impl` → fresh-verify attempt before implementation; all guide execution waves stay inside that attempt's round |
-| invocation interface | bootstrap until every named interface card is independently verified and its phase tests are green |
+| invocation interface | open — every named interface card is independently verified and its phase tests are green |
 
 ## Delivery phase snapshot
 {When the phase-machine dispatch applies, print every exact pointer, including pending implementation
@@ -390,7 +390,7 @@ replacement, checkpoints, and every terminator; defer only paths that do not exi
 ## Operator gates
 | Gate | What pauses the loop | What it asks |
 |---|---|---|
-| proposed rejection | a decision row a skill proposes | confirm or decline, per ref |
+| proposed decision row | a `rejected` or `landed` row a skill proposes | confirm or decline, per ref |
 | scope | `entered(n)` contains a ref outside the exact target lineage | include it or leave it outside; never card it first |
 
 ## Cost

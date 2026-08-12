@@ -230,7 +230,10 @@ like a measurement.
   is authoritative for what is still open.
 - **A finding closed by an operator `rejected` decision row.** The operator decided against the work;
   there is no claimed effect to measure. Measuring it anyway would re-litigate a rejection, which is
-  precisely the degeneration this skill must not become.
+  precisely the degeneration this skill must not become. A `landed` row is **not** excluded: it
+  closes work that was done and carries its own reading, so its `Read how` and `Value at decision`
+  cells are re-read here exactly like an `## Expected effects` row. That consumer is what makes
+  those cells structural rather than a claim nobody checks — the same job `Value at emission` does.
 - **A card the closing report marks `not checked`.** That is an abstention, not a closure. No effect
   claim exists, so no `EFF-nn` row.
 - **A card marked `partial`, `failed`, or `blocked`.** The work is still open at the lifecycle level
