@@ -313,6 +313,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
+- **CI is red on every push and has been since at least 2026-08-07** (v7.1.1, v7.2.0, v7.3.0,
+  v8.0.0). The run ends in 0 s, no job is created, and `check-runs` is empty. The workflow parses
+  and uses standard actions on `ubuntu-latest`, so it is not a workflow-file defect — the signature
+  is Actions billing on a private repo. Confirming it needs `gh auth refresh -h github.com -s user`,
+  which has not been run. **Green local gates therefore do not imply green CI**; run the documented
+  block locally before trusting a merge.
 - Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
   allowlist is constrained and tested.
 
