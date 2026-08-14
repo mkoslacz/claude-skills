@@ -614,25 +614,56 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 if path is not None:
                     release.wait(timeout=20)
 
+        original_run_git = scratch_workspace._run_git
+        add_observation_lock = threading.Lock()
+        active_adds = 0
+        maximum_concurrent_adds = 0
+
+        def observe_worktree_add(*args: object, **kwargs: object) -> object:
+            nonlocal active_adds, maximum_concurrent_adds
+            command = args[1]
+            is_add = (
+                isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            )
+            if not is_add:
+                return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+            with add_observation_lock:
+                active_adds += 1
+                maximum_concurrent_adds = max(maximum_concurrent_adds, active_adds)
+            try:
+                time.sleep(0.1)
+                return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+            finally:
+                with add_observation_lock:
+                    active_adds -= 1
+
         threads = [
             threading.Thread(target=same_owner_worker, args=(workspace,))
             for workspace in same_owner
         ]
-        for thread in threads:
-            thread.start()
-        try:
-            self.assertTrue(attempts_done.wait(timeout=30), errors)
-            self.assertEqual(len(successes), 1, errors)
-            self.assertEqual(len(errors), 1)
-            self.assertIsInstance(errors[0], ScratchWorkspaceError)
-            live = audit_workspace(self.repository, temporary_root=self.platform_temp)
-            self.assertTrue(live.is_ok(), live.as_dict())
-            self.assertEqual(live.managed_registered_count, 1)
-        finally:
-            release.set()
+        with mock.patch.object(
+            scratch_workspace, "_run_git", side_effect=observe_worktree_add
+        ):
             for thread in threads:
-                thread.join(timeout=30)
+                thread.start()
+            try:
+                self.assertTrue(attempts_done.wait(timeout=30), errors)
+                self.assertEqual(len(successes), 1, errors)
+                self.assertEqual(len(errors), 1)
+                self.assertIsInstance(errors[0], ScratchWorkspaceError)
+                live = audit_workspace(
+                    self.repository, temporary_root=self.platform_temp
+                )
+                self.assertTrue(live.is_ok(), live.as_dict())
+                self.assertEqual(live.managed_registered_count, 1)
+            finally:
+                release.set()
+                for thread in threads:
+                    thread.join(timeout=30)
         self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(maximum_concurrent_adds, 1)
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
                 assert_clean=True
