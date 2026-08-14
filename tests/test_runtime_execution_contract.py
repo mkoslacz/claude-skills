@@ -29,12 +29,19 @@ probe contract's readers do.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
+from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 
 from markdown_it import MarkdownIt
 
+from references import scratch_workspace
 from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
@@ -266,6 +273,8 @@ MANAGED_PROBE_CLAUSES = (
     "`git -c core.symlinks=true`",
     "Never invoke `git clone`",
     "may not mutate configuration, refs, hooks, worktree administration, reflogs, or object maintenance",
+    "Git-cleans only that checkout while its exact valid row is registered",
+    "A direct child of the managed root with no registry row—including `.DS_Store`—remains foreign",
     "Never use broad recursive temporary cleanup or `git worktree prune`",
     "PID and process-start identity prove it dead",
     "python3 references/scratch_workspace.py audit --repo . --assert-clean --json",
@@ -1126,9 +1135,63 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             )
         return " ".join(body.split())
 
+    @staticmethod
+    def _git(*arguments: str | Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *(os.fspath(argument) for argument in arguments)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    @staticmethod
+    def _xattr_snapshot(path: Path) -> tuple[tuple[str, bytes], ...]:
+        if sys.platform != "darwin":
+            return ()
+        executable = "/usr/bin/xattr"
+        names = subprocess.run(
+            [executable, os.fspath(path)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ).stdout.splitlines()
+        return tuple(
+            (
+                name,
+                subprocess.run(
+                    [executable, "-p", name, os.fspath(path)],
+                    check=True,
+                    capture_output=True,
+                ).stdout,
+            )
+            for name in sorted(filter(None, names))
+        )
+
+    def _write_host_metadata(self, path: Path, payload: bytes) -> None:
+        path.write_bytes(payload)
+        if sys.platform != "darwin":
+            return
+        subprocess.run(
+            [
+                "/usr/bin/xattr",
+                "-w",
+                "com.openai.runtime-workspace-contract",
+                "preserve-this-attribute",
+                os.fspath(path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
     def test_lifecycle_contract_has_all_mechanical_boundaries(self) -> None:
         lifecycle = self.lifecycle_contract()
-        self.assertEqual(len(MANAGED_PROBE_CLAUSES), 11)
         for clause in MANAGED_PROBE_CLAUSES:
             with self.subTest(clause=clause):
                 self.assertEqual(
@@ -1197,6 +1260,117 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             "worker brief no longer preserves the shared working-directory write ban",
         )
         self.assertIn("common Git administration is shared", self.lifecycle_contract())
+
+    def test_fresh_worker_and_verifier_batches_close_owned_metadata_only(
+        self,
+    ) -> None:
+        """Owned metadata closes cleanly; root metadata remains foreign and audit-red."""
+        with tempfile.TemporaryDirectory(
+            prefix="runtime-managed-closeout-contract-"
+        ) as temporary:
+            fixture = Path(temporary)
+            repository = fixture / "source"
+            platform_temp = fixture / "platform-temp"
+            platform_temp.mkdir()
+            self._git("init", "-q", repository)
+            self._git("-C", repository, "config", "user.email", "tests@example.invalid")
+            self._git("-C", repository, "config", "user.name", "Runtime Contract Tests")
+            (repository / "tracked.txt").write_text("base\n", encoding="utf-8")
+            self._git("-C", repository, "add", "tracked.txt")
+            self._git("-C", repository, "commit", "-qm", "base")
+            base_sha = self._git("-C", repository, "rev-parse", "HEAD").stdout.strip()
+
+            for owner in (
+                "worker:fresh-runtime-closeout",
+                "verifier:fresh-runtime-closeout",
+            ):
+                with (
+                    scratch_workspace.ScratchWorkspace(
+                        repository,
+                        owner,
+                        ref=base_sha,
+                        temporary_root=platform_temp,
+                    ) as workspace,
+                    workspace.operation() as checkout,
+                ):
+                    self._write_host_metadata(
+                        checkout / ".DS_Store",
+                        f"owned:{owner}\x00".encode(),
+                    )
+
+            clean = scratch_workspace.audit_workspace(
+                repository, temporary_root=platform_temp
+            )
+            self.assertTrue(clean.is_ok(assert_clean=True), clean.as_dict())
+            self.assertEqual(clean.managed_registered_count, 0)
+            self.assertEqual(clean.managed_path_count, 0)
+            self.assertEqual(clean.logical_bytes, 0)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                clean_status = scratch_workspace.main(
+                    [
+                        "audit",
+                        "--repo",
+                        os.fspath(repository),
+                        "--temporary-root",
+                        os.fspath(platform_temp),
+                        "--assert-clean",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(clean_status, 0, output.getvalue())
+
+            identity = scratch_workspace.resolve_repository(repository)
+            root = scratch_workspace.managed_root_for(identity, platform_temp)
+            root.mkdir(parents=True)
+            foreign_metadata = root / ".DS_Store"
+            self._write_host_metadata(foreign_metadata, b"foreign-root-metadata\x00")
+            before = (
+                foreign_metadata.read_bytes(),
+                self._xattr_snapshot(foreign_metadata),
+            )
+            if sys.platform == "darwin":
+                self.assertTrue(before[1])
+
+            with (
+                scratch_workspace.ScratchWorkspace(
+                    repository,
+                    "verifier:foreign-runtime-boundary",
+                    ref=base_sha,
+                    temporary_root=platform_temp,
+                ) as verifier,
+                verifier.operation() as checkout,
+            ):
+                self._write_host_metadata(
+                    checkout / ".DS_Store", b"owned-verifier-metadata\x00"
+                )
+
+            self.assertEqual(
+                (foreign_metadata.read_bytes(), self._xattr_snapshot(foreign_metadata)),
+                before,
+            )
+            foreign = scratch_workspace.audit_workspace(
+                repository, temporary_root=platform_temp
+            )
+            self.assertFalse(foreign.is_ok(assert_clean=True), foreign.as_dict())
+            self.assertEqual(foreign.managed_registered_count, 0)
+            self.assertEqual(foreign.managed_path_count, 1)
+            self.assertEqual(foreign.rows[0].path, os.fspath(foreign_metadata))
+            self.assertIn("unregistered-path", foreign.rows[0].issues)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                foreign_status = scratch_workspace.main(
+                    [
+                        "audit",
+                        "--repo",
+                        os.fspath(repository),
+                        "--temporary-root",
+                        os.fspath(platform_temp),
+                        "--assert-clean",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(foreign_status, 1, output.getvalue())
 
 
 class ProbeResultsReportTests(unittest.TestCase):

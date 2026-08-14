@@ -722,13 +722,50 @@ def _empty_parent_if_safe(root: Path) -> None:
 def _remove_registered_path(
     identity: RepositoryIdentity, root: Path, path: Path, reason: str
 ) -> None:
-    """Unlock and remove one currently registered, exact, valid lease path."""
+    """Clean, revalidate, unlock, and remove one exact registered lease path."""
     if _registered_row(identity, root, path, reason) is None:
         raise ScratchWorkspaceSafetyError(
             f"refusing to remove {path}: it is not the exact valid registered lease"
         )
+    _run_git(path, ["clean", "-ffdx"])
+    if _registered_row(identity, root, path, reason) is None:
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to remove {path}: the exact registered lease changed after clean"
+        )
     _run_git(identity.source_root, ["worktree", "unlock", os.fspath(path)])
-    _run_git(identity.source_root, ["worktree", "remove", "--force", os.fspath(path)])
+    try:
+        _run_git(
+            identity.source_root,
+            ["worktree", "remove", "--force", os.fspath(path)],
+        )
+    except ScratchWorkspaceError as error:
+        registered = any(
+            record.path.absolute() == path.absolute()
+            for record in list_worktree_records(identity)
+        )
+        physical_path_remains = _lstat(path) is not None
+        if not registered and physical_path_remains:
+            raise ScratchWorkspaceSafetyError(
+                f"Git unregistered {path} but the exact physical path remains"
+            ) from error
+        if registered and not physical_path_remains:
+            raise ScratchWorkspaceSafetyError(
+                f"Git left the exact registry row for {path} after removing its physical path"
+            ) from error
+        raise
+    registered = any(
+        record.path.absolute() == path.absolute()
+        for record in list_worktree_records(identity)
+    )
+    physical_path_remains = _lstat(path) is not None
+    if registered:
+        raise ScratchWorkspaceSafetyError(
+            f"Git left the exact registry row for {path} after worktree removal"
+        )
+    if physical_path_remains:
+        raise ScratchWorkspaceSafetyError(
+            f"Git removed the registration for {path} but the exact physical path remains"
+        )
     _empty_parent_if_safe(root)
 
 

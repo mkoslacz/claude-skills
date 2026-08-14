@@ -161,10 +161,14 @@ its own one-operation context; serial reuse requires the explicit owner batch co
   that inner repository's Git-administration authority. Its isolation is for Git-administration authority, not
   a promise to confine network or other hostile-code capabilities.
 - The owner releases its exact registered path on success, setup/child failure, exception,
-  `SIGINT`, or `SIGTERM`, by exact unlock and remove only. Never use broad recursive temporary
-  cleanup or `git worktree prune`. A later invocation may recover only a registered, valid,
-  matching lease whose PID and process-start identity prove it dead; live, PID-reused, unprovable,
-  malformed, unlocked, missing, symlinked, path-escaped, and foreign records remain for audit.
+  `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
+  then revalidates the row before unlock and remove; if Git unregisters it but leaves the physical
+  path, teardown fails closed and audit keeps the evidence. A direct child of the managed root with
+  no registry row—including `.DS_Store`—remains foreign and outside teardown authority. Never use
+  broad recursive temporary cleanup or `git worktree prune`. A later invocation may recover only a
+  registered, valid, matching lease whose PID and process-start identity prove it dead; live,
+  PID-reused, unprovable, malformed, unlocked, missing, symlinked, path-escaped, and foreign records
+  remain for audit.
 - `python3 references/scratch_workspace.py audit --repo . --assert-clean --json` is read-only
   closeout for integration and independent verification. It derives rows only from the Git registry
   and this repository's exact versioned managed prefix; it proves common-directory/object-store

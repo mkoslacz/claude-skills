@@ -9,6 +9,7 @@ and when unrelated temporary data sits beside the toolkit's exact managed prefix
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 import io
 import json
 import os
@@ -112,8 +113,86 @@ class ScratchWorkspaceContractTests(unittest.TestCase):
                     items.append((relative, "file", path.read_bytes()))
         return tuple(items)
 
+    @staticmethod
+    def _xattr_snapshot(path: Path) -> tuple[tuple[str, bytes], ...]:
+        """Return stable extended-attribute bytes when the host exposes `xattr`."""
+        executable = shutil.which("xattr")
+        if executable is None:
+            return ()
+        names = subprocess.run(
+            [executable, os.fspath(path)],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if names.returncode:
+            return ()
+        attributes: list[tuple[str, bytes]] = []
+        for name in sorted(filter(None, names.stdout.splitlines())):
+            value = subprocess.run(
+                [executable, "-p", name, os.fspath(path)],
+                check=True,
+                capture_output=True,
+            ).stdout
+            attributes.append((name, value))
+        return tuple(attributes)
+
+    def _write_host_metadata(self, path: Path, payload: bytes) -> None:
+        path.write_bytes(payload)
+        executable = shutil.which("xattr")
+        if executable is None:
+            return
+        completed = subprocess.run(
+            [
+                executable,
+                "-w",
+                "com.openai.scratch-workspace-contract",
+                "preserve-this-attribute",
+                os.fspath(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if sys.platform == "darwin":
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def _host_metadata_snapshot(
+        self, path: Path
+    ) -> tuple[bytes, tuple[tuple[str, bytes], ...]]:
+        return path.read_bytes(), self._xattr_snapshot(path)
+
+    @staticmethod
+    def _git_requiring_clean_metadata(metadata: Path) -> Callable[..., object]:
+        """Model Git's observed refusal while checkout-local metadata remains."""
+        original_run_git = scratch_workspace._run_git
+
+        def run_git(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and tuple(os.fspath(part) for part in command)
+                == (
+                    "worktree",
+                    "remove",
+                    "--force",
+                    os.fspath(metadata.parent),
+                )
+                and metadata.is_file()
+            ):
+                raise ScratchWorkspaceError(
+                    "simulated metadata-sensitive Git worktree removal"
+                )
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        return run_git
+
     def _crash_owner(
-        self, owner: str = "worker:crashed"
+        self, owner: str = "worker:crashed", *, add_host_metadata: bool = False
     ) -> subprocess.CompletedProcess[str]:
         script = """
 from pathlib import Path
@@ -123,7 +202,9 @@ import sys
 from references.scratch_workspace import ScratchWorkspace
 
 with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary_root=Path(sys.argv[4])) as workspace:
-    workspace.prepare()
+    path = workspace.prepare()
+    if sys.argv[5] == "metadata":
+        (path / ".DS_Store").write_bytes(b"crashed-owner-metadata\\x00")
     os.kill(os.getpid(), signal.SIGKILL)
 """
         return subprocess.run(
@@ -135,6 +216,7 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 owner,
                 self.base_sha,
                 os.fspath(self.platform_temp),
+                "metadata" if add_host_metadata else "none",
             ],
             check=False,
             capture_output=True,
@@ -324,6 +406,318 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 assert_clean=True
             )
         )
+
+    def test_teardown_cleans_owned_host_metadata_and_audits_clean(self) -> None:
+        """Host metadata inside an exact registered checkout is owned teardown data."""
+        with ScratchWorkspace(
+            self.repository,
+            "worker:owned-host-metadata",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            metadata = path / ".DS_Store"
+            self._write_host_metadata(metadata, b"owned-host-metadata\x00")
+            self.assertTrue(metadata.is_file())
+            if sys.platform == "darwin":
+                self.assertTrue(self._xattr_snapshot(metadata))
+            with mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                side_effect=self._git_requiring_clean_metadata(metadata),
+            ):
+                workspace.close()
+        self.assertFalse(path.exists())
+        clean = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertTrue(clean.is_ok(assert_clean=True), clean.as_dict())
+        self.assertEqual(clean.managed_registered_count, 0)
+        self.assertEqual(clean.managed_path_count, 0)
+        self.assertEqual(clean.logical_bytes, 0)
+
+    def test_stale_recovery_cleans_owned_host_metadata(self) -> None:
+        """The next owner reclaims a dead exact lease through the same clean teardown."""
+        crashed = self._crash_owner(
+            "worker:stale-host-metadata", add_host_metadata=True
+        )
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        stale = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertEqual(stale.managed_registered_count, 1, stale.as_dict())
+        self.assertEqual(stale.rows[0].lease_state, "stale")
+        stale_path = Path(stale.rows[0].path)
+        self.assertEqual(
+            (stale_path / ".DS_Store").read_bytes(), b"crashed-owner-metadata\x00"
+        )
+
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                side_effect=self._git_requiring_clean_metadata(
+                    stale_path / ".DS_Store"
+                ),
+            ),
+            ScratchWorkspace(
+                self.repository,
+                "worker:after-stale-host-metadata",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as next_owner,
+        ):
+            next_path = next_owner.prepare()
+            self.assertFalse(stale_path.exists())
+            self.assertNotEqual(stale_path, next_path)
+            live = audit_workspace(self.repository, temporary_root=self.platform_temp)
+            self.assertTrue(live.is_ok(), live.as_dict())
+            self.assertEqual(live.managed_registered_count, 1)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_teardown_revalidates_the_row_after_clean_before_unlock(self) -> None:
+        """A changed lease after exact clean is preserved without unlock or remove."""
+        identity = resolve_repository(self.repository)
+        commands: list[tuple[str, ...]] = []
+        with ScratchWorkspace(
+            self.repository,
+            "worker:row-revalidation",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            reason = workspace.lease.to_reason()
+            row = scratch_workspace._registered_row(
+                identity, workspace.managed_root, path, reason
+            )
+            self.assertIsNotNone(row)
+            original_run_git = scratch_workspace._run_git
+
+            def record_git(*args: object, **kwargs: object) -> object:
+                command = args[1]
+                if isinstance(command, (list, tuple)):
+                    commands.append(tuple(os.fspath(part) for part in command))
+                return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+            with (
+                mock.patch.object(
+                    scratch_workspace, "_registered_row", side_effect=(row, None)
+                ),
+                mock.patch.object(
+                    scratch_workspace, "_run_git", side_effect=record_git
+                ),
+                self.assertRaisesRegex(
+                    ScratchWorkspaceSafetyError, "registered lease changed after clean"
+                ),
+            ):
+                workspace.close()
+
+        self.assertEqual(commands, [("clean", "-ffdx")])
+        scratch_workspace._remove_registered_path(
+            identity, workspace.managed_root, path, reason
+        )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_orphaned_path_after_git_remove_fails_closed(self) -> None:
+        """Git failure or success after unregistering cannot hide surviving bytes."""
+        for outcome in ("failure", "success"):
+            with self.subTest(outcome=outcome):
+                backup = self.temp_root / f"orphan-backup-{outcome}"
+                before_tree: tuple[tuple[str, str, bytes | str], ...] = ()
+                original_run_git = scratch_workspace._run_git
+
+                with ScratchWorkspace(
+                    self.repository,
+                    f"worker:orphan-after-remove-{outcome}",
+                    ref=self.base_sha,
+                    temporary_root=self.platform_temp,
+                ) as workspace:
+                    path = workspace.prepare()
+                    tracked = path / "tracked.txt"
+                    tracked.write_bytes(f"orphan-evidence:{outcome}\x00".encode())
+
+                    def unregister_but_restore_path(
+                        *args: object,
+                        expected_path: Path = path,
+                        backup_path: Path = backup,
+                        remove_outcome: str = outcome,
+                        run_git: Callable[..., object] = original_run_git,
+                        **kwargs: object,
+                    ) -> object:
+                        nonlocal before_tree
+                        command = args[1]
+                        if isinstance(command, (list, tuple)) and tuple(
+                            os.fspath(part) for part in command
+                        ) == (
+                            "worktree",
+                            "remove",
+                            "--force",
+                            os.fspath(expected_path),
+                        ):
+                            before_tree = self._tree_snapshot(expected_path)
+                            shutil.copytree(expected_path, backup_path, symlinks=True)
+                            result = run_git(*args, **kwargs)
+                            shutil.copytree(backup_path, expected_path, symlinks=True)
+                            if remove_outcome == "failure":
+                                raise ScratchWorkspaceError(
+                                    "simulated Git failure after unregistering the path"
+                                )
+                            return result
+                        return run_git(*args, **kwargs)
+
+                    with (
+                        mock.patch.object(
+                            scratch_workspace,
+                            "_run_git",
+                            side_effect=unregister_but_restore_path,
+                        ),
+                        self.assertRaisesRegex(
+                            ScratchWorkspaceSafetyError,
+                            "exact physical path remains",
+                        ),
+                    ):
+                        workspace.close()
+
+                self.assertTrue(before_tree)
+                self.assertEqual(self._tree_snapshot(path), before_tree)
+                audit = audit_workspace(
+                    self.repository, temporary_root=self.platform_temp
+                )
+                self.assertFalse(audit.is_ok(assert_clean=True), audit.as_dict())
+                self.assertEqual(audit.managed_registered_count, 0)
+                self.assertIn(os.fspath(path), audit.registry_path_divergence)
+                row = next(row for row in audit.rows if row.path == os.fspath(path))
+                self.assertIn("unregistered-path", row.issues)
+
+    def test_registry_row_after_successful_remove_fails_closed(self) -> None:
+        """A successful remove cannot hide an exact row whose physical path vanished."""
+        identity = resolve_repository(self.repository)
+        original_run_git = scratch_workspace._run_git
+        original_records = scratch_workspace.list_worktree_records
+        removed = False
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:registry-after-remove",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            registered_row = scratch_workspace._registered_row(
+                identity, workspace.managed_root, path, workspace.lease.to_reason()
+            )
+            self.assertIsNotNone(registered_row)
+
+            def record_remove(*args: object, **kwargs: object) -> object:
+                nonlocal removed
+                command = args[1]
+                result = original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+                if isinstance(command, (list, tuple)) and tuple(
+                    os.fspath(part) for part in command
+                ) == (
+                    "worktree",
+                    "remove",
+                    "--force",
+                    os.fspath(path),
+                ):
+                    removed = True
+                return result
+
+            def retain_removed_row(
+                observed_identity: scratch_workspace.RepositoryIdentity,
+            ) -> tuple[scratch_workspace.WorktreeRecord, ...]:
+                records = original_records(observed_identity)
+                if removed and observed_identity == identity:
+                    return (*records, registered_row)
+                return records
+
+            with (
+                mock.patch.object(
+                    scratch_workspace, "_run_git", side_effect=record_remove
+                ),
+                mock.patch.object(
+                    scratch_workspace,
+                    "list_worktree_records",
+                    side_effect=retain_removed_row,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    ScratchWorkspaceSafetyError, "exact registry row.*worktree removal"
+                ):
+                    workspace.close()
+
+                self.assertTrue(removed)
+                self.assertFalse(path.exists())
+                audit = audit_workspace(
+                    self.repository, temporary_root=self.platform_temp
+                )
+                self.assertFalse(audit.is_ok(assert_clean=True), audit.as_dict())
+                self.assertEqual(audit.managed_registered_count, 1)
+                self.assertEqual(audit.managed_path_count, 0)
+                self.assertIn(os.fspath(path), audit.registry_path_divergence)
+                self.assertIn("missing-or-symlinked-path", audit.rows[0].issues)
+
+        clean = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertTrue(clean.is_ok(assert_clean=True), clean.as_dict())
+
+    def test_root_metadata_and_unregistered_sibling_remain_foreign(self) -> None:
+        """Root-level host metadata stays byte/xattr identical and keeps audit red."""
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        root.mkdir(parents=True)
+        root_metadata = root / ".DS_Store"
+        sibling = root / "unregistered-sibling"
+        sibling.mkdir()
+        sibling_metadata = sibling / ".DS_Store"
+        self._write_host_metadata(root_metadata, b"root-host-metadata\x00")
+        self._write_host_metadata(sibling_metadata, b"sibling-host-metadata\x00")
+        before_root = self._host_metadata_snapshot(root_metadata)
+        before_sibling = self._host_metadata_snapshot(sibling_metadata)
+        if sys.platform == "darwin":
+            self.assertTrue(before_root[1])
+            self.assertTrue(before_sibling[1])
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:foreign-root-boundary",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            owned_metadata = workspace.prepare() / ".DS_Store"
+            self._write_host_metadata(owned_metadata, b"owned-host-metadata\x00")
+
+        self.assertEqual(self._host_metadata_snapshot(root_metadata), before_root)
+        self.assertEqual(self._host_metadata_snapshot(sibling_metadata), before_sibling)
+        audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(audit.is_ok(assert_clean=True), audit.as_dict())
+        self.assertEqual(audit.managed_registered_count, 0)
+        self.assertEqual(audit.managed_path_count, 2)
+        self.assertEqual(
+            {Path(row.path).name for row in audit.rows},
+            {".DS_Store", "unregistered-sibling"},
+        )
+        self.assertTrue(
+            all("unregistered-path" in row.issues for row in audit.rows),
+            audit.as_dict(),
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = main(
+                [
+                    "audit",
+                    "--repo",
+                    os.fspath(self.repository),
+                    "--temporary-root",
+                    os.fspath(self.platform_temp),
+                    "--assert-clean",
+                    "--json",
+                ]
+            )
+        self.assertEqual(status, 1, output.getvalue())
 
     def test_managed_context_closes_standalone_operations_and_guards_git_admin(
         self,
