@@ -255,9 +255,9 @@ COMMITTED_COUNT_DEFECT_FLOOR = 9
 # `IV-05` caught the off-scale pins doing. Uniqueness is asserted rather than assumed.
 PROBE_CONCURRENCY_LABELS = (
     "never run concurrently against a shared one",
-    "`git clone --local`, not a worktree",
+    "`references/scratch_workspace.py`",
+    "`git worktree`",
     "the numbers were fiction",
-    "binds the checkout, not the role",
 )
 # The rule's normative wording, never its topic: "probe" belongs in several files by
 # design and a topic-keyed sweep would assert something false. This matches a
@@ -273,36 +273,27 @@ PROBE_CONCURRENCY_WORDING = re.compile(
 PROBE_CONCURRENCY_PARAGRAPH_ANCHOR = "A probe mutates the working tree, so probes"
 
 
-# --- `IV-07`: the route that replaced a prohibition two agents broke -----------------
+# --- `OP-01`: the executable owner replacing anonymous probe clones -------------------
 #
-# Two of twelve implementing agents ran probe mutations against the shared working
-# directory, against an explicit ban in their own briefs. Both disclosed it, both
-# restored byte-for-byte, and no residue was found — the finding is about the rule, not
-# about damage. A ban losing twice in one round is a missing route, so `start-impl` now
-# names one (a per-agent `git clone --local`) and reserves the shared tree for the
-# integrator. Both halves are prose, this repository's recorded sixth vacuous-guard
-# shape — text shipping with no guard at all — so both are pinned.
-#
-# What is *derived* rather than listed is the subject. The route is asserted inside the
-# section `start-impl` promises to copy into the agent prompt, located from that promise
-# itself, so a route relocated into text no launched agent ever receives fails even
-# while its words survive somewhere in the file. The checkout form is read out of
-# `references/review-lifecycle.md`'s own paragraph, so the executor cannot drift to a
-# checkout the probe contract does not record.
+# An active instruction must invoke one shared runner, make ownership explicit, and keep
+# one lazy checkout for a serial owner.  This test intentionally checks the invocation's
+# arguments and its placement in the copied worker brief rather than accepting a pair of
+# comforting sentences.  Lifecycle safety itself is measured in
+# `test_scratch_workspace_contract.py` against a real disposable repository.
 BRIEF_COPIED_SECTION = re.compile(
     r"\"([^\"\n]+)\"[^\"\n]{0,40}?copy it into the agent prompt", re.IGNORECASE
 )
-CHECKOUT_FORM = re.compile(r"`(git clone --[a-z]+)`")
-# The shortest phrase discriminating each half of the route. Two tuples, never one:
-# deleting the route must redden a different test than deleting the reservation, which
-# a single merged tuple cannot express.
-SCRATCH_ROUTE_PHRASES = (
-    "use your own scratch clone",
-    "delete it when you are done",
+MANAGED_WORKSPACE_RUNNER = "references/scratch_workspace.py"
+MANAGED_BATCH_INVOCATION = "python3 references/scratch_workspace.py batch"
+MANAGED_BATCH_ARGUMENTS = (
+    "--source .",
+    '--ref "$(git rev-parse HEAD)"',
+    '--owner "$SCRATCH_OWNER"',
+    "--commands-json",
 )
-INTEGRATOR_RESERVATION_PHRASES = (
-    "The shared working directory stays the integrator's",
-    "a scratch run is not a recorded measurement",
+LEGACY_ANONYMOUS_PROBE_CLONE = re.compile(
+    r"git\s+clone\s+--local\b",
+    re.IGNORECASE,
 )
 # The shared tree's write ban, which the scratch route must leave exactly as it was.
 # Matched in the adapter that owns it *and* in the executor's copied section, so a
@@ -564,7 +555,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(
             "never send `effort` to a model that rejects it", " ".join(executor.split())
         )
-        verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        verifier = " ".join(
+            (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
         self.assertIn("at least as strong as the tier", verifier)
         self.assertIn("never `economy`", verifier)
 
@@ -1265,15 +1258,7 @@ class ProbeConcurrencyContractTests(unittest.TestCase):
 
 
 class ProbeScratchRouteContractTests(unittest.TestCase):
-    """`IV-07` — an implementing agent has a legal place to run a probe, and it is not
-    the tree it was launched into.
-
-    The three assertions split the way the failure does. The route half is what did not
-    exist and is why the ban was broken; the reservation half is what the ban was
-    protecting and must survive the route being added; the write-ban half is the edge
-    case the card names — widening the scratch route must not read as widening what an
-    agent may do in the shared tree.
-    """
+    """`OP-01` — active routes use one managed owner, never an anonymous clone."""
 
     def executor(self) -> str:
         return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
@@ -1301,61 +1286,86 @@ class ProbeScratchRouteContractTests(unittest.TestCase):
         )
         return " ".join(body.split())
 
-    def recorded_checkout_form(self) -> str:
-        """The checkout the probe contract itself records, read from its own paragraph."""
-        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
-            encoding="utf-8"
-        )
-        forms = CHECKOUT_FORM.findall(probe_concurrency_paragraph(lifecycle))
-        self.assertEqual(
-            len(forms),
-            1,
-            "the probe-concurrency paragraph no longer records exactly one checkout "
-            f"form, so the executor's route has nothing to agree with: {forms}",
-        )
-        return forms[0]
-
-    def test_an_implementing_agent_gets_a_scratch_clone_route(self) -> None:
-        section = self.copied_section()
-        checkout = self.recorded_checkout_form()
+    def assert_managed_batch_invocation(self, text: str, carrier: str) -> None:
+        collapsed = " ".join(text.split())
         self.assertIn(
-            checkout,
-            section,
-            f"start-impl's copied section does not name {checkout!r} — an agent told "
-            "not to probe the shared tree is told nowhere else to probe",
+            MANAGED_BATCH_INVOCATION,
+            collapsed,
+            f"{carrier} does not invoke the shared managed batch runner",
         )
-        self.assertEqual(
-            len(SCRATCH_ROUTE_PHRASES),
-            2,
-            "SCRATCH_ROUTE_PHRASES no longer has its two recorded entries; emptying it "
-            "leaves the loop below with no subject",
-        )
-        for phrase in SCRATCH_ROUTE_PHRASES:
-            with self.subTest(phrase=phrase):
-                self.assertEqual(
-                    section.count(phrase),
-                    1,
-                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
-                    "start-impl copies into the agent prompt, not once",
+        for argument in MANAGED_BATCH_ARGUMENTS:
+            with self.subTest(carrier=carrier, argument=argument):
+                self.assertIn(
+                    argument,
+                    collapsed,
+                    f"{carrier}'s runner invocation lacks {argument!r}",
                 )
 
-    def test_the_shared_tree_stays_the_integrators(self) -> None:
+    def test_an_implementing_agent_gets_a_managed_owner_route(self) -> None:
         section = self.copied_section()
-        self.assertEqual(
-            len(INTEGRATOR_RESERVATION_PHRASES),
-            2,
-            "INTEGRATOR_RESERVATION_PHRASES no longer has its two recorded entries; "
-            "emptying it leaves the loop below with no subject",
+        self.assert_managed_batch_invocation(
+            section, "start-impl copied worker section"
         )
-        for phrase in INTEGRATOR_RESERVATION_PHRASES:
-            with self.subTest(phrase=phrase):
-                self.assertEqual(
-                    section.count(phrase),
-                    1,
-                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
-                    "start-impl copies into the agent prompt, not once — the route may "
-                    "not be added without the reservation it depends on",
-                )
+        executor = " ".join(self.executor().split())
+        self.assertIn(
+            "start-impl:{guide-token}:workstream-{letter}:agent-{n}",
+            executor,
+            "the workstream brief does not assign the worker a unique owner boundary",
+        )
+        self.assertIn(
+            "one lazy workspace across all assigned cards",
+            section,
+            "the copied worker section permits per-card allocation instead of serial reuse",
+        )
+        self.assertIn(
+            "no requested probe allocates nothing",
+            section,
+            "the copied worker section no longer preserves lazy allocation",
+        )
+
+    def test_integrator_and_verifier_have_distinct_serial_owner_boundaries(
+        self,
+    ) -> None:
+        executor = " ".join(self.executor().split())
+        verifier = " ".join(
+            (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "integrator:{guide-token}:batch-{n}",
+            executor,
+            "start-impl does not assign the integrator a separate batch owner",
+        )
+        self.assertIn(
+            "one managed batch",
+            executor,
+            "start-impl does not require serial reuse for the integrator batch",
+        )
+        self.assertIn(
+            "impl-verify:{verification-report}:batch-{n}",
+            verifier,
+            "impl-verify does not assign its independent batch owner",
+        )
+        self.assertIn(
+            "never reuse an implementing worker's or integrator's owner",
+            verifier,
+            "impl-verify can silently share a live implementation workspace",
+        )
+        self.assert_managed_batch_invocation(verifier, "impl-verify")
+
+    def test_active_instructions_contain_no_legacy_anonymous_probe_clone(self) -> None:
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate active instructions")
+        offenders = [
+            path.relative_to(ROOT).as_posix()
+            for path in active_instruction_markdown(records)
+            if LEGACY_ANONYMOUS_PROBE_CLONE.search(path.read_text(encoding="utf-8"))
+        ]
+        self.assertEqual(
+            [],
+            offenders,
+            "active instructions still carry an anonymous temporary probe clone",
+        )
 
     def test_the_scratch_route_does_not_widen_the_shared_tree_write_ban(self) -> None:
         adapter = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
@@ -1367,7 +1377,7 @@ class ProbeScratchRouteContractTests(unittest.TestCase):
         self.assertTrue(
             NO_WRITE_VERBS.search(self.copied_section()),
             "the section start-impl copies into the agent prompt no longer repeats the "
-            "shared tree's write ban; a scratch clone widens what an agent may mutate "
+            "shared tree's write ban; a managed workspace widens what an agent may mutate "
             "outside that tree and nothing inside it",
         )
 

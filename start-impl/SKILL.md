@@ -171,6 +171,9 @@ For each guide execution wave in the execution plan:
    - The exact list of files it owns, and the instruction to create or modify nothing else
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
+   - Its unique managed-probe owner boundary: `start-impl:{guide-token}:workstream-{letter}:agent-{n}`;
+     derive `{guide-token}` once with `python3 references/scratch_workspace.py owner-token --value
+     "{exact-guide-path}"`.
    - Any card merges you identified in step 7 of "Before you start"
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
@@ -199,6 +202,7 @@ A workstream report is a collection of per-card entries (same format as Progress
 Workstream {letter}: {name} — {status}
 Base: {HEAD reported before any work started}
 Commit: {hash, or `not committed — orchestrator integrates` in a shared directory}
+Scratch workspace: `{owner}` | `{path or not allocated}` | `{released | not allocated | cleanup refused}`
 
 {per-card entries — see PROGRESS TRACKING format}
 
@@ -251,20 +255,30 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    payload. Confirm the payload is present verbatim in the target before handing it over. The
    integrator validates and executes it with `python3 tools/probe_runner.py --spec {file}.json`,
    which refuses a stale, ambiguous or inert payload before measuring anything.
-10. **To satisfy yourself that a guard you just wrote can actually fail, use your own scratch
-    clone.** `git clone --local . "$(mktemp -d)/probe"` gives you a tree nobody else is writing.
-    Copy the files you own into it first — a clone carries HEAD and your wave is uncommitted, so
-    an uncopied clone measures the tree as it was before your card. Then mutate it freely, run the
-    command there, and delete it when you are done. Clone rather than `git worktree`: a worktree
-    checkout with `core.symlinks=false` materialises every `{skill}/references` symlink as a
-    13-byte text file and fails the symlink contract 18 times.
-11. **The shared working directory stays the integrator's, and a scratch run is not a recorded
-    measurement.** Every row of `## Probe results` is the integrator's run, on the wave's commit,
-    against a spec the runner validated; when you ran your own, say so in the workstream report and
-    keep its numbers out of the wave's. The scratch clone widens nothing in the tree you were
-    launched into: ownership there, and not committing, stashing, checking out, branching or
-    resetting, are exactly as `references/runtime-execution.md` states them, and why a probe is not
-    run there is `references/review-lifecycle.md`'s rule rather than one this skill restates.
+10. **Run an ad hoc mutation check through the managed owner the orchestrator assigned.** Derive
+    `SCRATCH_GUIDE_TOKEN` with `python3 references/scratch_workspace.py owner-token --value
+    "{exact-guide-path}"`, set `SCRATCH_OWNER` to
+    `start-impl:${SCRATCH_GUIDE_TOKEN}:workstream-{letter}:agent-{n}`, and keep one lazy workspace
+    across all assigned cards; no requested probe allocates nothing. Its batch entry
+    point is `python3 references/scratch_workspace.py batch --source . --ref "$(git rev-parse HEAD)"
+    --owner "$SCRATCH_OWNER" --copy-path {owned-path} --commands-json '[["python3", "…"]]'`.
+    The exact ref is resolved before allocation; `--copy-path` overlays the explicit owned paths
+    from an uncommitted wave, preserving mode and links. Include both ends of a renamed file and
+    every removed path (or its fully owned parent directory) so the overlay mirrors additions,
+    modifications, removals and executable-bit changes. Each argv operation resets before and
+    after it. Do not construct a second owner or a raw temporary clone. The runner owns catchable
+    cleanup and later stale-lease recovery; its symlink-safe clone is required because `git
+    worktree` with `core.symlinks=false` materialises `{skill}/references` links as text files.
+11. **Keep evidence ownership separate from workspace ownership.** The worker reports its managed
+    owner/path/release outcome from the runner's `SCRATCH_WORKSPACE_LIFECYCLE={json}` stderr receipt
+    in the workstream report, but its scratch result is not recorded verification evidence. The
+    integrator derives the same `{guide-token}` from the exact guide path, assigns a distinct
+    `integrator:{guide-token}:batch-{n}` owner and runs every serialized expected-effect command in
+    one managed batch at the wave's exact commit, releasing it on either outcome. Every row of
+    `## Probe results` remains that integrator run against a runner-validated spec. The shared
+    working directory stays the integrator's: ownership there, and not committing, stashing,
+    checking out, branching or resetting, are exactly as `references/runtime-execution.md` states;
+    the checkout rule itself remains in `references/review-lifecycle.md`.
 
 ### Step 5: Quality feedback loop
 

@@ -190,6 +190,21 @@ For each point in the Definition of Done:
 - Is input validation in place
 - Are error responses consistent with the rest of the API
 
+### Managed probe re-execution
+
+When this independent pass re-executes probe specs, derive `SCRATCH_VERIFICATION_TOKEN` with
+`python3 references/scratch_workspace.py owner-token --value "{exact-verification-report-path}"`,
+then assign the new owner boundary `impl-verify:{verification-report}:batch-{n}` by substituting that
+token for `{verification-report}`; never reuse an implementing worker's or integrator's owner. Set
+`SCRATCH_OWNER` to that boundary, then run the full serialized batch through
+`python3 references/scratch_workspace.py batch --source . --ref "$(git rev-parse HEAD)" --owner
+"$SCRATCH_OWNER" --copy-path {owned-path} --commands-json '[["python3", "…"]]'`. One batch owns
+one lazy clone at the exact commit under test and releases it after success or failure; its
+`SCRATCH_WORKSPACE_LIFECYCLE={json}` stderr receipt records the owner, path and release outcome. No
+requested probe allocates nothing. Keep every mutation out of the shared working directory. The runner, not a
+manual cleanup step, owns catchable teardown and source-bound stale recovery; its clone is required
+because `git worktree` can materialise `{skill}/references` links when `core.symlinks=false`.
+
 ### Step 3: Holistic consistency audit
 
 After verifying individual cards — evaluate the WHOLE. **Nothing in this step is scoped by a

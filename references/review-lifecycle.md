@@ -167,11 +167,13 @@ carries a worked findings row and its matching effects row.
   and reports the reddened set as a difference against that same command's baseline. The author
   specifies; whoever integrates the round runs it.
 - **A probe mutates the working tree, so probes never run concurrently against a shared one.**
-  The rule binds the checkout, not the role: an implementing agent is exempt only while it does not
-  itself write to the probed tree. A verification that re-executes probes defaults to
-  `git clone --local`, not a worktree, whose `core.symlinks=false` checkout breaks every
-  `{skill}/references` link here, at the commit under test — a shared tree is the fallback, only
-  where nothing else writes to it. Measured: three agents re-executing probes in one tree corrupted
+  The rule binds the checkout, not the role: a serialized owner invokes
+  `references/scratch_workspace.py` once for its full batch, at an exact source commit and unique
+  logical owner label. That managed owner creates at most one lazy local clone, resets it between
+  argv operations, tears it down on every catchable exit, and later reaps only its matching
+  repository's stale valid lease; it never widens cleanup to anonymous temporary data. A source
+  clone is required instead of `git worktree`, whose `core.symlinks=false` checkout breaks every
+  `{skill}/references` link here. Measured: three agents re-executing probes in one tree corrupted
   each other's measurements while every restore still succeeded, so the tree stayed clean and the
   numbers were fiction.
 - `Read how` may name a manual observation when the observable lives outside the repository,

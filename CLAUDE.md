@@ -161,16 +161,20 @@ Local vault availability never implies MCP/network health.
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
   and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
   on purpose, because a stale list silently downgrades work. That file owns the branch.
-- An implementing agent that wants to know whether the guard it just wrote can fail has a **route,
-  not a ban**: its own `git clone --local` with the owned files copied in — a clone carries HEAD and
-  the round is uncommitted, so an uncopied clone measures the tree as it was *before* the card —
-  mutated freely and deleted afterwards. Clone rather than `git worktree`, for the `core.symlinks=false`
-  reason recorded in the gotchas. The shared working directory and the recorded `## Probe results`
-  row stay the integrator's alone, and the scratch clone widens nothing an agent may do in the tree
-  it was launched into. `start-impl/SKILL.md` Step 4 items 10–11 own the route;
-  `references/review-lifecycle.md` still owns the rule — the rule binds the checkout, not the role.
-  Measured cause: two of twelve agents in one round broke the flat prohibition that preceded it,
-  both disclosed, both restored, no residue — which reads as a missing route rather than two lapses.
+- An implementing agent that wants to know whether a guard can fail has a managed route: the
+  orchestrator assigns one owner boundary and `references/scratch_workspace.py` holds one lazy,
+  exact-ref clone across that owner's serial batch. Explicit owner-file overlays make an uncommitted
+  wave measurable without writing the shared tree; the runner resets each operation, removes its
+  own lease on catchable exits, and a later invocation recovers only a stale matching lease. It
+  neither manages legacy temporary directories nor creates a daemon, registry, Git ref, or another
+  lifecycle state. Derive the CLI-safe owner token only with `scratch_workspace.py owner-token` from
+  the exact guide or verification-report path; the runner's stderr lifecycle receipt, not scratch
+  counts, supplies an agent's owner/path/release report. `start-impl/SKILL.md` Step 4 items 10–11 owns assignment and use;
+  `references/review-lifecycle.md` owns the checkout rule and why `git worktree` with
+  `core.symlinks=false` is unsuitable. The shared working directory and recorded `## Probe results`
+  stay the integrator's alone. Measured cause: two of twelve agents in one round broke the flat
+  prohibition that preceded it, both disclosed, both restored, no residue — a missing route rather
+  than two lapses.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
   the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
