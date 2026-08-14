@@ -12,14 +12,16 @@ and :func:`audit_workspace`.  ``audit`` is also available as a small read-only C
     python3 references/scratch_workspace.py audit --repo . --assert-clean --json
 
 The worktree lifecycle uses only standard-library modules and Git.  Its optional generic child
-runner requires the host's inherited filesystem-write boundary and refuses before allocation when
-that boundary is unavailable; it never silently falls back to unconfined child execution.
+runner requires the host's native filesystem-write boundary and refuses before allocation when that
+boundary is unavailable or already active; it never silently falls back to unconfined child
+execution or a broader inherited writable root.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import dataclasses
 import datetime as dt
 import hashlib
@@ -126,6 +128,7 @@ _GIT_ADMINISTRATION_INTENT = re.compile(
 _REGISTRY_THREAD_GUARD = threading.Lock()
 _REGISTRY_THREAD_LOCKS: dict[str, Any] = {}
 _CHILD_SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
+_XCODE_SELECT_EXECUTABLE = Path("/usr/bin/xcode-select")
 _CHILD_SANDBOX_PROFILE = "\n".join(
     (
         "(version 1)",
@@ -133,6 +136,7 @@ _CHILD_SANDBOX_PROFILE = "\n".join(
         "(deny file-link)",
         "(deny file-clone)",
         "(deny file-write*)",
+        '(allow file-write* (literal "/dev/null"))',
         '(allow file-write* (subpath (param "WRITABLE_ROOT")))',
         '(deny file-write* (literal (param "WORKTREE_GIT")))',
     )
@@ -476,8 +480,72 @@ def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
             os.close(descriptor)
 
 
+def _darwin_process_start_identity(pid: int) -> str | None:
+    """Read the Darwin process start time without the setuid ``ps`` binary.
+
+    ``sandbox-exec`` correctly refuses the setuid system ``ps`` executable inside a generic child.
+    The system ``libproc`` PID record exposes the same start-time discriminator through a
+    standard-library ``ctypes`` call and remains readable under the child filesystem boundary.
+    Its private API status makes the exact result and field checks below part of the fail-closed
+    boundary.
+    """
+
+    class ProcessBSDInfo(ctypes.Structure):
+        _fields_ = [
+            ("pbi_flags", ctypes.c_uint32),
+            ("pbi_status", ctypes.c_uint32),
+            ("pbi_xstatus", ctypes.c_uint32),
+            ("pbi_pid", ctypes.c_uint32),
+            ("pbi_ppid", ctypes.c_uint32),
+            ("pbi_uid", ctypes.c_uint32),
+            ("pbi_gid", ctypes.c_uint32),
+            ("pbi_ruid", ctypes.c_uint32),
+            ("pbi_rgid", ctypes.c_uint32),
+            ("pbi_svuid", ctypes.c_uint32),
+            ("pbi_svgid", ctypes.c_uint32),
+            ("rfu_1", ctypes.c_uint32),
+            ("pbi_comm", ctypes.c_char * 16),
+            ("pbi_name", ctypes.c_char * 32),
+            ("pbi_nfiles", ctypes.c_uint32),
+            ("pbi_pgid", ctypes.c_uint32),
+            ("pbi_pjobc", ctypes.c_uint32),
+            ("e_tdev", ctypes.c_uint32),
+            ("e_tpgid", ctypes.c_uint32),
+            ("pbi_nice", ctypes.c_int32),
+            ("pbi_start_tvsec", ctypes.c_uint64),
+            ("pbi_start_tvusec", ctypes.c_uint64),
+        ]
+
+    try:
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        proc_pidinfo = libproc.proc_pidinfo
+        proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        proc_pidinfo.restype = ctypes.c_int
+        info = ProcessBSDInfo()
+        size = ctypes.sizeof(info)
+        result = proc_pidinfo(pid, 3, 0, ctypes.byref(info), size)
+    except (AttributeError, OSError):
+        return None
+    if (
+        result != size
+        or info.pbi_pid != pid
+        or not info.pbi_start_tvsec
+        or info.pbi_start_tvusec >= 1_000_000
+    ):
+        return None
+    return f"darwin-proc:{info.pbi_start_tvsec}:{info.pbi_start_tvusec}"
+
+
 def _process_start_identity(pid: int) -> str | None:
     """Return a PID-reuse discriminator, or ``None`` when the OS cannot prove one."""
+    if sys.platform == "darwin":
+        return _darwin_process_start_identity(pid)
     proc_stat = Path(f"/proc/{pid}/stat")
     try:
         raw = proc_stat.read_text(encoding="utf-8")
@@ -1043,11 +1111,11 @@ def _copy_overlay_leaf(source: Path, target: Path) -> None:
 
 
 def _child_sandbox_executable() -> str:
-    """Require the host's inherited filesystem-write boundary before allocation.
+    """Require a non-reentrant native filesystem-write boundary before allocation.
 
     An argv filter cannot stop an interpreter from spawning Git with constructed strings.
-    ``sandbox-exec`` is the available native boundary on this host; unsupported hosts refuse the
-    generic child runner before a worktree is allocated instead of silently weakening it.
+    ``sandbox-exec`` is the available native boundary on this host; unsupported hosts and nested
+    invocations refuse before a worktree is allocated instead of silently weakening the boundary.
     """
     try:
         info = os.lstat(_CHILD_SANDBOX_EXECUTABLE)
@@ -1080,11 +1148,74 @@ def _child_sandbox_executable() -> str:
         close_fds=True,
     )
     if probe.returncode:
+        if "sandbox_apply: Operation not permitted" in probe.stderr:
+            raise ScratchWorkspaceSafetyError(
+                "generic child probes cannot nest the native filesystem-write boundary"
+            )
         raise ScratchWorkspaceSafetyError(
             "native sandbox-exec rejected the managed child profile: "
             f"{probe.stderr.strip()}"
         )
     return os.fspath(_CHILD_SANDBOX_EXECUTABLE)
+
+
+def _child_git_executable() -> str:
+    """Resolve the active developer Git without invoking the cache-writing xcrun shim.
+
+    Apple ``/usr/bin/git`` is an xcrun shim.  Its runtime cache lies outside the managed
+    writable root, so executing it inside the child boundary is both denied and unnecessarily
+    broadens the boundary if worked around.  ``xcode-select`` is read-only for this query; run it
+    with no ambient developer override, then accept only its regular executable Git result.
+    """
+    try:
+        selector_info = os.lstat(_XCODE_SELECT_EXECUTABLE)
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require the system xcode-select toolchain resolver"
+        ) from error
+    if not stat.S_ISREG(selector_info.st_mode) or not os.access(
+        _XCODE_SELECT_EXECUTABLE, os.X_OK
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require an executable system xcode-select toolchain resolver"
+        )
+    try:
+        selected = subprocess.run(
+            [os.fspath(_XCODE_SELECT_EXECUTABLE), "--print-path"],
+            env={"PATH": os.defpath},
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            close_fds=True,
+        )
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes could not resolve the system Git toolchain"
+        ) from error
+    developer_root = selected.stdout.strip()
+    if selected.returncode or not developer_root:
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require an active system Git developer toolchain"
+        )
+    candidate = Path(developer_root)
+    if not candidate.is_absolute():
+        raise ScratchWorkspaceSafetyError(
+            "system Git developer toolchain path must be absolute"
+        )
+    try:
+        candidate = candidate.resolve(strict=True) / "usr" / "bin" / "git"
+        git_info = os.lstat(candidate)
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require a resolved system Git executable"
+        ) from error
+    if not stat.S_ISREG(git_info.st_mode) or not os.access(candidate, os.X_OK):
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require a regular executable system Git"
+        )
+    return os.fspath(candidate)
 
 
 def _sandboxed_child_command(
@@ -1332,12 +1463,16 @@ class ScratchWorkspace:
             raise
 
     def _child_environment(
-        self, worktree: Path, extra: Mapping[str, str] | None
+        self,
+        worktree: Path,
+        extra: Mapping[str, str] | None,
+        git_executable: str,
     ) -> dict[str, str]:
         env = dict(os.environ)
         for key in tuple(env):
             if key.startswith("GIT_"):
                 env.pop(key, None)
+        env.pop("DEVELOPER_DIR", None)
         child_home = worktree / ".scratch-child-home"
         child_temp = worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
@@ -1368,11 +1503,17 @@ class ScratchWorkspace:
                     "XDG_DATA_HOME",
                     "PYTHONDONTWRITEBYTECODE",
                     "PYTHONPYCACHEPREFIX",
+                    "DEVELOPER_DIR",
                 }:
                     raise ScratchWorkspaceSafetyError(
                         f"child environment may not restore Git routing or write paths: {key}"
                     )
                 env[key] = value
+        # This must run after caller extras: a bare Git spawned by an interpreter has to use the
+        # regular developer binary, not an ambient `/usr/bin/git` xcrun shim.
+        env["PATH"] = os.pathsep.join(
+            (os.fspath(Path(git_executable).parent), env.get("PATH", os.defpath))
+        )
         return env
 
     @staticmethod
@@ -1434,12 +1575,15 @@ class ScratchWorkspace:
                 )
         argv = self._validate_child_command(command)
         sandbox_executable = _child_sandbox_executable()
+        git_executable = _child_git_executable()
+        if Path(argv[0]).name.casefold() in {"git", "git.exe"}:
+            argv = (git_executable, *argv[1:])
         path = self.prepare(overlay)
         try:
             completed = subprocess.run(
                 _sandboxed_child_command(sandbox_executable, path, argv),
                 cwd=path,
-                env=self._child_environment(path, env),
+                env=self._child_environment(path, env, git_executable),
                 check=False,
                 capture_output=True,
                 text=True,

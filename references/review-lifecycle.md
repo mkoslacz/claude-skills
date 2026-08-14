@@ -154,10 +154,12 @@ its own one-operation context; serial reuse requires the explicit owner batch co
   Reject absolute paths, `..`, `.git`, unsafe file types, and any source or target symlink
   traversal. Working files are isolated, but common Git administration is shared: child probes use
   argv only and may not mutate configuration, refs, hooks, worktree administration, reflogs, or
-  object maintenance. `ScratchWorkspace.run()` applies the host's inherited filesystem-write
-  boundary to every generic child and refuses before allocation when no such boundary is available;
-  its isolation is for Git-administration authority, not a promise to confine network or other
-  hostile-code capabilities.
+  object maintenance. `ScratchWorkspace.run()` applies the native filesystem-write boundary to every
+  generic child and refuses before allocation when no such boundary is available. On Darwin that
+  boundary is deliberately non-reentrant: a generic child already inside it cannot start a second
+  `run()`. A nested repository is the motivating case: reusing the outer writable root would widen
+  that inner repository's Git-administration authority. Its isolation is for Git-administration authority, not
+  a promise to confine network or other hostile-code capabilities.
 - The owner releases its exact registered path on success, setup/child failure, exception,
   `SIGINT`, or `SIGTERM`, by exact unlock and remove only. Never use broad recursive temporary
   cleanup or `git worktree prune`. A later invocation may recover only a registered, valid,

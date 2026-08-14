@@ -447,6 +447,127 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                     "ok\n",
                 )
 
+            source_refs = self._git("-C", self.repository, "show-ref", "--head").stdout
+            with ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-git-read",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as git_read:
+                completed = git_read.run(
+                    ("git", "status", "--short"), env={"PATH": "/usr/bin"}
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertNotIn("xcrun_db", completed.stderr)
+            self.assertEqual(source_config_path.read_bytes(), source_config_bytes)
+            self.assertEqual(
+                self._git("-C", self.repository, "show-ref", "--head").stdout,
+                source_refs,
+            )
+
+            with ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-nested-git",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as nested_git:
+                completed = nested_git.run(
+                    (
+                        sys.executable,
+                        "-c",
+                        "import subprocess; g='g'+'it'; "
+                        "subprocess.run([g, 'init', '-q', 'nested'], check=True); "
+                        "subprocess.run([g, '-C', 'nested', 'status', '--short'], check=True)",
+                    ),
+                    env={"PATH": "/usr/bin"},
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertNotIn("xcrun_db", completed.stderr)
+                self.assertTrue((nested_git.checkout_path / "nested" / ".git").is_dir())
+            self.assertEqual(source_config_path.read_bytes(), source_config_bytes)
+            self.assertEqual(
+                self._git("-C", self.repository, "show-ref", "--head").stdout,
+                source_refs,
+            )
+            self.assertIn(
+                '(allow file-write* (literal "/dev/null"))',
+                scratch_workspace._CHILD_SANDBOX_PROFILE,
+            )
+            self.assertNotIn("/var", scratch_workspace._CHILD_SANDBOX_PROFILE)
+            with mock.patch.dict(
+                os.environ,
+                {"DEVELOPER_DIR": os.fspath(self.temp_root / "attacker-toolchain")},
+                clear=False,
+            ):
+                selected_git = scratch_workspace._child_git_executable()
+            self.assertTrue(Path(selected_git).is_file())
+            self.assertNotEqual(Path(selected_git).parent, Path("/usr/bin"))
+
+            nested_script = """
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from references.scratch_workspace import ScratchWorkspace, ScratchWorkspaceSafetyError
+
+g = "g" + "it"
+config = "con" + "fig"
+repository = Path.cwd() / "nested-source"
+subprocess.run([g, "init", "-q", repository], check=True)
+subprocess.run([g, "-C", repository, config, "user.email", "nested@example.invalid"], check=True)
+subprocess.run([g, "-C", repository, config, "user.name", "Nested Workspace"], check=True)
+(repository / "tracked.txt").write_text("nested base\\n", encoding="utf-8")
+subprocess.run([g, "-C", repository, "add", "tracked.txt"], check=True)
+subprocess.run([g, "-C", repository, "commit", "-qm", "nested base"], check=True)
+base = subprocess.check_output([g, "-C", repository, "rev-parse", "HEAD"], text=True).strip()
+config_path = repository / ("." + "git") / ("con" + "fig")
+before = config_path.read_bytes()
+inner = ScratchWorkspace(
+    repository,
+    "worker:nested-boundary",
+    ref=base,
+    temporary_root=Path(tempfile.gettempdir()),
+)
+payload = (
+    "import subprocess; g='g'+'it'; c='con'+'fig'; "
+    "subprocess.run([g, c, '--local', 'probe.escape', 'true'], check=True)"
+)
+try:
+    inner.run((sys.executable, "-c", payload))
+except ScratchWorkspaceSafetyError as error:
+    print("nested-run-refused", inner.path is None, inner.lease.process_start, str(error))
+else:
+    raise AssertionError("a nested generic child unexpectedly received a weaker boundary")
+print("nested-config-stable", config_path.read_bytes() == before)
+"""
+            with ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-nested-helper",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as outer:
+                nested = outer.run(
+                    (
+                        sys.executable,
+                        "-c",
+                        nested_script,
+                        os.fspath(Path(__file__).resolve().parents[1]),
+                    )
+                )
+                self.assertEqual(nested.returncode, 0, nested.stderr)
+            self.assertIn("nested-run-refused True darwin-proc:", nested.stdout)
+            self.assertIn(
+                "cannot nest the native filesystem-write boundary", nested.stdout
+            )
+            self.assertIn("nested-config-stable True", nested.stdout)
+            self.assertEqual(source_config_path.read_bytes(), source_config_bytes)
+            self.assertEqual(
+                self._git("-C", self.repository, "show-ref", "--head").stdout,
+                source_refs,
+            )
+
         unavailable = ScratchWorkspace(
             self.repository,
             "worker:sandbox-unavailable",
@@ -463,6 +584,25 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
         ):
             unavailable.run((sys.executable, "-c", "raise SystemExit(0)"))
         self.assertIsNone(unavailable.path)
+        if sys.platform == "darwin":
+            unavailable_toolchain = ScratchWorkspace(
+                self.repository,
+                "worker:toolchain-unavailable",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            )
+            with (
+                mock.patch.object(
+                    scratch_workspace,
+                    "_child_git_executable",
+                    side_effect=ScratchWorkspaceSafetyError("toolchain unavailable"),
+                ),
+                self.assertRaisesRegex(
+                    ScratchWorkspaceSafetyError, "toolchain unavailable"
+                ),
+            ):
+                unavailable_toolchain.run((sys.executable, "-c", "raise SystemExit(0)"))
+            self.assertIsNone(unavailable_toolchain.path)
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
                 assert_clean=True
