@@ -483,6 +483,7 @@ class PrototypeDeliveryHandoffContractTests(unittest.TestCase):
             [
                 "node",
                 "--test",
+                "--test-reporter=tap",
                 "test/implementation-package/implementation-package.test.js",
             ],
             cwd=TOOLS,
