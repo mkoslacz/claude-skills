@@ -161,16 +161,9 @@ Local vault availability never implies MCP/network health.
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
   and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
   on purpose, because a stale list silently downgrades work. That file owns the branch.
-- An implementing agent that wants to know whether the guard it just wrote can fail has a **route,
-  not a ban**: its own `git clone --local` with the owned files copied in — a clone carries HEAD and
-  the round is uncommitted, so an uncopied clone measures the tree as it was *before* the card —
-  mutated freely and deleted afterwards. Clone rather than `git worktree`, for the `core.symlinks=false`
-  reason recorded in the gotchas. The shared working directory and the recorded `## Probe results`
-  row stay the integrator's alone, and the scratch clone widens nothing an agent may do in the tree
-  it was launched into. `start-impl/SKILL.md` Step 4 items 10–11 own the route;
-  `references/review-lifecycle.md` still owns the rule — the rule binds the checkout, not the role.
-  Measured cause: two of twelve agents in one round broke the flat prohibition that preceded it,
-  both disclosed, both restored, no residue — which reads as a missing route rather than two lapses.
+- Probe workspace correction is active delivery work, not settled doctrine: replace per-owner
+  `--no-hardlinks` clones with one detached worktree per owner, Git-native authority, per-command
+  `-c core.symlinks=true`, and a read-only bloat audit; never preserve a parallel clone backend.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
   the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
@@ -283,6 +276,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
   allowlist is constrained and tested.
 
+## Session Handoff
+
+What I was doing: preparing a clean cross-machine handoff for managed probe worktrees and bloat auditing.
+Where I stopped: the corrected report and guide are committed; implementation has not started.
+The problem: active probe instructions still encode the predecessor clone route and are IMPL-03 scope.
+Next step: run `/start-impl docs/impl-guides/operator-findings-20260814-1404-probe-worktree-correction-and-bloat-proof-impl-guide-20260814-1404.md` from a clean checkout containing the guide.
+Files: the guide above and its source report; clone prototype commit `465a3571` is reference only and must not be cherry-picked wholesale.
+
 ## Gotchas
 
 - A verdict or finding table a skill writes into a target project's `docs/audits/` either mints a
@@ -301,8 +302,8 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Git status and diff paths are read as `-z` NUL records. Reverting to line splitting silently
   reintroduces bogus keys for renames and for any path with a space or non-ASCII character — a
   Polish report filename was the measured case, and the miss is silent, not an error.
-- Do not run symlink-contract tests in a worktree with `core.symlinks=false`; implementation rounds
-  use the shared directory.
+- Materialize tracked symlinks in managed worktrees with per-command `git -c core.symlinks=true`;
+  never change shared Git config or use `core.symlinks=false` as a reason to retain clone ownership.
 - Every non-test `.js` on disk under `design-prototype/` needs a floor entry in
   `executable-quality-baseline.json` — the coverage checker fails `INVENTORY_UNFLOORED` otherwise.
   The only exclusions are one named list in `check-node-coverage.js` (config, `node_modules/`,
