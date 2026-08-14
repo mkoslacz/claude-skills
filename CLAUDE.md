@@ -161,9 +161,11 @@ Local vault availability never implies MCP/network health.
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
   and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
   on purpose, because a stale list silently downgrades work. That file owns the branch.
-- Probe workspace correction is active delivery work, not settled doctrine: replace per-owner
-  `--no-hardlinks` clones with one detached worktree per owner, Git-native authority, per-command
-  `-c core.symlinks=true`, and a read-only bloat audit; never preserve a parallel clone backend.
+- Mutation probes use `references/scratch_workspace.py`: one lazy detached worktree per explicit
+  owner, a pinned full SHA, declared overlays, per-command `-c core.symlinks=true`, Git registry +
+  typed lock reason only, exact cleanup/recovery, and a read-only bloat audit. The canonical
+  operational boundary is `references/review-lifecycle.md#managed-mutation-probe-worktrees`; never
+  retain a full-clone backend or modify shared Git administration from a probe child.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
   the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
@@ -278,11 +280,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Session Handoff
 
-What I was doing: preparing a clean cross-machine handoff for managed probe worktrees and bloat auditing.
-Where I stopped: the corrected report and guide are committed; implementation has not started.
-The problem: active probe instructions still encode the predecessor clone route and are IMPL-03 scope.
-Next step: run `/start-impl docs/impl-guides/operator-findings-20260814-1404-probe-worktree-correction-and-bloat-proof-impl-guide-20260814-1404.md` from a clean checkout containing the guide.
-Files: the guide above and its source report; clone prototype commit `465a3571` is reference only and must not be cherry-picked wholesale.
+What I was doing: implementing the managed, detached mutation-probe worktree owner and its bloat audit.
+Where I stopped: the implementation is ready for a fresh independent `/impl-verify`; its report and commit have not yet been created.
+The problem: the predecessor clone route is replaced by a Git-registry-owned lease with conservative recovery and read-only audit.
+Next step: complete the implementation report/commit, then run `/impl-verify docs/impl-guides/operator-findings-20260814-1404-probe-worktree-correction-and-bloat-proof-impl-guide-20260814-1404.md` in a fresh context.
+Files: `references/scratch_workspace.py`, its behavioral contract, the three active workflow instructions, and the guide above; clone prototype commit `465a3571` remains behavior-only reference and must not be cherry-picked wholesale.
 
 ## Gotchas
 

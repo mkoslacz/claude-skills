@@ -251,20 +251,21 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    payload. Confirm the payload is present verbatim in the target before handing it over. The
    integrator validates and executes it with `python3 tools/probe_runner.py --spec {file}.json`,
    which refuses a stale, ambiguous or inert payload before measuring anything.
-10. **To satisfy yourself that a guard you just wrote can actually fail, use your own scratch
-    clone.** `git clone --local . "$(mktemp -d)/probe"` gives you a tree nobody else is writing.
-    Copy the files you own into it first — a clone carries HEAD and your wave is uncommitted, so
-    an uncopied clone measures the tree as it was before your card. Then mutate it freely, run the
-    command there, and delete it when you are done. Clone rather than `git worktree`: a worktree
-    checkout with `core.symlinks=false` materialises every `{skill}/references` symlink as a
-    13-byte text file and fails the symlink contract 18 times.
-11. **The shared working directory stays the integrator's, and a scratch run is not a recorded
-    measurement.** Every row of `## Probe results` is the integrator's run, on the wave's commit,
-    against a spec the runner validated; when you ran your own, say so in the workstream report and
-    keep its numbers out of the wave's. The scratch clone widens nothing in the tree you were
-    launched into: ownership there, and not committing, stashing, checking out, branching or
-    resetting, are exactly as `references/runtime-execution.md` states them, and why a probe is not
-    run there is `references/review-lifecycle.md`'s rule rather than one this skill restates.
+10. **For a mutating self-check, use the managed owner.** Give this worker one explicit
+    `worker:<identity>` owner and its already-resolved full SHA, then use
+    `ScratchWorkspace` from `references/scratch_workspace.py` with only its declared files in
+    `owned_paths`. Enter that owner around the serial batch, then use `operation(...)` only for an
+    actual mutation. It is lazy, reuses one detached checkout serially, applies
+    `-c core.symlinks=true` while materialising, and releases the exact lease after the batch.
+    The complete safety, recovery, audit, and legacy-data boundary is the canonical
+    `references/review-lifecycle.md` section `## Managed mutation-probe worktrees`; do not create a
+    full-clone route or write Git administration from the child probe.
+11. **The shared working directory stays the integrator's, and a self-check is not independent
+    evidence.** Every row of `## Probe results` is the integrator's run, on the wave's commit,
+    against a spec the runner validated; report owner/audit outcomes in the workstream report and
+    keep self-check numbers out of the wave's. The managed owner widens nothing in the tree you
+    were launched into: ownership there, and not committing, stashing, checking out, branching or
+    resetting, are exactly as `references/runtime-execution.md` states them.
 
 ### Step 5: Quality feedback loop
 

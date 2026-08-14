@@ -19,9 +19,9 @@ carries properties 4-6:
 
 Two classes here sit outside that numbered list, the way
 `test_report_content_contract.py` already carries two of its own:
-`ProbeConcurrencyContractTests` and `ProbeResultsReportTests`. Both come from `IV-18`
-and `IV-12` — the rules a round's own probe *execution* owes, which is execution
-contract but not tier resolution. They live in this module rather than in
+`ManagedProbeWorkspaceContractTests` and `ProbeResultsReportTests`. Both cover the
+rules a round's own probe *execution* owes, which is execution contract but not tier
+resolution. They live in this module rather than in
 `test_lightweight_contract.py` because that file was owned by another workstream in the
 round that added them; if this module is ever split again, they belong wherever the
 probe contract's readers do.
@@ -250,63 +250,29 @@ COMMITTED_PROBE_TABLE_FLOOR = 16
 COMMITTED_COLUMN_DEFECT_FLOOR = 16
 COMMITTED_COUNT_DEFECT_FLOOR = 9
 
-# `IV-18`, plus `IV-06`'s corrected scoping clause. The shortest label per clause that no
-# other sentence in the file satisfies — not the paragraph verbatim, which is what
-# `IV-05` caught the off-scale pins doing. Uniqueness is asserted rather than assumed.
-PROBE_CONCURRENCY_LABELS = (
-    "never run concurrently against a shared one",
-    "`git clone --local`, not a worktree",
-    "the numbers were fiction",
-    "binds the checkout, not the role",
-)
-# The rule's normative wording, never its topic: "probe" belongs in several files by
-# design and a topic-keyed sweep would assert something false. This matches a
-# restatement anywhere in the active instructions, which is what "stated once" means.
-PROBE_CONCURRENCY_WORDING = re.compile(
-    r"concurrently against a shared|probes? (?:may )?never run concurrently|"
-    r"serialise (?:them|probes)",
-    re.IGNORECASE,
-)
-# `IV-02` — a fixed piece of the bullet's own lead-in prose, independent of the mutable
-# label tuple above, so `probe_concurrency_paragraph` still finds the right bullet even
-# after a label in `PROBE_CONCURRENCY_LABELS` is trimmed or an extra one appended.
-PROBE_CONCURRENCY_PARAGRAPH_ANCHOR = "A probe mutates the working tree, so probes"
-
-
-# --- `IV-07`: the route that replaced a prohibition two agents broke -----------------
-#
-# Two of twelve implementing agents ran probe mutations against the shared working
-# directory, against an explicit ban in their own briefs. Both disclosed it, both
-# restored byte-for-byte, and no residue was found — the finding is about the rule, not
-# about damage. A ban losing twice in one round is a missing route, so `start-impl` now
-# names one (a per-agent `git clone --local`) and reserves the shared tree for the
-# integrator. Both halves are prose, this repository's recorded sixth vacuous-guard
-# shape — text shipping with no guard at all — so both are pinned.
-#
-# What is *derived* rather than listed is the subject. The route is asserted inside the
-# section `start-impl` promises to copy into the agent prompt, located from that promise
-# itself, so a route relocated into text no launched agent ever receives fails even
-# while its words survive somewhere in the file. The checkout form is read out of
-# `references/review-lifecycle.md`'s own paragraph, so the executor cannot drift to a
-# checkout the probe contract does not record.
+# IMPL-01/02/03 replace the former full-checkout route with one Git-registry-owned
+# worktree mechanism.  The lifecycle reference owns detailed policy; executor and verifier
+# sections must carry the smaller role-specific invocation a launched agent can act on.
 BRIEF_COPIED_SECTION = re.compile(
     r"\"([^\"\n]+)\"[^\"\n]{0,40}?copy it into the agent prompt", re.IGNORECASE
 )
-CHECKOUT_FORM = re.compile(r"`(git clone --[a-z]+)`")
-# The shortest phrase discriminating each half of the route. Two tuples, never one:
-# deleting the route must redden a different test than deleting the reservation, which
-# a single merged tuple cannot express.
-SCRATCH_ROUTE_PHRASES = (
-    "use your own scratch clone",
-    "delete it when you are done",
+MANAGED_PROBE_HEADING = "Managed mutation-probe worktrees"
+VERIFIER_PROBE_HEADING = "MUTATION-PROBE WORKSPACE"
+MANAGED_PROBE_CLAUSES = (
+    "`references/scratch_workspace.py`",
+    "`ScratchWorkspace(repo, owner=..., ref=<full 40-character SHA>, owned_paths=...)`",
+    "`worker:<identity>`, `integrator:<identity>`, or `verifier:<identity>`",
+    "One live owner has one path, reuses it serially",
+    "`git -c core.symlinks=true`",
+    "Never invoke `git clone`",
+    "may not mutate configuration, refs, hooks, worktree administration, reflogs, or object maintenance",
+    "Never use broad recursive temporary cleanup or `git worktree prune`",
+    "PID and process-start identity prove it dead",
+    "python3 references/scratch_workspace.py audit --repo . --assert-clean --json",
+    "`tmp.*/probe`, `claude-501`",
 )
-INTEGRATOR_RESERVATION_PHRASES = (
-    "The shared working directory stays the integrator's",
-    "a scratch run is not a recorded measurement",
-)
-# The shared tree's write ban, which the scratch route must leave exactly as it was.
-# Matched in the adapter that owns it *and* in the executor's copied section, so a
-# widened route cannot quietly take the ban with it.
+# The shared tree's write ban is independent of probe ownership and must continue to
+# reach the copied executor section.  A managed worktree widens no operation there.
 NO_WRITE_VERBS = re.compile(
     r"commit, stash, checkout, branch,? or reset", re.IGNORECASE
 )
@@ -315,7 +281,7 @@ NO_WRITE_VERBS = re.compile(
 def section_by_title(text: str, title: str) -> str:
     """The body of the `##` section whose heading matches `title`, case-insensitively.
 
-    Read through markdown-it for the reason `governing_heading` gives: `start-impl`
+    Read through markdown-it because `start-impl`
     fences whole report templates whose lines start with `## `, and a scanner keyed on
     line starts ends the file at the first of them.
     """
@@ -335,19 +301,6 @@ def section_by_title(text: str, title: str) -> str:
             )
             return "\n".join(lines[start:end])
     return ""
-
-
-def probe_concurrency_paragraph(text: str) -> str:
-    """The one bulleted paragraph in `review-lifecycle.md` stating the probe-concurrency
-    rule, located by its fixed lead-in sentence rather than a line range — an edit above
-    this bullet must not silently point this at the wrong span. Whitespace is collapsed
-    the same way `test_the_probe_contract_forbids_a_shared_tree` collapses it, because
-    the source wraps at ~100 columns and a label can straddle a line break (`"the\\n
-    numbers were fiction"` is not `"the numbers were fiction"`).
-    """
-    start = text.index(PROBE_CONCURRENCY_PARAGRAPH_ANCHOR)
-    end = text.index("\n- ", start)
-    return " ".join(text[start:end].split())
 
 
 def markdown_cells(line: str) -> list[str]:
@@ -1129,247 +1082,121 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 self.assertIn("`references/runtime-execution.md` Step 2", text)
 
 
-class ProbeConcurrencyContractTests(unittest.TestCase):
-    """`IV-18` — a probe mutates the working tree, so probes are not a thing several
-    agents may run at once against one.
+class ManagedProbeWorkspaceContractTests(unittest.TestCase):
+    """IMPL-03 — active instructions route mutation probes through one owner.
 
-    Measured, not predicted: three verifying agents ran probes concurrently in one tree,
-    `references/finding_guard.py` was observed mutated twice mid-run, and one agent's
-    first suite run reported 40 spurious failures. Every restore succeeded, so the tree
-    was clean at the end and only the measurements were wrong — which is the reason this
-    needs a rule rather than a hope, since nothing in the artifact showed the damage.
-
-    The rule's home is `references/review-lifecycle.md`'s `## Expected effects`, because
-    that section *is* the probe contract: it defines the spec's shape, names the runner,
-    and assigns execution ("the author specifies; whoever integrates the round runs
-    it"). `references/runtime-execution.md` was the alternative and is the byte-cheaper
-    one — its family has six times the headroom — but it owns workspace mode for
-    implementing agents and mentions probes nowhere, so putting the rule there would
-    have split the probe contract across two files to save bytes.
+    This is deliberately a cross-artifact contract, not a phrase-only clone guard.  The
+    canonical lifecycle section names every safety boundary; the executor section that is
+    copied into a worker brief and the verifier's fresh-session section each carry the
+    executable role-specific invocation.  Deleting any one of SHA pinning, role ownership,
+    serial reuse, symlink materialisation, cleanup/recovery, audit closeout, legacy-data
+    preservation, or clone prohibition reddens a named assertion.
     """
 
-    def lifecycle_text(self) -> str:
-        return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+    @staticmethod
+    def lifecycle_contract() -> str:
+        text = (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+        body = section_by_title(text, MANAGED_PROBE_HEADING)
+        if not body:
+            raise AssertionError(
+                "review-lifecycle carries no managed probe-worktree contract"
+            )
+        return " ".join(body.split())
 
-    def test_the_probe_contract_forbids_a_shared_tree(self) -> None:
-        lifecycle = " ".join(self.lifecycle_text().split())
-        for label in PROBE_CONCURRENCY_LABELS:
-            with self.subTest(label=label):
-                occurrences = lifecycle.count(label)
+    @staticmethod
+    def copied_executor_section() -> str:
+        text = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        promise = BRIEF_COPIED_SECTION.search(" ".join(text.split()))
+        if promise is None:
+            raise AssertionError(
+                "start-impl does not identify the section copied into prompts"
+            )
+        body = section_by_title(text, promise.group(1))
+        if not body:
+            raise AssertionError("the promised copied executor section is missing")
+        return " ".join(body.split())
+
+    @staticmethod
+    def verifier_section() -> str:
+        text = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        body = section_by_title(text, VERIFIER_PROBE_HEADING)
+        if not body:
+            raise AssertionError(
+                "impl-verify carries no managed probe-worktree section"
+            )
+        return " ".join(body.split())
+
+    def test_lifecycle_contract_has_all_mechanical_boundaries(self) -> None:
+        lifecycle = self.lifecycle_contract()
+        self.assertEqual(len(MANAGED_PROBE_CLAUSES), 11)
+        for clause in MANAGED_PROBE_CLAUSES:
+            with self.subTest(clause=clause):
                 self.assertEqual(
-                    occurrences,
+                    lifecycle.count(clause),
                     1,
-                    f"{label!r} matches {occurrences} places in "
-                    "references/review-lifecycle.md, not one — it no longer pins a "
-                    "single sentence of the probe-concurrency rule",
+                    f"{clause!r} must occur once in the canonical managed-worktree contract",
                 )
+        self.assertIn("distinct owners never share working files", lifecycle)
+        self.assertIn("A no-probe batch allocates nothing", lifecycle)
 
-    def test_probe_concurrency_labels_membership_both_directions(self) -> None:
-        """`IV-02` — `PROBE_CONCURRENCY_LABELS` is a 4-tuple iterated by `subTest` above,
-        and nothing there asserts its length or derives its membership: fewer `subTest`s
-        is not a unittest failure, so trimming the fourth entry (the only one absent from
-        the wording this rule replaced — the round `IV-06` recorded) would silently drop
-        the only coverage of that repair, and appending an unrecorded fifth entry would
-        change what this constant claims to assert without anything noticing.
+    def test_worker_and_verifier_receive_distinct_owner_invocations(self) -> None:
+        worker = self.copied_executor_section()
+        verifier = self.verifier_section()
+        for clause in (
+            "`ScratchWorkspace`",
+            "`worker:<identity>`",
+            "full SHA",
+            "`owned_paths`",
+            "`operation(...)`",
+            "`-c core.symlinks=true`",
+            "`references/review-lifecycle.md`",
+        ):
+            with self.subTest(worker_clause=clause):
+                self.assertIn(clause, worker)
+        for clause in (
+            "`ScratchWorkspace`",
+            "`verifier:<identity>`",
+            "full SHA",
+            "serialized batch",
+            "`-c core.symlinks=true`",
+            "--assert-clean --json",
+        ):
+            with self.subTest(verifier_clause=clause):
+                self.assertIn(clause, verifier)
+        self.assertIn("`integrator:<identity>`", self.lifecycle_contract())
 
-        The count is checked directly rather than derived, and that is a deliberate
-        rejection, not an oversight: the four labels are hand-picked fragments of one
-        paragraph's prose, and the only artifact-derived alternative — reconstructing the
-        paragraph from the labels plus a residual template — breaks on any harmless
-        reword of the paragraph's own connective prose ("verification", "checkout",
-        "worktree", "corrupted", ... none of which belongs to any label), which is a
-        *less* stable regression guard than a literal count, not a more stable one. What
-        the count check cannot catch on its own — a label swapped for an unrelated real
-        quote elsewhere in the file — the narrower-than-file-wide check below does: it
-        ties every surviving label to the one paragraph these four discriminate, not to
-        the whole file the way `test_the_probe_contract_forbids_a_shared_tree` does.
-        """
-        self.assertEqual(
-            len(PROBE_CONCURRENCY_LABELS),
-            4,
-            "PROBE_CONCURRENCY_LABELS no longer has its four recorded entries — a "
-            "trim silently drops IV-06's only discriminating coverage, and an "
-            "unrecorded addition changes what this constant asserts without "
-            "anything noticing",
-        )
-        paragraph = probe_concurrency_paragraph(self.lifecycle_text())
-        for label in PROBE_CONCURRENCY_LABELS:
-            with self.subTest(label=label):
-                occurrences = paragraph.count(label)
-                self.assertEqual(
-                    occurrences,
-                    1,
-                    f"{label!r} does not sit exactly once inside the bounded "
-                    "probe-concurrency paragraph itself (narrower than the "
-                    "file-wide check above) — a label that only matches unrelated "
-                    "prose elsewhere in review-lifecycle.md is not a member of "
-                    "this discriminator set",
-                )
-
-    def test_the_rule_sits_in_the_section_that_owns_the_probe_contract(self) -> None:
-        # Not "somewhere in the file": a reader who has just been told how to specify a
-        # probe must be told in the same breath how it may be run. Neither sentence is
-        # located by a heading name — both are located by their own wording, and the
-        # heading is asked of the parser afterwards. So renaming `## Expected effects`
-        # moves both halves together, and moving either sentence out of it fails.
-        text = self.lifecycle_text()
-        spec = self.governing_heading(
-            text, "A revert probe is *specified*, never prose"
-        )
-        rule = self.governing_heading(text, PROBE_CONCURRENCY_LABELS[0])
-        self.assertIsNotNone(spec, "the probe-spec contract sentence has gone")
-        self.assertIsNotNone(rule, "the probe-concurrency rule has gone")
-        self.assertEqual(spec, rule)
-        self.assertEqual(spec, "Expected effects")
-
-    def governing_heading(self, text: str, needle: str) -> str | None:
-        """The `##` heading a line sits under, taken from the parser.
-
-        Read through markdown-it rather than by scanning for `## ` at line start,
-        because `references/review-lifecycle.md` quotes its own headings inside fenced
-        examples: a scanner ends the section at the first quoted `## Expected effects`
-        and cannot see anything written after it. This repository owns no rule about
-        what a fence is, and this is one more place that stays true.
-        """
-        lines = text.splitlines()
-        line = next((i for i, item in enumerate(lines) if needle in item), None)
-        if line is None:
-            return None
-        tokens = MarkdownIt("commonmark").parse(text)
-        headings = [
-            (token.map[0], tokens[index + 1].content)
-            for index, token in enumerate(tokens)
-            if token.type == "heading_open" and token.tag == "h2" and token.map
-        ]
-        above = [content for start, content in headings if start <= line]
-        return above[-1] if above else None
-
-    def test_the_probe_concurrency_rule_has_exactly_one_home(self) -> None:
-        # Same sweep, and for the same reason, as the uplift and effort rules above: a
-        # second statement anywhere in the active instructions reddens this, not only in
-        # the files this card happened to touch. `start-impl` and `impl-verify` both
-        # legitimately talk about probes; what neither may do is state this rule again.
+    def test_no_active_instruction_contains_an_executable_clone_route(self) -> None:
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
         paths = active_instruction_markdown(records)
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
-        homes = sorted(
-            path.relative_to(ROOT).as_posix()
-            for path in paths
-            if PROBE_CONCURRENCY_WORDING.search(
-                " ".join(path.read_text(encoding="utf-8").split())
+        mentions = {
+            path.relative_to(ROOT).as_posix(): " ".join(
+                path.read_text(encoding="utf-8").split()
             )
-        )
-        self.assertEqual(homes, ["references/review-lifecycle.md"])
-
-
-class ProbeScratchRouteContractTests(unittest.TestCase):
-    """`IV-07` — an implementing agent has a legal place to run a probe, and it is not
-    the tree it was launched into.
-
-    The three assertions split the way the failure does. The route half is what did not
-    exist and is why the ban was broken; the reservation half is what the ban was
-    protecting and must survive the route being added; the write-ban half is the edge
-    case the card names — widening the scratch route must not read as widening what an
-    agent may do in the shared tree.
-    """
-
-    def executor(self) -> str:
-        return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
-
-    def copied_section(self) -> str:
-        """The one section `start-impl` hands verbatim to every launched agent.
-
-        Derived from the launch step's own promise rather than named here: the route is
-        only a route if it reaches the process that would otherwise mutate the shared
-        tree, and text sitting in a section no brief carries reaches nobody.
-        """
-        text = self.executor()
-        promise = BRIEF_COPIED_SECTION.search(" ".join(text.split()))
-        self.assertIsNotNone(
-            promise,
-            "start-impl no longer promises to copy a named section into the agent "
-            "prompt, so nothing here can say which text a launched agent receives",
-        )
-        assert promise is not None
-        body = section_by_title(text, promise.group(1))
-        self.assertTrue(
-            body,
-            f"start-impl promises to copy its {promise.group(1)!r} section into the "
-            "agent prompt and carries no `##` heading of that name",
-        )
-        return " ".join(body.split())
-
-    def recorded_checkout_form(self) -> str:
-        """The checkout the probe contract itself records, read from its own paragraph."""
-        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
-            encoding="utf-8"
-        )
-        forms = CHECKOUT_FORM.findall(probe_concurrency_paragraph(lifecycle))
+            for path in paths
+            if "`git clone`" in path.read_text(encoding="utf-8")
+        }
+        self.assertEqual(set(mentions), {"references/review-lifecycle.md"})
         self.assertEqual(
-            len(forms),
+            mentions["references/review-lifecycle.md"].count(
+                "Never invoke `git clone`"
+            ),
             1,
-            "the probe-concurrency paragraph no longer records exactly one checkout "
-            f"form, so the executor's route has nothing to agree with: {forms}",
         )
-        return forms[0]
+        self.assertNotIn("git clone --", "\n".join(mentions.values()))
 
-    def test_an_implementing_agent_gets_a_scratch_clone_route(self) -> None:
-        section = self.copied_section()
-        checkout = self.recorded_checkout_form()
-        self.assertIn(
-            checkout,
-            section,
-            f"start-impl's copied section does not name {checkout!r} — an agent told "
-            "not to probe the shared tree is told nowhere else to probe",
-        )
-        self.assertEqual(
-            len(SCRATCH_ROUTE_PHRASES),
-            2,
-            "SCRATCH_ROUTE_PHRASES no longer has its two recorded entries; emptying it "
-            "leaves the loop below with no subject",
-        )
-        for phrase in SCRATCH_ROUTE_PHRASES:
-            with self.subTest(phrase=phrase):
-                self.assertEqual(
-                    section.count(phrase),
-                    1,
-                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
-                    "start-impl copies into the agent prompt, not once",
-                )
-
-    def test_the_shared_tree_stays_the_integrators(self) -> None:
-        section = self.copied_section()
-        self.assertEqual(
-            len(INTEGRATOR_RESERVATION_PHRASES),
-            2,
-            "INTEGRATOR_RESERVATION_PHRASES no longer has its two recorded entries; "
-            "emptying it leaves the loop below with no subject",
-        )
-        for phrase in INTEGRATOR_RESERVATION_PHRASES:
-            with self.subTest(phrase=phrase):
-                self.assertEqual(
-                    section.count(phrase),
-                    1,
-                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
-                    "start-impl copies into the agent prompt, not once — the route may "
-                    "not be added without the reservation it depends on",
-                )
-
-    def test_the_scratch_route_does_not_widen_the_shared_tree_write_ban(self) -> None:
+    def test_managed_route_preserves_the_shared_directory_boundary(self) -> None:
         adapter = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertTrue(
             NO_WRITE_VERBS.search(adapter),
-            "references/runtime-execution.md no longer states the shared tree's write "
-            "ban, so this cross-file check has no source",
+            "runtime adapter no longer states the shared working-directory write ban",
         )
         self.assertTrue(
-            NO_WRITE_VERBS.search(self.copied_section()),
-            "the section start-impl copies into the agent prompt no longer repeats the "
-            "shared tree's write ban; a scratch clone widens what an agent may mutate "
-            "outside that tree and nothing inside it",
+            NO_WRITE_VERBS.search(self.copied_executor_section()),
+            "worker brief no longer preserves the shared working-directory write ban",
         )
+        self.assertIn("common Git administration is shared", self.lifecycle_contract())
 
 
 class ProbeResultsReportTests(unittest.TestCase):

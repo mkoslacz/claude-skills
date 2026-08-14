@@ -24,6 +24,10 @@ const STALE_INIT_RESULT_GUARD = `      if (!started || !ownsCurrentGeneration())
 `;
 const BOUNDED_POPOVER_FALLBACK =
   '        else if (this.positionPopoverWithinFreeSpace(anchorX, anchorY, controls, viewWidth, viewHeight, gap, gutter)) {';
+// The full Node suite starts browser-backed tests concurrently.  Under a loaded desktop,
+// Chrome can need longer than Puppeteer's default 30 seconds to publish its WebSocket
+// endpoint even though the lifecycle assertion itself remains bounded by the test runner.
+const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
 
 function chromeExecutable() {
   const candidates = [
@@ -393,7 +397,12 @@ test('native lifecycle and bounded-placement seams execute without lowering cove
 test('held stale initialization cannot acquire resources or return a live layer', async t => {
   const executablePath = chromeExecutable();
   if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template lifecycle proof.');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox'],
+    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+  });
   t.after(() => browser.close());
 
   assertRaceSafe(await observeInitializationRace(await localPage(t, browser)));
@@ -411,7 +420,12 @@ test('held stale initialization cannot acquire resources or return a live layer'
 test('real templates keep all screen controls in one panel and clear mobile overlay geometry', async t => {
   const executablePath = chromeExecutable();
   if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template geometry proof.');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox'],
+    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+  });
   t.after(() => browser.close());
   const page = await localPage(t, browser);
 
@@ -699,7 +713,12 @@ function assertShortMobileSafe(geometry) {
 test('390x320 uses a bounded scrollable popover without masking panel controls', async t => {
   const executablePath = chromeExecutable();
   if (!executablePath) return t.skip('Chrome/Chromium is required for the short-mobile geometry proof.');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox'],
+    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+  });
   t.after(() => browser.close());
 
   assertShortMobileSafe(await observeShortMobileGeometry(await localPage(t, browser)));
@@ -733,7 +752,12 @@ test('source mutations cannot restore a body toolbar, fixed control rule, panel 
 test('export, missing configuration, overview, and pre-panel init create no fallback comment chrome', async t => {
   const executablePath = chromeExecutable();
   if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template integration proof.');
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox'],
+    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+  });
   t.after(() => browser.close());
 
   const exportPage = await localPage(t, browser, '?nopanel=1');

@@ -132,6 +132,40 @@ other lifecycle row already obeys. It never reads what a filled cell says: `Conf
 operator, `Revisit when` naming a fact rather than a date, and the reason a discharged card cannot
 converge are all content, and all the author's.
 
+## Managed mutation-probe worktrees
+
+A mutation probe uses the single Git-native owner in
+`references/scratch_workspace.py`, not an anonymous checkout. Construct
+`ScratchWorkspace(repo, owner=..., ref=<full 40-character SHA>, owned_paths=...)` and enter an
+owner context around its serial batch before entering an `operation(...)` only when the probe
+actually mutates files. Resolving the SHA precedes allocation: the checkout is detached at that
+exact commit, never at a moving branch or abbreviated ref. A standalone operation owns and closes
+its own one-operation context; serial reuse requires the explicit owner batch context.
+
+- Assign an explicit role-qualified owner: `worker:<identity>`, `integrator:<identity>`, or
+  `verifier:<identity>`. One live owner has one path, reuses it serially across its batch, and
+  distinct owners never share working files. A no-probe batch allocates nothing.
+- The helper creates and resets only a linked worktree with per-command
+  `git -c core.symlinks=true`; Git's worktree registry and the compact typed lock reason are the
+  sole lease authority. Never invoke `git clone` (including local or no-hardlink variants) for a
+  mutation probe, write Git configuration, retain a marker/receipt/daemon/ref, or retain a parallel
+  checkout backend.
+- Copy only declared relative owned files after the helper resets and cleans its own checkout.
+  Reject absolute paths, `..`, `.git`, unsafe file types, and any source or target symlink
+  traversal. Working files are isolated, but common Git administration is shared: child probes use
+  argv only and may not mutate configuration, refs, hooks, worktree administration, reflogs, or
+  object maintenance.
+- The owner releases its exact registered path on success, setup/child failure, exception,
+  `SIGINT`, or `SIGTERM`, by exact unlock and remove only. Never use broad recursive temporary
+  cleanup or `git worktree prune`. A later invocation may recover only a registered, valid,
+  matching lease whose PID and process-start identity prove it dead; live, PID-reused, unprovable,
+  malformed, unlocked, missing, symlinked, path-escaped, and foreign records remain for audit.
+- `python3 references/scratch_workspace.py audit --repo . --assert-clean --json` is read-only
+  closeout for integration and independent verification. It derives rows only from the Git registry
+  and this repository's exact versioned managed prefix; it proves common-directory/object-store
+  topology and residue without scanning or changing `tmp.*/probe`, `claude-501`, or any other
+  unregistered/foreign temporary data.
+
 ## Expected effects
 
 Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or
@@ -166,14 +200,9 @@ carries a worked findings row and its matching effects row.
   refuses all three before measuring anything, restores the working tree from a pre-run snapshot,
   and reports the reddened set as a difference against that same command's baseline. The author
   specifies; whoever integrates the round runs it.
-- **A probe mutates the working tree, so probes never run concurrently against a shared one.**
-  The rule binds the checkout, not the role: an implementing agent is exempt only while it does not
-  itself write to the probed tree. A verification that re-executes probes defaults to
-  `git clone --local`, not a worktree, whose `core.symlinks=false` checkout breaks every
-  `{skill}/references` link here, at the commit under test — a shared tree is the fallback, only
-  where nothing else writes to it. Measured: three agents re-executing probes in one tree corrupted
-  each other's measurements while every restore still succeeded, so the tree stayed clean and the
-  numbers were fiction.
+- Mutation probes follow `## Managed mutation-probe worktrees`; the shared working directory is
+  never their mutable checkout. The helper's per-command symlink configuration keeps tracked links
+  functional without changing shared Git configuration.
 - `Read how` may name a manual observation when the observable lives outside the repository,
   provided it names what is read and by whom: the bar is reproducibility, not automation.
 - New expected effects need a mutable post-emission locus; committed lifecycle artifacts are only baseline,

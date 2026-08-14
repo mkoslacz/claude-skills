@@ -34,6 +34,19 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 **This skill must be run in a fresh session** — not in the same session where implementation was done. A fresh context window is the only reliable way to get unbiased verification. If running in the same session, warn the user that results may be influenced by prior context.
 
+## MUTATION-PROBE WORKSPACE
+
+When independent verification re-executes a mutation probe, give this verifier one explicit
+`verifier:<identity>` owner for its serialized batch and invoke `ScratchWorkspace` from
+`references/scratch_workspace.py` at the already-resolved full SHA under test. Declare only the
+probe's owned overlay files; enter the owner around that batch. The lazy owner resets its one
+detached checkout between probes with per-command `-c core.symlinks=true`, then releases the exact
+lease on every catchable outcome. Do not create a full-clone route or let a child mutate shared Git
+administration. Follow the canonical
+recovery and foreign-data boundary in `references/review-lifecycle.md`'s
+`## Managed mutation-probe worktrees`, and finish an applicable batch with
+`python3 references/scratch_workspace.py audit --repo . --assert-clean --json`.
+
 ## BOOTSTRAP INVOCATION — ACTIVE UNTIL THE INTERFACE GATE OPENS
 
 The active invocation remains `/impl-verify {guide}` until both
