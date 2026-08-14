@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -285,6 +286,19 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                     ref=ref,
                     temporary_root=self.platform_temp,
                 )
+        self._git(
+            "-C", self.repository, "tag", "-am", "annotated", "v-tag", self.base_sha
+        )
+        tag_object = self._git(
+            "-C", self.repository, "rev-parse", "v-tag^{tag}"
+        ).stdout.strip()
+        with self.assertRaises(ScratchWorkspaceSafetyError):
+            ScratchWorkspace(
+                self.repository,
+                "worker:tag-object",
+                ref=tag_object,
+                temporary_root=self.platform_temp,
+            )
         with self.assertRaises(ScratchWorkspaceSafetyError):
             ScratchWorkspace(
                 self.repository,
@@ -314,7 +328,7 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
     def test_managed_context_closes_standalone_operations_and_guards_git_admin(
         self,
     ) -> None:
-        """A standalone operation closes, and argv cannot proxy a Git-admin command."""
+        """A standalone operation closes, and child writes stay out of shared Git admin."""
         standalone = ScratchWorkspace(
             self.repository,
             "worker:standalone",
@@ -339,15 +353,18 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             ref=self.base_sha,
             temporary_root=self.platform_temp,
         )
-        with self.assertRaises(ScratchWorkspaceSafetyError):
-            indirect.run(
-                (
-                    sys.executable,
-                    "-c",
-                    "import subprocess; subprocess.run(['git', 'config', '--local', "
-                    "'core.symlinks', 'true'], check=True)",
-                )
-            )
+        payload = (
+            "import subprocess; g='g'+'it'; c='con'+'fig'; "
+            "subprocess.run([g, c, '--local', 'probe.escape', 'true'], check=True)"
+        )
+        if sys.platform == "darwin":
+            with self.assertRaises(ScratchWorkspaceError):
+                indirect.run((sys.executable, "-c", payload))
+            self.assertIsNotNone(indirect.path)
+        else:
+            with self.assertRaises(ScratchWorkspaceSafetyError):
+                indirect.run((sys.executable, "-c", payload))
+            self.assertIsNone(indirect.path)
         with self.assertRaises(ScratchWorkspaceSafetyError):
             indirect.run(("env", "git", "config", "--local", "core.symlinks", "true"))
         self.assertEqual(
@@ -356,6 +373,96 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             ).stdout,
             source_config,
         )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+        if sys.platform == "darwin":
+            source_tracked = (self.repository / "tracked.txt").read_bytes()
+            source_escape = ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-source-escape",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            )
+            with self.assertRaises(ScratchWorkspaceError):
+                source_escape.run(
+                    (
+                        sys.executable,
+                        "-c",
+                        "from pathlib import Path; import sys; "
+                        "Path(sys.argv[1]).write_text('escaped\\n')",
+                        os.fspath(self.repository / "tracked.txt"),
+                    )
+                )
+            self.assertEqual(
+                (self.repository / "tracked.txt").read_bytes(), source_tracked
+            )
+            source_config_path = (
+                resolve_repository(self.repository).common_dir / "config"
+            )
+            source_config_bytes = source_config_path.read_bytes()
+            hard_link_escape = ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-hard-link-escape",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            )
+            try:
+                with self.assertRaises(ScratchWorkspaceError):
+                    hard_link_escape.run(
+                        (
+                            sys.executable,
+                            "-c",
+                            "import os, sys; from pathlib import Path; "
+                            "os.link(sys.argv[1], 'linked-config'); "
+                            "Path('linked-config').write_text('escaped\\n')",
+                            os.fspath(source_config_path),
+                        )
+                    )
+                self.assertEqual(source_config_path.read_bytes(), source_config_bytes)
+            finally:
+                if source_config_path.read_bytes() != source_config_bytes:
+                    source_config_path.write_bytes(source_config_bytes)
+            with ScratchWorkspace(
+                self.repository,
+                "worker:sandboxed-child",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as child:
+                completed = child.run(
+                    (
+                        sys.executable,
+                        "-c",
+                        "from pathlib import Path; Path('child-only.txt').write_text('ok\\n')",
+                    )
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(
+                    (child.checkout_path / "child-only.txt").read_text(
+                        encoding="utf-8"
+                    ),
+                    "ok\n",
+                )
+
+        unavailable = ScratchWorkspace(
+            self.repository,
+            "worker:sandbox-unavailable",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_child_sandbox_executable",
+                side_effect=ScratchWorkspaceSafetyError("sandbox unavailable"),
+            ),
+            self.assertRaisesRegex(ScratchWorkspaceSafetyError, "sandbox unavailable"),
+        ):
+            unavailable.run((sys.executable, "-c", "raise SystemExit(0)"))
+        self.assertIsNone(unavailable.path)
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
                 assert_clean=True
@@ -532,6 +639,103 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             )
         )
 
+    def test_same_owner_process_allocation_is_serialized(self) -> None:
+        """Two independently started owners yield one live lease without a Git lock collision."""
+        try:
+            import fcntl  # noqa: F401
+        except ImportError:
+            self.skipTest("the required registry transaction lock is unavailable")
+        start = self.temp_root / "start-same-owner"
+        release = self.temp_root / "release-same-owner"
+        project_root = Path(__file__).resolve().parents[1]
+        worker = """
+from pathlib import Path
+import sys
+import time
+from references.scratch_workspace import ScratchWorkspace
+
+repo = Path(sys.argv[1])
+base = sys.argv[2]
+temporary = Path(sys.argv[3])
+start = Path(sys.argv[4])
+release = Path(sys.argv[5])
+result = Path(sys.argv[6])
+while not start.exists():
+    time.sleep(0.01)
+try:
+    with ScratchWorkspace(repo, 'worker:process-single-owner', ref=base, temporary_root=temporary) as workspace:
+        path = workspace.prepare()
+        result.write_text('success:' + str(path), encoding='utf-8')
+        while not release.exists():
+            time.sleep(0.01)
+except BaseException as error:
+    result.write_text('error:' + type(error).__name__ + ':' + str(error), encoding='utf-8')
+"""
+        processes = [
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    worker,
+                    os.fspath(self.repository),
+                    self.base_sha,
+                    os.fspath(self.platform_temp),
+                    os.fspath(start),
+                    os.fspath(release),
+                    os.fspath(self.temp_root / f"same-owner-{index}.result"),
+                ],
+                cwd=project_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            for index in range(2)
+        ]
+        result_paths = [
+            self.temp_root / f"same-owner-{index}.result" for index in range(2)
+        ]
+        try:
+            start.touch()
+            deadline = time.monotonic() + 30
+            while not all(path.exists() for path in result_paths):
+                if time.monotonic() >= deadline:
+                    diagnostics = [process.poll() for process in processes]
+                    self.fail(f"same-owner subprocesses did not report: {diagnostics}")
+                time.sleep(0.02)
+            outcomes = [path.read_text(encoding="utf-8") for path in result_paths]
+            successes = [
+                outcome for outcome in outcomes if outcome.startswith("success:")
+            ]
+            failures = [outcome for outcome in outcomes if outcome.startswith("error:")]
+            self.assertEqual(len(outcomes), len(successes) + len(failures), outcomes)
+            self.assertEqual(len(successes), 1, outcomes)
+            self.assertEqual(len(failures), 1, outcomes)
+            self.assertIn("ScratchWorkspaceSafetyError", failures[0])
+            live = audit_workspace(self.repository, temporary_root=self.platform_temp)
+            self.assertTrue(live.is_ok(), live.as_dict())
+            self.assertEqual(live.managed_registered_count, 1)
+            self.assertEqual(live.managed_path_count, 1)
+        finally:
+            release.touch()
+            for process in processes:
+                try:
+                    stdout, stderr = process.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    stdout, stderr = process.communicate(timeout=30)
+                self.assertEqual(
+                    process.returncode,
+                    0,
+                    f"same-owner worker failed: stdout={stdout!r} stderr={stderr!r}",
+                )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
     def test_worktree_recovery_preserves_foreign_temp_data(self) -> None:
         """Only a dead valid lease is reclaimed; every ambiguity remains byte-identical."""
         crashed = self._crash_owner()
@@ -564,7 +768,9 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             "a" * 32,
             self.base_sha,
         ).to_reason()
-        self._add_fixture_worktree("live", live_reason)
+        self._add_fixture_worktree(
+            scratch_workspace._owner_path_name("worker:live"), live_reason
+        )
         reused_reason = Lease(
             identity.value,
             "worker:pid-reused",
@@ -573,7 +779,9 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             "b" * 32,
             self.base_sha,
         ).to_reason()
-        self._add_fixture_worktree("pid-reused", reused_reason)
+        self._add_fixture_worktree(
+            scratch_workspace._owner_path_name("worker:pid-reused"), reused_reason
+        )
         self._add_fixture_worktree("malformed", "not-a-toolkit-lease")
         self._add_fixture_worktree("unlocked", None)
 
@@ -581,7 +789,7 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
         escaped_target.mkdir()
         (escaped_target / "keep.txt").write_text("outside target\n", encoding="utf-8")
         escaped = self._add_fixture_worktree(
-            "symlink-escape",
+            scratch_workspace._owner_path_name("worker:escape"),
             Lease(
                 identity.value,
                 "worker:escape",
@@ -594,27 +802,77 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
         shutil.rmtree(escaped)
         os.symlink(escaped_target, escaped)
 
+        mismatched = self._add_fixture_worktree(
+            "not-the-owner-derived-name",
+            Lease(
+                identity.value,
+                "worker:path-mismatch",
+                99_999_999,
+                "dead-process",
+                "d" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        duplicate_owner = "worker:duplicate-owner"
+        duplicate_primary = self._add_fixture_worktree(
+            scratch_workspace._owner_path_name(duplicate_owner),
+            Lease(
+                identity.value,
+                duplicate_owner,
+                99_999_999,
+                "dead-process",
+                "e" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        duplicate_other = self._add_fixture_worktree(
+            "duplicate-owner-ambiguous-path",
+            Lease(
+                identity.value,
+                duplicate_owner,
+                99_999_999,
+                "dead-process",
+                "f" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+
         before = {
             "legacy": self._tree_snapshot(legacy_probe),
             "claude": self._tree_snapshot(claude_501),
             "unregistered": self._tree_snapshot(unregistered),
             "escaped_target": self._tree_snapshot(escaped_target),
+            "mismatched": self._tree_snapshot(mismatched),
+            "duplicate_primary": self._tree_snapshot(duplicate_primary),
+            "duplicate_other": self._tree_snapshot(duplicate_other),
         }
         report = recover_stale_workspaces(
             self.repository, temporary_root=self.platform_temp
         )
         self.assertEqual(len(report.reclaimed), 1, report)
-        self.assertGreaterEqual(len(report.preserved), 5, report)
+        self.assertGreaterEqual(len(report.preserved), 8, report)
         self.assertEqual(self._tree_snapshot(legacy_probe), before["legacy"])
         self.assertEqual(self._tree_snapshot(claude_501), before["claude"])
         self.assertEqual(self._tree_snapshot(unregistered), before["unregistered"])
         self.assertEqual(self._tree_snapshot(escaped_target), before["escaped_target"])
+        self.assertEqual(self._tree_snapshot(mismatched), before["mismatched"])
+        self.assertEqual(
+            self._tree_snapshot(duplicate_primary), before["duplicate_primary"]
+        )
+        self.assertEqual(
+            self._tree_snapshot(duplicate_other), before["duplicate_other"]
+        )
+        self.assertIn(mismatched, report.preserved)
+        self.assertIn(duplicate_primary, report.preserved)
+        self.assertIn(duplicate_other, report.preserved)
         self.assertTrue(escaped.is_symlink())
 
         audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
         self.assertFalse(audit.is_ok(), audit.as_dict())
         self.assertTrue(any("unregistered-path" in item for item in audit.violations))
         self.assertTrue(any("unprovable" in item for item in audit.violations))
+        self.assertTrue(any("owner-path-mismatch" in item for item in audit.violations))
+        self.assertIn(duplicate_owner, audit.duplicate_owners)
 
     def test_bloat_audit_proves_one_common_object_store_and_zero_residue(self) -> None:
         """Linked worktrees share one common directory; a control has independent stores."""
@@ -794,7 +1052,12 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             ref=self.base_sha,
             temporary_root=self.platform_temp,
         )
-        with self.assertRaises(ScratchWorkspaceError):
+        expected_error = (
+            ScratchWorkspaceError
+            if sys.platform == "darwin"
+            else ScratchWorkspaceSafetyError
+        )
+        with self.assertRaises(expected_error):
             workspace.run((sys.executable, "-c", "raise SystemExit(7)"))
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(

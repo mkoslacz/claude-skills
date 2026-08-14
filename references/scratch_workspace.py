@@ -11,8 +11,9 @@ and :func:`audit_workspace`.  ``audit`` is also available as a small read-only C
 
     python3 references/scratch_workspace.py audit --repo . --assert-clean --json
 
-Only standard-library modules and Git are used so this can run in an implementation or
-verification workspace without adding a runtime dependency.
+The worktree lifecycle uses only standard-library modules and Git.  Its optional generic child
+runner requires the host's inherited filesystem-write boundary and refuses before allocation when
+that boundary is unavailable; it never silently falls back to unconfined child execution.
 """
 
 from __future__ import annotations
@@ -121,6 +122,20 @@ _GIT_ADMINISTRATION_INTENT = re.compile(
     + r"(?:"
     + "|".join(re.escape(word) for word in sorted(_GIT_ADMINISTRATION_WORDS))
     + r")\b"
+)
+_REGISTRY_THREAD_GUARD = threading.Lock()
+_REGISTRY_THREAD_LOCKS: dict[str, Any] = {}
+_CHILD_SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
+_CHILD_SANDBOX_PROFILE = "\n".join(
+    (
+        "(version 1)",
+        "(allow default)",
+        "(deny file-link)",
+        "(deny file-clone)",
+        "(deny file-write*)",
+        '(allow file-write* (subpath (param "WRITABLE_ROOT")))',
+        '(deny file-write* (literal (param "WORKTREE_GIT")))',
+    )
 )
 
 
@@ -378,6 +393,11 @@ def resolve_full_sha(identity: RepositoryIdentity, ref: str) -> str:
         raise ScratchWorkspaceSafetyError(
             f"Git did not resolve {ref!r} to a full 40-character commit SHA: {sha!r}"
         )
+    if sha != ref.lower():
+        raise ScratchWorkspaceSafetyError(
+            "ref must name the commit object itself; annotated tags and peeled objects are not "
+            "already-resolved commit SHAs"
+        )
     return sha
 
 
@@ -411,6 +431,49 @@ def _owner_path_name(owner: str) -> str:
     role, _separator, _identity = owner.partition(":")
     digest = hashlib.sha256(os.fsencode(owner)).hexdigest()
     return f"{role}-{digest[:32]}"
+
+
+@contextlib.contextmanager
+def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
+    """Serialize this helper's registry mutations without creating lifecycle state.
+
+    The kernel-held advisory lock is attached to the existing Git common directory, not a
+    marker or lockfile.  It disappears with the file descriptor (including after a crash),
+    while Git's worktree registry and typed lock reason remain the only durable authority.
+    The process-local RLock also closes the gap between independent descriptors in threads.
+    """
+    with _REGISTRY_THREAD_GUARD:
+        thread_lock = _REGISTRY_THREAD_LOCKS.setdefault(
+            identity.value, threading.RLock()
+        )
+    with thread_lock:
+        try:
+            import fcntl
+        except ImportError as error:
+            raise ScratchWorkspaceSafetyError(
+                "this platform cannot provide the required Git-registry transaction lock"
+            ) from error
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        try:
+            descriptor = os.open(identity.common_dir, flags)
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot open Git common directory for a registry transaction: {error}"
+            ) from error
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except OSError as error:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot lock Git common directory for a registry transaction: {error}"
+                ) from error
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
 
 
 def _process_start_identity(pid: int) -> str | None:
@@ -526,6 +589,21 @@ def _path_has_symlink_component(path: Path, root: Path) -> bool:
     return False
 
 
+def _same_repository_lease(
+    record: WorktreeRecord, identity: RepositoryIdentity
+) -> Lease | None:
+    """Return a typed lease for this repository before path/head validation.
+
+    Recovery must see an ambiguous duplicate owner even when one of its rows is otherwise
+    malformed.  Parsing it separately avoids accidentally treating a bad path as permission to
+    reclaim the other row for the same owner.
+    """
+    lease = Lease.from_reason(record.locked_reason or "")
+    if lease is None or lease.repository != identity.value:
+        return None
+    return lease
+
+
 def _record_matches_repository(
     record: WorktreeRecord, identity: RepositoryIdentity, root: Path
 ) -> tuple[Lease | None, tuple[str, ...]]:
@@ -538,6 +616,8 @@ def _record_matches_repository(
         issues.append("invalid-or-unlocked-lease")
     elif lease.repository != identity.value:
         issues.append("foreign-repository-lease")
+    elif record.path.absolute() != (root / _owner_path_name(lease.owner)).absolute():
+        issues.append("owner-path-mismatch")
     if record.head is None or not _SHA.fullmatch(record.head.lower()):
         issues.append("invalid-head")
     elif lease is not None and record.head.lower() != lease.base_sha:
@@ -597,16 +677,51 @@ def recover_stale_workspaces(
     """
     identity = resolve_repository(repository)
     root = managed_root_for(identity, temporary_root)
+    root_issue = _managed_root_issue(root)
+    if root_issue is not None or not root.exists():
+        return RecoveryReport((), ())
+    with _registry_transaction(identity):
+        return _recover_stale_workspaces_locked(identity, root)
+
+
+def _recover_stale_workspaces_locked(
+    identity: RepositoryIdentity, root: Path
+) -> RecoveryReport:
+    """Recover one stable registry snapshot while the helper's transaction is held."""
     reclaimed: list[Path] = []
     preserved: list[Path] = []
-    for record in list_worktree_records(identity):
-        if not _lexically_below(record.path, root):
-            continue
+    records = tuple(
+        record
+        for record in list_worktree_records(identity)
+        if _lexically_below(record.path, root)
+    )
+    owner_counts: dict[str, int] = {}
+    for record in records:
+        lease = _same_repository_lease(record, identity)
+        if lease is not None:
+            owner_counts[lease.owner] = owner_counts.get(lease.owner, 0) + 1
+    for record in records:
         lease, issues = _record_matches_repository(record, identity, root)
-        if lease is None or issues or _lease_state(lease) != "stale":
+        if (
+            lease is None
+            or issues
+            or owner_counts.get(lease.owner, 0) != 1
+            or _lease_state(lease) != "stale"
+        ):
             preserved.append(record.path)
             continue
         try:
+            current_owner_count = sum(
+                1
+                for current in list_worktree_records(identity)
+                if _lexically_below(current.path, root)
+                and (current_lease := _same_repository_lease(current, identity))
+                is not None
+                and current_lease.owner == lease.owner
+            )
+            if current_owner_count != 1:
+                preserved.append(record.path)
+                continue
             _remove_registered_path(identity, root, record.path, lease.to_reason())
         except ScratchWorkspaceError:
             # A race after the snapshot is intentionally preservation, not a broader retry.
@@ -705,6 +820,7 @@ def audit_workspace(
             continue
         key = os.fspath(record.path.absolute())
         registered_paths.add(key)
+        typed_lease = _same_repository_lease(record, identity)
         lease, record_issues = _record_matches_repository(record, identity, root)
         exists = record.path.exists() and not _path_has_symlink_component(
             record.path, root
@@ -715,9 +831,11 @@ def audit_workspace(
         logical: int | None = None
         allocated: int | None = None
         lease_state = "invalid"
-        if lease is not None:
-            lease_state = _lease_state(lease)
-            valid_owner_counts[lease.owner] = valid_owner_counts.get(lease.owner, 0) + 1
+        if typed_lease is not None:
+            lease_state = _lease_state(typed_lease)
+            valid_owner_counts[typed_lease.owner] = (
+                valid_owner_counts.get(typed_lease.owner, 0) + 1
+            )
             if lease_state != "live":
                 issues.append(f"lease-{lease_state}")
         if exists:
@@ -772,8 +890,8 @@ def audit_workspace(
         rows.append(
             AuditRow(
                 path=os.fspath(record.path),
-                owner=lease.owner if lease is not None else None,
-                base_sha=lease.base_sha if lease is not None else None,
+                owner=typed_lease.owner if typed_lease is not None else None,
+                base_sha=typed_lease.base_sha if typed_lease is not None else None,
                 lease_state=lease_state,
                 registered=True,
                 valid_lease=lease is not None and not record_issues,
@@ -924,6 +1042,69 @@ def _copy_overlay_leaf(source: Path, target: Path) -> None:
     shutil.copy2(source, target, follow_symlinks=False)
 
 
+def _child_sandbox_executable() -> str:
+    """Require the host's inherited filesystem-write boundary before allocation.
+
+    An argv filter cannot stop an interpreter from spawning Git with constructed strings.
+    ``sandbox-exec`` is the available native boundary on this host; unsupported hosts refuse the
+    generic child runner before a worktree is allocated instead of silently weakening it.
+    """
+    try:
+        info = os.lstat(_CHILD_SANDBOX_EXECUTABLE)
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require the native sandbox-exec write boundary"
+        ) from error
+    if not stat.S_ISREG(info.st_mode) or not os.access(
+        _CHILD_SANDBOX_EXECUTABLE, os.X_OK
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "generic child probes require an executable native sandbox-exec write boundary"
+        )
+    probe = subprocess.run(
+        [
+            os.fspath(_CHILD_SANDBOX_EXECUTABLE),
+            "-D",
+            "WRITABLE_ROOT=/tmp",
+            "-D",
+            "WORKTREE_GIT=/tmp/.git",
+            "-p",
+            _CHILD_SANDBOX_PROFILE,
+            "/usr/bin/true",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        close_fds=True,
+    )
+    if probe.returncode:
+        raise ScratchWorkspaceSafetyError(
+            "native sandbox-exec rejected the managed child profile: "
+            f"{probe.stderr.strip()}"
+        )
+    return os.fspath(_CHILD_SANDBOX_EXECUTABLE)
+
+
+def _sandboxed_child_command(
+    sandbox_executable: str, worktree: Path, command: Sequence[str]
+) -> tuple[str, ...]:
+    """Wrap a child so it can write only working files, never shared Git administration."""
+    canonical_worktree = worktree.resolve(strict=True)
+    git_file = canonical_worktree / ".git"
+    return (
+        sandbox_executable,
+        "-D",
+        f"WRITABLE_ROOT={canonical_worktree}",
+        "-D",
+        f"WORKTREE_GIT={git_file}",
+        "-p",
+        _CHILD_SANDBOX_PROFILE,
+        *command,
+    )
+
+
 class ScratchWorkspace:
     """One lazy, detached, Git-registry-owned worktree for one explicit probe owner.
 
@@ -1033,56 +1214,62 @@ class ScratchWorkspace:
             )
         if self._path is not None:
             return self._path
-        recovery = recover_stale_workspaces(
-            self.identity.source_root, temporary_root=self.managed_root.parent.parent
-        )
-        del (
-            recovery
-        )  # Allocation is independent of how many stale rows were safely reclaimed.
-        for record in list_worktree_records(self.identity):
-            lease, _issues = _record_matches_repository(
-                record, self.identity, self.managed_root
-            )
-            if lease is not None and lease.owner == self.owner:
-                raise ScratchWorkspaceSafetyError(
-                    f"owner {self.owner!r} already has a registered managed worktree: {record.path}"
+        with _registry_transaction(self.identity):
+            if self.managed_root.exists():
+                _recover_stale_workspaces_locked(self.identity, self.managed_root)
+            for record in list_worktree_records(self.identity):
+                if not _lexically_below(record.path, self.managed_root):
+                    continue
+                lease = _same_repository_lease(record, self.identity)
+                if lease is not None and lease.owner == self.owner:
+                    raise ScratchWorkspaceSafetyError(
+                        f"owner {self.owner!r} already has a registered managed worktree: "
+                        f"{record.path}"
+                    )
+            try:
+                self.managed_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                root_info = os.lstat(self.managed_root)
+                if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(
+                    root_info.st_mode
+                ):
+                    raise ScratchWorkspaceSafetyError(
+                        "managed root must be a non-symlink directory"
+                    )
+                path = self.managed_root / _owner_path_name(self.owner)
+                _run_git(
+                    self.identity.source_root,
+                    [
+                        "-c",
+                        "core.symlinks=true",
+                        "worktree",
+                        "add",
+                        "--detach",
+                        "--lock",
+                        "--reason",
+                        self.lease.to_reason(),
+                        os.fspath(path),
+                        self.base_sha,
+                    ],
                 )
-        try:
-            self.managed_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if stat.S_ISLNK(os.lstat(self.managed_root).st_mode):
-                raise ScratchWorkspaceSafetyError("managed root must not be a symlink")
-            path = self.managed_root / _owner_path_name(self.owner)
-            _run_git(
-                self.identity.source_root,
-                [
-                    "-c",
-                    "core.symlinks=true",
-                    "worktree",
-                    "add",
-                    "--detach",
-                    "--lock",
-                    "--reason",
-                    self.lease.to_reason(),
-                    os.fspath(path),
-                    self.base_sha,
-                ],
-            )
-            if (
-                _registered_row(
-                    self.identity, self.managed_root, path, self.lease.to_reason()
-                )
-                is None
-            ):
-                raise ScratchWorkspaceSafetyError(
-                    "Git did not register the exact new managed lease"
-                )
-        except Exception:
-            if "path" in locals():
-                with contextlib.suppress(Exception):
-                    _remove_registered_path(
+                if (
+                    _registered_row(
                         self.identity, self.managed_root, path, self.lease.to_reason()
                     )
-            raise
+                    is None
+                ):
+                    raise ScratchWorkspaceSafetyError(
+                        "Git did not register the exact new managed lease"
+                    )
+            except Exception:
+                if "path" in locals():
+                    with contextlib.suppress(Exception):
+                        _remove_registered_path(
+                            self.identity,
+                            self.managed_root,
+                            path,
+                            self.lease.to_reason(),
+                        )
+                raise
         self._path = path
         return path
 
@@ -1144,20 +1331,46 @@ class ScratchWorkspace:
                 self.close()
             raise
 
-    def _child_environment(self, extra: Mapping[str, str] | None) -> dict[str, str]:
+    def _child_environment(
+        self, worktree: Path, extra: Mapping[str, str] | None
+    ) -> dict[str, str]:
         env = dict(os.environ)
         for key in tuple(env):
             if key.startswith("GIT_"):
                 env.pop(key, None)
-        # Avoid ambient hooks/config for child read operations without changing any Git config.
+        child_home = worktree / ".scratch-child-home"
+        child_temp = worktree / ".scratch-child-tmp"
+        child_cache = worktree / ".scratch-child-cache"
+        for directory in (child_home, child_temp, child_cache):
+            directory.mkdir(mode=0o700, exist_ok=True)
+        # Avoid ambient hooks/config and direct every routine child write into the isolated tree.
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_TERMINAL_PROMPT"] = "0"
+        env["HOME"] = os.fspath(child_home)
+        env["TMPDIR"] = os.fspath(child_temp)
+        env["TMP"] = os.fspath(child_temp)
+        env["TEMP"] = os.fspath(child_temp)
+        env["XDG_CACHE_HOME"] = os.fspath(child_cache)
+        env["XDG_CONFIG_HOME"] = os.fspath(child_home / ".config")
+        env["XDG_DATA_HOME"] = os.fspath(child_home / ".local" / "share")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONPYCACHEPREFIX"] = os.fspath(child_cache / "pycache")
         if extra:
             for key, value in extra.items():
-                if key.startswith("GIT_"):
+                if key.startswith("GIT_") or key in {
+                    "HOME",
+                    "TMPDIR",
+                    "TMP",
+                    "TEMP",
+                    "XDG_CACHE_HOME",
+                    "XDG_CONFIG_HOME",
+                    "XDG_DATA_HOME",
+                    "PYTHONDONTWRITEBYTECODE",
+                    "PYTHONPYCACHEPREFIX",
+                }:
                     raise ScratchWorkspaceSafetyError(
-                        f"child environment may not restore Git routing: {key}"
+                        f"child environment may not restore Git routing or write paths: {key}"
                     )
                 env[key] = value
         return env
@@ -1213,25 +1426,27 @@ class ScratchWorkspace:
         timeout: float | None = None,
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
-        """Run one argv-only child in the managed checkout and clean up on failure."""
+        """Run one argv-only child behind the native shared-Git write boundary."""
         if not self._entered:
             with self:
                 return self.run(
                     command, overlay=overlay, env=env, timeout=timeout, check=check
                 )
         argv = self._validate_child_command(command)
+        sandbox_executable = _child_sandbox_executable()
         path = self.prepare(overlay)
         try:
             completed = subprocess.run(
-                argv,
+                _sandboxed_child_command(sandbox_executable, path, argv),
                 cwd=path,
-                env=self._child_environment(env),
+                env=self._child_environment(path, env),
                 check=False,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
+                close_fds=True,
             )
         except BaseException:
             with contextlib.suppress(Exception):
@@ -1254,9 +1469,10 @@ class ScratchWorkspace:
         self._closed = True
         if path is None:
             return
-        _remove_registered_path(
-            self.identity, self.managed_root, path, self.lease.to_reason()
-        )
+        with _registry_transaction(self.identity):
+            _remove_registered_path(
+                self.identity, self.managed_root, path, self.lease.to_reason()
+            )
 
 
 ManagedProbeWorktree = ScratchWorkspace
