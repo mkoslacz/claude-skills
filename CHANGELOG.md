@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.1.1] - 2026-08-15
+
+### Added
+
+- `scratch_workspace.py run-probes` is the sole toolkit-resolved production entry point for
+  mutation probes. It executes the child runner only through `ScratchWorkspace.run()` and emits
+  owner-local closeout plus post-join audit evidence.
+
+### Changed
+
+- Active implementation, verification, and lifecycle instructions now use the same fixed
+  `run-probes` grammar, explicit capacity limits, role-qualified owners, and post-join audit order.
+
+### Fixed
+
+- Admission estimates pinned tracked materialization and declared live inputs before allocating a
+  worktree, refusing unsafe transforms, LFS, sparse inputs, invalid probe semantics, and cap or
+  reserve violations without allocation.
+- Exact relocation recovery, hook and attributes isolation, multi-owner closeout, and foreign
+  source controls now fail closed under adversarial probe conditions.
+- Retired executable clone and direct child-runner approvals are removed from the active permission
+  boundary and guarded against equivalent spellings.
+
 ## [8.1.0] - 2026-08-15
 
 ### Added
