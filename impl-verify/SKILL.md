@@ -413,9 +413,15 @@ row alone is repair evidence for the same guide, not a reason to emit a finding.
 
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
-| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-01` | `tests/users.validation.test.ts` rejecting an unparseable body | revert the fix and confirm the test fails | no such test exists |
-| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-02` | `tests/users.errors.test.ts` asserting the 4xx path | revert the fix and confirm the test fails | no such test exists |
-| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-03` | `tests/auth.test.ts` auth-middleware regression test | `npm test -- tests/auth.test.ts` | 1 failing (auth bypass reproduced) |
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-01` | `tests/users.validation.test.ts` rejecting an unparseable body | `npm test -- tests/users.validation.test.ts` | no such test exists |
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-02` | the malformed-request response shown by the target application | Manual observation — 4xx response inspection: the independent verifier submits malformed JSON and reads the displayed status and response body; record both values. | no such observation exists |
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-03` | `tests/auth.test.ts` reproducing the auth bypass in a fresh disposable root | Create a fresh disposable root from `tests/fixtures/auth-root`, then run `python3 tests/run_auth_in_fresh_root.py --fixture tests/fixtures/auth-root --test tests/auth.test.ts`. | 1 failing (auth bypass reproduced) |
+
+Every emitted IV's `Read how` cell is self-contained: name either an exact executable command as
+written or a named manual observation that says who reads which observable. Pronoun-only
+placeholders such as “Run that test” and inferred contracts are inadmissible. When the reading
+depends on a disposable root or fixture, put the exact fresh root/fixture setup in that same cell;
+surrounding prose does not supply it.
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

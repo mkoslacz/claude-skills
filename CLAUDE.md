@@ -416,6 +416,10 @@ Files: `references/scratch_workspace.py`, its behavioral contract, the three act
   template must also carry one `## Expected effects` row per documented finding — `impl-verify`
   shipped three findings against one row and taught exactly the half-filled table the check exists
   to catch.
+- Each prospective `impl-verify` IV `Read how` is self-contained: an exact command or named
+  manual reader, plus the fresh fixture/root setup when needed. Its live-template contract is
+  `ImplVerifyExpectedEffectReadHowContractTests`; never rewrite a committed historical report to
+  manufacture that evidence.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.

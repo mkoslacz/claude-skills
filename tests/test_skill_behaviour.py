@@ -1632,6 +1632,108 @@ class ExpectedEffectWiringTests(unittest.TestCase):
                 )
 
 
+class ImplVerifyExpectedEffectReadHowContractTests(unittest.TestCase):
+    """Prospective contract for self-contained IV measurements in the live template."""
+
+    MARKDOWN_BLOCK = re.compile(r"```markdown\n(.*?)\n```", re.DOTALL)
+    COMMAND = re.compile(
+        r"`(?:[A-Z][A-Z0-9_]*=[^` ]+\s+)*(?:python3|python|npm|npx|node|pytest|"
+        r"bash|sh|cargo|go|make)\b[^`]*`"
+    )
+    MANUAL_OBSERVATION = re.compile(
+        r"^Manual observation — [^:]+: .*\bindependent verifier\b.*\breads?\b",
+        re.IGNORECASE,
+    )
+    VAGUE = re.compile(
+        r"\b(?:run|read|check|inspect) (?:that|this) (?:test|contract|result|output)\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _template(cls) -> str:
+        text = read(skill_files()["impl-verify"])
+        templates = [
+            block
+            for block in cls.MARKDOWN_BLOCK.findall(text)
+            if any(FINDINGS_SHAPE.match(line) for line in block.splitlines())
+            and any(EXPECTED_EFFECTS_SHAPE.match(line) for line in block.splitlines())
+            and "## Handoff" in {line.strip() for line in block.splitlines()}
+        ]
+        if len(templates) != 1:
+            raise AssertionError(
+                "impl-verify/SKILL.md must carry exactly one fenced report template with "
+                "Findings, Expected effects, and Handoff sections"
+            )
+        return templates[0]
+
+    @staticmethod
+    def _effects_table(template: str) -> tuple[list[str], list[dict[str, str]]]:
+        lines = section(template, "## Expected effects")
+        table = [line.strip() for line in lines if line.strip().startswith("|")]
+        if len(table) < 3:
+            return [], []
+
+        def split(line: str) -> list[str]:
+            return [cell.strip() for cell in line.strip("|").split("|")]
+
+        header = split(table[0])
+        rows = [dict(zip(header, split(line), strict=True)) for line in table[2:]]
+        return header, rows
+
+    @classmethod
+    def _defects(cls, template: str) -> dict[str, str]:
+        header, rows = cls._effects_table(template)
+        if header != ["Finding", "Observable", "Read how", "Value at emission"]:
+            return {"table": "Expected effects must keep its four-column shape"}
+        defects: dict[str, str] = {}
+        for row in rows:
+            finding = row["Finding"].rsplit("#", 1)[-1].rstrip("`")
+            read_how = row["Read how"]
+            exact_command = bool(cls.COMMAND.search(read_how))
+            named_manual = bool(cls.MANUAL_OBSERVATION.search(read_how))
+            reasons: list[str] = []
+            if cls.VAGUE.search(read_how) or not (exact_command or named_manual):
+                reasons.append("no exact command or named manual observation")
+            if "fresh disposable root" in row["Observable"].lower() and not (
+                "Create a fresh disposable root from" in read_how
+                and "tests/fixtures/" in read_how
+            ):
+                reasons.append("missing exact fresh root/fixture setup")
+            if reasons:
+                defects[finding] = "; ".join(reasons)
+        return defects
+
+    def test_live_template_and_semantic_mutations(self) -> None:
+        template = self._template()
+        header, rows = self._effects_table(template)
+        self.assertEqual(
+            header, ["Finding", "Observable", "Read how", "Value at emission"]
+        )
+        self.assertEqual(self._defects(template), {})
+        self.assertTrue(any(self.COMMAND.search(row["Read how"]) for row in rows))
+        self.assertTrue(
+            any(
+                self.MANUAL_OBSERVATION.search(row["Read how"])
+                and not self.COMMAND.search(row["Read how"])
+                for row in rows
+            )
+        )
+
+        command = "`npm test -- tests/users.validation.test.ts`"
+        vague = template.replace(command, "Run that test", 1)
+        self.assertEqual(set(self._defects(vague)), {"IV-01"})
+
+        setup = "Create a fresh disposable root from `tests/fixtures/auth-root`, then "
+        missing_setup = template.replace(setup, "In the existing checkout, ", 1)
+        self.assertEqual(set(self._defects(missing_setup)), {"IV-03"})
+
+        wording_control = template.replace(
+            "record both values.", "record both values!", 1
+        )
+        self.assertNotEqual(wording_control, template)
+        self.assertEqual(self._defects(wording_control), {})
+
+
 # --- OP-03: historical Class-B measurements must have a convergent repair locus -----
 
 CLASS_B_HEADING = "### Class B — closed correctly, observable unchanged"
