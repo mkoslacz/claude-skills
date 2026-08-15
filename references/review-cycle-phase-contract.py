@@ -243,7 +243,7 @@ class VerificationInvocation:
     implementation_order: int
     chain_head_implementation_order: int
     interface_gate_open: bool
-    prelude: str
+    prelude: str | None
     command: str
 
 
@@ -307,7 +307,15 @@ def plan_implementation_invocation(
         marker="-verify-report-",
     )
     repair_ids = ",".join(sorted(card.rpartition("#")[2] for card in repair_cards))
-    prelude = f"Verification feedback: {verification_feedback}"
+    # An open gate carries the path as an argument a validator reads, so the
+    # prelude that announced it is retired rather than merely satisfied: printing
+    # a path the caller already holds proves nothing. The closed branch keeps it,
+    # because there the path reaches the callee by no other route.
+    prelude = (
+        None
+        if interface_gate_open
+        else f"Verification feedback: {verification_feedback}"
+    )
     command = f"/start-impl {guide} {repair_ids}"
     if interface_gate_open:
         command += f" {verification_feedback}"
@@ -350,7 +358,13 @@ def plan_verification_invocation(
             "every verification route requires implementation evidence newer "
             "than the verification-chain head"
         )
-    prelude = f"Implementation report under test: {implementation_report}"
+    # Same rule as the repair prelude above: an open gate names the report as the
+    # second argument, so the announcement is retired; a closed gate still needs it.
+    prelude = (
+        None
+        if interface_gate_open
+        else f"Implementation report under test: {implementation_report}"
+    )
     command = (
         f"/impl-verify {guide} {implementation_report}"
         if interface_gate_open

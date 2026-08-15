@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import stat
+import re
 import subprocess
 import tempfile
 import unittest
@@ -35,7 +36,16 @@ VAULT = FIXTURES / "setup-vault"
 
 POINTER_START = "<!-- brain-memory:start -->"
 POINTER_END = "<!-- brain-memory:end -->"
-MANAGED_MARKER = "# brain-memory-managed: v2"
+# Derived from the template that emits it, never pinned: an installed hook newer
+# than this repo is a correct state, and a pinned literal turned that into a
+# failure the day the deployed hook reached v3.
+MANAGED_MARKER = re.search(
+    r"^# brain-memory-managed: v\d+$",
+    (
+        ROOT / "brain-memory" / "setup" / "templates" / "claude-session-start.sh"
+    ).read_text(encoding="utf-8"),
+    re.MULTILINE,
+).group(0)
 
 
 def tree_state(root: Path) -> dict[str, tuple[object, ...]]:
@@ -435,3 +445,104 @@ class BrainMemorySetupContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MandatorySessionNoteContractTests(unittest.TestCase):
+    """The session note is unconditional, in every surface that states the rule.
+
+    It used to be gated on a judgment — `session-wrap-up` said "Write only when
+    the session produced something durable" and `brain-memory` said "Do not
+    write a file for purely executional sessions". That made the note the first
+    thing dropped on a long session, which is exactly when the context is least
+    recoverable from the artifacts. The operator's instruction is that the skill
+    must always enforce the write.
+
+    Four surfaces carry the rule and they must not drift apart: the two skills a
+    reader follows, the managed block `setup.sh` injects into `~/.claude/CLAUDE.md`
+    and `~/.codex/AGENTS.md`, and the two `SessionStart` hook templates. A change
+    to one alone is the defect this pins — the skill would say "always" while the
+    injected global instruction still said "after a durable outcome".
+    """
+
+    SKILLS = {
+        "session-wrap-up": (
+            "**A note is always written.**",
+            'There is no "nothing durable" exit',
+            "no configured vault, no destination",
+        ),
+        "brain-memory": (
+            "**Always write the note.**",
+            "the question is what it says, not whether it exists",
+        ),
+    }
+    RETIRED = (
+        "Write only when the session produced something durable",
+        "A session of routine edits produces no note",
+        "**Do not write** a file for purely executional sessions",
+        "At session end, when the session produced something worth carrying forward.",
+    )
+
+    def read(self, relative: str) -> str:
+        return (ROOT / relative).read_text(encoding="utf-8")
+
+    def test_both_skills_state_the_note_is_unconditional(self) -> None:
+        for skill, required in self.SKILLS.items():
+            text = self.read(f"{skill}/SKILL.md")
+            for phrase in required:
+                with self.subTest(skill=skill, phrase=phrase):
+                    self.assertIn(phrase, text)
+
+    def test_no_skill_still_carries_the_retired_applicability_gate(self) -> None:
+        for skill in self.SKILLS:
+            text = self.read(f"{skill}/SKILL.md")
+            for retired in self.RETIRED:
+                with self.subTest(skill=skill, retired=retired):
+                    self.assertNotIn(retired, text)
+
+    def test_the_injected_pointer_block_says_every_session_gets_a_note(self) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        block = setup[setup.index(POINTER_START) : setup.index(POINTER_END)]
+        self.assertIn("Każdą sesję kończysz dokładnie jedną notatką", block)
+        self.assertIn("routowanie bywa puste, notatka nigdy", block)
+        # The old form made the write conditional on a durable outcome having
+        # already happened, which is the judgment this change removes.
+        self.assertNotIn("Po trwałym wyniku —", block)
+        self.assertNotIn("wyłącznie wtedy", block)
+        # Removing the gate must not cost the rules the deployed v3 block already
+        # carried: the artifact handle and the local-receipt route were richer in
+        # the installed copy than in this template, and re-running setup would
+        # have silently deleted them.
+        for kept in (
+            "artifact://docs/...",
+            "bezpośrednio lokalnie",
+            "nie kopiuj treści artefaktu ani streamu",
+            "granicę live/deploy",
+        ):
+            with self.subTest(kept=kept):
+                self.assertIn(kept, block)
+
+    def test_both_session_start_hooks_carry_the_same_unconditional_rule(self) -> None:
+        for template in ("claude-session-start.sh", "codex-session-start.sh"):
+            text = self.read(f"brain-memory/setup/templates/{template}")
+            with self.subTest(template=template):
+                self.assertIn("Każdą sesję kończysz dokładnie jedną notatką", text)
+                self.assertNotIn("Po trwałym wyniku —", text)
+                self.assertNotIn("tylko wtedy, gdy potrzebny jest kontekst", text)
+                # The marker the templates emit and the versions setup.sh accepts
+                # must not drift: an installed hook newer than the template is a
+                # correct state, and hardcoding one version made doctor.sh fail it.
+                self.assertIn("# brain-memory-managed: v3", text)
+                self.assertIn("artifact://docs/...", text)
+                self.assertIn("bezpośrednio lokalnie", text)
+
+    def test_the_marker_check_is_derived_rather_than_pinned_to_one_version(
+        self,
+    ) -> None:
+        setup = self.read("brain-memory/setup/setup.sh")
+        doctor = self.read("brain-memory/setup/doctor.sh")
+        self.assertIn("^# brain-memory-managed: v[0-9]+$", setup)
+        self.assertIn("^# brain-memory-managed: v[0-9]+$", doctor)
+        for pinned in ("v[12]", "brain-memory-managed: v2'"):
+            with self.subTest(pinned=pinned):
+                self.assertNotIn(pinned, setup)
+                self.assertNotIn(pinned, doctor)

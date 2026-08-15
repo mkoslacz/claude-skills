@@ -38,6 +38,21 @@ after adding or renaming a skill.
 4. A verification report independently records one outcome per card.
 5. Only verification may say resolved.
 
+A finding fixed by a direct commit fits neither closure the toolkit had: `rejected` states the
+operator decided against work that was in fact done, and `discharged` needs exactly two card refs a
+cardless repair has none of. Measured in `szallasappsource` as `IV-04` — three correctly-fixed
+findings reported `unplanned … no guide` indefinitely, and the only escape was a retroactive guide
+plus implementation report plus a third verification. `landed` is the third decision word for it,
+authorized by the vocabulary clause that already said a new word "need[s] their own measured failure
+first". Still two closures, not three. Its bar is what separates it from `rejected`: three mandatory
+tail cells, a `Delivery commit` the checker **resolves** (`defaced` is seven hex characters, so
+shape alone would let every cell be typed from memory), a `Read how` a third party re-runs, and a
+`Value at decision` that `outcome-review` re-reads — which is what makes those cells structural
+rather than a claim nobody checks. It is no exception to the planned-work rule, so it can never drop
+planned work. Forbidding direct commits instead was weighed and rejected: the measured session fixed
+a money-relevant defect minutes after the verification found it, and a rule correct behaviour breaks
+within one turn is the wrong rule.
+
 `finding_guard.py` checks that every emitted finding remains addressable, every downstream ref
 resolves, every verification covers its guide, and committed artifacts are not rewritten. It builds
 an in-memory graph and writes no state. Do not add a registry, event log, hidden Git refs, generated
@@ -238,7 +253,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `7.3.0`.
+- Version: `8.1.0`.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
@@ -255,6 +270,27 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
   audit-policy exceptions remain reviewed and empty by default.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.
+- Managed mutation probes use one detached, exact-SHA Git worktree per typed owner, not clones:
+  registry/lock evidence drives conservative stale recovery and read-only audit, while foreign
+  roots and legacy temporary paths remain untouched.
+- The invocation-interface gate is **open** and its bootstrap scaffolding is retired. Its own
+  written condition — `merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and `#IMPL-03`
+  independently `verified`, plus `tests.test_review_cycle_phase_contract` green — was met on
+  2026-08-08 and went unnoticed for four days while five files still named the closed arm as active.
+  A gate that retires itself is only retired when someone runs its condition; check one before
+  arguing about what it enforces. `/start-impl {guide} {repair IDs} {verify report}` and
+  `/impl-verify {guide} {impl report}` are the invocations, and `plan_*_invocation` emits no prelude
+  when the gate is open — the path is an argument a validator reads, not a line a caller prints.
+- `finding_guard.py open` prints `Emitted` and `Severity` columns plus an oldest/newest line.
+  Severity is read from each table's **own header** (an `OP-nn` table heads it `Sev` at index 1, an
+  `IV-nn` table `Severity` at index 2) and carried verbatim, never ordered. The date comes from the
+  report's own minute stamp — no clock, no mtime, no Git call — so the same tree prints the same
+  table on any day. It closes and expires nothing: an age- or severity-based auto-close still needs
+  its own measured failure, and this is the display that would make one visible.
+- A `rejected`/`landed` row conflicting with a planned card is now **stripped** from
+  `artifact.decisions`, not merely errored. The comment on the discharge path below it already
+  stated that rule ("a refusal never doubles as the closure it refuses"); the plain conflict path
+  did not apply it. Latent rather than live — both CLI paths fail closed on the error — but fixed.
 - `references/design-prototype-review-pages.md` owns review chrome and comment-loop documentation;
   reviewer-facing chrome is English. Configured reviewer domains render into Firestore rules
   (exact DNS-domain matching); exact verified owner identity alone may delete. Screen-comment
@@ -275,16 +311,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
+- **CI is red on every push and has been since at least 2026-08-07** (v7.1.1, v7.2.0, v7.3.0,
+  v8.0.0). The run ends in 0 s, no job is created, and `check-runs` is empty. The workflow parses
+  and uses standard actions on `ubuntu-latest`, so it is not a workflow-file defect — the signature
+  is Actions billing on a private repo. Confirming it needs `gh auth refresh -h github.com -s user`,
+  which has not been run. **Green local gates therefore do not imply green CI**; run the documented
+  block locally before trusting a merge.
 - Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
   allowlist is constrained and tested.
-
-## Session Handoff
-
-What I was doing: implementing the managed, detached mutation-probe worktree owner and its bloat audit.
-Where I stopped: the implementation is ready for a fresh independent `/impl-verify`; its report and commit have not yet been created.
-The problem: the predecessor clone route is replaced by a Git-registry-owned lease with conservative recovery and read-only audit.
-Next step: complete the implementation report/commit, then run `/impl-verify docs/impl-guides/operator-findings-20260814-1404-probe-worktree-correction-and-bloat-proof-impl-guide-20260814-1404.md` in a fresh context.
-Files: `references/scratch_workspace.py`, its behavioral contract, the three active workflow instructions, and the guide above; clone prototype commit `465a3571` remains behavior-only reference and must not be cherry-picked wholesale.
 
 ## Gotchas
 
@@ -348,17 +382,9 @@ Files: `references/scratch_workspace.py`, its behavioral contract, the three act
 - The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
-- **A contract test that pins a count forbids the next legitimate addition, and a guard that derives
-  its subject set must not pin a literal that derivation can outgrow.** Two measured cases, one
-  round, both in tests written by careful agents. `template-contract.test.js` asserted
-  `comments.html` loads exactly **1** `<script src=`, meaning "no second backend client"; the moment
-  that page legitimately mounted the discussion module the rule failed for a reason it was never
-  about. It now derives *which* script defines the layer and requires every other one to stand up no
-  client — strictly stronger, and open to a third module. In the same round a guard that derived its
-  pages from the templates calling `protoDiscussion.mount(` pinned the prose phrase
-  `both pages are regenerated`; its own derivation then found a third page and the literal became
-  false. Pin the rule and its cause, never the tally. The tell is a number or a plural in an
-  assertion whose subject set is computed.
+- Derive a contract guard's subject set and assert the invariant, never a literal count or a
+  plural that the derived set can outgrow. A number in an assertion over computed subjects is a
+  regression smell.
 - **An agent that runs only the gates its card names misses the ones it broke.** Measured twice in
   one round: a card scoped to `design-prototype/templates/` reddened three Python contract tests and
   reported `blocked: none`, because it ran only the Node block; a card scoped to Python reddened a
@@ -366,34 +392,10 @@ Files: `references/scratch_workspace.py`, its behavioral contract, the three act
   each other's files. An orchestrator gating a round with one language's block will commit the other
   language's breakage — which is what happened here at a round boundary, and cost a whole extra
   integration pass to find.
-- **Derive a regression guard from the invariant, not from the files that happen to be correct when
-  you write it.** Seven adversarial verifications have now found a fix whose guard could not fail,
-  and every one was silent — reverting the fix left the suite green. Only the revert probe settles
-  it. The shapes, each measured here at least once:
-  1. **An untested half of a two-sided fix.** Probe both directions; neither may redden the other's
-     test.
-  2. **A sweep listing only already-clean files** — no subject can fail.
-  3. **A fixture merely *shaped* like the failure.** An anchored `^…$` makes a list item, an
-     indented line or a backticked mention a non-match. Check the fixture against the pattern.
-  4. **The same, relocated into a constant.** A guard that iterates `MEASURED_CASES` reports nothing
-     when the dict is emptied. So a guard iterating a constant must also assert that constant
-     against something derived from the artifact, both ways — trimming an entry fails, adding one
-     without its recorded case fails. Probe the constants, not just the files.
-  5. **A vacuous *probe*** — one level up. `PROBE-7A`'s "new" payload was byte-identical to HEAD, so
-     it was green before and after and exercised neither rule. Check the payload against the
-     artifact; `tools/probe_runner.py` refuses an inert one before measuring.
-  6. **Text that ships with no guard at all**, the weakest shape and the easiest to miss because
-     there is nothing to probe. An addition to a `SKILL.md` or a shared reference gets a contract
-     assertion in the same card, or the card records why it needs none. A probe predicting an empty
-     set declares `green_control` and says what staying green demonstrates.
-  7. **A guard that only fires on one platform.** The NFD reach test depended on
-     `core.precomposeunicode`, a macOS-only Git option, so CI ran it without exercising the route.
-  Two rules cut across all seven. Record the reddened **set difference**, never a raw total — a
-  probe filed as "37 tests" against a tree with 4 unrelated reds re-runs at 33 and cannot be
-  reproduced from the artifact. And the probe belongs to whoever **integrates** the round, not to
-  whoever writes the fixture: these shipped because the bullet was checked off by the author instead
-  of executed. A probe's blast radius may legitimately exceed one test — reverting `doctor.sh`'s two
-  `frontmatter_block | grep` call sites reddens two, one guard expressed twice, not a count to relax.
+- Derive a regression guard from the invariant, then prove it with a non-inert revert probe:
+  test both halves of a two-sided change; assert constants against the artifact; validate the
+  fixture and payload; record the reddened **set difference**, not a raw count. The integrator,
+  not the author, executes the probe.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
   move `design` at all — its own headroom is irrelevant to that file, whatever figure it currently
@@ -423,26 +425,9 @@ Files: `references/scratch_workspace.py`, its behavioral contract, the three act
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
-- `finding_guard` ignores fenced and indented code blocks — quoted lifecycle tables create no
-  identity. **This repository owns no rule about what a fence is, and that absence is the point.**
-  `_read_markdown` runs markdown-it-py's block pipeline and takes the quoted set from every `fence`
-  and `code_block` token's `map`; the line array comes from the parser too, so the seven extra break
-  characters `str.splitlines()` recognises never enter the model. Four cycles and seven findings
-  preceded this, each replacing one rule of ours with a better rule of ours — the last bound a
-  closer to its **opener** where CommonMark binds it to its **containing block**, which no local
-  rule can fix, because the missing piece is a container model. So an eighth fence finding does not
-  mean "patch again": no rule of ours about fence *structure* survives, and it is either an oracle
-  bug or a finding about how the guard *uses* the parsed result. **That prediction was tested within
-  the hour and both halves landed as the second kind** — `_visible_lines` rebuilding the retired
-  line model from a caller's pre-split list, and `QUOTED_BLOCKS` being an allowlist of two while
-  CommonMark also renders `html_block` unparsed. Selecting which token types count as quoted is
-  still a rule of ours; it is now three entries and asserted against the renderer for `<!-- -->`,
-  `<pre>`, `<script>`, `<style>` and `<textarea>`. Read "closed by construction" as scoped to fence
-  syntax, never to the whole question of what a reader is shown. The dependency is deliberate and has no
-  fallback — two parsing paths would be two behaviours — and it is a **runtime** dependency, not a
-  dev extra: a `python3` without it fails every documented gate on its first line. `install.sh`
-  warns when the interpreter it finds cannot import it, and README's install block says to install
-  it, because before this round "clone and run install.sh" was a complete install and now it is not.
+- `finding_guard` takes quoted regions only from markdown-it-py's CommonMark block tokens; it owns
+  no fence grammar and has no fallback parser. Treat fence-shaped regressions as parser-oracle or
+  consumer issues, then test the selected token types against the renderer.
 - **A probe's command must be executable as written, and "it failed" is not evidence that it
   measured anything.** The runner now refuses a non-measurement on both sides —
   `baseline-uncollected:` when the run before the mutation never reached the tests,
@@ -504,3 +489,7 @@ Files: `references/scratch_workspace.py`, its behavioral contract, the three act
   force-push, `workflow_dispatch`). A base that does equal `HEAD` is announced with a `::notice::`
   rather than passing silently — an unannounced empty range is indistinguishable from a guard that
   ran and found nothing.
+- **Node 22 is mandatory for the full Python and native-coverage gates.** Node 26 changes the
+  `node --test` reporter contract; select `node@22` on PATH before either suite.
+- Use the configured Python venv for `ruff`, `mypy`, `coverage`, `markdown-it-py` and `PyYAML`;
+  Homebrew Python is externally managed and missing `yaml` surfaces as import-test failures.

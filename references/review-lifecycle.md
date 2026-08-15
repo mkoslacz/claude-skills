@@ -84,8 +84,9 @@ original exact `path#ID` in the first cell exactly once; Handoff Scope contains 
 
 ## Finding decisions
 
-A finding the operator decided against is closed by a decision row — the only closure outside an
-independent `verified` outcome. Rows live under exactly this heading in a `docs/audits/`
+A decision row is the only closure outside an independent `verified` outcome: for a finding the
+operator decided against, or one whose work landed outside the cycle. Two closures, three words —
+the vocabulary widens, the closure count does not. Rows live under exactly this heading in a `docs/audits/`
 report; the checker refuses the section elsewhere. Handoff Scope lists every ref they decide:
 
 ```markdown
@@ -95,18 +96,17 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 | `docs/audits/review.md#CR-27` | rejected | operator | no third party runs the workflow | a third-party action enters the workflow |
 ```
 
-- `rejected` and `discharged` are the whole vocabulary. `duplicate`, `obsolete`, `deferred`, and
-  severity-based auto-closes each need their own measured failure first.
+- `rejected`, `discharged` and `landed` are the whole vocabulary. `duplicate`, `obsolete`,
+  `deferred`, and severity-based auto-closes each need their own measured failure first.
 - All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
   a bare ID collides across reports.
 - `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
-  report itself — unique per round, immutable, and already the artifact `impl-guide/SKILL.md:78-79`
-  mandates for a confirmed row, so the cell need not restate it. A decision confirmed outside a
-  report-producing session (a verbal call, a ticket) is admissible on the bar `## Expected effects`
-  already sets: reproducibility, not automation — the containing report records where the
-  confirmation happened. No checker reads this cell's content, so that rule is yours, like `Revisit
-  when` below — it only enforces that the cell is filled. A skill proposes rejections and never
-  writes one itself; an unconfirmed rejection stays open and is reported as open.
+  report itself — unique per round and immutable — so the cell need not restate it. A decision
+  confirmed outside a report-producing session (a verbal call, a ticket) is admissible on the bar
+  `## Expected effects` already sets: reproducibility, not automation. No checker reads this cell's
+  content, so that rule is yours, like `Revisit when` below — it only enforces that the cell is
+  filled. A skill proposes decisions and never writes one itself; an unconfirmed decision stays
+  open and is reported as open.
 - `Revisit when` is the **fact** that reopens the finding, never a date: a trigger reopens on
   reality, an expiry forces re-litigation on a schedule. No checker separates them, so that rule is
   yours — it only enforces that the cell is filled.
@@ -121,13 +121,24 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   is `verified` too, so a card that could still converge and merely awaits re-verification is
   ordinary open work and refused. A finding no guide plans takes `rejected`; that path already
   closes it. *Why* the named card cannot converge is the reason cell, and no checker reads it.
+- `landed` closes a finding no card planned and nobody decided against: the work went in as a
+  direct commit and the defect is measured gone. Three mandatory tail cells carry it —
+  `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, the
+  command or named observation reading the finding's own observable; and `Value at decision`, what
+  that reading produced. `rejected` closes work that was *not* done, so its reason is inherently a
+  claim; `landed` closes work that *was*, so it must carry a reading a third party re-runs and
+  `outcome-review` re-reads — the bar `## Expected effects` already sets. The checker resolves the
+  commit and never runs the command: a report is data. It is no exception to the planned-work rule
+  above; `discharged` remains the only one.
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.
 
 `open` stops listing a decided finding; the finding count is unchanged, because a decision closes
 a finding rather than deleting it. The checker enforces the location, the ref shape, the five-cell
-(six for `discharged`) and two-word vocabulary presence checks, the no-override-of-a-planned-card
-rule, the discharge preconditions above, and the duplicate, dangling-ref, and Handoff rules every
+(six for `discharged`, eight for `landed`) and three-word vocabulary presence checks, the
+no-override-of-a-planned-card rule — a row it refuses records no decision, so a refusal never
+doubles as the closure it refuses — the discharge preconditions above, the `landed` commit
+resolution, and the duplicate, dangling-ref, and Handoff rules every
 other lifecycle row already obeys. It never reads what a filled cell says: `Confirmed by` naming the
 operator, `Revisit when` naming a fact rather than a date, and the reason a discharged card cannot
 converge are all content, and all the author's.

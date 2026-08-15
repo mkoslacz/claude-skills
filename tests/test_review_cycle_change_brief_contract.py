@@ -427,14 +427,20 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         skill = normalized(read(SKILL_PATH))
         for required in (
             "initial: /start-impl {current guide path}",
-            "print/open Verification feedback: {exact verify report}",
-            "/start-impl {current guide path} {repair IDs}",
             "/start-impl {current guide path} {repair IDs} {exact verify report}",
-            "print/open newer impl report, then /impl-verify {current guide path}",
             "/impl-verify {current guide path} {newer impl report}",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, skill)
+        # Each path is an argument now, not a line printed before the call: the
+        # interface gate opened on 2026-08-08 and the matrix carries one row per
+        # step rather than a closed-gate and an open-gate arm.
+        for retired in (
+            "print/open Verification feedback:",
+            "print/open newer impl report",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, skill)
 
     def test_every_iteration_prints_exact_open_set_deltas_and_target_refs(self) -> None:
         skill = read(SKILL_PATH)

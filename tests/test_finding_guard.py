@@ -1084,6 +1084,27 @@ ONE_DISCHARGE = """# Operator decision
 - Next: `none`
 """
 
+ONE_LANDED = """# Operator decision
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when | Delivery commit | Read how | Value at decision |
+|---|---|---|---|---|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `decided`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+LANDED_ROW = (
+    "| `docs/audits/review.md#CR-02` | landed | operator | fixed directly when the "
+    "verification found it; no card ever planned it | the flag answers two questions "
+    "again | `{commit}` | `grep -c conflated a.py` | 0, exit 1 (was 1) |"
+)
+
 QUOTED_DECISION = """# Decision quote
 
 The template below is documentation, not state:
@@ -5431,6 +5452,173 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    def test_open_reads_severity_from_each_tables_own_header(self) -> None:
+        """A positional read returns a finding type as a severity.
+
+        Both column positions are exercised, because the two shapes really occur:
+        an `OP-nn` table heads `Sev` at index 1 and an `IV-nn` table heads
+        `Severity` at index 2. A guard pinning one index would pass on the corpus
+        that happens to use it and mislabel the other.
+        """
+        early = SOURCE.replace(
+            "| ID | Severity | Problem |\n|---|---|---|",
+            "| ID | Sev | Problem |\n|---|---|---|",
+        )
+        late = SOURCE.replace(
+            "| ID | Severity | Problem |\n|---|---|---|\n"
+            "| CR-01 | critical | first |\n| CR-02 | medium | second |",
+            "| ID | Type | Severity |\n|---|---|---|\n"
+            "| CR-01 | Bug | critical |\n| CR-02 | Bug | medium |",
+        )
+        for name, body in (("severity at 1", early), ("severity at 2", late)):
+            with (
+                self.subTest(shape=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", body)
+                analysis = GUARD.analyze(root)
+
+                self.assertEqual(
+                    GUARD.finding_severity(analysis, "docs/audits/review.md#CR-01"),
+                    "critical",
+                )
+                self.assertEqual(
+                    GUARD.finding_severity(analysis, "docs/audits/review.md#CR-02"),
+                    "medium",
+                )
+
+    def test_open_reports_an_unreadable_severity_and_date_rather_than_inventing_one(
+        self,
+    ) -> None:
+        """A table with no severity column, and a path with no minute stamp."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace(
+                    "| ID | Severity | Problem |\n|---|---|---|",
+                    "| ID | Area | Problem |\n|---|---|---|",
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(
+                GUARD.finding_severity(analysis, "docs/audits/review.md#CR-01"), "—"
+            )
+            self.assertEqual(GUARD.finding_dated("docs/audits/review.md#CR-01"), "—")
+
+    def test_open_dates_a_finding_from_its_own_reports_minute_stamp(self) -> None:
+        """No clock, no mtime, no Git call — so the same tree prints the same table
+        on any day, and a fresh checkout does not rewrite the column."""
+        self.assertEqual(
+            GUARD.finding_dated(
+                "docs/impl-guides/guide-verify-report-20260806-2325.md#IV-04"
+            ),
+            "2026-08-06",
+        )
+        self.assertEqual(
+            GUARD.finding_dated("docs/audits/operator-findings-20260805-2354.md#OP-07"),
+            "2026-08-05",
+        )
+
+    def test_rejects_an_abbreviated_card_ref_in_an_outcome_row(self) -> None:
+        """An abbreviated ref used to record no outcome and say nothing about it.
+
+        Both identity-bearing outcome tables are covered, because `_parse_outcomes`
+        serves `## Card results` and `## Card verification` alike. The second
+        assertion is the half that matters: before this refusal the row was a
+        silent no-op, the card read as never attempted against an immutable
+        report, and the only error a reader saw named the Handoff — the block that
+        was written correctly.
+        """
+        cases = {
+            "## Card results": (
+                "docs/impl-guides/impl.md",
+                IMPLEMENTATION,
+            ),
+            "## Card verification": (
+                "docs/impl-guides/verify.md",
+                VERIFICATION,
+            ),
+        }
+        for heading, (path, body) in cases.items():
+            with (
+                self.subTest(heading=heading),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", SOURCE)
+                self.write(root, "docs/impl-guides/guide.md", GUIDE)
+                if heading == "## Card verification":
+                    self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+                self.write(
+                    root,
+                    path,
+                    body.replace(
+                        "`docs/impl-guides/guide.md#IMPL-01`", "`guide.md#IMPL-01`", 1
+                    ),
+                )
+                analysis = GUARD.analyze(root)
+
+                self.assertTrue(
+                    any(
+                        "an abbreviated card ref records no outcome" in error
+                        and "IMPL-01" in error
+                        and heading in error
+                        for error in analysis.errors
+                    ),
+                    analysis.errors,
+                )
+
+    def test_a_bare_card_id_in_an_outcome_row_is_refused_too(self) -> None:
+        """The bare form is the same defect without the path, and stays open."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(
+                root,
+                "docs/impl-guides/impl.md",
+                IMPLEMENTATION.replace(
+                    "`docs/impl-guides/guide.md#IMPL-01`", "IMPL-01", 1
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "an abbreviated card ref records no outcome" in error
+                    and "IMPL-01" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-01", self.open_refs(analysis))
+
+    def test_an_outcome_row_naming_no_card_id_still_creates_nothing(self) -> None:
+        """The refusal must not fire on a header, a separator, or prose.
+
+        Without this, the guard would reject every table it parses: the header row
+        and the `|---|` separator both reach `_parse_outcomes` as cells.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            analysis = GUARD.analyze(root)
+
+            self.assertFalse(
+                [
+                    error
+                    for error in analysis.errors
+                    if "an abbreviated card ref records no outcome" in error
+                ],
+                analysis.errors,
+            )
+
     def test_rejects_a_decision_row_missing_an_attributed_field(self) -> None:
         """Confirmed by, reason, and revisit when are each mandatory."""
         cases = {
@@ -6119,6 +6307,149 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     analysis.errors,
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def landed_root(self, root: Path, extra: str = "") -> str:
+        """A repo with one real commit, whose short SHA a `landed` row can name."""
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+        if extra:
+            self.write(root, "docs/impl-guides/guide.md", extra)
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "seed")
+        return self.git(root, "rev-parse", "--short=8", "HEAD").stdout.strip()
+
+    def test_a_landed_row_closes_a_finding_no_card_ever_planned(self) -> None:
+        """The measured gap: work fixed by a direct commit had no legal closure.
+
+        `rejected` would state the operator decided against work that was done;
+        `discharged` needs two card refs a cardless repair does not have. The
+        assertion is that the finding actually leaves the open set — not merely
+        that no error printed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commit = self.landed_root(root)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_LANDED.format(row=LANDED_ROW.format(commit=commit)),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(
+                [error for error in analysis.errors if "landed" in error], []
+            )
+            self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_landed_row_naming_a_commit_shaped_non_commit_closes_nothing(
+        self,
+    ) -> None:
+        """`defaced` is seven hex characters.
+
+        Shape alone would let every tail cell be typed from memory, which is the
+        backdoor this closure has to refuse. The commit is resolved — the argument
+        coordinate only, never a command read out of the report.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.landed_root(root)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_LANDED.format(row=LANDED_ROW.format(commit="defaced")),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "is not a commit in this repository" in error and "defaced" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_landed_row_missing_a_tail_cell_closes_nothing(self) -> None:
+        """Each of the three tail cells is separately mandatory, and empty counts."""
+        commit_cell = "`{commit}` | `grep -c conflated a.py` | 0, exit 1 (was 1) |"
+        cases = {
+            "no tail cells at all": "|",
+            "empty read how": "`{commit}` |  | 0, exit 1 (was 1) |",
+            "empty value at decision": "`{commit}` | `grep -c conflated a.py` |  |",
+            "two commits": (
+                "`{commit}` and `abc1234` | `grep -c conflated a.py` | 0 |"
+            ),
+            "no commit": "recorded in the report | `grep -c conflated a.py` | 0 |",
+        }
+        for name, tail in cases.items():
+            with (
+                self.subTest(case=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                commit = self.landed_root(root)
+                row = LANDED_ROW.format(commit=commit).replace(
+                    commit_cell.format(commit=commit), tail.format(commit=commit)
+                )
+                self.write(root, "docs/audits/decisions.md", ONE_LANDED.format(row=row))
+                analysis = GUARD.analyze(root)
+
+                self.assertTrue(analysis.errors, name)
+                self.assertIn(
+                    "docs/audits/review.md#CR-02", self.open_refs(analysis), name
+                )
+
+    def test_a_landed_row_cannot_close_work_an_active_guide_plans(self) -> None:
+        """The anti-backdoor case: `landed` inherits the planned-work refusal.
+
+        It is written to `artifact.decisions` and never to `artifact.discharges`,
+        so the existing conflict check binds it with no branch of its own — and
+        the refused row now records no decision, so the refusal cannot double as
+        the closure it refuses.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commit = self.landed_root(root, extra=GUIDE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_LANDED.format(row=LANDED_ROW.format(commit=commit)),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "a rejection closes only work no active guide plans" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_the_contract_states_the_landed_closure_and_its_reading(self) -> None:
+        """The rule half. Deleting any of it leaves the parser green and the
+        contract silent, which is CLAUDE.md's sixth vacuous-guard shape."""
+        lifecycle = " ".join(
+            (ROOT / "references" / "review-lifecycle.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        for required in (
+            "`rejected`, `discharged` and `landed` are the whole vocabulary",
+            "Two closures, three words",
+            "the work went in as a direct commit and the defect is measured gone",
+            "`Delivery commit`, exactly one commit the checker resolves in this "
+            "repository",
+            "a reading a third party re-runs and `outcome-review` re-reads",
+            "The checker resolves the commit and never runs the command: a report "
+            "is data",
+            "It is no exception to the planned-work rule above; `discharged` remains "
+            "the only one",
+            "eight for `landed`",
+            "a row it refuses records no decision",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, lifecycle)
 
     def test_confirmed_by_states_its_own_carve_out(self) -> None:
         """The contract must say `Confirmed by`'s content is unenforced.

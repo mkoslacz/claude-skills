@@ -94,26 +94,20 @@ implementation reports for prior use of the feedback path. These checks precede 
 reported as one refusal on any mismatch, so a caller cannot keep the checks that passed and retry
 only a failed remainder against different evidence.
 
-### Invocation-interface bootstrap — binding
+### Invocation-interface gate — open
 
-The target three-argument form above is documented but **inactive** until both
+The three-argument form above is **active**. Its gate opened on 2026-08-08: both
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02` and
 `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-03` are independently
-`verified` **and** `python3 -m unittest tests.test_review_cycle_phase_contract` is green. Until all
-three conditions hold, every repair must first print and open:
+`verified` in
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
+tests without independent card verification never open a gate; this one was opened by both.
 
-```text
-Verification feedback: {exact latest verification-report path}
-```
-
-and then use today's active invocation exactly:
-
-```text
-/start-impl {guide} {repair-card-IDs}
-```
-
-The printed path is evidence, not a positional argument during bootstrap. Text or tests alone never
-open the gate.
+The prelude this replaced required printing the verification-report path before invoking. It is
+retired rather than merely satisfied: the printed line was produced by whoever already held the
+path, so it proved nothing a fresh process cannot be handed directly. The path is now the third
+argument, which a validator reads instead of a caller asserting.
 
 ## BEFORE YOU START
 
@@ -448,11 +442,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 
 ## Follow-up
 
-- **Bootstrap gate closed:** start a fresh session, print and open
-  `Implementation report under test: {this exact implementation-report path}`, then run
-  `/impl-verify {guide}`. This is the active form until both interface cards are independently
-  verified and the phase-contract tests are green.
-- **Interface gate open:** in a fresh session run
+- **Verify next:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never
   discover or substitute it.
 - Run `/redo-code-review` if this was a major implementation wave
@@ -462,7 +452,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 - Scope: `{every exact guide path#IMPL-ID attempted in Card results}`
 - State: `implemented | partial | blocked`
 - Evidence: `{result commit and strongest test command}`
-- Next: `{bootstrap gate closed: print/open this exact implementation report, then /impl-verify {exact guide path}; interface gate open: /impl-verify {exact guide path} {this exact implementation-report path}}`
+- Next: `/impl-verify {exact guide path} {this exact implementation-report path}`
 ```
 
 Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
@@ -489,7 +479,6 @@ Implementation complete: X/Y cards done
 
 ## NEXT STEP
 
-Suggest the report's gate-aware `/impl-verify` handoff in a **fresh session**: while the bootstrap
-gate is closed, print/open its exact implementation report then use `/impl-verify {guide}`; after
-the gate opens, use `/impl-verify {guide} {latest-impl-report}`. If implementation was large, also
+Suggest the report's `/impl-verify` handoff in a **fresh session**: `/impl-verify {guide}
+{latest-impl-report}`, naming its exact implementation report. If implementation was large, also
 suggest `/redo-code-review` after verification to measure progress against the original audit.

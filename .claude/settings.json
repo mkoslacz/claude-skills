@@ -17,6 +17,7 @@
       "Bash(grep *)",
       "Bash(sed -n*)",
       "Bash(pwd)",
+      "Bash(ps *)",
       "Bash(git add*)",
       "Bash(git commit*)",
       "Bash(git stash push*)",
@@ -60,7 +61,13 @@
       "Bash(hostname)",
       "Bash(python3 -m coverage*)",
       "Bash(python3 tools/probe_runner.py*)",
-      "Bash(git clone --local*)"
+      "Bash(git clone --local*)",
+      "Bash(ruff check*)",
+      "Bash(ruff format*)",
+      "Bash(mypy*)",
+      "Bash(gh run list*)",
+      "Bash(gh run view*)",
+      "Bash(cmp *)"
     ]
   }
 }
