@@ -35,16 +35,21 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 ## MUTATION-PROBE WORKSPACE
 
-When independent verification re-executes a mutation probe, give this verifier one explicit
-`verifier:<identity>` owner for its serialized batch and invoke `ScratchWorkspace` from
-`references/scratch_workspace.py` at the already-resolved full SHA under test. Declare only the
-probe's owned overlay files; enter the owner around that batch. The lazy owner resets its one
-detached checkout between probes with per-command `-c core.symlinks=true`, then releases the exact
-lease on every catchable outcome. Do not create a full-clone route or let a child mutate shared Git
-administration. Follow the canonical
-recovery and foreign-data boundary in `references/review-lifecycle.md`'s
-`## Managed mutation-probe worktrees`, and finish an applicable batch with
-`python3 references/scratch_workspace.py audit --repo . --assert-clean --json`.
+Use the sole generic managed-probe CLI. Resolve `<resolved-toolkit>` from the real active installed
+skill path, not the target repository or current directory. First establish that all implementation
+owners are terminal, then give this fresh verifier one unique `verifier:<identity>` for its serial
+spec batch at the exact 40-character target commit; specs and overlays are target-relative:
+
+```text
+python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+```
+
+Retain JSON admission, result, and exact owner-local closeout evidence. After that closeout, prove
+source status, tracked/untracked bytes, index, local/shared Git configuration, refs, and Git
+administration unchanged; then repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative estimate/method, observed pre/post bytes, live
+owner concurrency, any refusal, closeout, source integrity, and the final audit. Never fall back to
+source execution, another checkout route, or a private object store. Follow
+`references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary.
 
 ## INVOCATION CONTRACT
 
@@ -278,6 +283,12 @@ means a discovered or merely latest report.
 - **Toolkit version:** {version from version.txt}
 - **Reasoning tier applied:** {this verification's own tier applied, plus the implementing tier
   read from the implementation report — per `references/runtime-execution.md`'s record obligation}
+- **Managed-probe capacity evidence:** {three limits, conservative estimate/method, observed
+  pre/post bytes, live-owner concurrency, result/refusal | `not applicable`}
+- **Managed-probe owner closeout:** {exact verifier owner and JSON closeout}
+- **Source-integrity evidence:** {source status, tracked/untracked bytes, config, refs, index, and
+  Git administration before/after}
+- **Final post-join global audit:** {exact resolved-toolkit audit command and JSON zero result}
 
 ## Dashboard
 
@@ -329,15 +340,12 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 tools/probe_runner.py --spec {file}.json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner verifier:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
-One row per probe you re-executed independently; omit the whole section when the guide specified
-none. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Run each with
-`python3 tools/probe_runner.py --spec {file}.json` rather than by hand — a hand-written driver is
-what turned six of one round's eighteen probes on the driver instead of the invariant. Record the
-**set difference** against that same command's baseline, never a raw failure total. Record each
-probe's exact command, not only `ran=`. A literal `|` inside Target or Payload is escaped as `\|`
-so it does not split the row.
+One row per independently re-executed probe; omit the section when none was specified. Verdicts:
+`match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole command above, never
+a hand-written driver. Record the **set difference** against that command's baseline and its exact
+invocation, not only `ran=`. Escape a literal `|` inside Target or Payload as `\|`.
 
 ---
 

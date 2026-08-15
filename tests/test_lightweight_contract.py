@@ -596,14 +596,56 @@ DESTRUCTIVE_ALLOWLIST_ENTRIES = {
     "Bash(git stash drop*)",
     "Bash(git stash clear*)",
 }
+LOCAL_CLONE_PERMISSION_PATTERN = re.compile(
+    r"^Bash\(.*\bgit\b(?:\s+[^()\s]+)*\s+clone\b"
+)
+DIRECT_PROBE_RUNNER_PERMISSION_PATTERN = re.compile(
+    r"^Bash\((?:[^()]*\s)?(?:[^()\s]*/)?probe_runner\.py(?:\s|\*|\)|$)"
+)
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
 
 
-def live_allowlist_entries() -> list[str]:
-    config = json.loads((ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
+def permission_allowlist_entries(path: Path) -> list[str]:
+    config = json.loads(path.read_text(encoding="utf-8"))
     entries = config["permissions"]["allow"]
     assert isinstance(entries, list)
     return list(entries)
+
+
+def agent_permission_files(root: Path = ROOT) -> list[Path]:
+    """Return active project-level agent permission files, not historical prose."""
+    directory = root / ".claude"
+    return sorted(path for path in directory.glob("settings*.json") if path.is_file())
+
+
+def agent_permission_entries(root: Path = ROOT) -> dict[str, list[str]]:
+    return {
+        path.relative_to(root).as_posix(): permission_allowlist_entries(path)
+        for path in agent_permission_files(root)
+    }
+
+
+def local_clone_permission_entries(entries: list[str]) -> set[str]:
+    """Find every executable Git-clone approval, including local-route variants."""
+    return {
+        entry
+        for entry in entries
+        if isinstance(entry, str) and LOCAL_CLONE_PERMISSION_PATTERN.search(entry)
+    }
+
+
+def direct_probe_runner_permission_entries(entries: list[str]) -> set[str]:
+    """Reject active approvals for the child-only probe runner executable."""
+    return {
+        entry
+        for entry in entries
+        if isinstance(entry, str)
+        and DIRECT_PROBE_RUNNER_PERMISSION_PATTERN.search(entry)
+    }
+
+
+def live_allowlist_entries() -> list[str]:
+    return permission_allowlist_entries(ROOT / ".claude/settings.json")
 
 
 def documented_allowlist_entries() -> list[str]:
@@ -1442,6 +1484,144 @@ class AllowlistContractTests(unittest.TestCase):
             "the exclusion needs the same one-line reason its neighbours "
             "(`git checkout*`/`git clean*`) carry, not just a bare listing",
         )
+
+    def test_active_agent_permission_files_reject_clone_approvals(self) -> None:
+        sources = agent_permission_entries()
+        self.assertTrue(
+            sources,
+            "no active agent permission files found; local-clone sweep is vacuous",
+        )
+        offending = {
+            f"{source}: {entry}"
+            for source, entries in sources.items()
+            for entry in local_clone_permission_entries(entries)
+        }
+        self.assertEqual(
+            offending,
+            set(),
+            "active agent permission files must not pre-approve executable Git "
+            f"clones: {sorted(offending)}",
+        )
+
+    def test_active_agent_permission_files_reject_direct_probe_runner_approvals(
+        self,
+    ) -> None:
+        sources = agent_permission_entries()
+        self.assertTrue(
+            sources,
+            "no active agent permission files found; direct-runner sweep is vacuous",
+        )
+        offending = {
+            f"{source}: {entry}"
+            for source, entries in sources.items()
+            for entry in direct_probe_runner_permission_entries(entries)
+        }
+        self.assertEqual(
+            offending,
+            set(),
+            "active agent permission files must not pre-approve the child-only "
+            f"probe runner: {sorted(offending)}",
+        )
+
+    def test_local_clone_permission_probe_distinguishes_active_config_from_history(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = root / ".claude/settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(
+                json.dumps({"permissions": {"allow": ["Bash(git status*)"]}}),
+                encoding="utf-8",
+            )
+            history = root / "docs/history.md"
+            history.parent.mkdir(parents=True)
+            history.write_text(
+                "Historical evidence: Bash(git clone*), Bash(git clone --local*), Bash(git clone -l*), "
+                "and Bash(python3 tools/probe_runner.py*)\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(
+                local_clone_permission_entries(
+                    agent_permission_entries(root)[".claude/settings.json"]
+                ),
+                set(),
+                "historical prose must not become an executable permission finding",
+            )
+            self.assertEqual(
+                direct_probe_runner_permission_entries(
+                    agent_permission_entries(root)[".claude/settings.json"]
+                ),
+                set(),
+                "historical prose must not become a direct-runner permission finding",
+            )
+
+            settings.write_text(
+                json.dumps(
+                    {
+                        "permissions": {
+                            "allow": [
+                                "Bash(git clone --local*)",
+                                "Bash(git clone -l*)",
+                                "Bash(git clone*)",
+                                "Bash(wrapper git clone *)",
+                                "Bash(git -C . clone*)",
+                                "Bash(git clone --shared*)",
+                                "Bash(wrapper git clone --local *)",
+                                "Bash(wrapper git clone -l *)",
+                                "Bash(git -C . clone --local*)",
+                                "Bash(git -C . clone -l*)",
+                                "Bash(git --literal-pathspecs clone --local*)",
+                                "Bash(git --literal-pathspecs clone -l*)",
+                                "Bash(git clone -lq*)",
+                                "Bash(git clone -ql*)",
+                                "Bash(git clone --loc*)",
+                                "Bash(wrapper git clone -lq *)",
+                                "Bash(python3 tools/probe_runner.py*)",
+                                "Bash(probe_runner.py*)",
+                                "Bash(wrapper python3 tools/probe_runner.py *)",
+                                "Bash(/usr/bin/python3 /tmp/toolkit/tools/probe_runner.py *)",
+                            ]
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                local_clone_permission_entries(
+                    agent_permission_entries(root)[".claude/settings.json"]
+                ),
+                {
+                    "Bash(git clone --local*)",
+                    "Bash(git clone -l*)",
+                    "Bash(git clone*)",
+                    "Bash(wrapper git clone *)",
+                    "Bash(git -C . clone*)",
+                    "Bash(git clone --shared*)",
+                    "Bash(wrapper git clone --local *)",
+                    "Bash(wrapper git clone -l *)",
+                    "Bash(git -C . clone --local*)",
+                    "Bash(git -C . clone -l*)",
+                    "Bash(git --literal-pathspecs clone --local*)",
+                    "Bash(git --literal-pathspecs clone -l*)",
+                    "Bash(git clone -lq*)",
+                    "Bash(git clone -ql*)",
+                    "Bash(git clone --loc*)",
+                    "Bash(wrapper git clone -lq *)",
+                },
+            )
+            self.assertEqual(
+                direct_probe_runner_permission_entries(
+                    agent_permission_entries(root)[".claude/settings.json"]
+                ),
+                {
+                    "Bash(python3 tools/probe_runner.py*)",
+                    "Bash(probe_runner.py*)",
+                    "Bash(wrapper python3 tools/probe_runner.py *)",
+                    "Bash(/usr/bin/python3 /tmp/toolkit/tools/probe_runner.py *)",
+                },
+            )
 
 
 class StartImplRepairInvocationContractTests(unittest.TestCase):

@@ -168,6 +168,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
@@ -287,20 +288,20 @@ class Spec:
     errors: list[str] = field(default_factory=list)
 
 
-def load_spec(path: Path) -> Spec:
-    """Read the spec, reporting one error per unusable probe rather than raising."""
+def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
+    """Purely parse and validate one spec payload without filesystem access."""
     spec = Spec()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        spec.errors.append(f"{path}: unreadable probe spec ({error})")
+        raw = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        spec.errors.append(f"{source}: unreadable probe spec ({error})")
         return spec
     if not isinstance(raw, dict) or not isinstance(raw.get("probes"), list):
-        spec.errors.append(f"{path}: spec must be an object with a `probes` list")
+        spec.errors.append(f"{source}: spec must be an object with a `probes` list")
         return spec
     for index, item in enumerate(raw["probes"]):
         if not isinstance(item, dict):
-            spec.errors.append(f"{path}: probe {index} is not an object")
+            spec.errors.append(f"{source}: probe {index} is not an object")
             continue
         missing = [
             name
@@ -336,6 +337,32 @@ def load_spec(path: Path) -> Spec:
             )
         )
     return spec
+
+
+def validate_spec_bytes(data: bytes, source: str | Path) -> tuple[str, ...]:
+    """Return schema/JSON refusals for managed preallocation without executing a probe."""
+    return tuple(parse_spec_bytes(data, source).errors)
+
+
+def spec_requirements(
+    data: bytes, source: str | Path
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return pure schema errors and target paths needed to build a virtual tree."""
+    spec = parse_spec_bytes(data, source)
+    if not spec.errors and not spec.probes:
+        return (f"{source}: no probes specified",), ()
+    return tuple(spec.errors), tuple(probe.target_path for probe in spec.probes)
+
+
+def load_spec(path: Path) -> Spec:
+    """Read the spec, reporting one error per unusable probe rather than raising."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        spec = Spec()
+        spec.errors.append(f"{path}: unreadable probe spec ({error})")
+        return spec
+    return parse_spec_bytes(data, path)
 
 
 def method_name(test: str) -> str:
@@ -488,7 +515,6 @@ def containment_refusal(target: Path, root: Path) -> str:
 
 def validate(probe: Probe, root: Path) -> list[str]:
     """Every refusal that must happen before the tree is touched."""
-    reasons: list[str] = []
     target = root / probe.target_path
     # Containment is asked first, so that an escaping symlink is refused for the
     # reason that is true of it rather than for the incidental one: the
@@ -505,6 +531,14 @@ def validate(probe: Probe, root: Path) -> list[str]:
         content = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return [f"target-missing: {probe.target_path} is not readable UTF-8 text"]
+    return validate_probe_content(probe, content, test_inventory(root))
+
+
+def validate_probe_content(
+    probe: Probe, content: str, inventory: set[str]
+) -> list[str]:
+    """Pure semantic checks shared by filesystem execution and virtual preflight."""
+    reasons: list[str] = []
     occurrences = content.count(probe.payload_old)
     if occurrences == 0:
         reasons.append(
@@ -522,7 +556,6 @@ def validate(probe: Probe, root: Path) -> list[str]:
             f"{probe.target_path} byte-identical, so the probe exercises neither "
             "the old rule nor the new one"
         )
-    inventory = test_inventory(root)
     unknown = sorted(
         name
         for name in probe.predicted
@@ -540,6 +573,88 @@ def validate(probe: Probe, root: Path) -> list[str]:
             "otherwise a green run cannot be told from a probe that missed"
         )
     return reasons
+
+
+def _virtual_inventory(files: Mapping[str, tuple[str, bytes]]) -> set[str]:
+    names: set[str] = set()
+    for path, (kind, data) in files.items():
+        relative = Path(path)
+        if (
+            kind != "regular"
+            or not relative.parts
+            or relative.parts[0] != "tests"
+            or relative.suffix != ".py"
+        ):
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        names.update(
+            match.group(1)
+            for line in text.splitlines()
+            if (match := TEST_DEFINITION.match(line))
+        )
+    return names
+
+
+def _virtual_target(
+    target_path: str, files: Mapping[str, tuple[str, bytes]]
+) -> tuple[str | None, str | None]:
+    relative = Path(target_path)
+    if (
+        not target_path
+        or relative.is_absolute()
+        or any(part in {"", ".", "..", ".git"} for part in relative.parts)
+    ):
+        return (
+            f"target-outside-root: {target_path!r} is not a safe source-relative path",
+            None,
+        )
+    current = Path()
+    for component in relative.parts[:-1]:
+        current /= component
+        parent = files.get(current.as_posix())
+        if parent is not None and parent[0] != "missing" and parent[0] != "directory":
+            return (
+                f"target-outside-root: {target_path} crosses a non-directory or symlink "
+                f"virtual parent {current.as_posix()}",
+                None,
+            )
+    entry = files.get(relative.as_posix())
+    if entry is None or entry[0] != "regular":
+        return (
+            f"target-missing: {target_path} is not a regular file in the admitted tree",
+            None,
+        )
+    try:
+        return None, entry[1].decode("utf-8")
+    except UnicodeDecodeError:
+        return f"target-missing: {target_path} is not readable UTF-8 text", None
+
+
+def validate_preflight_spec_bytes(
+    data: bytes,
+    source: str | Path,
+    files: Mapping[str, tuple[str, bytes]],
+) -> tuple[str, ...]:
+    """Validate a spec semantically against an immutable virtual admitted tree."""
+    spec = parse_spec_bytes(data, source)
+    if spec.errors:
+        return tuple(spec.errors)
+    inventory = _virtual_inventory(files)
+    errors: list[str] = []
+    for probe in spec.probes:
+        target_error, content = _virtual_target(probe.target_path, files)
+        if target_error is not None:
+            errors.append(f"{probe.probe_id}: {target_error}")
+            continue
+        assert content is not None
+        errors.extend(
+            f"{probe.probe_id}: {reason}"
+            for reason in validate_probe_content(probe, content, inventory)
+        )
+    return tuple(errors)
 
 
 def _divergence(content: str, payload: str) -> str:

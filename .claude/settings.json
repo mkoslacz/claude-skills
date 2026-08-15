@@ -60,8 +60,6 @@
       "Bash(stat *)",
       "Bash(hostname)",
       "Bash(python3 -m coverage*)",
-      "Bash(python3 tools/probe_runner.py*)",
-      "Bash(git clone --local*)",
       "Bash(ruff check*)",
       "Bash(ruff format*)",
       "Bash(mypy*)",

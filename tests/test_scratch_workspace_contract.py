@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -25,8 +26,9 @@ from unittest import mock
 
 from references import scratch_workspace
 from references.scratch_workspace import (
+    CapacityLimits,
     Lease,
-    ScratchWorkspace,
+    ScratchWorkspace as _ScratchWorkspace,
     ScratchWorkspaceError,
     ScratchWorkspaceSafetyError,
     audit_workspace,
@@ -35,6 +37,21 @@ from references.scratch_workspace import (
     recover_stale_workspaces,
     resolve_repository,
 )
+
+
+_TEST_CAPACITY = CapacityLimits(
+    max_live_owners=32,
+    max_managed_bytes=1 << 40,
+    min_free_bytes=1,
+)
+
+
+class ScratchWorkspace(_ScratchWorkspace):
+    """Keep legacy lifecycle cases focused while production requires explicit limits."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        kwargs.setdefault("capacity_limits", _TEST_CAPACITY)
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
 
 
 class ScratchWorkspaceContractTests(unittest.TestCase):
@@ -199,9 +216,15 @@ from pathlib import Path
 import os
 import signal
 import sys
-from references.scratch_workspace import ScratchWorkspace
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
 
-with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary_root=Path(sys.argv[4])) as workspace:
+with ScratchWorkspace(
+    Path(sys.argv[1]),
+    sys.argv[2],
+    ref=sys.argv[3],
+    capacity_limits=CapacityLimits(32, 1 << 40, 1),
+    temporary_root=Path(sys.argv[4]),
+) as workspace:
     path = workspace.prepare()
     if sys.argv[5] == "metadata":
         (path / ".DS_Store").write_bytes(b"crashed-owner-metadata\\x00")
@@ -310,12 +333,31 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 (second / "tracked.txt").read_text(encoding="utf-8"), "base\n"
             )
             self.assertIn(
-                ("-c", "core.symlinks=true", "worktree", "add"),
-                [command[:4] for command in materializations],
+                (
+                    "-c",
+                    f"core.hooksPath={os.devnull}",
+                    "-c",
+                    f"core.attributesFile={os.devnull}",
+                    "-c",
+                    "core.symlinks=true",
+                    "worktree",
+                    "add",
+                ),
+                [command[:8] for command in materializations],
             )
             self.assertGreaterEqual(
                 sum(
-                    command[:4] == ("-c", "core.symlinks=true", "reset", "--hard")
+                    command[:8]
+                    == (
+                        "-c",
+                        f"core.hooksPath={os.devnull}",
+                        "-c",
+                        f"core.attributesFile={os.devnull}",
+                        "-c",
+                        "core.symlinks=true",
+                        "reset",
+                        "--hard",
+                    )
                     for command in materializations
                 ),
                 2,
@@ -401,6 +443,85 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             with self.assertRaises(ScratchWorkspaceSafetyError):
                 workspace.prepare(("owned.txt",))
             self.assertIsNone(workspace.path)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_reset_restores_raw_pinned_attributes_before_git_reads_them(self) -> None:
+        """Every reset observes exact pinned attrs and no child-created attr leaf."""
+        root_attributes = self.repository / ".gitattributes"
+        nested_attributes = self.repository / "targets" / ".gitattributes"
+        root_attributes.write_bytes(b"*.txt scratch-contract=root\n")
+        root_attributes.chmod(0o755)
+        nested_attributes.write_bytes(b"*.txt scratch-contract=nested\n")
+        self._git(
+            "-C", self.repository, "add", ".gitattributes", "targets/.gitattributes"
+        )
+        self._git("-C", self.repository, "commit", "-qm", "pinned safe attributes")
+        pinned_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        expected = (
+            root_attributes.read_bytes(),
+            stat.S_IMODE(os.lstat(root_attributes).st_mode),
+            nested_attributes.read_bytes(),
+            stat.S_IMODE(os.lstat(nested_attributes).st_mode),
+        )
+        observations: list[tuple[bytes, int, bytes, int, bool]] = []
+        original_run_git = scratch_workspace._run_git
+
+        def observe_reset(*args: object, **kwargs: object) -> object:
+            source = Path(os.fspath(args[0]))
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "reset" in command
+                and "--hard" in command
+            ):
+                observations.append(
+                    (
+                        source.joinpath(".gitattributes").read_bytes(),
+                        stat.S_IMODE(
+                            os.lstat(source.joinpath(".gitattributes")).st_mode
+                        ),
+                        source.joinpath("targets", ".gitattributes").read_bytes(),
+                        stat.S_IMODE(
+                            os.lstat(
+                                source.joinpath("targets", ".gitattributes")
+                            ).st_mode
+                        ),
+                        source.joinpath("untracked", "deep", ".gitattributes").exists(),
+                    )
+                )
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            ScratchWorkspace(
+                self.repository,
+                "worker:pinned-attributes",
+                ref=pinned_sha,
+                temporary_root=self.platform_temp,
+            ) as workspace,
+            mock.patch.object(scratch_workspace, "_run_git", side_effect=observe_reset),
+        ):
+            path = workspace.prepare()
+            path.joinpath(".gitattributes").write_bytes(b"hostile root bytes\n")
+            path.joinpath("targets", ".gitattributes").write_bytes(
+                b"hostile nested bytes\n"
+            )
+            child_attributes = path / "untracked" / "deep" / ".gitattributes"
+            child_attributes.parent.mkdir(parents=True)
+            child_attributes.write_bytes(b"*.txt filter=hostile\n")
+            workspace.prepare()
+
+        self.assertEqual(
+            observations,
+            [(*expected, False), (*expected, False)],
+        )
+        self.assertEqual(root_attributes.read_bytes(), expected[0])
+        self.assertEqual(nested_attributes.read_bytes(), expected[2])
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
                 assert_clean=True
@@ -512,7 +633,19 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             ):
                 workspace.close()
 
-        self.assertEqual(commands, [("clean", "-ffdx")])
+        self.assertEqual(
+            commands,
+            [
+                (
+                    "-c",
+                    f"core.hooksPath={os.devnull}",
+                    "-c",
+                    f"core.attributesFile={os.devnull}",
+                    "clean",
+                    "-ffdx",
+                )
+            ],
+        )
         scratch_workspace._remove_registered_path(
             identity, workspace.managed_root, path, reason
         )
@@ -551,7 +684,7 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                         nonlocal before_tree
                         command = args[1]
                         if isinstance(command, (list, tuple)) and tuple(
-                            os.fspath(part) for part in command
+                            os.fspath(part) for part in command[-4:]
                         ) == (
                             "worktree",
                             "remove",
@@ -592,6 +725,8 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 self.assertIn(os.fspath(path), audit.registry_path_divergence)
                 row = next(row for row in audit.rows if row.path == os.fspath(path))
                 self.assertIn("unregistered-path", row.issues)
+                shutil.rmtree(path)
+                scratch_workspace._empty_parent_if_safe(workspace.managed_root)
 
     def test_registry_row_after_successful_remove_fails_closed(self) -> None:
         """A successful remove cannot hide an exact row whose physical path vanished."""
@@ -617,7 +752,7 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
                 command = args[1]
                 result = original_run_git(*args, **kwargs)  # type: ignore[arg-type]
                 if isinstance(command, (list, tuple)) and tuple(
-                    os.fspath(part) for part in command
+                    os.fspath(part) for part in command[-4:]
                 ) == (
                     "worktree",
                     "remove",
@@ -681,14 +816,21 @@ with ScratchWorkspace(Path(sys.argv[1]), sys.argv[2], ref=sys.argv[3], temporary
             self.assertTrue(before_root[1])
             self.assertTrue(before_sibling[1])
 
-        with ScratchWorkspace(
+        workspace = ScratchWorkspace(
             self.repository,
             "worker:foreign-root-boundary",
             ref=self.base_sha,
             temporary_root=self.platform_temp,
-        ) as workspace:
-            owned_metadata = workspace.prepare() / ".DS_Store"
-            self._write_host_metadata(owned_metadata, b"owned-host-metadata\x00")
+        )
+        with (
+            workspace,
+            self.assertRaisesRegex(
+                scratch_workspace.CapacityAdmissionError,
+                "unsupported-managed-state",
+            ),
+        ):
+            workspace.prepare()
+        self.assertIsNone(workspace.path)
 
         self.assertEqual(self._host_metadata_snapshot(root_metadata), before_root)
         self.assertEqual(self._host_metadata_snapshot(sibling_metadata), before_sibling)
@@ -904,7 +1046,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from references.scratch_workspace import ScratchWorkspace, ScratchWorkspaceSafetyError
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace, ScratchWorkspaceSafetyError
 
 g = "g" + "it"
 config = "con" + "fig"
@@ -922,6 +1064,7 @@ inner = ScratchWorkspace(
     repository,
     "worker:nested-boundary",
     ref=base,
+    capacity_limits=CapacityLimits(32, 1 << 40, 1),
     temporary_root=Path(tempfile.gettempdir()),
 )
 payload = (
@@ -1217,7 +1360,7 @@ print("nested-config-stable", config_path.read_bytes() == before)
 from pathlib import Path
 import sys
 import time
-from references.scratch_workspace import ScratchWorkspace
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
 
 repo = Path(sys.argv[1])
 base = sys.argv[2]
@@ -1228,7 +1371,13 @@ result = Path(sys.argv[6])
 while not start.exists():
     time.sleep(0.01)
 try:
-    with ScratchWorkspace(repo, 'worker:process-single-owner', ref=base, temporary_root=temporary) as workspace:
+    with ScratchWorkspace(
+        repo,
+        'worker:process-single-owner',
+        ref=base,
+        capacity_limits=CapacityLimits(32, 1 << 40, 1),
+        temporary_root=temporary,
+    ) as workspace:
         path = workspace.prepare()
         result.write_text('success:' + str(path), encoding='utf-8')
         while not release.exists():
@@ -1277,7 +1426,7 @@ except BaseException as error:
             self.assertEqual(len(outcomes), len(successes) + len(failures), outcomes)
             self.assertEqual(len(successes), 1, outcomes)
             self.assertEqual(len(failures), 1, outcomes)
-            self.assertIn("ScratchWorkspaceSafetyError", failures[0])
+            self.assertIn("CapacityAdmissionError", failures[0])
             live = audit_workspace(self.repository, temporary_root=self.platform_temp)
             self.assertTrue(live.is_ok(), live.as_dict())
             self.assertEqual(live.managed_registered_count, 1)
@@ -1697,9 +1846,15 @@ from pathlib import Path
 import os
 import signal
 import sys
-from references.scratch_workspace import ScratchWorkspace
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
 
-with ScratchWorkspace(Path(sys.argv[1]), 'worker:signal', ref=sys.argv[2], temporary_root=Path(sys.argv[3])) as workspace:
+with ScratchWorkspace(
+    Path(sys.argv[1]),
+    'worker:signal',
+    ref=sys.argv[2],
+    capacity_limits=CapacityLimits(32, 1 << 40, 1),
+    temporary_root=Path(sys.argv[3]),
+) as workspace:
     workspace.prepare()
     os.kill(os.getpid(), getattr(signal, sys.argv[4]))
 """

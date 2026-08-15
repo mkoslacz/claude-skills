@@ -7,9 +7,11 @@ second registry, marker, ref, daemon, or destructive temp-directory sweeper.  A 
 owns at most one lazily-created detached worktree and reuses it for serial operations.
 
 The public entry points are :class:`ScratchWorkspace`, :func:`recover_stale_workspaces`,
-and :func:`audit_workspace`.  ``audit`` is also available as a small read-only CLI:
+and :func:`audit_workspace`.  The CLI exposes both the read-only audit and the sole
+generic managed-probe route:
 
     python3 references/scratch_workspace.py audit --repo . --assert-clean --json
+    python3 references/scratch_workspace.py run-probes --repo . --ref <full-sha> ...
 
 The worktree lifecycle uses only standard-library modules and Git.  Its optional generic child
 runner requires the host's native filesystem-write boundary and refuses before allocation when that
@@ -25,6 +27,7 @@ import ctypes
 import dataclasses
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePath
@@ -37,13 +40,14 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
 
 LEASE_KIND = "codex-managed-probe-worktree"
 LEASE_SCHEMA_VERSION = 1
 AUDIT_SCHEMA_VERSION = 1
+RUN_PROBES_SCHEMA_VERSION = 1
 MANAGED_ROOT_NAME = "codex-managed-probe-worktrees-v1"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _OWNER = re.compile(r"^(?:worker|integrator|verifier):[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
@@ -129,6 +133,12 @@ _REGISTRY_THREAD_GUARD = threading.Lock()
 _REGISTRY_THREAD_LOCKS: dict[str, Any] = {}
 _CHILD_SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 _XCODE_SELECT_EXECUTABLE = Path("/usr/bin/xcode-select")
+_NEUTRAL_ATTRIBUTES_CONFIG = ("-c", f"core.attributesFile={os.devnull}")
+_TRUSTED_MUTATION_CONFIG = (
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    *_NEUTRAL_ATTRIBUTES_CONFIG,
+)
 _CHILD_SANDBOX_PROFILE = "\n".join(
     (
         "(version 1)",
@@ -149,6 +159,17 @@ class ScratchWorkspaceError(RuntimeError):
 
 class ScratchWorkspaceSafetyError(ScratchWorkspaceError):
     """An ownership, containment, or Git-administration boundary was violated."""
+
+
+class CapacityAdmissionError(ScratchWorkspaceSafetyError):
+    """A managed checkout could not be admitted without violating its explicit limits."""
+
+    def __init__(self, evidence: AdmissionEvidence) -> None:
+        self.evidence = evidence
+        super().__init__(
+            "managed checkout capacity admission refused: "
+            f"{evidence.refusal_reason or 'unspecified'}"
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -339,15 +360,163 @@ class AuditReport:
         }
 
 
+@dataclasses.dataclass(frozen=True)
+class CapacityLimits:
+    """The three explicit positive limits required for every managed allocation."""
+
+    max_live_owners: int
+    max_managed_bytes: int
+    min_free_bytes: int
+
+    def __post_init__(self) -> None:
+        for name, value in dataclasses.asdict(self).items():
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ScratchWorkspaceSafetyError(
+                    f"{name.replace('_', '-')} must be a positive integer"
+                )
+
+    def as_dict(self) -> dict[str, int]:
+        return dataclasses.asdict(self)
+
+
+@dataclasses.dataclass(frozen=True)
+class CheckoutEstimate:
+    """Conservative allocated-byte estimate for one pinned materialized tree."""
+
+    allocated_bytes: int
+    logical_bytes: int
+    lfs_bytes: int
+    method: str
+
+    def __post_init__(self) -> None:
+        if min(self.allocated_bytes, self.logical_bytes, self.lfs_bytes) < 0:
+            raise ScratchWorkspaceSafetyError(
+                "checkout capacity estimates must not be negative"
+            )
+        if not self.method:
+            raise ScratchWorkspaceSafetyError(
+                "checkout capacity estimates require a method"
+            )
+
+    def as_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+
+@dataclasses.dataclass(frozen=True)
+class _OverlaySnapshot:
+    """One immutable live source leaf measured before checkout allocation."""
+
+    relative: Path
+    kind: str
+    data: bytes
+    mode: int | None
+    atime_ns: int | None
+    mtime_ns: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class _PinnedTreeEntry:
+    """One pinned blob entry used for checkout-free semantic validation."""
+
+    kind: str
+    object_sha: str
+    mode: str
+
+
+@dataclasses.dataclass(frozen=True)
+class _PinnedAttributeSnapshot:
+    """One safe pinned attribute leaf restored before Git reads the worktree."""
+
+    relative: Path
+    data: bytes
+    mode: int
+
+
+@dataclasses.dataclass(frozen=True)
+class AdmissionEvidence:
+    """Inputs and observations for one allocation decision."""
+
+    admitted: bool
+    limits: CapacityLimits
+    estimate: CheckoutEstimate | None
+    live_owners_before: tuple[str, ...]
+    live_owners_after: tuple[str, ...]
+    managed_logical_bytes_before: int | None
+    managed_allocated_bytes_before: int | None
+    managed_logical_bytes_after: int | None
+    managed_allocated_bytes_after: int | None
+    free_bytes_before: int | None
+    free_bytes_after: int | None
+    refusal_reason: str | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "admitted": self.admitted,
+            "limits": self.limits.as_dict(),
+            "estimate": self.estimate.as_dict() if self.estimate is not None else None,
+            "live_owners_before": list(self.live_owners_before),
+            "live_owners_after": list(self.live_owners_after),
+            "managed_logical_bytes_before": self.managed_logical_bytes_before,
+            "managed_allocated_bytes_before": self.managed_allocated_bytes_before,
+            "managed_logical_bytes_after": self.managed_logical_bytes_after,
+            "managed_allocated_bytes_after": self.managed_allocated_bytes_after,
+            "free_bytes_before": self.free_bytes_before,
+            "free_bytes_after": self.free_bytes_after,
+            "refusal_reason": self.refusal_reason,
+        }
+
+
+@dataclasses.dataclass(frozen=True)
+class OwnerCloseoutEvidence:
+    """Exact owner-local absence proof that deliberately ignores valid peer owners."""
+
+    owner: str
+    path: str | None
+    lease_absent: bool | None
+    registration_absent: bool | None
+    path_absent: bool | None
+    proof_error: str | None = None
+
+    @property
+    def clean(self) -> bool:
+        return (
+            self.lease_absent is True
+            and self.registration_absent is True
+            and self.path_absent is True
+            and self.proof_error is None
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {**dataclasses.asdict(self), "clean": self.clean}
+
+
+@dataclasses.dataclass(frozen=True)
+class _CapacitySnapshot:
+    live_owners: tuple[str, ...]
+    logical_bytes: int
+    allocated_bytes: int
+
+
+CapacityEstimator = Callable[[RepositoryIdentity, str, Path], CheckoutEstimate]
+DiskUsageReader = Callable[[Path], tuple[int, int, int]]
+ProbeSpecRequirements = Callable[[bytes, str], tuple[tuple[str, ...], tuple[str, ...]]]
+ProbeSpecValidator = Callable[
+    [bytes, str, Mapping[str, tuple[str, bytes]]], tuple[str, ...]
+]
+
+
 def _run_git(
     source_root: Path, args: Sequence[str], *, text: bool = True, check: bool = True
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     """Run Git with argv only, retaining stderr for a useful safety error."""
     command = ["git", "-C", os.fspath(source_root), *args]
+    environment = os.environ.copy()
+    environment["GIT_ATTR_NOSYSTEM"] = "1"
     completed = subprocess.run(
         command,
         check=False,
         capture_output=True,
+        env=environment,
         text=text,
         encoding="utf-8" if text else None,
         errors="replace" if text else None,
@@ -361,6 +530,29 @@ def _run_git(
         raise ScratchWorkspaceError(
             f"Git command failed ({completed.returncode}): {' '.join(command[:1] + list(args))}\n"
             f"{stderr.strip()}"
+        )
+    return completed
+
+
+def _run_git_input(
+    source_root: Path, args: Sequence[str], input_bytes: bytes
+) -> subprocess.CompletedProcess[bytes]:
+    """Run one Git plumbing query with byte input and byte output."""
+    command = ["git", "-C", os.fspath(source_root), *args]
+    environment = os.environ.copy()
+    environment["GIT_ATTR_NOSYSTEM"] = "1"
+    completed = subprocess.run(
+        command,
+        input=input_bytes,
+        check=False,
+        capture_output=True,
+        close_fds=True,
+        env=environment,
+    )
+    if completed.returncode:
+        raise ScratchWorkspaceError(
+            f"Git command failed ({completed.returncode}): {' '.join(command[:1] + list(args))}\n"
+            f"{completed.stderr.decode('utf-8', 'replace').strip()}"
         )
     return completed
 
@@ -672,8 +864,39 @@ def _same_repository_lease(
     return lease
 
 
+def _managed_record_root(
+    record: WorktreeRecord, identity: RepositoryIdentity, current_root: Path
+) -> Path | None:
+    """Resolve only the current prefix or one registry-proven prior-digest prefix.
+
+    Relocation changes the path-derived repository digest, but Git carries the exact
+    linked-worktree row forward in the moved common directory.  A prior root is authority
+    only when the typed lease digest, deterministic owner leaf, managed-root family, and
+    registry path all agree.  Nothing scans platform temporary siblings.
+    """
+    if _lexically_below(record.path, current_root):
+        return current_root
+    lease = Lease.from_reason(record.locked_reason or "")
+    if lease is None:
+        return None
+    prior_digest = lease.repository.removeprefix("sha256:")
+    prior_root = record.path.parent
+    if (
+        prior_digest == identity.digest
+        or prior_root.name != prior_digest
+        or prior_root.parent.absolute() != current_root.parent.absolute()
+        or record.path.name != _owner_path_name(lease.owner)
+    ):
+        return None
+    return prior_root
+
+
 def _record_matches_repository(
-    record: WorktreeRecord, identity: RepositoryIdentity, root: Path
+    record: WorktreeRecord,
+    identity: RepositoryIdentity,
+    root: Path,
+    *,
+    expected_repository: str | None = None,
 ) -> tuple[Lease | None, tuple[str, ...]]:
     """Return a matching lease and every reason this registry row fails closed."""
     issues: list[str] = []
@@ -682,7 +905,7 @@ def _record_matches_repository(
     lease = Lease.from_reason(record.locked_reason or "")
     if lease is None:
         issues.append("invalid-or-unlocked-lease")
-    elif lease.repository != identity.value:
+    elif lease.repository != (expected_repository or identity.value):
         issues.append("foreign-repository-lease")
     elif record.path.absolute() != (root / _owner_path_name(lease.owner)).absolute():
         issues.append("owner-path-mismatch")
@@ -696,14 +919,27 @@ def _record_matches_repository(
 
 
 def _registered_row(
-    identity: RepositoryIdentity, root: Path, path: Path, reason: str
+    identity: RepositoryIdentity,
+    root: Path,
+    path: Path,
+    reason: str,
+    *,
+    allow_prior_digest: bool = False,
 ) -> WorktreeRecord | None:
     for record in list_worktree_records(identity):
         if record.path.absolute() != path.absolute():
             continue
         if record.locked_reason != reason:
             continue
-        lease, issues = _record_matches_repository(record, identity, root)
+        expected_repository = (
+            f"sha256:{root.name}" if allow_prior_digest else identity.value
+        )
+        lease, issues = _record_matches_repository(
+            record,
+            identity,
+            root,
+            expected_repository=expected_repository,
+        )
         if lease is not None and not issues:
             return record
     return None
@@ -719,24 +955,161 @@ def _empty_parent_if_safe(root: Path) -> None:
         root.parent.rmdir()
 
 
+def _repair_exact_relocated_git_pointer(
+    identity: RepositoryIdentity, root: Path, path: Path, lease: Lease
+) -> None:
+    """Repair only one proven stale checkout pointer after its source repository moved."""
+    git_file = path / ".git"
+    try:
+        info = os.lstat(git_file)
+        raw = git_file.read_bytes()
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            f"cannot read relocated worktree Git pointer: {git_file}"
+        ) from error
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+        raise ScratchWorkspaceSafetyError(
+            "relocated worktree Git pointer must be a non-symlink regular file"
+        )
+    prefix = b"gitdir: "
+    if not raw.startswith(prefix) or raw.count(b"\n") != 1 or not raw.endswith(b"\n"):
+        raise ScratchWorkspaceSafetyError(
+            "relocated worktree Git pointer has unsupported contents"
+        )
+    pointed_admin = Path(os.fsdecode(raw[len(prefix) : -1]))
+    if not pointed_admin.is_absolute() or pointed_admin.name in {"", ".", ".."}:
+        raise ScratchWorkspaceSafetyError(
+            "relocated worktree Git pointer does not name an exact admin directory"
+        )
+    if lease.repository != f"sha256:{root.name}":
+        raise ScratchWorkspaceSafetyError(
+            "relocated worktree Git pointer does not agree with the prior digest"
+        )
+    current_admin = identity.common_dir / "worktrees" / pointed_admin.name
+    already_current = pointed_admin.absolute() == current_admin.absolute()
+    if not already_current:
+        prior_common = pointed_admin.parent.parent
+        if (
+            pointed_admin.parent.name != "worktrees"
+            or hashlib.sha256(os.fsencode(prior_common)).hexdigest() != root.name
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "relocated worktree Git pointer does not agree with the prior digest"
+            )
+    try:
+        current_info = os.lstat(current_admin)
+        admin_gitdir = (current_admin / "gitdir").read_bytes()
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            "current Git registry cannot prove the relocated worktree admin row"
+        ) from error
+    if stat.S_ISLNK(current_info.st_mode) or not stat.S_ISDIR(current_info.st_mode):
+        raise ScratchWorkspaceSafetyError(
+            "relocated worktree admin row must be a non-symlink directory"
+        )
+    expected_gitdir = os.fsencode(path / ".git") + b"\n"
+    if admin_gitdir != expected_gitdir:
+        raise ScratchWorkspaceSafetyError(
+            "current Git registry row does not point back to the exact relocated path"
+        )
+    if already_current:
+        if (
+            _registered_row(
+                identity,
+                root,
+                path,
+                lease.to_reason(),
+                allow_prior_digest=True,
+            )
+            is None
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "current relocated pointer no longer has the exact prior-digest registry row"
+            )
+        return
+    replacement = prefix + os.fsencode(current_admin) + b"\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".scratch-relocated-git-", dir=path
+    )
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(descriptor, stat.S_IMODE(info.st_mode))
+        with os.fdopen(descriptor, "wb", closefd=True) as stream:
+            stream.write(replacement)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, git_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
+
+
 def _remove_registered_path(
     identity: RepositoryIdentity, root: Path, path: Path, reason: str
 ) -> None:
     """Clean, revalidate, unlock, and remove one exact registered lease path."""
-    if _registered_row(identity, root, path, reason) is None:
+    lease = Lease.from_reason(reason)
+    prior_digest = lease is not None and lease.repository != identity.value
+    if (
+        _registered_row(
+            identity,
+            root,
+            path,
+            reason,
+            allow_prior_digest=prior_digest,
+        )
+        is None
+    ):
         raise ScratchWorkspaceSafetyError(
             f"refusing to remove {path}: it is not the exact valid registered lease"
         )
-    _run_git(path, ["clean", "-ffdx"])
-    if _registered_row(identity, root, path, reason) is None:
+    if prior_digest:
+        assert lease is not None
+        _repair_exact_relocated_git_pointer(identity, root, path, lease)
+        if (
+            _registered_row(
+                identity,
+                root,
+                path,
+                reason,
+                allow_prior_digest=True,
+            )
+            is None
+        ):
+            raise ScratchWorkspaceSafetyError(
+                f"refusing to remove {path}: relocation repair changed the exact lease"
+            )
+    _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+    if (
+        _registered_row(
+            identity,
+            root,
+            path,
+            reason,
+            allow_prior_digest=prior_digest,
+        )
+        is None
+    ):
         raise ScratchWorkspaceSafetyError(
             f"refusing to remove {path}: the exact registered lease changed after clean"
         )
-    _run_git(identity.source_root, ["worktree", "unlock", os.fspath(path)])
+    _run_git(
+        identity.source_root,
+        [*_TRUSTED_MUTATION_CONFIG, "worktree", "unlock", os.fspath(path)],
+    )
     try:
         _run_git(
             identity.source_root,
-            ["worktree", "remove", "--force", os.fspath(path)],
+            [
+                *_TRUSTED_MUTATION_CONFIG,
+                "worktree",
+                "remove",
+                "--force",
+                os.fspath(path),
+            ],
         )
     except ScratchWorkspaceError as error:
         registered = any(
@@ -783,7 +1156,7 @@ def recover_stale_workspaces(
     identity = resolve_repository(repository)
     root = managed_root_for(identity, temporary_root)
     root_issue = _managed_root_issue(root)
-    if root_issue is not None or not root.exists():
+    if root_issue is not None:
         return RecoveryReport((), ())
     with _registry_transaction(identity):
         return _recover_stale_workspaces_locked(identity, root)
@@ -795,18 +1168,26 @@ def _recover_stale_workspaces_locked(
     """Recover one stable registry snapshot while the helper's transaction is held."""
     reclaimed: list[Path] = []
     preserved: list[Path] = []
-    records = tuple(
-        record
+    records_with_roots = tuple(
+        (record, record_root)
         for record in list_worktree_records(identity)
-        if _lexically_below(record.path, root)
+        if (record_root := _managed_record_root(record, identity, root)) is not None
     )
     owner_counts: dict[str, int] = {}
-    for record in records:
-        lease = _same_repository_lease(record, identity)
+    for record, _record_root in records_with_roots:
+        lease = Lease.from_reason(record.locked_reason or "")
         if lease is not None:
             owner_counts[lease.owner] = owner_counts.get(lease.owner, 0) + 1
-    for record in records:
-        lease, issues = _record_matches_repository(record, identity, root)
+    for record, record_root in records_with_roots:
+        expected_repository = (
+            identity.value if record_root == root else f"sha256:{record_root.name}"
+        )
+        lease, issues = _record_matches_repository(
+            record,
+            identity,
+            record_root,
+            expected_repository=expected_repository,
+        )
         if (
             lease is None
             or issues
@@ -819,15 +1200,20 @@ def _recover_stale_workspaces_locked(
             current_owner_count = sum(
                 1
                 for current in list_worktree_records(identity)
-                if _lexically_below(current.path, root)
-                and (current_lease := _same_repository_lease(current, identity))
+                if _managed_record_root(current, identity, root) is not None
+                and (current_lease := Lease.from_reason(current.locked_reason or ""))
                 is not None
                 and current_lease.owner == lease.owner
             )
             if current_owner_count != 1:
                 preserved.append(record.path)
                 continue
-            _remove_registered_path(identity, root, record.path, lease.to_reason())
+            _remove_registered_path(
+                identity,
+                record_root,
+                record.path,
+                lease.to_reason(),
+            )
         except ScratchWorkspaceError:
             # A race after the snapshot is intentionally preservation, not a broader retry.
             preserved.append(record.path)
@@ -915,22 +1301,34 @@ def audit_workspace(
     common_dirs: set[str] = set()
     valid_owner_counts: dict[str, int] = {}
     registered_paths: set[str] = set()
+    managed_physical_paths: set[str] = set(paths_by_key)
     root_issue = _managed_root_issue(root)
     if root_issue is not None:
         violations.append(f"{root}: {root_issue}")
         divergence.append(os.fspath(root))
 
     for record in records:
-        if not _lexically_below(record.path, root):
+        record_root = _managed_record_root(record, identity, root)
+        if record_root is None:
             continue
         key = os.fspath(record.path.absolute())
         registered_paths.add(key)
-        typed_lease = _same_repository_lease(record, identity)
-        lease, record_issues = _record_matches_repository(record, identity, root)
+        typed_lease = Lease.from_reason(record.locked_reason or "")
+        expected_repository = (
+            identity.value if record_root == root else f"sha256:{record_root.name}"
+        )
+        lease, record_issues = _record_matches_repository(
+            record,
+            identity,
+            record_root,
+            expected_repository=expected_repository,
+        )
         exists = record.path.exists() and not _path_has_symlink_component(
-            record.path, root
+            record.path, record_root
         )
         issues = list(record_issues)
+        if record_root != root and lease is not None and not record_issues:
+            issues.append("prior-digest-lease")
         if not exists and "missing-or-symlinked-path" not in issues:
             issues.append("missing-or-symlinked-path")
         logical: int | None = None
@@ -944,6 +1342,7 @@ def audit_workspace(
             if lease_state != "live":
                 issues.append(f"lease-{lease_state}")
         if exists:
+            managed_physical_paths.add(key)
             logical, allocated, measurement_failed = _path_metadata(record.path)
             if measurement_failed:
                 issues.append("measurement-failed")
@@ -969,6 +1368,7 @@ def audit_workspace(
             if (
                 lease is not None
                 and not record_issues
+                and record_root == root
                 and "malformed-git-admin" not in issues
             ):
                 try:
@@ -1055,7 +1455,7 @@ def audit_workspace(
         timestamp=dt.datetime.now(dt.UTC).isoformat(),
         rows=tuple(rows),
         managed_registered_count=len(registered_paths),
-        managed_path_count=len(direct_paths),
+        managed_path_count=len(managed_physical_paths),
         logical_bytes=logical_total,
         allocated_bytes=allocated_total,
         allocated_byte_method="st_blocks*512 when the filesystem exposes st_blocks",
@@ -1130,21 +1530,125 @@ def _remove_overlay_leaf(target: Path) -> None:
     target.unlink()
 
 
-def _copy_overlay_leaf(source: Path, target: Path) -> None:
-    info = _lstat(source)
-    if info is None:
+def _copy_overlay_snapshot(snapshot: _OverlaySnapshot, target: Path) -> None:
+    """Materialize exactly the live leaf admitted before checkout allocation."""
+    if snapshot.kind == "missing":
         _remove_overlay_leaf(target)
         return
-    if stat.S_ISLNK(info.st_mode):
+    if snapshot.kind == "symlink":
         _remove_overlay_leaf(target)
-        os.symlink(os.readlink(source), target)
+        os.symlink(os.fsdecode(snapshot.data), target)
         return
-    if not stat.S_ISREG(info.st_mode):
+    if snapshot.kind != "regular" or snapshot.mode is None:
         raise ScratchWorkspaceSafetyError(
-            f"overlay accepts explicit regular files or symlinks, not {source}"
+            f"unsupported admitted overlay snapshot kind: {snapshot.kind}"
         )
     _remove_overlay_leaf(target)
-    shutil.copy2(source, target, follow_symlinks=False)
+    try:
+        with target.open("xb") as stream:
+            stream.write(snapshot.data)
+            stream.flush()
+        target.chmod(snapshot.mode, follow_symlinks=False)
+        if snapshot.atime_ns is not None and snapshot.mtime_ns is not None:
+            os.utime(
+                target,
+                ns=(snapshot.atime_ns, snapshot.mtime_ns),
+                follow_symlinks=False,
+            )
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            f"cannot materialize admitted overlay snapshot: {snapshot.relative}: {error}"
+        ) from error
+
+
+def _sanitize_worktree_attributes(
+    root: Path,
+    pinned_directories: frozenset[Path],
+    snapshots: Sequence[_PinnedAttributeSnapshot],
+) -> None:
+    """Remove every effective worktree attribute leaf, then restore pinned raw blobs.
+
+    The traversal is confined to the exact registered checkout and never follows a
+    symlink.  A non-directory occupying a pinned directory, or an attribute leaf
+    whose type is not a regular file, is ambiguous reset topology and fails closed.
+    """
+    root_info = _lstat(root)
+    if (
+        root_info is None
+        or stat.S_ISLNK(root_info.st_mode)
+        or not stat.S_ISDIR(root_info.st_mode)
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "managed checkout root changed before attribute sanitation"
+        )
+    pending: list[tuple[Path, Path]] = [(root, Path())]
+    while pending:
+        directory, relative_directory = pending.pop()
+        info = _lstat(directory)
+        if info is None or stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ScratchWorkspaceSafetyError(
+                f"attribute sanitation encountered an ambiguous directory: {directory}"
+            )
+        try:
+            with os.scandir(directory) as iterator:
+                children = sorted(iterator, key=lambda entry: entry.name)
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot scan managed checkout attributes under {directory}: {error}"
+            ) from error
+        for child in children:
+            relative = relative_directory / child.name
+            try:
+                child_info = child.stat(follow_symlinks=False)
+            except OSError as error:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot inspect managed checkout attribute path {relative}: {error}"
+                ) from error
+            if child.name == ".gitattributes":
+                if not stat.S_ISREG(child_info.st_mode):
+                    raise ScratchWorkspaceSafetyError(
+                        f"managed .gitattributes has ambiguous non-regular type: {relative}"
+                    )
+                try:
+                    os.unlink(child.path)
+                except OSError as error:
+                    raise ScratchWorkspaceSafetyError(
+                        f"cannot remove managed .gitattributes {relative}: {error}"
+                    ) from error
+                continue
+            if stat.S_ISDIR(child_info.st_mode):
+                pending.append((Path(child.path), relative))
+            elif relative in pinned_directories:
+                raise ScratchWorkspaceSafetyError(
+                    f"pinned directory became a non-directory before reset: {relative}"
+                )
+
+    for snapshot in snapshots:
+        target = _ensure_non_symlink_parents(root, snapshot.relative)
+        if _lstat(target) is not None:
+            raise ScratchWorkspaceSafetyError(
+                f"managed .gitattributes unexpectedly survived sanitation: {snapshot.relative}"
+            )
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor: int | None = None
+        try:
+            descriptor = os.open(target, flags, snapshot.mode)
+            with os.fdopen(descriptor, "wb", closefd=True) as stream:
+                stream.write(snapshot.data)
+                stream.flush()
+                os.fchmod(stream.fileno(), snapshot.mode)
+        except OSError as error:
+            if descriptor is not None:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+            raise ScratchWorkspaceSafetyError(
+                f"cannot restore pinned .gitattributes {snapshot.relative}: {error}"
+            ) from error
+        except BaseException:
+            if descriptor is not None:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+            raise
 
 
 def _child_sandbox_executable() -> str:
@@ -1273,6 +1777,700 @@ def _sandboxed_child_command(
     )
 
 
+def _nearest_existing_directory(path: Path) -> Path:
+    """Return an existing directory on the allocation filesystem without creating it."""
+    candidate = path
+    while True:
+        try:
+            info = os.lstat(candidate)
+        except FileNotFoundError:
+            parent = candidate.parent
+            if parent == candidate:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot locate an existing allocation filesystem for {path}"
+                ) from None
+            candidate = parent
+            continue
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot inspect allocation filesystem for {path}: {error}"
+            ) from error
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ScratchWorkspaceSafetyError(
+                f"allocation filesystem ancestor must be a non-symlink directory: {candidate}"
+            )
+        return candidate
+
+
+def _allocation_unit(path: Path) -> int:
+    try:
+        filesystem = os.statvfs(path)
+    except OSError as error:
+        raise ScratchWorkspaceSafetyError(
+            f"cannot read filesystem allocation metadata: {error}"
+        ) from error
+    unit = filesystem.f_frsize or filesystem.f_bsize
+    if unit <= 0:
+        raise ScratchWorkspaceSafetyError(
+            "filesystem did not expose a positive allocation unit"
+        )
+    return unit
+
+
+def _round_allocation(value: int, unit: int) -> int:
+    return max(unit, ((value + unit - 1) // unit) * unit)
+
+
+def _stat_fingerprint(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _missing_path_is_skip_worktree(source_root: Path, relative: Path) -> bool:
+    """Distinguish an intentional missing leaf from a sparse/skip-worktree omission."""
+    completed = _run_git(
+        source_root,
+        [
+            "--literal-pathspecs",
+            "ls-files",
+            "-v",
+            "-z",
+            "--",
+            os.fspath(relative),
+        ],
+        text=False,
+    )
+    assert isinstance(completed.stdout, bytes)
+    rows = [row for row in completed.stdout.split(b"\0") if row]
+    if not rows:
+        return False
+    if len(rows) != 1 or len(rows[0]) < 3 or rows[0][1:2] != b" ":
+        raise ScratchWorkspaceSafetyError(
+            f"cannot prove index state for missing overlay: {relative}"
+        )
+    return rows[0][:1].upper() == b"S"
+
+
+def _snapshot_declared_overlays(
+    source_root: Path,
+    paths: Sequence[Path],
+    allocation_root: Path,
+    *,
+    required_regular_paths: frozenset[Path] = frozenset(),
+) -> tuple[tuple[_OverlaySnapshot, ...], CheckoutEstimate]:
+    """Snapshot and conservatively measure every declared live mutation input."""
+    if len(set(paths)) != len(paths):
+        raise ScratchWorkspaceSafetyError(
+            "declared live mutation paths must not contain duplicates"
+        )
+    if not required_regular_paths.issubset(paths):
+        raise ScratchWorkspaceSafetyError(
+            "required regular inputs must be included in the live declaration"
+        )
+    unit = _allocation_unit(allocation_root)
+    snapshots: list[_OverlaySnapshot] = []
+    logical_bytes = 0
+    allocated_bytes = 0
+    directories: set[Path] = set()
+    for relative in sorted(paths, key=os.fspath):
+        if _source_has_symlink_parent(source_root, relative):
+            raise ScratchWorkspaceSafetyError(
+                f"overlay source crosses a symlink component: {relative}"
+            )
+        for parent in relative.parents:
+            if parent == Path("."):
+                break
+            directories.add(parent)
+        source = source_root / relative
+        before = _lstat(source)
+        if before is None:
+            if relative in required_regular_paths:
+                raise ScratchWorkspaceSafetyError(
+                    f"probe spec must exist as a regular source file: {relative}"
+                )
+            if _missing_path_is_skip_worktree(source_root, relative):
+                raise ScratchWorkspaceSafetyError(
+                    f"missing overlay is sparse or skip-worktree omitted: {relative}"
+                )
+            snapshots.append(
+                _OverlaySnapshot(relative, "missing", b"", None, None, None)
+            )
+            continue
+        if stat.S_ISLNK(before.st_mode):
+            if relative in required_regular_paths:
+                raise ScratchWorkspaceSafetyError(
+                    f"probe spec must not be a symlink: {relative}"
+                )
+            try:
+                target = os.readlink(source)
+                after = os.lstat(source)
+            except OSError as error:
+                raise ScratchWorkspaceSafetyError(
+                    f"cannot measure overlay symlink: {source}: {error}"
+                ) from error
+            if _stat_fingerprint(before) != _stat_fingerprint(after):
+                raise ScratchWorkspaceSafetyError(
+                    f"overlay symlink changed during measurement: {relative}"
+                )
+            data = os.fsencode(target)
+            logical_bytes += len(data)
+            allocated_bytes += _round_allocation(len(data), unit)
+            snapshots.append(
+                _OverlaySnapshot(relative, "symlink", data, None, None, None)
+            )
+            continue
+        if not stat.S_ISREG(before.st_mode):
+            raise ScratchWorkspaceSafetyError(
+                f"overlay accepts explicit regular files, symlinks, or missing leaves: {source}"
+            )
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(source, flags)
+        except OSError as error:
+            raise ScratchWorkspaceSafetyError(
+                f"cannot open overlay source without following symlinks: {source}: {error}"
+            ) from error
+        try:
+            opened = os.fstat(descriptor)
+            if (
+                relative in required_regular_paths
+                and opened.st_size > 0
+                and getattr(opened, "st_blocks", 0) * 512 < opened.st_size
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    f"probe spec must not be sparse: {relative}"
+                )
+            with os.fdopen(descriptor, "rb", closefd=True) as stream:
+                data = stream.read()
+                final = os.fstat(stream.fileno())
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+            raise
+        if (
+            _stat_fingerprint(before) != _stat_fingerprint(opened)
+            or _stat_fingerprint(opened) != _stat_fingerprint(final)
+            or len(data) != final.st_size
+        ):
+            raise ScratchWorkspaceSafetyError(
+                f"overlay regular file changed during measurement: {relative}"
+            )
+        logical_bytes += len(data)
+        allocated_bytes += _round_allocation(len(data), unit)
+        snapshots.append(
+            _OverlaySnapshot(
+                relative=relative,
+                kind="regular",
+                data=data,
+                mode=stat.S_IMODE(final.st_mode),
+                atime_ns=final.st_atime_ns,
+                mtime_ns=final.st_mtime_ns,
+            )
+        )
+    logical_bytes += len(directories)
+    allocated_bytes += len(directories) * unit
+    return tuple(snapshots), CheckoutEstimate(
+        allocated_bytes=allocated_bytes,
+        logical_bytes=logical_bytes,
+        lfs_bytes=0,
+        method=(
+            "live declared spec/overlay bytes, symlink targets, and parent directories "
+            f"rounded to filesystem allocation unit {unit}"
+        ),
+    )
+
+
+def _combined_checkout_estimate(
+    pinned: CheckoutEstimate, live: CheckoutEstimate
+) -> CheckoutEstimate:
+    return CheckoutEstimate(
+        allocated_bytes=pinned.allocated_bytes + live.allocated_bytes,
+        logical_bytes=pinned.logical_bytes + live.logical_bytes,
+        lfs_bytes=pinned.lfs_bytes,
+        method=f"{pinned.method}; {live.method}",
+    )
+
+
+def _pinned_tree_entries(
+    identity: RepositoryIdentity, base_sha: str
+) -> tuple[dict[Path, _PinnedTreeEntry], frozenset[Path]]:
+    """Read pinned blob topology without materializing a checkout."""
+    listing = _run_git(
+        identity.source_root,
+        ["ls-tree", "-r", "-z", "--full-tree", base_sha],
+        text=False,
+    ).stdout
+    assert isinstance(listing, bytes)
+    entries: dict[Path, _PinnedTreeEntry] = {}
+    directories: set[Path] = set()
+    for raw_entry in listing.split(b"\0"):
+        if not raw_entry:
+            continue
+        metadata, separator, raw_path = raw_entry.partition(b"\t")
+        fields = metadata.split()
+        if not separator or len(fields) != 3:
+            raise ScratchWorkspaceSafetyError(
+                "pinned tree topology could not be validated"
+            )
+        mode_bytes, object_type, object_sha_bytes = fields
+        if object_type != b"blob" or mode_bytes not in {
+            b"100644",
+            b"100755",
+            b"120000",
+        }:
+            raise ScratchWorkspaceSafetyError(
+                "pinned tree contains a non-blob semantic input"
+            )
+        try:
+            relative = _safe_relative_path(os.fsdecode(raw_path))
+            object_sha = object_sha_bytes.decode("ascii")
+        except (UnicodeDecodeError, ValueError) as error:
+            raise ScratchWorkspaceSafetyError(
+                "pinned tree has unsupported path or object metadata"
+            ) from error
+        if relative in entries:
+            raise ScratchWorkspaceSafetyError("pinned tree contains duplicate paths")
+        mode = mode_bytes.decode("ascii")
+        entries[relative] = _PinnedTreeEntry(
+            "symlink" if mode == "120000" else "regular", object_sha, mode
+        )
+        for parent in relative.parents:
+            if parent == Path("."):
+                break
+            directories.add(parent)
+    return entries, frozenset(directories)
+
+
+def _pinned_attribute_snapshots(
+    identity: RepositoryIdentity,
+    entries: Mapping[Path, _PinnedTreeEntry],
+    directories: frozenset[Path],
+) -> tuple[_PinnedAttributeSnapshot, ...]:
+    """Read exact regular `.gitattributes` blobs; refuse ambiguous tree topology."""
+    if any(path.name == ".gitattributes" for path in directories):
+        raise ScratchWorkspaceSafetyError(
+            "pinned .gitattributes must be a regular file, not a directory"
+        )
+    snapshots: list[_PinnedAttributeSnapshot] = []
+    for relative, entry in sorted(entries.items(), key=lambda item: os.fspath(item[0])):
+        if relative.name != ".gitattributes":
+            continue
+        if entry.kind != "regular" or entry.mode not in {"100644", "100755"}:
+            raise ScratchWorkspaceSafetyError(
+                f"pinned .gitattributes must be a regular file: {relative}"
+            )
+        data = _run_git(
+            identity.source_root,
+            ["cat-file", "blob", entry.object_sha],
+            text=False,
+        ).stdout
+        assert isinstance(data, bytes)
+        snapshots.append(
+            _PinnedAttributeSnapshot(
+                relative=relative,
+                data=data,
+                mode=0o755 if entry.mode == "100755" else 0o644,
+            )
+        )
+    return tuple(snapshots)
+
+
+def _has_prefix_collision(paths: Sequence[Path]) -> bool:
+    ordered = tuple(paths)
+    return any(
+        left != right and (left in right.parents or right in left.parents)
+        for index, left in enumerate(ordered)
+        for right in ordered[index + 1 :]
+    )
+
+
+def _validate_virtual_input_topology(
+    declared_paths: Sequence[Path],
+    target_paths: Sequence[str],
+    entries: Mapping[Path, _PinnedTreeEntry],
+    directories: frozenset[Path],
+) -> tuple[Path, ...]:
+    """Reject structure that cannot be reproduced by leaf-only overlays."""
+    if _has_prefix_collision(declared_paths):
+        raise ScratchWorkspaceSafetyError(
+            "declared spec/overlay paths must not have prefix collisions"
+        )
+    safe_targets: list[Path] = []
+    for raw_target in target_paths:
+        try:
+            target = _safe_relative_path(raw_target)
+        except ScratchWorkspaceSafetyError:
+            continue
+        safe_targets.append(target)
+        for declared in declared_paths:
+            if target != declared and (
+                declared in target.parents or target in declared.parents
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    "probe target and declared input paths must not have prefix collisions"
+                )
+    for declared in declared_paths:
+        if declared in directories:
+            raise ScratchWorkspaceSafetyError(
+                f"declared input would replace a pinned directory: {declared}"
+            )
+        for parent in declared.parents:
+            if parent == Path("."):
+                break
+            entry = entries.get(parent)
+            if entry is not None:
+                raise ScratchWorkspaceSafetyError(
+                    f"declared input crosses a pinned non-directory parent: {parent}"
+                )
+    return tuple(safe_targets)
+
+
+def _virtual_probe_files(
+    identity: RepositoryIdentity,
+    entries: Mapping[Path, _PinnedTreeEntry],
+    directories: frozenset[Path],
+    snapshots: Sequence[_OverlaySnapshot],
+    target_paths: Sequence[Path],
+) -> dict[str, tuple[str, bytes]]:
+    """Build only semantic target/test bytes from Git blobs plus admitted snapshots."""
+    needed: set[Path] = set(target_paths)
+    for target in target_paths:
+        needed.update(parent for parent in target.parents if parent != Path("."))
+    needed.update(
+        path
+        for path in entries
+        if path.parts and path.parts[0] == "tests" and path.suffix == ".py"
+    )
+    for snapshot in snapshots:
+        needed.add(snapshot.relative)
+        needed.update(
+            parent for parent in snapshot.relative.parents if parent != Path(".")
+        )
+
+    files: dict[str, tuple[str, bytes]] = {}
+    for relative in sorted(needed, key=os.fspath):
+        entry = entries.get(relative)
+        if entry is not None:
+            raw = _run_git(
+                identity.source_root,
+                ["cat-file", "blob", entry.object_sha],
+                text=False,
+            ).stdout
+            assert isinstance(raw, bytes)
+            files[relative.as_posix()] = (entry.kind, raw)
+        elif relative in directories:
+            files[relative.as_posix()] = ("directory", b"")
+        else:
+            files[relative.as_posix()] = ("missing", b"")
+    for snapshot in snapshots:
+        files[snapshot.relative.as_posix()] = (snapshot.kind, snapshot.data)
+    return files
+
+
+def _lfs_materialized_size(identity: RepositoryIdentity, object_sha: str) -> int:
+    size_text = _run_git(identity.source_root, ["cat-file", "-s", object_sha]).stdout
+    assert isinstance(size_text, str)
+    try:
+        pointer_blob_size = int(size_text.strip())
+    except ValueError as error:
+        raise ScratchWorkspaceSafetyError(
+            "Git LFS pointer blob size is not an integer"
+        ) from error
+    if pointer_blob_size <= 0 or pointer_blob_size > 4096:
+        raise ScratchWorkspaceSafetyError(
+            "Git LFS filter path does not have a provable small pointer blob"
+        )
+    pointer = _run_git(
+        identity.source_root, ["cat-file", "blob", object_sha], text=False
+    ).stdout
+    assert isinstance(pointer, bytes)
+    match = re.fullmatch(
+        rb"version https://git-lfs\.github\.com/spec/v1\r?\n"
+        rb"oid sha256:[0-9a-f]{64}\r?\n"
+        rb"size ([0-9]+)\r?\n?",
+        pointer,
+    )
+    if match is None:
+        raise ScratchWorkspaceSafetyError(
+            "Git LFS path is missing an exact declared object size"
+        )
+    size = int(match.group(1))
+    if size < 0:
+        raise ScratchWorkspaceSafetyError("Git LFS object size must not be negative")
+    return size
+
+
+def _checkout_config_values(
+    identity: RepositoryIdentity, key: str
+) -> tuple[bytes, ...]:
+    """Read every effective checkout-affecting config value without mutating config."""
+    completed = _run_git(
+        identity.source_root,
+        ["config", "--null", "--get-all", key],
+        text=False,
+        check=False,
+    )
+    if completed.returncode == 1:
+        return ()
+    if completed.returncode:
+        assert isinstance(completed.stderr, bytes)
+        raise ScratchWorkspaceSafetyError(
+            f"cannot prove checkout configuration {key}: "
+            f"{completed.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    assert isinstance(completed.stdout, bytes)
+    values = completed.stdout.split(b"\0")
+    if values and values[-1] == b"":
+        values.pop()
+    if not values or any(not value for value in values):
+        raise ScratchWorkspaceSafetyError(f"checkout configuration {key} was ambiguous")
+    return tuple(values)
+
+
+def _estimate_checkout_capacity(
+    identity: RepositoryIdentity, base_sha: str, allocation_root: Path
+) -> CheckoutEstimate:
+    """Conservatively estimate one checkout from its pinned tree and attributes."""
+    autocrlf_values = _checkout_config_values(identity, "core.autocrlf")
+    if any(value.strip().lower() != b"false" for value in autocrlf_values):
+        raise ScratchWorkspaceSafetyError(
+            "core.autocrlf can transform checkout bytes and cannot be estimated safely"
+        )
+    if _checkout_config_values(identity, "core.eol"):
+        raise ScratchWorkspaceSafetyError(
+            "core.eol can transform checkout bytes and cannot be estimated safely"
+        )
+    listing = _run_git(
+        identity.source_root,
+        ["ls-tree", "-r", "-z", "-l", "--full-tree", base_sha],
+        text=False,
+    ).stdout
+    assert isinstance(listing, bytes)
+    entries: list[tuple[str, str, int, bytes]] = []
+    paths: list[bytes] = []
+    for raw_entry in listing.split(b"\0"):
+        if not raw_entry:
+            continue
+        metadata, separator, raw_path = raw_entry.partition(b"\t")
+        fields = metadata.split()
+        if not separator or len(fields) != 4:
+            raise ScratchWorkspaceSafetyError(
+                "Git tree listing could not be measured conservatively"
+            )
+        mode_bytes, object_type, object_sha_bytes, size_bytes = fields
+        try:
+            mode = mode_bytes.decode("ascii")
+            object_sha = object_sha_bytes.decode("ascii")
+        except UnicodeDecodeError as error:
+            raise ScratchWorkspaceSafetyError(
+                "Git tree entry has unsupported metadata"
+            ) from error
+        if object_type != b"blob" or mode == "160000":
+            raise ScratchWorkspaceSafetyError(
+                "submodules or non-blob checkout entries cannot be estimated safely"
+            )
+        try:
+            size = int(size_bytes)
+        except ValueError as error:
+            raise ScratchWorkspaceSafetyError(
+                "Git tree entry has unsupported size metadata"
+            ) from error
+        if mode not in {"100644", "100755", "120000"} or size < 0:
+            raise ScratchWorkspaceSafetyError(
+                f"unsupported checkout entry mode: {mode}"
+            )
+        entries.append((mode, object_sha, size, raw_path))
+        paths.append(raw_path)
+
+    checkout_attributes = (
+        b"filter",
+        b"text",
+        b"eol",
+        b"working-tree-encoding",
+        b"ident",
+    )
+    attributes = _run_git_input(
+        identity.source_root,
+        [
+            *_NEUTRAL_ATTRIBUTES_CONFIG,
+            "--literal-pathspecs",
+            "check-attr",
+            f"--source={base_sha}",
+            "-z",
+            "--stdin",
+            *(attribute.decode("ascii") for attribute in checkout_attributes),
+        ],
+        b"\0".join(paths) + (b"\0" if paths else b""),
+    ).stdout
+    fields = attributes.split(b"\0")
+    if fields and fields[-1] == b"":
+        fields.pop()
+    if len(fields) != len(entries) * len(checkout_attributes) * 3:
+        raise ScratchWorkspaceSafetyError(
+            "Git checkout attributes could not be measured conservatively"
+        )
+    attribute_values: dict[tuple[bytes, bytes], bytes] = {}
+    known_paths = frozenset(paths)
+    for index in range(0, len(fields), 3):
+        path_value, attribute, value = fields[index : index + 3]
+        key = (path_value, attribute)
+        if (
+            path_value not in known_paths
+            or attribute not in checkout_attributes
+            or key in attribute_values
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "Git checkout materialization attributes were ambiguous"
+            )
+        attribute_values[key] = value
+
+    unit = _allocation_unit(allocation_root)
+    logical_bytes = 0
+    allocated_bytes = 0
+    lfs_bytes = 0
+    directories: set[bytes] = {b""}
+    for _mode, object_sha, blob_size, raw_path in entries:
+        values = {
+            attribute: attribute_values.get((raw_path, attribute))
+            for attribute in checkout_attributes
+        }
+        if any(value is None for value in values.values()):
+            raise ScratchWorkspaceSafetyError(
+                "Git checkout materialization attribute state was incomplete"
+            )
+        for attribute in checkout_attributes[1:]:
+            attribute_value = values[attribute]
+            if attribute_value not in {b"unspecified", b"unset"}:
+                raise ScratchWorkspaceSafetyError(
+                    f"Git {attribute.decode('ascii')} checkout transform cannot be "
+                    "estimated safely"
+                )
+        filter_value = values[b"filter"]
+        assert isinstance(filter_value, bytes)
+        materialized_size = blob_size
+        if filter_value == b"lfs":
+            materialized_size = _lfs_materialized_size(identity, object_sha)
+            lfs_bytes += materialized_size
+            raise ScratchWorkspaceSafetyError(
+                "Git LFS materialization is disabled because worktree smudge can mutate "
+                f"shared Git administration (declared object size {materialized_size} bytes)"
+            )
+        elif filter_value not in {b"unspecified", b"unset"}:
+            raise ScratchWorkspaceSafetyError(
+                "custom checkout filters cannot be estimated safely"
+            )
+        logical_bytes += materialized_size
+        allocated_bytes += _round_allocation(materialized_size, unit)
+        components = raw_path.split(b"/")[:-1]
+        current = b""
+        for component in components:
+            current = component if not current else current + b"/" + component
+            directories.add(current)
+
+    # Count every materialized directory plus the linked-worktree `.git` control file.
+    allocated_bytes += (len(directories) + 1) * unit
+    logical_bytes += len(directories) + 1
+    return CheckoutEstimate(
+        allocated_bytes=allocated_bytes,
+        logical_bytes=logical_bytes,
+        lfs_bytes=lfs_bytes,
+        method=(
+            "git ls-tree blob sizes rounded to filesystem allocation unit "
+            f"{unit}, plus directory/.git overhead and declared Git LFS object sizes"
+        ),
+    )
+
+
+def _capacity_snapshot(
+    identity: RepositoryIdentity, current_root: Path
+) -> _CapacitySnapshot:
+    """Measure exact valid live rows; refuse every ambiguous managed state."""
+    root_issue = _managed_root_issue(current_root)
+    if root_issue is not None:
+        raise ScratchWorkspaceSafetyError(root_issue)
+    records = list_worktree_records(identity)
+    scoped_records: list[tuple[WorktreeRecord, Path, Lease]] = []
+    owners: list[str] = []
+    registered_current_paths: set[str] = set()
+    for record in records:
+        record_root = _managed_record_root(record, identity, current_root)
+        if record_root is None:
+            continue
+        expected_repository = (
+            identity.value
+            if record_root == current_root
+            else f"sha256:{record_root.name}"
+        )
+        lease, issues = _record_matches_repository(
+            record,
+            identity,
+            record_root,
+            expected_repository=expected_repository,
+        )
+        if lease is None or issues:
+            raise ScratchWorkspaceSafetyError(
+                f"unsupported managed registry state at {record.path}"
+            )
+        state = _lease_state(lease)
+        if record_root != current_root:
+            raise ScratchWorkspaceSafetyError(
+                f"prior-digest lease is {state}; relocation must be recovered exactly first"
+            )
+        if state != "live":
+            raise ScratchWorkspaceSafetyError(
+                f"managed lease is {state} after recovery: {record.path}"
+            )
+        key = os.fspath(record.path.absolute())
+        registered_current_paths.add(key)
+        scoped_records.append((record, record_root, lease))
+        owners.append(lease.owner)
+    if len(set(owners)) != len(owners):
+        raise ScratchWorkspaceSafetyError("duplicate managed owners are ambiguous")
+    direct_current_paths = {
+        os.fspath(path.absolute()) for path in _direct_paths(current_root)
+    }
+    if direct_current_paths != registered_current_paths:
+        raise ScratchWorkspaceSafetyError(
+            "managed registry/path state diverges; capacity cannot be proven"
+        )
+    logical_total = 0
+    allocated_total = 0
+    for record, _record_root, _lease in scoped_records:
+        logical, allocated, failed = _path_metadata(record.path)
+        if failed or allocated is None:
+            raise ScratchWorkspaceSafetyError(
+                f"filesystem allocation metadata unavailable for {record.path}"
+            )
+        logical_total += logical
+        allocated_total += allocated
+    return _CapacitySnapshot(
+        live_owners=tuple(sorted(owners)),
+        logical_bytes=logical_total,
+        allocated_bytes=allocated_total,
+    )
+
+
+def _free_bytes(path: Path, reader: DiskUsageReader) -> int:
+    try:
+        usage = reader(path)
+        free = usage[2]
+    except (IndexError, OSError, TypeError, ValueError) as error:
+        raise ScratchWorkspaceSafetyError(
+            f"free-space measurement failed: {error}"
+        ) from error
+    if isinstance(free, bool) or not isinstance(free, int) or free < 0:
+        raise ScratchWorkspaceSafetyError(
+            "free-space measurement did not return a non-negative integer"
+        )
+    return free
+
+
 class ScratchWorkspace:
     """One lazy, detached, Git-registry-owned worktree for one explicit probe owner.
 
@@ -1288,13 +2486,22 @@ class ScratchWorkspace:
         owner: str,
         *,
         ref: str,
+        capacity_limits: CapacityLimits | None = None,
         temporary_root: str | os.PathLike[str] | None = None,
         owned_paths: Sequence[str | os.PathLike[str]] = (),
+        required_regular_paths: Sequence[str | os.PathLike[str]] = (),
+        _probe_spec_requirements: ProbeSpecRequirements | None = None,
+        _probe_spec_validator: ProbeSpecValidator | None = None,
+        _capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
+        _disk_usage_reader: DiskUsageReader = shutil.disk_usage,
     ) -> None:
         self.identity = resolve_repository(repository)
         self.owner = _safe_owner(owner)
         self.base_sha = resolve_full_sha(self.identity, ref)
         self.managed_root = managed_root_for(self.identity, temporary_root)
+        self.capacity_limits = capacity_limits
+        self._capacity_estimator = _capacity_estimator
+        self._disk_usage_reader = _disk_usage_reader
         start = _process_start_identity(os.getpid())
         if start is None:
             raise ScratchWorkspaceSafetyError(
@@ -1308,10 +2515,33 @@ class ScratchWorkspace:
             nonce=secrets.token_hex(16),
             base_sha=self.base_sha,
         )
-        self._allowed_paths = frozenset(
-            _safe_relative_path(path) for path in owned_paths
+        declared_paths = tuple(_safe_relative_path(path) for path in owned_paths)
+        if len(set(declared_paths)) != len(declared_paths):
+            raise ScratchWorkspaceSafetyError(
+                "declared live mutation paths must not contain duplicates"
+            )
+        if _has_prefix_collision(declared_paths):
+            raise ScratchWorkspaceSafetyError(
+                "declared live mutation paths must not have prefix collisions"
+            )
+        self._allowed_paths = frozenset(declared_paths)
+        required_paths = frozenset(
+            _safe_relative_path(path) for path in required_regular_paths
         )
+        if not required_paths.issubset(self._allowed_paths):
+            raise ScratchWorkspaceSafetyError(
+                "required regular inputs must be included in owned paths"
+            )
+        self._required_regular_paths = required_paths
+        self._probe_spec_requirements = _probe_spec_requirements
+        self._probe_spec_validator = _probe_spec_validator
+        self._overlay_snapshots: dict[Path, _OverlaySnapshot] = {}
+        self._pinned_attribute_snapshots: tuple[_PinnedAttributeSnapshot, ...] = ()
+        self._pinned_directories: frozenset[Path] = frozenset()
         self._path: Path | None = None
+        self._allocation_attempted = False
+        self._allocation_created: bool | None = False
+        self._admission_evidence: AdmissionEvidence | None = None
         self._closed = False
         self._entered = False
         self._previous_handlers: dict[int, Any] = {}
@@ -1327,6 +2557,21 @@ class ScratchWorkspace:
         if self._path is None:
             raise ScratchWorkspaceSafetyError("no scratch worktree has been allocated")
         return self._path
+
+    @property
+    def admission_evidence(self) -> AdmissionEvidence | None:
+        """The immutable allocation decision, once allocation was attempted."""
+        return self._admission_evidence
+
+    @property
+    def allocation_attempted(self) -> bool:
+        """Whether this invocation reached the mutating ``git worktree add`` call."""
+        return self._allocation_attempted
+
+    @property
+    def allocation_created(self) -> bool | None:
+        """Whether add created path/registry state; ``None`` means inspection failed."""
+        return self._allocation_created
 
     def __enter__(self) -> ScratchWorkspace:
         if self._closed:
@@ -1375,25 +2620,191 @@ class ScratchWorkspace:
             signal.signal(signum, previous)
         self._previous_handlers.clear()
 
-    def _allocate(self) -> Path:
+    def _allocate(self, initial_overlay: Sequence[Path]) -> Path:
         if self._closed:
             raise ScratchWorkspaceSafetyError(
                 "cannot allocate a closed scratch workspace"
             )
         if self._path is not None:
             return self._path
+        limits = self.capacity_limits
+        if limits is None:
+            raise ScratchWorkspaceSafetyError(
+                "managed allocation requires explicit max-live-owners, "
+                "max-managed-bytes, and min-free-bytes limits"
+            )
         with _registry_transaction(self.identity):
-            if self.managed_root.exists():
-                _recover_stale_workspaces_locked(self.identity, self.managed_root)
-            for record in list_worktree_records(self.identity):
-                if not _lexically_below(record.path, self.managed_root):
-                    continue
-                lease = _same_repository_lease(record, self.identity)
-                if lease is not None and lease.owner == self.owner:
-                    raise ScratchWorkspaceSafetyError(
-                        f"owner {self.owner!r} already has a registered managed worktree: "
-                        f"{record.path}"
+            _recover_stale_workspaces_locked(self.identity, self.managed_root)
+            allocation_root = _nearest_existing_directory(self.managed_root)
+            try:
+                before = _capacity_snapshot(self.identity, self.managed_root)
+            except ScratchWorkspaceError as error:
+                evidence = AdmissionEvidence(
+                    admitted=False,
+                    limits=limits,
+                    estimate=None,
+                    live_owners_before=(),
+                    live_owners_after=(),
+                    managed_logical_bytes_before=None,
+                    managed_allocated_bytes_before=None,
+                    managed_logical_bytes_after=None,
+                    managed_allocated_bytes_after=None,
+                    free_bytes_before=None,
+                    free_bytes_after=None,
+                    refusal_reason=f"unsupported-managed-state:{error}",
+                )
+                self._admission_evidence = evidence
+                raise CapacityAdmissionError(evidence) from error
+            try:
+                pinned_estimate = self._capacity_estimator(
+                    self.identity, self.base_sha, allocation_root
+                )
+                entries, directories = _pinned_tree_entries(
+                    self.identity, self.base_sha
+                )
+                pinned_attribute_snapshots = _pinned_attribute_snapshots(
+                    self.identity, entries, directories
+                )
+                snapshots, live_estimate = _snapshot_declared_overlays(
+                    self.identity.source_root,
+                    tuple(self._allowed_paths),
+                    allocation_root,
+                    required_regular_paths=self._required_regular_paths,
+                )
+                if self._required_regular_paths:
+                    if (
+                        self._probe_spec_requirements is None
+                        or self._probe_spec_validator is None
+                    ):
+                        raise ScratchWorkspaceSafetyError(
+                            "required probe specs need the toolkit's pure semantic validator"
+                        )
+                    snapshot_by_path = {
+                        snapshot.relative: snapshot for snapshot in snapshots
+                    }
+                    target_paths: list[str] = []
+                    for required in sorted(self._required_regular_paths, key=os.fspath):
+                        snapshot = snapshot_by_path[required]
+                        errors, required_targets = self._probe_spec_requirements(
+                            snapshot.data, required.as_posix()
+                        )
+                        if errors:
+                            raise ScratchWorkspaceSafetyError(
+                                "invalid probe spec before allocation: "
+                                + "; ".join(errors)
+                            )
+                        target_paths.extend(required_targets)
+                    safe_targets = _validate_virtual_input_topology(
+                        tuple(self._allowed_paths),
+                        target_paths,
+                        entries,
+                        directories,
                     )
+                    virtual_files = _virtual_probe_files(
+                        self.identity,
+                        entries,
+                        directories,
+                        snapshots,
+                        safe_targets,
+                    )
+                    for required in sorted(self._required_regular_paths, key=os.fspath):
+                        snapshot = snapshot_by_path[required]
+                        errors = self._probe_spec_validator(
+                            snapshot.data, required.as_posix(), virtual_files
+                        )
+                        if errors:
+                            raise ScratchWorkspaceSafetyError(
+                                "invalid probe semantics before allocation: "
+                                + "; ".join(errors)
+                            )
+                estimate = _combined_checkout_estimate(pinned_estimate, live_estimate)
+            except (OSError, ScratchWorkspaceError) as error:
+                evidence = AdmissionEvidence(
+                    admitted=False,
+                    limits=limits,
+                    estimate=None,
+                    live_owners_before=before.live_owners,
+                    live_owners_after=before.live_owners,
+                    managed_logical_bytes_before=before.logical_bytes,
+                    managed_allocated_bytes_before=before.allocated_bytes,
+                    managed_logical_bytes_after=before.logical_bytes,
+                    managed_allocated_bytes_after=before.allocated_bytes,
+                    free_bytes_before=None,
+                    free_bytes_after=None,
+                    refusal_reason=f"estimate-unavailable:{error}",
+                )
+                self._admission_evidence = evidence
+                raise CapacityAdmissionError(evidence) from error
+            try:
+                free_before = _free_bytes(allocation_root, self._disk_usage_reader)
+            except ScratchWorkspaceError as error:
+                evidence = AdmissionEvidence(
+                    admitted=False,
+                    limits=limits,
+                    estimate=estimate,
+                    live_owners_before=before.live_owners,
+                    live_owners_after=before.live_owners,
+                    managed_logical_bytes_before=before.logical_bytes,
+                    managed_allocated_bytes_before=before.allocated_bytes,
+                    managed_logical_bytes_after=before.logical_bytes,
+                    managed_allocated_bytes_after=before.allocated_bytes,
+                    free_bytes_before=None,
+                    free_bytes_after=None,
+                    refusal_reason=f"free-space-unavailable:{error}",
+                )
+                self._admission_evidence = evidence
+                raise CapacityAdmissionError(evidence) from error
+
+            refusal_reason: str | None = None
+            if self.owner in before.live_owners:
+                refusal_reason = "duplicate-owner"
+            elif len(before.live_owners) + 1 > limits.max_live_owners:
+                refusal_reason = "max-live-owners-exceeded"
+            elif (
+                before.allocated_bytes + estimate.allocated_bytes
+                > limits.max_managed_bytes
+            ):
+                refusal_reason = "max-managed-bytes-exceeded"
+            elif free_before - estimate.allocated_bytes < limits.min_free_bytes:
+                refusal_reason = "min-free-bytes-reserve"
+            if refusal_reason is not None:
+                evidence = AdmissionEvidence(
+                    admitted=False,
+                    limits=limits,
+                    estimate=estimate,
+                    live_owners_before=before.live_owners,
+                    live_owners_after=before.live_owners,
+                    managed_logical_bytes_before=before.logical_bytes,
+                    managed_allocated_bytes_before=before.allocated_bytes,
+                    managed_logical_bytes_after=before.logical_bytes,
+                    managed_allocated_bytes_after=before.allocated_bytes,
+                    free_bytes_before=free_before,
+                    free_bytes_after=free_before,
+                    refusal_reason=refusal_reason,
+                )
+                self._admission_evidence = evidence
+                raise CapacityAdmissionError(evidence)
+            # Admission is complete before any mutation.  Retain this truthful decision if a
+            # later add/setup step fails and exact cleanup returns observations to the baseline.
+            self._admission_evidence = AdmissionEvidence(
+                admitted=True,
+                limits=limits,
+                estimate=estimate,
+                live_owners_before=before.live_owners,
+                live_owners_after=before.live_owners,
+                managed_logical_bytes_before=before.logical_bytes,
+                managed_allocated_bytes_before=before.allocated_bytes,
+                managed_logical_bytes_after=None,
+                managed_allocated_bytes_after=None,
+                free_bytes_before=free_before,
+                free_bytes_after=None,
+                refusal_reason=None,
+            )
+            self._overlay_snapshots = {
+                snapshot.relative: snapshot for snapshot in snapshots
+            }
+            self._pinned_attribute_snapshots = pinned_attribute_snapshots
+            self._pinned_directories = directories
             try:
                 self.managed_root.mkdir(mode=0o700, parents=True, exist_ok=True)
                 root_info = os.lstat(self.managed_root)
@@ -1404,9 +2815,11 @@ class ScratchWorkspace:
                         "managed root must be a non-symlink directory"
                     )
                 path = self.managed_root / _owner_path_name(self.owner)
+                self._allocation_attempted = True
                 _run_git(
                     self.identity.source_root,
                     [
+                        *_TRUSTED_MUTATION_CONFIG,
                         "-c",
                         "core.symlinks=true",
                         "worktree",
@@ -1419,6 +2832,7 @@ class ScratchWorkspace:
                         self.base_sha,
                     ],
                 )
+                self._allocation_created = True
                 if (
                     _registered_row(
                         self.identity, self.managed_root, path, self.lease.to_reason()
@@ -1428,7 +2842,56 @@ class ScratchWorkspace:
                     raise ScratchWorkspaceSafetyError(
                         "Git did not register the exact new managed lease"
                     )
+                self._materialize_overlay(path, initial_overlay, reset=True)
+                after = _capacity_snapshot(self.identity, self.managed_root)
+                free_after = _free_bytes(allocation_root, self._disk_usage_reader)
+                actual_increment = after.allocated_bytes - before.allocated_bytes
+                post_refusal: str | None = None
+                if actual_increment > estimate.allocated_bytes:
+                    post_refusal = "checkout-exceeded-conservative-estimate"
+                elif after.allocated_bytes > limits.max_managed_bytes:
+                    post_refusal = "post-allocation-managed-bytes-exceeded"
+                elif free_after < limits.min_free_bytes:
+                    post_refusal = "post-allocation-free-space-reserve"
+                evidence = AdmissionEvidence(
+                    admitted=post_refusal is None,
+                    limits=limits,
+                    estimate=estimate,
+                    live_owners_before=before.live_owners,
+                    live_owners_after=after.live_owners,
+                    managed_logical_bytes_before=before.logical_bytes,
+                    managed_allocated_bytes_before=before.allocated_bytes,
+                    managed_logical_bytes_after=after.logical_bytes,
+                    managed_allocated_bytes_after=after.allocated_bytes,
+                    free_bytes_before=free_before,
+                    free_bytes_after=free_after,
+                    refusal_reason=post_refusal,
+                )
+                self._admission_evidence = evidence
+                if post_refusal is not None:
+                    _remove_registered_path(
+                        self.identity,
+                        self.managed_root,
+                        path,
+                        self.lease.to_reason(),
+                    )
+                    self._overlay_snapshots.clear()
+                    self._pinned_attribute_snapshots = ()
+                    self._pinned_directories = frozenset()
+                    raise CapacityAdmissionError(evidence)
             except Exception:
+                if (
+                    self._allocation_attempted
+                    and self._allocation_created is False
+                    and "path" in locals()
+                ):
+                    try:
+                        self._allocation_created = _lstat(path) is not None or any(
+                            record.path.absolute() == path.absolute()
+                            for record in list_worktree_records(self.identity)
+                        )
+                    except ScratchWorkspaceError:
+                        self._allocation_created = None
                 if "path" in locals():
                     with contextlib.suppress(Exception):
                         _remove_registered_path(
@@ -1437,9 +2900,53 @@ class ScratchWorkspace:
                             path,
                             self.lease.to_reason(),
                         )
+                _empty_parent_if_safe(self.managed_root)
+                self._overlay_snapshots.clear()
+                self._pinned_attribute_snapshots = ()
+                self._pinned_directories = frozenset()
                 raise
         self._path = path
         return path
+
+    def _materialize_overlay(
+        self, path: Path, overlays: Sequence[Path], *, reset: bool
+    ) -> None:
+        if reset:
+            # A previous operation may have installed a live `.gitattributes`
+            # leaf.  Git reads worktree attributes while resetting, so allowing
+            # that leaf to survive until `reset --hard` could activate a
+            # repository-configured filter before the immutable snapshots are
+            # restored.  Remove every admitted live leaf first; declarations
+            # have already been proven prefix-free, so this is leaf-only and
+            # never recursive.
+            for relative in sorted(self._overlay_snapshots, key=os.fspath):
+                target = _ensure_non_symlink_parents(path, relative)
+                _remove_overlay_leaf(target)
+            _sanitize_worktree_attributes(
+                path,
+                self._pinned_directories,
+                self._pinned_attribute_snapshots,
+            )
+            _run_git(
+                path,
+                [
+                    *_TRUSTED_MUTATION_CONFIG,
+                    "-c",
+                    "core.symlinks=true",
+                    "reset",
+                    "--hard",
+                    self.base_sha,
+                ],
+            )
+            _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+        for relative in overlays:
+            snapshot = self._overlay_snapshots.get(relative)
+            if snapshot is None:
+                raise ScratchWorkspaceSafetyError(
+                    f"overlay was not included in pre-allocation admission: {relative}"
+                )
+            target = _ensure_non_symlink_parents(path, relative)
+            _copy_overlay_snapshot(snapshot, target)
 
     def _validate_overlay(
         self, overlay: Sequence[str | os.PathLike[str]]
@@ -1467,16 +2974,11 @@ class ScratchWorkspace:
                 "enter ScratchWorkspace before preparing a managed checkout"
             )
         paths = self._validate_overlay(overlay)
-        path = self._allocate()
+        if self._path is None:
+            return self._allocate(paths)
+        path = self._path
         try:
-            _run_git(
-                path,
-                ["-c", "core.symlinks=true", "reset", "--hard", self.base_sha],
-            )
-            _run_git(path, ["clean", "-ffdx"])
-            for relative in paths:
-                target = _ensure_non_symlink_parents(path, relative)
-                _copy_overlay_leaf(self.identity.source_root / relative, target)
+            self._materialize_overlay(path, paths, reset=True)
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
@@ -1648,6 +3150,9 @@ class ScratchWorkspace:
             return
         path = self._path
         self._closed = True
+        self._overlay_snapshots.clear()
+        self._pinned_attribute_snapshots = ()
+        self._pinned_directories = frozenset()
         if path is None:
             return
         with _registry_transaction(self.identity):
@@ -1657,6 +3162,354 @@ class ScratchWorkspace:
 
 
 ManagedProbeWorktree = ScratchWorkspace
+
+
+def _owner_closeout(
+    workspace: ScratchWorkspace, *, allocation_created: bool | None = None
+) -> OwnerCloseoutEvidence:
+    """Prove only this invocation's deterministic owner path and exact lease are absent."""
+    path = workspace.managed_root / _owner_path_name(workspace.owner)
+    records = list_worktree_records(workspace.identity)
+    reason = workspace.lease.to_reason()
+    # Invocation history may explain why a path should be absent, but it cannot prove the
+    # filesystem fact.  Retain this keyword for callers that record that history while always
+    # reporting a pre-existing foreign control exactly.
+    del allocation_created
+    return OwnerCloseoutEvidence(
+        owner=workspace.owner,
+        path=os.fspath(path),
+        lease_absent=all(record.locked_reason != reason for record in records),
+        registration_absent=all(
+            record.path.absolute() != path.absolute() for record in records
+        ),
+        path_absent=_lstat(path) is None,
+    )
+
+
+def _unallocated_owner_closeout(
+    identity: RepositoryIdentity,
+    owner: str,
+    temporary_root: str | os.PathLike[str] | None = None,
+) -> OwnerCloseoutEvidence:
+    """Audit a validated deterministic owner path when no invocation lease was created."""
+    path = managed_root_for(identity, temporary_root) / _owner_path_name(owner)
+    records = list_worktree_records(identity)
+    return OwnerCloseoutEvidence(
+        owner=owner,
+        path=os.fspath(path),
+        lease_absent=True,
+        registration_absent=all(
+            record.path.absolute() != path.absolute() for record in records
+        ),
+        path_absent=_lstat(path) is None,
+    )
+
+
+def _unproven_owner_closeout(owner: str, error: str) -> OwnerCloseoutEvidence:
+    """Return explicit non-claims when repository/owner closeout cannot be proven."""
+    return OwnerCloseoutEvidence(
+        owner=owner,
+        path=None,
+        lease_absent=None,
+        registration_absent=None,
+        path_absent=None,
+        proof_error=error,
+    )
+
+
+def _validation_admission_payload(
+    limits: CapacityLimits, refusal_reason: str
+) -> dict[str, Any]:
+    """Uniform non-claiming admission evidence for a refusal before registry inspection."""
+    return {
+        "admitted": False,
+        "limits": limits.as_dict(),
+        "estimate": None,
+        "live_owners_before": None,
+        "live_owners_after": None,
+        "managed_logical_bytes_before": None,
+        "managed_allocated_bytes_before": None,
+        "managed_logical_bytes_after": None,
+        "managed_allocated_bytes_after": None,
+        "free_bytes_before": None,
+        "free_bytes_after": None,
+        "refusal_reason": refusal_reason,
+    }
+
+
+def _resolved_probe_runner() -> Path:
+    """Resolve the installed toolkit's private child, independent of cwd/target layout."""
+    module = Path(__file__).resolve(strict=True)
+    candidate = (module.parent.parent / "tools" / "probe_runner.py").resolve(
+        strict=True
+    )
+    info = os.lstat(candidate)
+    if not stat.S_ISREG(info.st_mode):
+        raise ScratchWorkspaceSafetyError(
+            "installed toolkit probe runner must be a regular file"
+        )
+    return candidate
+
+
+def _probe_spec_tools(
+    runner: Path,
+) -> tuple[ProbeSpecRequirements, ProbeSpecValidator]:
+    """Load the installed runner's pure preflight functions, never its CLI route."""
+    module_name = "_codex_managed_probe_runner_schema"
+    module_spec = importlib.util.spec_from_file_location(module_name, runner)
+    if module_spec is None or module_spec.loader is None:
+        raise ScratchWorkspaceSafetyError(
+            "installed toolkit probe runner schema validator cannot be loaded"
+        )
+    module = importlib.util.module_from_spec(module_spec)
+    previous = sys.modules.get(module_name)
+    sys.modules[module_name] = module
+    try:
+        module_spec.loader.exec_module(module)
+    except BaseException as error:
+        raise ScratchWorkspaceSafetyError(
+            f"installed toolkit probe runner schema validator failed to load: {error}"
+        ) from error
+    finally:
+        if previous is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = previous
+    requirements_candidate = getattr(module, "spec_requirements", None)
+    validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
+    if not callable(requirements_candidate) or not callable(validator_candidate):
+        raise ScratchWorkspaceSafetyError(
+            "installed toolkit probe runner lacks the pure preflight validators"
+        )
+
+    def requirements(
+        data: bytes, source: str
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        result = requirements_candidate(data, source)
+        if (
+            not isinstance(result, tuple)
+            or len(result) != 2
+            or not isinstance(result[0], tuple)
+            or not isinstance(result[1], tuple)
+            or any(not isinstance(error, str) for error in result[0])
+            or any(not isinstance(target, str) for target in result[1])
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner requirements returned invalid evidence"
+            )
+        return result
+
+    def validate(
+        data: bytes,
+        source: str,
+        files: Mapping[str, tuple[str, bytes]],
+    ) -> tuple[str, ...]:
+        result = validator_candidate(data, source, files)
+        if not isinstance(result, tuple) or any(
+            not isinstance(error, str) for error in result
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner semantic validator returned invalid evidence"
+            )
+        return result
+
+    return requirements, validate
+
+
+def _run_probes(
+    *,
+    repository: str | os.PathLike[str],
+    ref: str,
+    owner: str,
+    specs: Sequence[str | os.PathLike[str]],
+    overlays: Sequence[str | os.PathLike[str]],
+    limits: CapacityLimits,
+    temporary_root: str | os.PathLike[str] | None = None,
+    capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
+    disk_usage_reader: DiskUsageReader = shutil.disk_usage,
+) -> tuple[int, dict[str, Any]]:
+    """Run one serial spec batch through the sole managed child boundary."""
+    raw_specs = [os.fspath(path) for path in specs]
+    raw_overlays = [os.fspath(path) for path in overlays]
+    repository_value: str | None = None
+    source_root: str | None = None
+    base_sha: str | None = None
+    validated_owner: str | None = None
+    spec_paths: tuple[Path, ...] = ()
+    overlay_paths: tuple[Path, ...] = ()
+    results: list[dict[str, Any]] = []
+    run_error: str | None = None
+    closeout: OwnerCloseoutEvidence | None = None
+    admission: dict[str, Any] | None = None
+    allocation_attempted = False
+    allocation_created: bool | None = False
+    identity: RepositoryIdentity | None = None
+    workspace: ScratchWorkspace | None = None
+
+    def payload() -> dict[str, Any]:
+        return {
+            "schema_version": RUN_PROBES_SCHEMA_VERSION,
+            "command": "run-probes",
+            "repository": repository_value,
+            "source_root": source_root,
+            "base_sha": base_sha,
+            "owner": validated_owner if validated_owner is not None else owner,
+            "limits": limits.as_dict(),
+            "specs": (
+                [path.as_posix() for path in spec_paths] if spec_paths else raw_specs
+            ),
+            "overlays": (
+                [path.as_posix() for path in overlay_paths]
+                if overlay_paths
+                else raw_overlays
+            ),
+            "admission": admission,
+            "results": results,
+            "owner_closeout": closeout.as_dict() if closeout is not None else None,
+            "allocation_attempted": allocation_attempted,
+            "allocation_created": allocation_created,
+            "error": run_error,
+            "success": False,
+        }
+
+    try:
+        identity = resolve_repository(repository)
+        repository_value = identity.value
+        source_root = os.fspath(identity.source_root)
+        validated_owner = _safe_owner(owner)
+        base_sha = resolve_full_sha(identity, ref)
+        runner = _resolved_probe_runner()
+        spec_requirements, spec_validator = _probe_spec_tools(runner)
+        spec_paths = tuple(_safe_relative_path(path) for path in specs)
+        overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
+        if not spec_paths:
+            raise ScratchWorkspaceSafetyError("at least one probe spec is required")
+        declared_paths = (*spec_paths, *overlay_paths)
+        if len(set(declared_paths)) != len(declared_paths):
+            raise ScratchWorkspaceSafetyError(
+                "spec and overlay paths must be declared exactly once"
+            )
+        workspace = ScratchWorkspace(
+            repository,
+            validated_owner,
+            ref=base_sha,
+            capacity_limits=limits,
+            temporary_root=temporary_root,
+            owned_paths=declared_paths,
+            required_regular_paths=spec_paths,
+            _probe_spec_requirements=spec_requirements,
+            _probe_spec_validator=spec_validator,
+            _capacity_estimator=capacity_estimator,
+            _disk_usage_reader=disk_usage_reader,
+        )
+    except BaseException as error:
+        run_error = f"{type(error).__name__}:{error}"
+        admission = _validation_admission_payload(
+            limits, f"validation-error:{run_error}"
+        )
+        if identity is not None and validated_owner is not None:
+            try:
+                closeout = _unallocated_owner_closeout(
+                    identity, validated_owner, temporary_root
+                )
+            except BaseException as closeout_error:
+                closeout = _unproven_owner_closeout(
+                    validated_owner,
+                    f"closeout-audit:{type(closeout_error).__name__}:{closeout_error}",
+                )
+        else:
+            closeout = _unproven_owner_closeout(
+                owner, "repository identity or owner validation unavailable"
+            )
+        return 1, payload()
+
+    capacity_refused = False
+    assert workspace is not None
+    try:
+        with workspace:
+            for spec in spec_paths:
+                completed = workspace.run(
+                    (
+                        sys.executable,
+                        os.fspath(runner),
+                        "--spec",
+                        os.fspath(spec),
+                        "--root",
+                        ".",
+                    ),
+                    overlay=declared_paths,
+                    check=False,
+                )
+                results.append(
+                    {
+                        "spec": spec.as_posix(),
+                        "returncode": completed.returncode,
+                        "stdout": completed.stdout,
+                        "stderr": completed.stderr,
+                    }
+                )
+                if completed.returncode:
+                    break
+    except CapacityAdmissionError as error:
+        capacity_refused = True
+        run_error = str(error)
+    except BaseException as error:
+        run_error = f"{type(error).__name__}:{error}"
+    finally:
+        admitted_then_refused = (
+            workspace.admission_evidence is not None
+            and workspace.owner in workspace.admission_evidence.live_owners_after
+            and workspace.owner not in workspace.admission_evidence.live_owners_before
+        )
+        if not capacity_refused or admitted_then_refused:
+            try:
+                workspace.close()
+            except BaseException as error:
+                if run_error is None:
+                    run_error = f"closeout:{type(error).__name__}:{error}"
+        try:
+            closeout = _owner_closeout(
+                workspace,
+                allocation_created=workspace.allocation_created,
+            )
+        except BaseException as error:
+            closeout = _unproven_owner_closeout(
+                workspace.owner,
+                f"closeout-audit:{type(error).__name__}:{error}",
+            )
+            if run_error is None:
+                run_error = f"closeout-audit:{type(error).__name__}:{error}"
+
+    allocation_attempted = workspace.allocation_attempted
+    allocation_created = workspace.allocation_created
+    admission = (
+        workspace.admission_evidence.as_dict()
+        if workspace.admission_evidence is not None
+        else _validation_admission_payload(
+            limits, "execution-failed-before-capacity-admission"
+        )
+    )
+
+    succeeded = (
+        run_error is None
+        and len(results) == len(spec_paths)
+        and all(result["returncode"] == 0 for result in results)
+        and closeout is not None
+        and closeout.clean
+    )
+    final_payload = payload()
+    final_payload["success"] = succeeded
+    return (0 if succeeded else 1), final_payload
+
+
+def _positive_integer(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive integer") from error
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
 
 
 def _human_report(report: AuditReport, *, assert_clean: bool) -> str:
@@ -1731,7 +3584,55 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="require zero managed registrations and paths",
     )
+    run_probes = subcommands.add_parser(
+        "run-probes", help="run probe specs through one bounded managed owner"
+    )
+    run_probes.add_argument("--repo", required=True, help="foreign target repository")
+    run_probes.add_argument(
+        "--ref", required=True, help="exact 40-character target commit SHA"
+    )
+    run_probes.add_argument(
+        "--owner",
+        required=True,
+        help="unique worker:<id>, integrator:<id>, or verifier:<id>",
+    )
+    run_probes.add_argument(
+        "--spec",
+        action="append",
+        required=True,
+        help="target-repository-relative probe spec (repeatable)",
+    )
+    run_probes.add_argument(
+        "--overlay",
+        action="append",
+        default=[],
+        help="target-repository-relative overlay leaf (repeatable)",
+    )
+    run_probes.add_argument("--max-live-owners", type=_positive_integer, required=True)
+    run_probes.add_argument(
+        "--max-managed-bytes", type=_positive_integer, required=True
+    )
+    run_probes.add_argument("--min-free-bytes", type=_positive_integer, required=True)
+    run_probes.add_argument(
+        "--json", action="store_true", required=True, help="emit stable JSON evidence"
+    )
     args = parser.parse_args(argv)
+    if args.command == "run-probes":
+        limits = CapacityLimits(
+            max_live_owners=args.max_live_owners,
+            max_managed_bytes=args.max_managed_bytes,
+            min_free_bytes=args.min_free_bytes,
+        )
+        status, payload = _run_probes(
+            repository=args.repo,
+            ref=args.ref,
+            owner=args.owner,
+            specs=args.spec,
+            overlays=args.overlay,
+            limits=limits,
+        )
+        print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        return status
     if args.command != "audit":  # pragma: no cover - argparse owns this invariant.
         return 2
     try:

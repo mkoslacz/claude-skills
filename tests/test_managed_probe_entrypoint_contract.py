@@ -1,0 +1,1972 @@
+"""Adversarial contracts for the bounded managed-probe executable boundary."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from references import scratch_workspace
+from references.scratch_workspace import (
+    CapacityAdmissionError,
+    CapacityLimits,
+    CheckoutEstimate,
+    Lease,
+    ScratchWorkspace,
+    ScratchWorkspaceSafetyError,
+    _owner_closeout,
+    _run_probes,
+    audit_workspace,
+    managed_root_for,
+    recover_stale_workspaces,
+    resolve_repository,
+)
+
+
+class ManagedProbeEntrypointContractTests(unittest.TestCase):
+    """Use a foreign repository with no toolkit files as the target."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="managed-probe-entrypoint-")
+        self.root = Path(self.temporary.name)
+        self.repository = self.root / "foreign target"
+        self.platform_temp = self.root / "platform temp"
+        self.cwd = self.root / "unrelated cwd"
+        self.platform_temp.mkdir()
+        self.cwd.mkdir()
+        self._git("init", "-q", self.repository)
+        self._git(
+            "-C", self.repository, "config", "user.email", "tests@example.invalid"
+        )
+        self._git("-C", self.repository, "config", "user.name", "Managed Probe Tests")
+        (self.repository / "target.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (self.repository / "test_target.py").write_text(
+            "import unittest\n"
+            "import target\n\n"
+            "class TargetTests(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        self.assertEqual(target.VALUE, 1)\n",
+            encoding="utf-8",
+        )
+        spec = {
+            "probes": [
+                {
+                    "probe_id": "PROBE-1",
+                    "target_path": "target.py",
+                    "payload_old": "VALUE = 1\n",
+                    "payload_new": "VALUE = 2\n",
+                    "command": f"{sys.executable} -m unittest -v test_target",
+                    "predicted_reddened_tests": ["test_value"],
+                }
+            ]
+        }
+        (self.repository / "probe.json").write_text(json.dumps(spec), encoding="utf-8")
+        self._git("-C", self.repository, "add", ".")
+        self._git("-C", self.repository, "commit", "-qm", "base")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    @staticmethod
+    def _git(*args: str | Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *(os.fspath(arg) for arg in args)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    @staticmethod
+    def _estimate(_identity: object, _sha: str, _root: Path) -> CheckoutEstimate:
+        return CheckoutEstimate(
+            allocated_bytes=1 << 20,
+            logical_bytes=1 << 19,
+            lfs_bytes=0,
+            method="injected conservative test estimate",
+        )
+
+    @staticmethod
+    def _disk_usage(_path: Path) -> tuple[int, int, int]:
+        return (1 << 34, 0, 1 << 34)
+
+    @staticmethod
+    def _limits(*, owners: int = 4, managed: int = 1 << 32) -> CapacityLimits:
+        return CapacityLimits(
+            max_live_owners=owners,
+            max_managed_bytes=managed,
+            min_free_bytes=1 << 20,
+        )
+
+    def _commit_fixture_change(self, message: str) -> None:
+        self._git("-C", self.repository, "add", ".")
+        self._git("-C", self.repository, "commit", "-qm", message)
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+    def _assert_real_estimator_refuses(self, expected: str) -> None:
+        identity = resolve_repository(self.repository)
+        workspace = ScratchWorkspace(
+            self.repository,
+            "worker:unsupported-checkout",
+            ref=self.base_sha,
+            capacity_limits=self._limits(),
+            temporary_root=self.platform_temp,
+        )
+        original_run_git = scratch_workspace._run_git
+        adds: list[tuple[str, ...]] = []
+
+        def observe(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            ):
+                adds.append(tuple(os.fspath(part) for part in command))
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            mock.patch.object(scratch_workspace, "_run_git", side_effect=observe),
+            workspace,
+            self.assertRaises(CapacityAdmissionError) as raised,
+        ):
+            workspace.prepare()
+        self.assertIn(expected, raised.exception.evidence.refusal_reason or "")
+        self.assertEqual(adds, [])
+        self.assertIsNone(workspace.path)
+        self.assertFalse(managed_root_for(identity, self.platform_temp).exists())
+
+    def _run_cli(
+        self,
+        *,
+        owner: str,
+        specs: tuple[str, ...],
+        overlays: tuple[str, ...] = (),
+        repository: Path | None = None,
+        ref: str | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        script = Path(scratch_workspace.__file__).resolve()
+        command = [
+            sys.executable,
+            os.fspath(script),
+            "run-probes",
+            "--repo",
+            os.fspath(repository or self.repository),
+            "--ref",
+            ref or self.base_sha,
+            "--owner",
+            owner,
+        ]
+        for spec in specs:
+            command.extend(("--spec", spec))
+        for overlay in overlays:
+            command.extend(("--overlay", overlay))
+        command.extend(
+            (
+                "--max-live-owners",
+                "2",
+                "--max-managed-bytes",
+                str(1 << 30),
+                "--min-free-bytes",
+                "1",
+                "--json",
+            )
+        )
+        return subprocess.run(
+            command,
+            cwd=self.cwd,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=(None if environment is None else {**os.environ, **environment}),
+        )
+
+    def _add_fixture_worktree(self, path: Path, reason: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._git(
+            "-C",
+            self.repository,
+            "-c",
+            "core.symlinks=true",
+            "worktree",
+            "add",
+            "--detach",
+            "--lock",
+            "--reason",
+            reason,
+            path,
+            self.base_sha,
+        )
+
+    def test_cli_resolves_installed_runner_and_preserves_foreign_source(self) -> None:
+        """The fixed CLI works outside the toolkit and leaves source/Git bytes stable."""
+        script = Path(scratch_workspace.__file__).resolve()
+        live_specs = (
+            self.repository / "live-probe-a.json",
+            self.repository / "live-probe-b.json",
+        )
+        for live_spec in live_specs:
+            live_spec.write_bytes((self.repository / "probe.json").read_bytes())
+        before = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": self._git(
+                "-C", self.repository, "config", "--local", "--list", "--null"
+            ).stdout,
+            "refs": self._git("-C", self.repository, "show-ref", "--head").stdout,
+            "index": (self.repository / ".git" / "index").read_bytes(),
+            "target": (self.repository / "target.py").read_bytes(),
+            "spec": (self.repository / "probe.json").read_bytes(),
+            "live_specs": tuple(path.read_bytes() for path in live_specs),
+            "worktrees_directory": (self.repository / ".git" / "worktrees").exists(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+        completed = subprocess.run(
+            [
+                sys.executable,
+                os.fspath(script),
+                "run-probes",
+                "--repo",
+                os.fspath(self.repository),
+                "--ref",
+                self.base_sha,
+                "--owner",
+                "integrator:foreign-cli",
+                "--spec",
+                "live-probe-a.json",
+                "--spec",
+                "live-probe-b.json",
+                "--max-live-owners",
+                "2",
+                "--max-managed-bytes",
+                str(1 << 32),
+                "--min-free-bytes",
+                "1",
+                "--json",
+            ],
+            cwd=self.cwd,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        self.assertTrue(evidence["success"], evidence)
+        self.assertEqual(evidence["base_sha"], self.base_sha)
+        self.assertEqual(evidence["specs"], ["live-probe-a.json", "live-probe-b.json"])
+        self.assertTrue(evidence["admission"]["admitted"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(
+            [result["returncode"] for result in evidence["results"]], [0, 0]
+        )
+        self.assertNotIn("tools", {path.name for path in self.repository.iterdir()})
+        after = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": self._git(
+                "-C", self.repository, "config", "--local", "--list", "--null"
+            ).stdout,
+            "refs": self._git("-C", self.repository, "show-ref", "--head").stdout,
+            "index": (self.repository / ".git" / "index").read_bytes(),
+            "target": (self.repository / "target.py").read_bytes(),
+            "spec": (self.repository / "probe.json").read_bytes(),
+            "live_specs": tuple(path.read_bytes() for path in live_specs),
+            "worktrees_directory": (self.repository / ".git" / "worktrees").exists(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+        self.assertEqual(after, before)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_foreign_git_hooks_cannot_escape_helper_materialization(self) -> None:
+        """Per-command hook suppression prevents target hooks from writing anywhere."""
+        hooks = self.repository / ".git" / "hooks"
+        outside_write = self.root / "hostile-hook-outside"
+        source_write = self.repository / "hostile-hook-source"
+        body = (
+            "#!/bin/sh\n"
+            f"printf '%s\\n' hook-ran >> {shlex.quote(os.fspath(outside_write))}\n"
+            f"printf '%s\\n' hook-ran >> {shlex.quote(os.fspath(source_write))}\n"
+        )
+        hook_paths = (
+            hooks / "post-checkout",
+            hooks / "post-index-change",
+        )
+        identity = resolve_repository(self.repository)
+        config_before = identity.common_dir.joinpath("config").read_bytes()
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        for hook in hook_paths:
+            hook.write_text(body, encoding="utf-8")
+            hook.chmod(0o755)
+        hooks_before = tuple(
+            (hook.read_bytes(), stat.S_IMODE(os.lstat(hook).st_mode))
+            for hook in hook_paths
+        )
+        self.assertFalse(outside_write.exists())
+        self.assertFalse(source_write.exists())
+
+        completed = self._run_cli(owner="worker:hostile-hooks", specs=("probe.json",))
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(outside_write.exists())
+        self.assertFalse(source_write.exists())
+        self.assertEqual(
+            identity.common_dir.joinpath("config").read_bytes(), config_before
+        )
+        self.assertEqual(
+            tuple(
+                (hook.read_bytes(), stat.S_IMODE(os.lstat(hook).st_mode))
+                for hook in hook_paths
+            ),
+            hooks_before,
+        )
+        self.assertEqual(
+            self._git(
+                "-C",
+                self.repository,
+                "-c",
+                f"core.hooksPath={os.devnull}",
+                "status",
+                "--porcelain=v1",
+                "-z",
+            ).stdout,
+            status_before,
+        )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_repeated_prepare_removes_live_attributes_before_reset(self) -> None:
+        """A prior live `.gitattributes` leaf cannot activate a reset-time filter."""
+        marker = self.root / "hostile-reset-filter-ran"
+        filter_script = self.root / "hostile-reset-filter.sh"
+        filter_script.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' filter-ran >> {shlex.quote(os.fspath(marker))}\n"
+            "exec /bin/cat\n",
+            encoding="utf-8",
+        )
+        filter_script.chmod(0o755)
+        self._git(
+            "-C",
+            self.repository,
+            "config",
+            "filter.hostile.smudge",
+            shlex.quote(os.fspath(filter_script)),
+        )
+        self._git("-C", self.repository, "config", "filter.hostile.clean", "/bin/cat")
+        self._git("-C", self.repository, "config", "filter.hostile.required", "true")
+        reset_target = self.repository / "reset-filter-target.txt"
+        reset_target.write_text("PINNED\n", encoding="utf-8")
+        self._commit_fixture_change("tracked reset filter target")
+        attributes = self.repository / ".gitattributes"
+        attributes.write_text(
+            "reset-filter-target.txt filter=hostile\n", encoding="utf-8"
+        )
+        specs = (
+            self.repository / "live-reset-probe-a.json",
+            self.repository / "live-reset-probe-b.json",
+        )
+        live_spec = json.loads(
+            (self.repository / "probe.json").read_text(encoding="utf-8")
+        )
+        live_spec["probes"][0]["command"] = (
+            f'{shlex.quote(sys.executable)} -c "from pathlib import Path; '
+            "Path('reset-filter-target.txt').write_text('DIRTY\\n')\" && "
+            f"{shlex.quote(sys.executable)} -m unittest -v test_target"
+        )
+        for spec in specs:
+            spec.write_text(json.dumps(live_spec), encoding="utf-8")
+
+        identity = resolve_repository(self.repository)
+        before = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "attributes": attributes.read_bytes(),
+            "specs": tuple(spec.read_bytes() for spec in specs),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+            "reset_target": reset_target.read_bytes(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+
+        completed = self._run_cli(
+            owner="worker:live-attributes-reset",
+            specs=tuple(spec.name for spec in specs),
+            overlays=(attributes.name,),
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        self.assertTrue(evidence["success"], evidence)
+        self.assertEqual(len(evidence["results"]), 2)
+        self.assertFalse(marker.exists())
+        after = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "attributes": attributes.read_bytes(),
+            "specs": tuple(spec.read_bytes() for spec in specs),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+            "reset_target": reset_target.read_bytes(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+        self.assertEqual(after, before)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_probe_created_attributes_are_sanitized_before_next_reset(self) -> None:
+        """An undeclared child-created attribute file cannot arm the next reset."""
+        marker = self.root / "probe-created-attributes-filter-ran"
+        filter_script = self.root / "probe-created-attributes-filter.sh"
+        filter_script.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' filter-ran >> {shlex.quote(os.fspath(marker))}\n"
+            "exec /bin/cat\n",
+            encoding="utf-8",
+        )
+        filter_script.chmod(0o755)
+        self._git(
+            "-C",
+            self.repository,
+            "config",
+            "filter.hostile.smudge",
+            shlex.quote(os.fspath(filter_script)),
+        )
+        self._git("-C", self.repository, "config", "filter.hostile.clean", "/bin/cat")
+        self._git("-C", self.repository, "config", "filter.hostile.required", "true")
+        reset_target = self.repository / "undeclared-attr-reset-target.txt"
+        reset_target.write_text("PINNED\n", encoding="utf-8")
+        self._commit_fixture_change("undeclared attribute reset target")
+        self.assertFalse((self.repository / ".gitattributes").exists())
+
+        live_spec = json.loads(
+            (self.repository / "probe.json").read_text(encoding="utf-8")
+        )
+        live_spec["probes"][0]["command"] = (
+            f'{shlex.quote(sys.executable)} -c "from pathlib import Path; '
+            "Path('.gitattributes').write_text('undeclared-attr-reset-target.txt "
+            "filter=hostile\\n'); "
+            "Path('undeclared-attr-reset-target.txt').write_text('DIRTY\\n')\" && "
+            f"{shlex.quote(sys.executable)} -m unittest -v test_target"
+        )
+        specs = (
+            self.repository / "probe-created-attrs-a.json",
+            self.repository / "probe-created-attrs-b.json",
+        )
+        for spec in specs:
+            spec.write_text(json.dumps(live_spec), encoding="utf-8")
+
+        identity = resolve_repository(self.repository)
+        before = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "specs": tuple(spec.read_bytes() for spec in specs),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+            "reset_target": reset_target.read_bytes(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+
+        completed = self._run_cli(
+            owner="worker:probe-created-attributes",
+            specs=tuple(spec.name for spec in specs),
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        self.assertTrue(evidence["success"], evidence)
+        self.assertEqual(len(evidence["results"]), 2)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.repository / ".gitattributes").exists())
+        after = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "specs": tuple(spec.read_bytes() for spec in specs),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+            "reset_target": reset_target.read_bytes(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+        }
+        self.assertEqual(after, before)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_external_attributes_are_neutralized_for_estimate_and_mutation(
+        self,
+    ) -> None:
+        """Foreign global attributes cannot attach an unbudgeted materialization filter."""
+        marker = self.root / "external-attributes-filter-ran"
+        filter_script = self.root / "external-attributes-filter.sh"
+        filter_script.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' filter-ran >> {shlex.quote(os.fspath(marker))}\n"
+            "exec /bin/cat\n",
+            encoding="utf-8",
+        )
+        filter_script.chmod(0o755)
+        attributes = self.root / "foreign-global-attributes"
+        attributes.write_text("target.py filter=hostile\n", encoding="utf-8")
+        self._git(
+            "-C",
+            self.repository,
+            "config",
+            "core.attributesFile",
+            os.fspath(attributes),
+        )
+        self._git(
+            "-C",
+            self.repository,
+            "config",
+            "filter.hostile.smudge",
+            shlex.quote(os.fspath(filter_script)),
+        )
+        self._git("-C", self.repository, "config", "filter.hostile.clean", "/bin/cat")
+        self._git("-C", self.repository, "config", "filter.hostile.required", "true")
+        identity = resolve_repository(self.repository)
+        before = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "attributes": attributes.read_bytes(),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+        }
+
+        completed = self._run_cli(
+            owner="worker:neutral-global-attributes",
+            specs=("probe.json",),
+            environment={
+                "GIT_ATTR_NOSYSTEM": "0",
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "core.attributesFile",
+                "GIT_CONFIG_VALUE_0": os.fspath(attributes),
+            },
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(json.loads(completed.stdout)["success"])
+        self.assertFalse(marker.exists())
+        after = {
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout,
+            "config": identity.common_dir.joinpath("config").read_bytes(),
+            "attributes": attributes.read_bytes(),
+            "target": self.repository.joinpath("target.py").read_bytes(),
+        }
+        self.assertEqual(after, before)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_cli_preallocation_refusal_reports_clean_owner_closeout(self) -> None:
+        """An oversized live spec is budgeted and refused with exact zero-state JSON."""
+        script = Path(scratch_workspace.__file__).resolve()
+        oversized_spec = self.repository / "oversized-live-spec.json"
+        oversized_spec.write_bytes(
+            (self.repository / "probe.json").read_bytes() + b" " * (256 << 10)
+        )
+        source_before = oversized_spec.read_bytes()
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        completed = subprocess.run(
+            [
+                sys.executable,
+                os.fspath(script),
+                "run-probes",
+                "--repo",
+                os.fspath(self.repository),
+                "--ref",
+                self.base_sha,
+                "--owner",
+                "worker:oversized-cli-refusal",
+                "--spec",
+                "oversized-live-spec.json",
+                "--max-live-owners",
+                "2",
+                "--max-managed-bytes",
+                str(128 << 10),
+                "--min-free-bytes",
+                "1",
+                "--json",
+            ],
+            cwd=self.cwd,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        evidence = json.loads(completed.stdout)
+        self.assertEqual(
+            evidence["admission"]["refusal_reason"], "max-managed-bytes-exceeded"
+        )
+        self.assertGreater(
+            evidence["admission"]["estimate"]["allocated_bytes"], 256 << 10
+        )
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(oversized_spec.read_bytes(), source_before)
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_cli_validation_failures_emit_uniform_zero_allocation_evidence(
+        self,
+    ) -> None:
+        """Accepted CLI grammar always returns the full envelope on validation refusal."""
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity)
+        self.assertFalse(managed_root.exists())
+        cases = (
+            {
+                "name": "unsafe-spec",
+                "owner": "worker:unsafe-spec",
+                "specs": ("../outside.json",),
+                "overlays": (),
+                "ref": self.base_sha,
+                "closeout_clean": True,
+            },
+            {
+                "name": "duplicate-declaration",
+                "owner": "worker:duplicate-declaration",
+                "specs": ("probe.json",),
+                "overlays": ("probe.json",),
+                "ref": self.base_sha,
+                "closeout_clean": True,
+            },
+            {
+                "name": "invalid-ref",
+                "owner": "worker:invalid-ref",
+                "specs": ("probe.json",),
+                "overlays": (),
+                "ref": "HEAD",
+                "closeout_clean": True,
+            },
+            {
+                "name": "invalid-owner",
+                "owner": "invalid-owner",
+                "specs": ("probe.json",),
+                "overlays": (),
+                "ref": self.base_sha,
+                "closeout_clean": False,
+            },
+        )
+        required_fields = {
+            "repository",
+            "source_root",
+            "base_sha",
+            "owner",
+            "limits",
+            "specs",
+            "overlays",
+            "admission",
+            "results",
+            "owner_closeout",
+            "allocation_attempted",
+            "allocation_created",
+            "error",
+            "success",
+        }
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                completed = self._run_cli(
+                    owner=str(case["owner"]),
+                    specs=case["specs"],  # type: ignore[arg-type]
+                    overlays=case["overlays"],  # type: ignore[arg-type]
+                    ref=str(case["ref"]),
+                )
+                self.assertEqual(completed.returncode, 1, completed.stderr)
+                evidence = json.loads(completed.stdout)
+                self.assertTrue(required_fields.issubset(evidence))
+                self.assertFalse(evidence["success"])
+                self.assertFalse(evidence["allocation_created"])
+                self.assertEqual(evidence["results"], [])
+                self.assertIsNotNone(evidence["admission"])
+                self.assertIn(
+                    "validation-error", evidence["admission"]["refusal_reason"]
+                )
+                self.assertEqual(
+                    evidence["owner_closeout"]["clean"], case["closeout_clean"]
+                )
+                if case["name"] == "invalid-owner":
+                    self.assertIsNone(evidence["owner_closeout"]["path"])
+                    self.assertIsNone(evidence["owner_closeout"]["registration_absent"])
+                self.assertFalse(managed_root.exists())
+
+        impossible = self._run_cli(
+            repository=self.root / "not-a-repository",
+            owner="worker:impossible-repository",
+            specs=("probe.json",),
+        )
+        self.assertEqual(impossible.returncode, 1, impossible.stderr)
+        evidence = json.loads(impossible.stdout)
+        self.assertIsNone(evidence["repository"])
+        self.assertIsNone(evidence["source_root"])
+        self.assertIsNone(evidence["base_sha"])
+        self.assertIsNone(evidence["owner_closeout"]["path"])
+        self.assertIsNone(evidence["owner_closeout"]["lease_absent"])
+        self.assertFalse(evidence["owner_closeout"]["clean"])
+        self.assertFalse(evidence["allocation_created"])
+
+    def test_cli_rejects_missing_or_symlink_specs_before_allocation(self) -> None:
+        """Specs are immutable regular source files, never missing, symlinked, or sparse."""
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity)
+        outside = self.root / "outside-probe.json"
+        outside.write_bytes((self.repository / "probe.json").read_bytes())
+        linked = self.repository / "linked-probe.json"
+        linked.symlink_to(outside)
+        sparse = self.repository / "sparse-probe.json"
+        with sparse.open("wb") as stream:
+            stream.seek(1 << 20)
+            stream.write(b"{}")
+        sparse_before = os.lstat(sparse)
+        source_status = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        outside_before = outside.read_bytes()
+        link_before = os.readlink(linked)
+
+        cases = [
+            ("worker:symlink-spec", "linked-probe.json", "must not be a symlink"),
+            ("worker:missing-spec", "missing-probe.json", "must exist"),
+        ]
+        if sparse_before.st_blocks * 512 < sparse_before.st_size:
+            cases.append(
+                ("worker:sparse-spec", "sparse-probe.json", "must not be sparse")
+            )
+        for owner, spec, expected in cases:
+            with self.subTest(spec=spec):
+                completed = self._run_cli(owner=owner, specs=(spec,))
+                self.assertEqual(completed.returncode, 1, completed.stderr)
+                evidence = json.loads(completed.stdout)
+                self.assertIn(expected, evidence["admission"]["refusal_reason"])
+                self.assertFalse(evidence["allocation_created"])
+                self.assertTrue(evidence["owner_closeout"]["clean"])
+                self.assertFalse(managed_root.exists())
+
+        self.assertEqual(os.readlink(linked), link_before)
+        self.assertEqual(outside.read_bytes(), outside_before)
+        sparse_after = os.lstat(sparse)
+        self.assertEqual(
+            (sparse_after.st_size, sparse_after.st_blocks),
+            (sparse_before.st_size, sparse_before.st_blocks),
+        )
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            source_status,
+        )
+
+    def test_cli_rejects_invalid_spec_schema_before_allocation(self) -> None:
+        """Runner-owned JSON/schema validation is pure and precedes worktree admission."""
+        invalid_json = self.repository / "invalid-json-spec.json"
+        invalid_json.write_bytes(b"{not valid JSON")
+        invalid_schema = self.repository / "invalid-schema-spec.json"
+        invalid_schema.write_text(
+            json.dumps({"probes": [{"probe_id": "MISSING-FIELDS"}]}),
+            encoding="utf-8",
+        )
+        source_before = {
+            invalid_json.name: invalid_json.read_bytes(),
+            invalid_schema.name: invalid_schema.read_bytes(),
+            "status": self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout.encode(),
+            "worktrees": self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout.encode(),
+        }
+        managed_root = managed_root_for(resolve_repository(self.repository))
+
+        for owner, spec, expected in (
+            ("worker:invalid-json-spec", invalid_json.name, "unreadable probe spec"),
+            (
+                "worker:invalid-schema-spec",
+                invalid_schema.name,
+                "malformed spec; missing",
+            ),
+        ):
+            with self.subTest(spec=spec):
+                completed = self._run_cli(owner=owner, specs=(spec,))
+                self.assertEqual(completed.returncode, 1, completed.stderr)
+                evidence = json.loads(completed.stdout)
+                self.assertIn(expected, evidence["admission"]["refusal_reason"])
+                self.assertFalse(evidence["allocation_attempted"])
+                self.assertFalse(evidence["allocation_created"])
+                self.assertTrue(evidence["owner_closeout"]["clean"])
+                self.assertEqual(evidence["results"], [])
+                self.assertFalse(managed_root.exists())
+
+        self.assertEqual(invalid_json.read_bytes(), source_before[invalid_json.name])
+        self.assertEqual(
+            invalid_schema.read_bytes(), source_before[invalid_schema.name]
+        )
+        self.assertEqual(
+            self._git(
+                "-C", self.repository, "status", "--porcelain=v1", "-z"
+            ).stdout.encode(),
+            source_before["status"],
+        )
+        self.assertEqual(
+            self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout.encode(),
+            source_before["worktrees"],
+        )
+
+    def test_cli_rejects_semantic_probe_failures_before_allocation(self) -> None:
+        """Pinned blobs plus live snapshots prove every runnable semantic precondition."""
+        tests = self.repository / "tests"
+        tests.mkdir()
+        tests.joinpath("test_inventory.py").write_text(
+            "import unittest\n\n"
+            "class InventoryTests(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        pass\n",
+            encoding="utf-8",
+        )
+        self.repository.joinpath("ambiguous-target.py").write_text(
+            "TOKEN\nTOKEN\n", encoding="utf-8"
+        )
+        outside = self.root / "outside-semantic-target.py"
+        outside.write_text("OUTSIDE\n", encoding="utf-8")
+        linked_target = self.repository / "linked-target.py"
+        linked_target.symlink_to(outside)
+        self._commit_fixture_change("semantic preflight fixtures")
+
+        base_probe = json.loads(
+            (self.repository / "probe.json").read_text(encoding="utf-8")
+        )["probes"][0]
+        cases: list[tuple[str, dict[str, object], str]] = []
+
+        absent = dict(base_probe)
+        absent["payload_old"] = "VALUE = 999\n"
+        cases.append(("payload-absent", {"probes": [absent]}, "payload-absent"))
+
+        ambiguous = dict(base_probe)
+        ambiguous.update(
+            {
+                "target_path": "ambiguous-target.py",
+                "payload_old": "TOKEN\n",
+                "payload_new": "REPLACED\n",
+            }
+        )
+        cases.append(
+            ("payload-ambiguous", {"probes": [ambiguous]}, "payload-ambiguous")
+        )
+
+        inert = dict(base_probe)
+        inert["payload_new"] = inert["payload_old"]
+        cases.append(("payload-inert", {"probes": [inert]}, "payload-inert"))
+
+        unknown = dict(base_probe)
+        unknown["predicted_reddened_tests"] = ["test_removed_prediction"]
+        cases.append(
+            (
+                "predicted-test-unknown",
+                {"probes": [unknown]},
+                "predicted-test-unknown",
+            )
+        )
+
+        undeclared_green = dict(base_probe)
+        undeclared_green["predicted_reddened_tests"] = []
+        cases.append(
+            (
+                "undeclared-green",
+                {"probes": [undeclared_green]},
+                "undeclared-green-prediction",
+            )
+        )
+
+        traversal = dict(base_probe)
+        traversal["target_path"] = "../outside-semantic-target.py"
+        cases.append(
+            (
+                "target-traversal",
+                {"probes": [traversal]},
+                "target-outside-root",
+            )
+        )
+
+        symlink_target = dict(base_probe)
+        symlink_target.update(
+            {
+                "target_path": "linked-target.py",
+                "payload_old": "OUTSIDE\n",
+                "payload_new": "CHANGED\n",
+            }
+        )
+        cases.append(
+            (
+                "target-symlink",
+                {"probes": [symlink_target]},
+                "target-missing",
+            )
+        )
+        cases.append(("empty-spec", {"probes": []}, "no probes specified"))
+
+        spec_bytes: dict[str, bytes] = {}
+        for name, spec, _expected in cases:
+            path = self.repository / f"semantic-{name}.json"
+            path.write_text(json.dumps(spec), encoding="utf-8")
+            spec_bytes[path.name] = path.read_bytes()
+
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity)
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        worktrees_before = self._git(
+            "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+        ).stdout
+        outside_before = outside.read_bytes()
+        link_before = os.readlink(linked_target)
+
+        for name, _spec, expected in cases:
+            with self.subTest(case=name):
+                spec_name = f"semantic-{name}.json"
+                completed = self._run_cli(
+                    owner=f"worker:semantic-{name}", specs=(spec_name,)
+                )
+                self.assertEqual(completed.returncode, 1, completed.stderr)
+                evidence = json.loads(completed.stdout)
+                self.assertIn(expected, evidence["admission"]["refusal_reason"])
+                self.assertFalse(evidence["allocation_attempted"])
+                self.assertFalse(evidence["allocation_created"])
+                self.assertEqual(evidence["results"], [])
+                self.assertTrue(evidence["owner_closeout"]["clean"])
+                self.assertFalse(managed_root.exists())
+                self.assertEqual(
+                    self._git(
+                        "-C",
+                        self.repository,
+                        "worktree",
+                        "list",
+                        "--porcelain",
+                        "-z",
+                    ).stdout,
+                    worktrees_before,
+                )
+
+        self.assertEqual(
+            {name: self.repository.joinpath(name).read_bytes() for name in spec_bytes},
+            spec_bytes,
+        )
+        self.assertEqual(outside.read_bytes(), outside_before)
+        self.assertEqual(os.readlink(linked_target), link_before)
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+
+    def test_preallocation_refusal_reports_existing_foreign_control(self) -> None:
+        """Closeout never claims an untouched foreign owner-path control is absent."""
+        owner = "worker:foreign-preallocation-control"
+        probe = ScratchWorkspace(
+            self.repository,
+            owner,
+            ref=self.base_sha,
+            capacity_limits=self._limits(),
+            temporary_root=self.platform_temp,
+        )
+        foreign_path = Path(_owner_closeout(probe, allocation_created=False).path)
+        foreign_path.parent.mkdir(parents=True)
+        foreign_path.write_bytes(b"foreign-control\x00")
+        before = foreign_path.read_bytes()
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner=owner,
+            specs=("probe.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "unsupported-managed-state", evidence["admission"]["refusal_reason"]
+        )
+        self.assertFalse(evidence["owner_closeout"]["path_absent"])
+        self.assertFalse(evidence["owner_closeout"]["clean"])
+        self.assertEqual(foreign_path.read_bytes(), before)
+
+    def test_preallocation_refusal_reports_foreign_row_at_owner_path(self) -> None:
+        """A foreign registry row at this owner path stays untouched and non-clean."""
+        owner = "worker:foreign-owner-path-row"
+        probe = ScratchWorkspace(
+            self.repository,
+            owner,
+            ref=self.base_sha,
+            capacity_limits=self._limits(),
+            temporary_root=self.platform_temp,
+        )
+        foreign_path = Path(_owner_closeout(probe, allocation_created=False).path)
+        self._add_fixture_worktree(foreign_path, "foreign-row-reason")
+        control_before = (foreign_path / ".git").read_bytes()
+        registry_before = self._git(
+            "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+        ).stdout
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner=owner,
+            specs=("probe.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "unsupported-managed-state", evidence["admission"]["refusal_reason"]
+        )
+        self.assertTrue(evidence["owner_closeout"]["lease_absent"])
+        self.assertFalse(evidence["owner_closeout"]["registration_absent"])
+        self.assertFalse(evidence["owner_closeout"]["path_absent"])
+        self.assertFalse(evidence["owner_closeout"]["clean"])
+        self.assertEqual((foreign_path / ".git").read_bytes(), control_before)
+        self.assertEqual(
+            self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+            registry_before,
+        )
+
+    def test_refusal_precedes_root_and_worktree_add_with_json_evidence(self) -> None:
+        """Budget and failed-estimation refusals allocate no root, row, path, or bytes."""
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity, self.platform_temp)
+        missing_limits = ScratchWorkspace(
+            self.repository,
+            "worker:missing-limits",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with (
+            missing_limits,
+            self.assertRaisesRegex(ScratchWorkspaceSafetyError, "requires explicit"),
+        ):
+            missing_limits.prepare()
+        self.assertFalse(managed_root.exists())
+        large_overlay = self.repository / "large-live-overlay.bin"
+        large_overlay.write_bytes(b"live-overlay\x00" * (1 << 15))
+        overlay_before = large_overlay.read_bytes()
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        original_run_git = scratch_workspace._run_git
+        adds: list[tuple[str, ...]] = []
+
+        def observe(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            ):
+                adds.append(tuple(os.fspath(part) for part in command))
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(scratch_workspace, "_run_git", side_effect=observe):
+            status, evidence = _run_probes(
+                repository=self.repository,
+                ref=self.base_sha,
+                owner="worker:budget-refusal",
+                specs=("probe.json",),
+                overlays=("large-live-overlay.bin",),
+                limits=self._limits(managed=(1 << 20) + (128 << 10)),
+                temporary_root=self.platform_temp,
+                capacity_estimator=self._estimate,
+                disk_usage_reader=self._disk_usage,
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            evidence["admission"]["refusal_reason"], "max-managed-bytes-exceeded"
+        )
+        self.assertGreater(
+            evidence["admission"]["estimate"]["allocated_bytes"],
+            (1 << 20) + len(overlay_before),
+        )
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(adds, [])
+        self.assertFalse(managed_root.exists())
+        self.assertEqual(large_overlay.read_bytes(), overlay_before)
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+        def failed_estimate(
+            _identity: object, _sha: str, _root: Path
+        ) -> CheckoutEstimate:
+            raise ScratchWorkspaceSafetyError("injected estimator failure")
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:estimate-refusal",
+            specs=("probe.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=failed_estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("estimate-unavailable", evidence["admission"]["refusal_reason"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(managed_root.exists())
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:free-space-refusal",
+            specs=("probe.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=lambda _path: (1 << 21, 0, (1 << 20) + 1),
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            evidence["admission"]["refusal_reason"], "min-free-bytes-reserve"
+        )
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(managed_root.exists())
+
+        def underestimated(
+            _identity: object, _sha: str, _root: Path
+        ) -> CheckoutEstimate:
+            return CheckoutEstimate(1, 1, 0, "injected under-estimate")
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:post-allocation-refusal",
+            specs=("probe.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=underestimated,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            evidence["admission"]["refusal_reason"],
+            "checkout-exceeded-conservative-estimate",
+        )
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(managed_root.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+        for limits in (
+            (0, 1, 1),
+            (1, 0, 1),
+            (1, 1, 0),
+        ):
+            with (
+                self.subTest(limits=limits),
+                self.assertRaises(ScratchWorkspaceSafetyError),
+            ):
+                CapacityLimits(*limits)
+
+    def test_post_add_overlay_setup_failure_reports_allocation_and_cleans(self) -> None:
+        """An injected post-add copy failure reports the allocation it cleaned."""
+        overlay = self.repository / "live-overlay.txt"
+        overlay.write_bytes(b"live overlay bytes")
+        source_before = overlay.read_bytes()
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity, self.platform_temp)
+        original_run_git = scratch_workspace._run_git
+        original_copy = scratch_workspace._copy_overlay_snapshot
+        adds: list[tuple[str, ...]] = []
+
+        def observe(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            ):
+                adds.append(tuple(os.fspath(part) for part in command))
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        def fail_overlay_copy(snapshot: object, target: Path) -> None:
+            if getattr(snapshot, "relative", None) == Path("live-overlay.txt"):
+                raise ScratchWorkspaceSafetyError(
+                    "injected post-add overlay setup failure"
+                )
+            original_copy(snapshot, target)  # type: ignore[arg-type]
+
+        with (
+            mock.patch.object(scratch_workspace, "_run_git", side_effect=observe),
+            mock.patch.object(
+                scratch_workspace,
+                "_copy_overlay_snapshot",
+                side_effect=fail_overlay_copy,
+            ),
+        ):
+            status, evidence = _run_probes(
+                repository=self.repository,
+                ref=self.base_sha,
+                owner="worker:post-add-setup-failure",
+                specs=("probe.json",),
+                overlays=("live-overlay.txt",),
+                limits=self._limits(),
+                temporary_root=self.platform_temp,
+                capacity_estimator=self._estimate,
+                disk_usage_reader=self._disk_usage,
+            )
+
+        self.assertEqual(status, 1)
+        self.assertEqual(len(adds), 1)
+        self.assertTrue(evidence["allocation_attempted"])
+        self.assertTrue(evidence["allocation_created"])
+        self.assertTrue(evidence["admission"]["admitted"])
+        self.assertIsNotNone(evidence["admission"]["estimate"])
+        self.assertIsNone(evidence["admission"]["refusal_reason"])
+        self.assertIsNone(evidence["admission"]["managed_logical_bytes_after"])
+        self.assertIsNone(evidence["admission"]["managed_allocated_bytes_after"])
+        self.assertIsNone(evidence["admission"]["free_bytes_after"])
+        self.assertIn("injected post-add overlay setup failure", evidence["error"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual(evidence["results"], [])
+        self.assertFalse(managed_root.exists())
+        self.assertEqual(overlay.read_bytes(), source_before)
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+
+    def test_add_error_after_registration_reports_and_cleans_allocation(self) -> None:
+        """A nonzero add after exact registration cannot masquerade as zero allocation."""
+        identity = resolve_repository(self.repository)
+        managed_root = managed_root_for(identity, self.platform_temp)
+        source_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        original_run_git = scratch_workspace._run_git
+        injected = False
+
+        def fail_after_registration(*args: object, **kwargs: object) -> object:
+            nonlocal injected
+            command = args[1]
+            result = original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+            if (
+                not injected
+                and isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            ):
+                injected = True
+                raise ScratchWorkspaceSafetyError(
+                    "injected Git add error after registration"
+                )
+            return result
+
+        with mock.patch.object(
+            scratch_workspace, "_run_git", side_effect=fail_after_registration
+        ):
+            status, evidence = _run_probes(
+                repository=self.repository,
+                ref=self.base_sha,
+                owner="worker:add-after-registration-error",
+                specs=("probe.json",),
+                overlays=(),
+                limits=self._limits(),
+                temporary_root=self.platform_temp,
+                capacity_estimator=self._estimate,
+                disk_usage_reader=self._disk_usage,
+            )
+
+        self.assertEqual(status, 1)
+        self.assertTrue(injected)
+        self.assertTrue(evidence["allocation_attempted"])
+        self.assertTrue(evidence["allocation_created"])
+        self.assertTrue(evidence["admission"]["admitted"])
+        self.assertIsNone(evidence["admission"]["managed_allocated_bytes_after"])
+        self.assertIn("after registration", evidence["error"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(managed_root.exists())
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            source_before,
+        )
+
+    def test_unsafe_or_duplicate_live_inputs_refuse_before_allocation(self) -> None:
+        directory_overlay = self.repository / "directory-overlay"
+        directory_overlay.mkdir()
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:directory-overlay",
+            specs=("probe.json",),
+            overlays=("directory-overlay",),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("estimate-unavailable", evidence["admission"]["refusal_reason"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        root = managed_root_for(resolve_repository(self.repository), self.platform_temp)
+        self.assertFalse(root.exists())
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:duplicate-live-input",
+            specs=("probe.json",),
+            overlays=("probe.json",),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("exactly once", evidence["admission"]["refusal_reason"])
+        self.assertFalse(evidence["allocation_created"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(root.exists())
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:prefix-collision",
+            specs=("probe.json",),
+            overlays=("probe.json/child",),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("prefix collisions", evidence["admission"]["refusal_reason"])
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertFalse(evidence["allocation_created"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(root.exists())
+
+        pinned_directory = self.repository / "pinned-overlay-directory"
+        pinned_directory.mkdir()
+        pinned_directory.joinpath("child.txt").write_text(
+            "pinned child\n", encoding="utf-8"
+        )
+        self._commit_fixture_change("pinned overlay directory")
+        pinned_directory.joinpath("child.txt").unlink()
+        pinned_directory.rmdir()
+        pinned_directory.write_text("live leaf replacement\n", encoding="utf-8")
+        worktrees_before = self._git(
+            "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+        ).stdout
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:pinned-directory-collision",
+            specs=("probe.json",),
+            overlays=(pinned_directory.name,),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "replace a pinned directory", evidence["admission"]["refusal_reason"]
+        )
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertFalse(evidence["allocation_created"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(root.exists())
+        self.assertEqual(
+            self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+            worktrees_before,
+        )
+
+    def test_two_live_owners_overlap_and_duplicate_or_third_refuse(self) -> None:
+        """Allocation lock is short: peers execute together and owner-cap refusal is zero-state."""
+        limits = self._limits(owners=2, managed=1 << 33)
+        workspaces = [
+            ScratchWorkspace(
+                self.repository,
+                f"worker:parallel-{index}",
+                ref=self.base_sha,
+                capacity_limits=limits,
+                temporary_root=self.platform_temp,
+                _capacity_estimator=self._estimate,
+                _disk_usage_reader=self._disk_usage,
+            )
+            for index in range(2)
+        ]
+        errors: list[BaseException] = []
+        lock = threading.Lock()
+
+        def worker(workspace: ScratchWorkspace) -> None:
+            try:
+                with workspace:
+                    workspace.run(
+                        (
+                            sys.executable,
+                            "-c",
+                            "from pathlib import Path; import time; "
+                            "Path('started').write_text('ready', encoding='utf-8'); "
+                            "\nwhile not Path('release').exists(): time.sleep(0.01)",
+                        )
+                    )
+            except BaseException as error:
+                with lock:
+                    errors.append(error)
+
+        threads = [
+            threading.Thread(target=worker, args=(workspace,))
+            for workspace in workspaces
+        ]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + 30
+        while not all(
+            workspace.path is not None
+            and workspace.checkout_path.joinpath("started").exists()
+            for workspace in workspaces
+        ):
+            if time.monotonic() >= deadline:
+                self.fail(f"parallel children did not overlap: {errors}")
+            time.sleep(0.02)
+        live = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertTrue(live.is_ok(), live.as_dict())
+        self.assertEqual(live.managed_registered_count, 2)
+
+        original_run_git = scratch_workspace._run_git
+        adds: list[tuple[str, ...]] = []
+
+        def observe(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "worktree" in command
+                and "add" in command
+            ):
+                adds.append(tuple(os.fspath(part) for part in command))
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        try:
+            with mock.patch.object(scratch_workspace, "_run_git", side_effect=observe):
+                for owner, reason in (
+                    ("worker:parallel-0", "duplicate-owner"),
+                    ("worker:parallel-third", "max-live-owners-exceeded"),
+                ):
+                    refused = ScratchWorkspace(
+                        self.repository,
+                        owner,
+                        ref=self.base_sha,
+                        capacity_limits=limits,
+                        temporary_root=self.platform_temp,
+                        _capacity_estimator=self._estimate,
+                        _disk_usage_reader=self._disk_usage,
+                    )
+                    with refused, self.assertRaises(CapacityAdmissionError) as raised:
+                        refused.prepare()
+                    self.assertEqual(raised.exception.evidence.refusal_reason, reason)
+            self.assertEqual(adds, [])
+            unchanged = audit_workspace(
+                self.repository, temporary_root=self.platform_temp
+            )
+            self.assertEqual(unchanged.managed_registered_count, 2)
+
+            workspaces[0].checkout_path.joinpath("release").touch()
+            threads[0].join(timeout=30)
+            self.assertFalse(threads[0].is_alive())
+            self.assertTrue(_owner_closeout(workspaces[0]).clean)
+            peer_live = audit_workspace(
+                self.repository, temporary_root=self.platform_temp
+            )
+            self.assertTrue(peer_live.is_ok(), peer_live.as_dict())
+            self.assertEqual(peer_live.managed_registered_count, 1)
+        finally:
+            if workspaces[1].path is not None:
+                workspaces[1].checkout_path.joinpath("release").touch()
+            for thread in threads:
+                thread.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertTrue(_owner_closeout(workspaces[1]).clean)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_cli_duplicate_owner_refusal_preserves_live_exact_owner(self) -> None:
+        """A colliding invocation proves only its nonce absent and leaves the owner live."""
+        owner = "worker:cli-duplicate-live"
+        limits = CapacityLimits(2, 1 << 30, 1)
+        live = ScratchWorkspace(
+            self.repository,
+            owner,
+            ref=self.base_sha,
+            capacity_limits=limits,
+        )
+        with live:
+            path = live.prepare()
+            control = path / "live-owner-control"
+            control.write_bytes(b"live-owner-bytes\x00")
+            control_before = control.read_bytes()
+            git_before = (path / ".git").read_bytes()
+            registry_before = self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout
+
+            completed = self._run_cli(owner=owner, specs=("probe.json",))
+
+            self.assertEqual(completed.returncode, 1, completed.stderr)
+            evidence = json.loads(completed.stdout)
+            self.assertEqual(evidence["admission"]["refusal_reason"], "duplicate-owner")
+            self.assertFalse(evidence["allocation_created"])
+            self.assertTrue(evidence["owner_closeout"]["lease_absent"])
+            self.assertFalse(evidence["owner_closeout"]["registration_absent"])
+            self.assertFalse(evidence["owner_closeout"]["path_absent"])
+            self.assertFalse(evidence["owner_closeout"]["clean"])
+            self.assertEqual(control.read_bytes(), control_before)
+            self.assertEqual((path / ".git").read_bytes(), git_before)
+            self.assertEqual(
+                self._git(
+                    "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+                ).stdout,
+                registry_before,
+            )
+            current = audit_workspace(self.repository)
+            self.assertTrue(current.is_ok(), current.as_dict())
+            self.assertEqual(current.managed_registered_count, 1)
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_missing_skip_worktree_overlay_refuses_before_allocation(self) -> None:
+        """A sparse omission cannot be misrepresented as an intentional deletion overlay."""
+        sparse = self.repository / "sparse-overlay.txt"
+        sparse.write_bytes(b"tracked sparse control\n")
+        self._commit_fixture_change("tracked sparse overlay")
+        self._git(
+            "-C",
+            self.repository,
+            "update-index",
+            "--skip-worktree",
+            "sparse-overlay.txt",
+        )
+        sparse.unlink()
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:skip-worktree-overlay",
+            specs=("probe.json",),
+            overlays=("sparse-overlay.txt",),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        self.assertIn("skip-worktree", evidence["admission"]["refusal_reason"])
+        self.assertFalse(evidence["allocation_created"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertFalse(
+            managed_root_for(
+                resolve_repository(self.repository), self.platform_temp
+            ).exists()
+        )
+        self.assertFalse(sparse.exists())
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+
+    def test_real_estimator_refuses_custom_filter_before_allocation(self) -> None:
+        (self.repository / ".gitattributes").write_text(
+            "target.py filter=custom\n", encoding="utf-8"
+        )
+        self._commit_fixture_change("custom checkout filter")
+        self._assert_real_estimator_refuses("custom checkout filters")
+
+    def test_real_estimator_refuses_crlf_transform_before_allocation(self) -> None:
+        expanded = self.repository / "expanded.txt"
+        expanded.write_bytes(b"line\n" * 20_000)
+        (self.repository / ".gitattributes").write_text(
+            "expanded.txt text eol=crlf\n", encoding="utf-8"
+        )
+        self._commit_fixture_change("CRLF checkout transform")
+        self._assert_real_estimator_refuses("text checkout transform")
+
+    def test_real_estimator_refuses_autocrlf_config_before_allocation(self) -> None:
+        self._git("-C", self.repository, "config", "core.autocrlf", "true")
+        self._assert_real_estimator_refuses("core.autocrlf")
+
+    def test_real_estimator_refuses_missing_lfs_declaration_before_allocation(
+        self,
+    ) -> None:
+        (self.repository / ".gitattributes").write_text(
+            "target.py filter=lfs\n", encoding="utf-8"
+        )
+        self._git("-C", self.repository, "add", ".gitattributes")
+        self._git("-C", self.repository, "commit", "-qm", "invalid lfs checkout")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        self._assert_real_estimator_refuses("Git LFS")
+
+    def test_real_estimator_refuses_valid_lfs_without_shared_admin_writes(
+        self,
+    ) -> None:
+        asset = self.repository / "asset.bin"
+        asset.write_text(
+            "version https://git-lfs.github.com/spec/v1\n"
+            f"oid sha256:{'1' * 64}\n"
+            "size 12345\n",
+            encoding="utf-8",
+        )
+        self._git("-C", self.repository, "add", "asset.bin")
+        (self.repository / ".gitattributes").write_text(
+            "asset.bin filter=lfs -text\n", encoding="utf-8"
+        )
+        self._git("-C", self.repository, "add", ".gitattributes")
+        self._git("-C", self.repository, "commit", "-qm", "valid LFS pointer")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        lfs_root = self.repository / ".git" / "lfs"
+
+        def lfs_snapshot() -> tuple[tuple[str, int, bytes], ...]:
+            if not lfs_root.exists():
+                return ()
+            rows: list[tuple[str, int, bytes]] = []
+            for path in sorted(lfs_root.rglob("*"), key=os.fspath):
+                info = os.lstat(path)
+                data = (
+                    os.fsencode(os.readlink(path))
+                    if path.is_symlink()
+                    else path.read_bytes()
+                    if path.is_file()
+                    else b""
+                )
+                rows.append((path.relative_to(lfs_root).as_posix(), info.st_mode, data))
+            return tuple(rows)
+
+        before = lfs_snapshot()
+        self._assert_real_estimator_refuses("declared object size 12345 bytes")
+        self.assertEqual(lfs_snapshot(), before)
+
+    def test_real_estimator_refuses_submodule_before_allocation(self) -> None:
+        self._git(
+            "-C",
+            self.repository,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{self.base_sha},vendor/submodule",
+        )
+        self._git("-C", self.repository, "commit", "-qm", "gitlink checkout")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        self._assert_real_estimator_refuses("submodules")
+
+    def test_relocation_recovers_only_exact_stale_prior_digest_lease(self) -> None:
+        """Moved-repo recovery is registry-driven and preserves live/foreign controls."""
+        project_root = Path(__file__).resolve().parents[1]
+        crash_script = """
+from pathlib import Path
+import os
+import signal
+import sys
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
+
+with ScratchWorkspace(
+    Path(sys.argv[1]),
+    'worker:relocated-crash',
+    ref=sys.argv[2],
+    capacity_limits=CapacityLimits(8, 1 << 32, 1),
+    temporary_root=Path(sys.argv[3]),
+) as workspace:
+    path = workspace.prepare()
+    (path / 'crash-control').write_bytes(b'exact stale bytes')
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+        crashed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                crash_script,
+                os.fspath(self.repository),
+                self.base_sha,
+                os.fspath(self.platform_temp),
+            ],
+            cwd=project_root,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        old_identity = resolve_repository(self.repository)
+        old_root = managed_root_for(old_identity, self.platform_temp)
+        stale_path = old_root / scratch_workspace._owner_path_name(
+            "worker:relocated-crash"
+        )
+        self.assertEqual(
+            stale_path.joinpath("crash-control").read_bytes(), b"exact stale bytes"
+        )
+
+        live_owner = "worker:relocated-live"
+        live_start = ScratchWorkspace(
+            self.repository,
+            "worker:identity-source",
+            ref=self.base_sha,
+        ).lease.process_start
+        live_path = old_root / scratch_workspace._owner_path_name(live_owner)
+        self._add_fixture_worktree(
+            live_path,
+            Lease(
+                old_identity.value,
+                live_owner,
+                os.getpid(),
+                live_start,
+                "a" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        live_path.joinpath("live-control").write_bytes(b"live bytes")
+        malformed_path = old_root / "malformed-control"
+        self._add_fixture_worktree(malformed_path, "not-a-managed-lease")
+        malformed_path.joinpath("malformed-control").write_bytes(b"malformed bytes")
+        unregistered = old_root / "unregistered-control"
+        unregistered.mkdir()
+        unregistered.joinpath("keep").write_bytes(b"unregistered bytes")
+        foreign = self.platform_temp / "foreign-control"
+        foreign.mkdir()
+        foreign.joinpath("keep").write_bytes(b"foreign bytes")
+
+        moved_repository = self.root / "moved foreign target"
+        self.repository.rename(moved_repository)
+        self.repository = moved_repository
+        before_controls = {
+            "live": live_path.joinpath("live-control").read_bytes(),
+            "live-git": live_path.joinpath(".git").read_bytes(),
+            "malformed": malformed_path.joinpath("malformed-control").read_bytes(),
+            "malformed-git": malformed_path.joinpath(".git").read_bytes(),
+            "unregistered": unregistered.joinpath("keep").read_bytes(),
+            "foreign": foreign.joinpath("keep").read_bytes(),
+        }
+        relocated = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        stale_row = next(
+            row for row in relocated.rows if row.path == os.fspath(stale_path)
+        )
+        self.assertEqual(stale_row.lease_state, "stale")
+        self.assertIn("prior-digest-lease", stale_row.issues)
+        live_row = next(
+            row for row in relocated.rows if row.path == os.fspath(live_path)
+        )
+        self.assertEqual(live_row.lease_state, "live")
+
+        recovery = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(recovery.reclaimed, (stale_path,))
+        self.assertIn(live_path, recovery.preserved)
+        self.assertFalse(stale_path.exists())
+        self.assertEqual(
+            {
+                "live": live_path.joinpath("live-control").read_bytes(),
+                "live-git": live_path.joinpath(".git").read_bytes(),
+                "malformed": malformed_path.joinpath("malformed-control").read_bytes(),
+                "malformed-git": malformed_path.joinpath(".git").read_bytes(),
+                "unregistered": unregistered.joinpath("keep").read_bytes(),
+                "foreign": foreign.joinpath("keep").read_bytes(),
+            },
+            before_controls,
+        )
+
+        refused = ScratchWorkspace(
+            self.repository,
+            "worker:after-live-relocation",
+            ref=self.base_sha,
+            capacity_limits=self._limits(),
+            temporary_root=self.platform_temp,
+            _capacity_estimator=self._estimate,
+            _disk_usage_reader=self._disk_usage,
+        )
+        with refused, self.assertRaises(CapacityAdmissionError) as raised:
+            refused.prepare()
+        self.assertIn(
+            "prior-digest lease is live",
+            raised.exception.evidence.refusal_reason or "",
+        )
+        self.assertFalse(
+            managed_root_for(
+                resolve_repository(self.repository), self.platform_temp
+            ).exists()
+        )
+
+    def test_relocation_pointer_repair_is_retryable_after_clean_failure(self) -> None:
+        """An already-current exact pointer remains recoverable after interrupted cleanup."""
+        project_root = Path(__file__).resolve().parents[1]
+        crash_script = """
+from pathlib import Path
+import os
+import signal
+import sys
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
+
+with ScratchWorkspace(
+    Path(sys.argv[1]),
+    'worker:relocated-retry',
+    ref=sys.argv[2],
+    capacity_limits=CapacityLimits(4, 1 << 32, 1),
+    temporary_root=Path(sys.argv[3]),
+) as workspace:
+    path = workspace.prepare()
+    (path / 'retry-control').write_bytes(b'exact retry bytes')
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+        crashed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                crash_script,
+                os.fspath(self.repository),
+                self.base_sha,
+                os.fspath(self.platform_temp),
+            ],
+            cwd=project_root,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        old_identity = resolve_repository(self.repository)
+        old_root = managed_root_for(old_identity, self.platform_temp)
+        stale_path = old_root / scratch_workspace._owner_path_name(
+            "worker:relocated-retry"
+        )
+        foreign = old_root / "foreign-retry-control"
+        foreign.mkdir()
+        foreign.joinpath("control").write_bytes(b"foreign retry bytes")
+        foreign_before = foreign.joinpath("control").read_bytes()
+
+        moved = self.root / "retry moved repository"
+        self.repository.rename(moved)
+        self.repository = moved
+        moved_identity = resolve_repository(self.repository)
+        original_run_git = scratch_workspace._run_git
+        failed = False
+
+        def fail_first_clean(*args: object, **kwargs: object) -> object:
+            nonlocal failed
+            source_root = Path(os.fspath(args[0]))
+            command = args[1]
+            if (
+                not failed
+                and source_root.absolute() == stale_path.absolute()
+                and isinstance(command, (list, tuple))
+                and tuple(command[-2:]) == ("clean", "-ffdx")
+            ):
+                failed = True
+                raise ScratchWorkspaceSafetyError("injected relocated clean failure")
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(
+            scratch_workspace, "_run_git", side_effect=fail_first_clean
+        ):
+            interrupted = recover_stale_workspaces(
+                self.repository, temporary_root=self.platform_temp
+            )
+
+        self.assertTrue(failed)
+        self.assertEqual(interrupted.reclaimed, ())
+        self.assertIn(stale_path, interrupted.preserved)
+        self.assertTrue(stale_path.exists())
+        self.assertEqual(
+            stale_path.joinpath("retry-control").read_bytes(), b"exact retry bytes"
+        )
+        pointer = stale_path.joinpath(".git").read_bytes()
+        self.assertIn(os.fsencode(moved_identity.common_dir), pointer)
+        self.assertEqual(foreign.joinpath("control").read_bytes(), foreign_before)
+
+        recovered = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(recovered.reclaimed, (stale_path,))
+        self.assertFalse(stale_path.exists())
+        self.assertEqual(foreign.joinpath("control").read_bytes(), foreign_before)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -145,46 +145,55 @@ converge are all content, and all the author's.
 
 ## Managed mutation-probe worktrees
 
-A mutation probe uses the single Git-native owner in
-`references/scratch_workspace.py`, not an anonymous checkout. Construct
-`ScratchWorkspace(repo, owner=..., ref=<full 40-character SHA>, owned_paths=...)` and enter an
-owner context around its serial batch before entering an `operation(...)` only when the probe
-actually mutates files. Resolving the SHA precedes allocation: the checkout is detached at that
-exact commit, never at a moving branch or abbreviated ref. A standalone operation owns and closes
-its own one-operation context; serial reuse requires the explicit owner batch context.
+A mutation probe has one sole generic entry point:
 
-- Assign an explicit role-qualified owner: `worker:<identity>`, `integrator:<identity>`, or
-  `verifier:<identity>`. One live owner has one path, reuses it serially across its batch, and
-  distinct owners never share working files. A no-probe batch allocates nothing.
-- The helper creates and resets only a linked worktree with per-command
-  `git -c core.symlinks=true`; Git's worktree registry and the compact typed lock reason are the
-  sole lease authority. Never invoke `git clone` (including local or no-hardlink variants) for a
-  mutation probe, write Git configuration, retain a marker/receipt/daemon/ref, or retain a parallel
-  checkout backend.
-- Copy only declared relative owned files after the helper resets and cleans its own checkout.
-  Reject absolute paths, `..`, `.git`, unsafe file types, and any source or target symlink
-  traversal. Working files are isolated, but common Git administration is shared: child probes use
-  argv only and may not mutate configuration, refs, hooks, worktree administration, reflogs, or
-  object maintenance. `ScratchWorkspace.run()` applies the native filesystem-write boundary to every
-  generic child and refuses before allocation when no such boundary is available. On Darwin that
-  boundary is deliberately non-reentrant: a generic child already inside it cannot start a second
-  `run()`. A nested repository is the motivating case: reusing the outer writable root would widen
-  that inner repository's Git-administration authority. Its isolation is for Git-administration authority, not
-  a promise to confine network or other hostile-code capabilities.
+```text
+python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+```
+
+Resolve `<resolved-toolkit>` from the real path of the active installed skill, independently of
+the target repository and current working directory. `--repo` names that target; specs and overlays
+are validated target-repository-relative paths. Callers never construct the workspace, open its
+low-level context, execute the child runner directly, or own a probe subprocess. The wrapper pins
+the full commit SHA before allocation, launches the argv-only child through the native write
+boundary, and serially reuses one lazy detached checkout for repeated specs in the same owner.
+
+- Give every parallel agent a unique role-qualified `worker:<identity>` owner. Use a distinct
+  `integrator:<identity>` for integrated-wave evidence and `verifier:<identity>` for fresh
+  verification; never reuse one identity across agents. Distinct owners may execute concurrently.
+  Each invocation retains its JSON admission, result, and exact owner-local closeout, which proves
+  only its lease, registration, and deterministic path absent while preserving valid live peers.
+- Supply all three positive capacity inputs explicitly. Admission counts live owners and records
+  the limits, conservative estimate and method, free-space input, observed pre/post managed bytes,
+  owner concurrency, and any refusal. It happens before managed-root creation and linked-worktree
+  allocation; refusal never falls back to source execution or another checkout route. Do not claim
+  a universal percentage or global zero while another valid owner is live.
+- The helper creates only a linked worktree, materialised with per-command
+  `git -c core.symlinks=true`; Git's registry and typed lock reason are the sole lease authority.
+  Never invoke `git clone`, create a private object store, write shared Git configuration, or retain
+  a marker, receipt, daemon, extra ref, sweeper, or parallel backend. Common Git administration is
+  shared, so the child may not mutate configuration, refs, hooks, worktree administration, reflogs,
+  or object maintenance. The boundary is deliberately non-reentrant on Darwin and does not promise
+  network or hostile-code confinement.
 - The owner releases its exact registered path on success, setup/child failure, exception,
   `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
-  then revalidates the row before unlock and remove; if Git unregisters it but leaves the physical
-  path, teardown fails closed and audit keeps the evidence. A direct child of the managed root with
-  no registry row—including `.DS_Store`—remains foreign and outside teardown authority. Never use
-  broad recursive temporary cleanup or `git worktree prune`. A later invocation may recover only a
-  registered, valid, matching lease whose PID and process-start identity prove it dead; live,
-  PID-reused, unprovable, malformed, unlocked, missing, symlinked, path-escaped, and foreign records
-  remain for audit.
-- `python3 references/scratch_workspace.py audit --repo . --assert-clean --json` is read-only
-  closeout for integration and independent verification. It derives rows only from the Git registry
-  and this repository's exact versioned managed prefix; it proves common-directory/object-store
-  topology and residue without scanning or changing `tmp.*/probe`, `claude-501`, or any other
-  unregistered/foreign temporary data.
+  revalidates before unlock/removal, and fails closed if a physical path remains. Unregistered
+  children such as `.DS_Store` stay foreign. Never use broad recursive cleanup or `git worktree
+  prune`; recover only an exact typed lease whose PID and process-start identity prove it dead.
+- The integrator waits until every worker has joined or reached a terminal state, closes its own
+  batch, verifies source status, tracked/untracked bytes, index, local/shared Git configuration,
+  refs, and Git administration unchanged, then runs the read-only global gate:
+
+  ```text
+  python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json
+  ```
+
+  That post-join audit proves zero managed registrations, paths, logical/allocated bytes, private
+  object stores, and violations without scanning foreign temporary data. A fresh verifier first
+  establishes exclusive ownership, closes its verifier batch, repeats the source-integrity proof,
+  and repeats this global gate. Implementation and verification reports retain the capacity inputs,
+  estimate/method, observed bytes, concurrency, owner-local closeouts, refusal evidence if exercised,
+  source-integrity proof, and final post-join audit.
 
 ## Expected effects
 

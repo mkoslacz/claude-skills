@@ -242,24 +242,28 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 9. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
    sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
    byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
-   payload. Confirm the payload is present verbatim in the target before handing it over. The
-   integrator validates and executes it with `python3 tools/probe_runner.py --spec {file}.json`,
-   which refuses a stale, ambiguous or inert payload before measuring anything.
-10. **For a mutating self-check, use the managed owner.** Give this worker one explicit
-    `worker:<identity>` owner and its already-resolved full SHA, then use
-    `ScratchWorkspace` from `references/scratch_workspace.py` with only its declared files in
-    `owned_paths`. Enter that owner around the serial batch, then use `operation(...)` only for an
-    actual mutation. It is lazy, reuses one detached checkout serially, applies
-    `-c core.symlinks=true` while materialising, and releases the exact lease after the batch.
-    The complete safety, recovery, audit, and legacy-data boundary is the canonical
-    `references/review-lifecycle.md` section `## Managed mutation-probe worktrees`; do not create a
-    full-clone route or write Git administration from the child probe.
-11. **The shared working directory stays the integrator's, and a self-check is not independent
-    evidence.** Every row of `## Probe results` is the integrator's run, on the wave's commit,
-    against a spec the runner validated; report owner/audit outcomes in the workstream report and
-    keep self-check numbers out of the wave's. The managed owner widens nothing in the tree you
-    were launched into: ownership there, and not committing, stashing, checking out, branching or
-    resetting, are exactly as `references/runtime-execution.md` states them.
+   payload. Confirm it is present verbatim before handoff.
+10. **Use the sole generic managed-probe CLI.** Resolve `<resolved-toolkit>` from the real active
+    installed skill path, never from the target repository or current directory. Every parallel
+    agent gets a unique `worker:<identity>`; specs and overlays are target-repository-relative and
+    the ref is the exact 40-character target commit:
+
+    ```text
+    python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+    ```
+
+    Reuse one owner only for that agent's serial spec batch; distinct owners may run concurrently.
+    Retain its JSON admission/result/owner-local closeout, which preserves valid live peers. A
+    refusal is evidence: replan limits or concurrency, never execute in source or use another
+    checkout route. Follow `references/review-lifecycle.md`'s complete safety boundary.
+11. **Integrate only after every agent has joined or reached a terminal state.** A worker self-check
+    is not independent evidence. On the integrated exact commit, use the same grammar with a
+    distinct `integrator:<identity>` for every `## Probe results` row. After its owner-local
+    closeout, prove source status, tracked/untracked bytes, index, local/shared Git configuration,
+    refs, and Git administration unchanged, then run `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. This is the first wave-global zero check; workers never run it while
+    peers may be live. Record limits, conservative estimate/method, observed pre/post bytes, live
+    owner concurrency, closeouts, any refusal, source integrity, and the final audit. The managed
+    route widens nothing in the launched tree: do not commit, stash, checkout, branch or reset there.
 
 ### Step 5: Quality feedback loop
 
@@ -388,6 +392,12 @@ collide and fail closed on the immutability guard; write the second in the next 
 - **Final tests:** {count after} ({+N new})
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
 - **Mutation score (changed files):** {X%} (or N/A if no quality scripts)
+- **Managed-probe capacity evidence:** {per owner: three limits, conservative estimate/method,
+  observed pre/post bytes, live-owner concurrency, result/refusal | `not applicable`}
+- **Managed-probe owner closeout:** {each exact role-qualified owner and its JSON closeout}
+- **Source-integrity evidence:** {status, tracked/untracked bytes, index, local/shared Git config,
+  refs, and Git administration before/after}
+- **Final post-join global audit:** {exact resolved-toolkit audit command and JSON zero result}
 - **Total cards:** N | ✅ N | ❌ N | ⏸️ N
 - **Cards merged (shared root cause):** {list of merged groups}
 
@@ -412,7 +422,7 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 tools/probe_runner.py --spec {file}.json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
 One row per probe a card specified; omit the whole section when no card specified one — most do
 not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Record the

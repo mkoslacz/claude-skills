@@ -257,28 +257,78 @@ COMMITTED_PROBE_TABLE_FLOOR = 16
 COMMITTED_COLUMN_DEFECT_FLOOR = 16
 COMMITTED_COUNT_DEFECT_FLOOR = 9
 
-# IMPL-01/02/03 replace the former full-checkout route with one Git-registry-owned
-# worktree mechanism.  The lifecycle reference owns detailed policy; executor and verifier
-# sections must carry the smaller role-specific invocation a launched agent can act on.
+# IMPL-02 makes one capacity-aware CLI the only active generic mutation-probe route.
+# The lifecycle reference owns the complete grammar; executor and verifier sections repeat
+# it because each launched process must receive an executable, target-layout-independent route.
 BRIEF_COPIED_SECTION = re.compile(
     r"\"([^\"\n]+)\"[^\"\n]{0,40}?copy it into the agent prompt", re.IGNORECASE
 )
 MANAGED_PROBE_HEADING = "Managed mutation-probe worktrees"
 VERIFIER_PROBE_HEADING = "MUTATION-PROBE WORKSPACE"
+MANAGED_PROBE_COMMAND = (
+    "python3 <resolved-toolkit>/references/scratch_workspace.py run-probes "
+    "--repo <target-repository> --ref <exact-40-character-commit-sha> "
+    "--owner <worker|integrator|verifier>:<identity> "
+    "--spec <source-relative-spec-path> [--spec <path> ...] "
+    "[--overlay <source-relative-path> ...] "
+    "--max-live-owners <positive-integer> "
+    "--max-managed-bytes <positive-integer> "
+    "--min-free-bytes <positive-integer> --json"
+)
+GLOBAL_PROBE_AUDIT_COMMAND = (
+    "python3 <resolved-toolkit>/references/scratch_workspace.py audit "
+    "--repo <target-repository> --assert-clean --json"
+)
+INTEGRATOR_PROBE_COMMAND = MANAGED_PROBE_COMMAND.replace(
+    "<worker|integrator|verifier>:<identity>", "integrator:<identity>"
+)
+VERIFIER_PROBE_COMMAND = MANAGED_PROBE_COMMAND.replace(
+    "<worker|integrator|verifier>:<identity>", "verifier:<identity>"
+)
 MANAGED_PROBE_CLAUSES = (
-    "`references/scratch_workspace.py`",
-    "`ScratchWorkspace(repo, owner=..., ref=<full 40-character SHA>, owned_paths=...)`",
-    "`worker:<identity>`, `integrator:<identity>`, or `verifier:<identity>`",
-    "One live owner has one path, reuses it serially",
+    "one sole generic entry point",
+    MANAGED_PROBE_COMMAND,
+    "real path of the active installed skill",
+    "validated target-repository-relative paths",
+    "unique role-qualified `worker:<identity>` owner",
+    "`integrator:<identity>` for integrated-wave evidence",
+    "`verifier:<identity>` for fresh verification",
+    "never reuse one identity across agents",
+    "exact owner-local closeout",
+    "conservative estimate and method",
+    "observed pre/post managed bytes",
     "`git -c core.symlinks=true`",
     "Never invoke `git clone`",
+    "create a private object store",
     "may not mutate configuration, refs, hooks, worktree administration, reflogs, or object maintenance",
     "Git-cleans only that checkout while its exact valid row is registered",
-    "A direct child of the managed root with no registry row—including `.DS_Store`—remains foreign",
-    "Never use broad recursive temporary cleanup or `git worktree prune`",
+    "Unregistered children such as `.DS_Store` stay foreign",
+    "Never use broad recursive cleanup or `git worktree prune`",
     "PID and process-start identity prove it dead",
-    "python3 references/scratch_workspace.py audit --repo . --assert-clean --json",
-    "`tmp.*/probe`, `claude-501`",
+    "waits until every worker has joined or reached a terminal state",
+    GLOBAL_PROBE_AUDIT_COMMAND,
+    "fresh verifier first establishes exclusive ownership",
+)
+DIRECT_PROBE_RUNNER = re.compile(
+    r"(?:python3\s+)?(?:\S*/)?(?:probe_runner\.py|tools\.probe_runner)\s+"
+    r"(?:\\\s*)?--spec"
+)
+CALLER_WORKSPACE_BYPASS = re.compile(
+    r"ScratchWorkspace\s*\(|(?:workspace|verifier)\s*\.\s*operation\s*\("
+)
+EXECUTABLE_CLONE_ROUTE = re.compile(r"(?<![A-Za-z])git\s+clone\s+(?:--\S+\s+)*\S+")
+GLOBAL_ZERO_ROUTE = re.compile(
+    r"scratch_workspace\.py\s+audit\s+--repo\s+\S+\s+--assert-clean\b"
+)
+MANAGED_RUN_PROBES_ROUTE = re.compile(
+    r"python3\s+<resolved-toolkit>/references/scratch_workspace\.py\s+"
+    r"run-probes\b.*?--json"
+)
+REPORT_PROBE_FIELDS = (
+    "**Managed-probe capacity evidence:**",
+    "**Managed-probe owner closeout:**",
+    "**Source-integrity evidence:**",
+    "**Final post-join global audit:**",
 )
 # The shared tree's write ban is independent of probe ownership and must continue to
 # reach the copied executor section.  A managed worktree widens no operation there.
@@ -1092,14 +1142,12 @@ class ExecutionPlanTierTests(unittest.TestCase):
 
 
 class ManagedProbeWorkspaceContractTests(unittest.TestCase):
-    """IMPL-03 — active instructions route mutation probes through one owner.
+    """IMPL-02 — active instructions route every generic probe through one CLI.
 
-    This is deliberately a cross-artifact contract, not a phrase-only clone guard.  The
-    canonical lifecycle section names every safety boundary; the executor section that is
-    copied into a worker brief and the verifier's fresh-session section each carry the
-    executable role-specific invocation.  Deleting any one of SHA pinning, role ownership,
-    serial reuse, symlink materialisation, cleanup/recovery, audit closeout, legacy-data
-    preservation, or clone prohibition reddens a named assertion.
+    The canonical lifecycle owns the grammar. The executor section copied into a worker
+    brief and the fresh verifier section each carry it without exposing the child runner or
+    the low-level workspace API. Owner-local closeout deliberately precedes the one global
+    audit, which belongs only after the join.
     """
 
     @staticmethod
@@ -1134,6 +1182,37 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                 "impl-verify carries no managed probe-worktree section"
             )
         return " ".join(body.split())
+
+    @staticmethod
+    def active_probe_route_defects(text: str) -> list[str]:
+        """Lower-level executable routes that active instructions may never expose."""
+        text = " ".join(text.split())
+        defects = []
+        if DIRECT_PROBE_RUNNER.search(text):
+            defects.append("direct-runner")
+        if CALLER_WORKSPACE_BYPASS.search(text):
+            defects.append("workspace-bypass")
+        if (
+            "scratch_workspace.py" in text or "mutation-probe" in text
+        ) and EXECUTABLE_CLONE_ROUTE.search(text):
+            defects.append("clone-route")
+        return defects
+
+    @staticmethod
+    def owner_and_join_contract(text: str) -> bool:
+        required = (
+            "unique `worker:<identity>`",
+            "distinct `integrator:<identity>`",
+            "owner-local closeout",
+            "after every agent has joined or reached a terminal state",
+            "workers never run it while peers may be live",
+            GLOBAL_PROBE_AUDIT_COMMAND,
+        )
+        return all(clause.casefold() in text.casefold() for clause in required)
+
+    @staticmethod
+    def missing_report_probe_fields(text: str) -> list[str]:
+        return [field for field in REPORT_PROBE_FIELDS if field not in text]
 
     @staticmethod
     def _git(*arguments: str | Path) -> subprocess.CompletedProcess[str]:
@@ -1199,34 +1278,142 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                     1,
                     f"{clause!r} must occur once in the canonical managed-worktree contract",
                 )
-        self.assertIn("distinct owners never share working files", lifecycle)
-        self.assertIn("A no-probe batch allocates nothing", lifecycle)
+        self.assertIn("Distinct owners may execute concurrently", lifecycle)
+        self.assertIn("refusal never falls back", lifecycle)
 
     def test_worker_and_verifier_receive_distinct_owner_invocations(self) -> None:
         worker = self.copied_executor_section()
         verifier = self.verifier_section()
         for clause in (
-            "`ScratchWorkspace`",
-            "`worker:<identity>`",
-            "full SHA",
-            "`owned_paths`",
-            "`operation(...)`",
-            "`-c core.symlinks=true`",
+            MANAGED_PROBE_COMMAND,
+            "unique `worker:<identity>`",
+            "exact 40-character target commit",
+            "target-repository-relative",
+            "owner-local closeout",
+            "preserves valid live peers",
+            "distinct `integrator:<identity>`",
+            "after every agent has joined or reached a terminal state",
+            GLOBAL_PROBE_AUDIT_COMMAND,
             "`references/review-lifecycle.md`",
         ):
             with self.subTest(worker_clause=clause):
                 self.assertIn(clause, worker)
         for clause in (
-            "`ScratchWorkspace`",
-            "`verifier:<identity>`",
-            "full SHA",
-            "serialized batch",
-            "`-c core.symlinks=true`",
-            "--assert-clean --json",
+            MANAGED_PROBE_COMMAND,
+            "unique `verifier:<identity>`",
+            "exact 40-character target commit",
+            "target-relative",
+            "owner-local closeout evidence",
+            "all implementation owners are terminal",
+            GLOBAL_PROBE_AUDIT_COMMAND,
         ):
             with self.subTest(verifier_clause=clause):
                 self.assertIn(clause, verifier)
-        self.assertIn("`integrator:<identity>`", self.lifecycle_contract())
+
+    def test_active_instructions_expose_no_lower_level_probe_route(self) -> None:
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        defects = {}
+        for path in active_instruction_markdown(records):
+            found = self.active_probe_route_defects(path.read_text(encoding="utf-8"))
+            if found:
+                defects[path.relative_to(ROOT).as_posix()] = found
+        self.assertEqual(defects, {})
+
+        worker = self.copied_executor_section()
+        direct_mutation = worker.replace(
+            MANAGED_PROBE_COMMAND,
+            "python3 tools/probe_runner.py --spec probe.json",
+            1,
+        )
+        bypass_mutation = worker.replace(
+            MANAGED_PROBE_COMMAND,
+            "ScratchWorkspace(repo, owner='worker:shared').operation()",
+            1,
+        )
+        clone_mutation = worker.replace(
+            MANAGED_PROBE_COMMAND,
+            "`git clone --local <target-repository> /tmp/probe`",
+            1,
+        )
+        self.assertIn("direct-runner", self.active_probe_route_defects(direct_mutation))
+        self.assertIn(
+            "workspace-bypass", self.active_probe_route_defects(bypass_mutation)
+        )
+        self.assertIn("clone-route", self.active_probe_route_defects(clone_mutation))
+
+    def test_every_documented_managed_route_uses_the_fixed_grammar(self) -> None:
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        routes = []
+        for path in active_instruction_markdown(records):
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            routes.extend(MANAGED_RUN_PROBES_ROUTE.findall(text))
+        self.assertEqual(
+            set(routes),
+            {MANAGED_PROBE_COMMAND, INTEGRATOR_PROBE_COMMAND, VERIFIER_PROBE_COMMAND},
+        )
+
+    def test_owner_local_closeout_precedes_the_post_join_global_audit(self) -> None:
+        worker = self.copied_executor_section()
+        join_marker = (
+            "Integrate only after every agent has joined or reached a terminal state"
+        )
+        self.assertIn(join_marker, worker)
+        before_join, after_join = worker.split(join_marker, 1)
+        self.assertIsNone(GLOBAL_ZERO_ROUTE.search(before_join))
+        self.assertIn("owner-local closeout", before_join)
+        self.assertIn(GLOBAL_PROBE_AUDIT_COMMAND, after_join)
+        self.assertEqual(worker.count(GLOBAL_PROBE_AUDIT_COMMAND), 1)
+        self.assertTrue(self.owner_and_join_contract(worker))
+
+        premature_global_zero = worker.replace(
+            join_marker,
+            f"{GLOBAL_PROBE_AUDIT_COMMAND} {join_marker}",
+            1,
+        )
+        self.assertIsNotNone(
+            GLOBAL_ZERO_ROUTE.search(premature_global_zero.split(join_marker, 1)[0])
+        )
+
+        for removed in (
+            "unique `worker:<identity>`",
+            "after every agent has joined or reached a terminal state",
+            GLOBAL_PROBE_AUDIT_COMMAND,
+        ):
+            with self.subTest(removed=removed):
+                self.assertFalse(
+                    self.owner_and_join_contract(worker.replace(removed, "", 1))
+                )
+
+        verifier = self.verifier_section()
+        self.assertEqual(verifier.count(GLOBAL_PROBE_AUDIT_COMMAND), 1)
+        self.assertLess(
+            verifier.index("owner-local closeout evidence"),
+            verifier.index(GLOBAL_PROBE_AUDIT_COMMAND),
+        )
+
+    def test_delivery_report_templates_retain_probe_capacity_and_closeout(self) -> None:
+        for skill in ("start-impl", "impl-verify"):
+            text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(skill=skill):
+                self.assertEqual(self.missing_report_probe_fields(text), [])
+                for field in REPORT_PROBE_FIELDS:
+                    self.assertEqual(text.count(field), 1, field)
+                    self.assertEqual(
+                        self.missing_report_probe_fields(text.replace(field, "", 1)),
+                        [field],
+                    )
+                expected_command = (
+                    INTEGRATOR_PROBE_COMMAND
+                    if skill == "start-impl"
+                    else VERIFIER_PROBE_COMMAND
+                )
+                self.assertIn(expected_command, text)
+                self.assertIn("observed pre/post bytes", " ".join(text.split()))
+                self.assertIn("live-owner concurrency", " ".join(text.split()))
 
     def test_no_active_instruction_contains_an_executable_clone_route(self) -> None:
         records = tracked_markdown_records()
@@ -1259,7 +1446,9 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             NO_WRITE_VERBS.search(self.copied_executor_section()),
             "worker brief no longer preserves the shared working-directory write ban",
         )
-        self.assertIn("common Git administration is shared", self.lifecycle_contract())
+        self.assertIn(
+            "common git administration is shared", self.lifecycle_contract().casefold()
+        )
 
     def test_fresh_worker_and_verifier_batches_close_owned_metadata_only(
         self,
@@ -1290,6 +1479,11 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                         owner,
                         ref=base_sha,
                         temporary_root=platform_temp,
+                        capacity_limits=scratch_workspace.CapacityLimits(
+                            max_live_owners=2,
+                            max_managed_bytes=10_000_000,
+                            min_free_bytes=1,
+                        ),
                     ) as workspace,
                     workspace.operation() as checkout,
                 ):
@@ -1331,26 +1525,13 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             )
             if sys.platform == "darwin":
                 self.assertTrue(before[1])
-
-            with (
-                scratch_workspace.ScratchWorkspace(
-                    repository,
-                    "verifier:foreign-runtime-boundary",
-                    ref=base_sha,
-                    temporary_root=platform_temp,
-                ) as verifier,
-                verifier.operation() as checkout,
-            ):
-                self._write_host_metadata(
-                    checkout / ".DS_Store", b"owned-verifier-metadata\x00"
-                )
-
+            foreign = scratch_workspace.audit_workspace(
+                repository, temporary_root=platform_temp
+            )
             self.assertEqual(
                 (foreign_metadata.read_bytes(), self._xattr_snapshot(foreign_metadata)),
                 before,
-            )
-            foreign = scratch_workspace.audit_workspace(
-                repository, temporary_root=platform_temp
+                "the read-only audit changed foreign metadata",
             )
             self.assertFalse(foreign.is_ok(assert_clean=True), foreign.as_dict())
             self.assertEqual(foreign.managed_registered_count, 0)
