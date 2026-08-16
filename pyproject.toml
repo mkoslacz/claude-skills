@@ -63,7 +63,7 @@ select = ["F", "E4", "E7", "E9", "W", "B", "C4", "UP", "PERF", "PIE", "SIM"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["tools", "references/finding_guard.py"]
+files = ["tools", "references"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 strict = true

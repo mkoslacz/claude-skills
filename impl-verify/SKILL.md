@@ -49,7 +49,8 @@ source status, tracked/untracked bytes, index, local/shared Git configuration, r
 administration unchanged; then repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative estimate/method, observed pre/post bytes, live
 owner concurrency, any refusal, closeout, source integrity, and the final audit. Never fall back to
 source execution, another checkout route, or a private object store. Follow
-`references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary.
+`references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary. That boundary is
+macOS-only; on another host the route refuses before allocation, and the card records that refusal.
 
 ## INVOCATION CONTRACT
 
@@ -507,14 +508,14 @@ a colon here makes the checker demand a source finding for a heading that is onl
 
 ## GUIDELINES
 
-- **Verify the CODE, not declarations.** Don't trust comments like "TODO: done" — check whether the implementation actually exists.
-- **Run the tests** — if the project has a test runner, run it. `npm test`, `pytest`, `go test ./...`, `cargo test`. Real results > guesses.
-- **Be fair with "differently than plan"** — if the dev/agent chose a better solution than the card suggested, that's OK. Evaluate WHETHER the goal is achieved, not WHETHER the instruction was followed literally.
-- **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
-- **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
-- **Only emitted target IV lineage is input for impl-guide** — ordinary dirty card rows route back
-  to selective repair of the same guide, while a real `IV-nn` must be self-contained enough for
-  `/impl-guide` without additional research.
+- **Verify the CODE, not declarations.** Don't trust a "TODO: done" comment — check the code exists.
+- **Run the tests** — run its test runner (`npm test`, `pytest`, `go test ./...`, `cargo test`); real results beat guesses.
+- **Be fair with "differently than plan"** — a better solution than the card suggested is OK; evaluate whether the goal was achieved, not whether the instruction was followed literally.
+- **Don't generate false findings** — validation existing in a different file than the card suggested is not a finding.
+- **Severity must be realistic** — a missing edge-case test is ⚠️, not ❌; missing auth on a public endpoint is ❌.
+- **Only emitted target IV lineage is input for impl-guide** — ordinary dirty rows route back to
+  selective repair of the same guide; a real `IV-nn` must be self-contained enough for
+  `/impl-guide` without more research.
 
 ## NEXT STEP
 

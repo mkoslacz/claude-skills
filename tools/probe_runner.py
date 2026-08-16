@@ -78,6 +78,14 @@ results. The refusal covers the mutated run too, not only the baseline: a
 mutation that breaks the import collapses that side alone, and the difference
 then names the collapse instead of the assertion.
 
+A mutation can also shrink what it collects without ever printing a collapse
+marker — a deleted test method or a narrowed discovery pattern lowers `Ran N
+tests` on its own, so both runs clear `uncollected_reason` and an empty
+difference used to read as a passing `green-control`. So the probed count is
+compared against the baseline's rather than read alone, and a drop between them
+is refused (`collection-shrunk:`), because the loss can hide the very failure
+the probe exists to surface.
+
 Proportion is the other half of that same rule, and the direction the derivation
 error runs in when it is reversed: `unittest discover` over a tree with one
 unimportable module among many announces that collapse and still executes every
@@ -262,6 +270,7 @@ class Result:
     healed: tuple[str, ...] = ()
     baseline: tuple[str, ...] = ()
     ran: str = ""
+    baseline_ran: str = ""
 
     @property
     def ok(self) -> bool:
@@ -970,6 +979,12 @@ def measure(
                     f"{probe.target_path} carries no probe mutation",
                 ),
             )
+        baseline_count = reported_test_count(baseline_run.output)
+        # `uncollected_reason` above already returned "" for this output, which
+        # only happens once `reported_test_count` came back neither `None` nor
+        # zero — carried forward so the probed run below has something to be
+        # measured against, per `LCR-12`.
+        assert baseline_count is not None
         baseline = failing_tests(baseline_run.output)
         # The replacement is done on bytes, not on decoded text. `validate` reads
         # the target with universal newlines, so on a CRLF file a multi-line
@@ -1031,6 +1046,24 @@ def measure(
                 f"{probe.target_path} was restored byte-for-byte",
             ),
         )
+    probed_count = reported_test_count(run.output)
+    # Same proof as the baseline's `assert` above, taken on this output instead.
+    assert probed_count is not None
+    if probed_count < baseline_count:
+        return Result(
+            probe.probe_id,
+            "refused",
+            (
+                f"collection-shrunk: the mutation collected {probed_count} tests "
+                f"where the baseline collected {baseline_count}, so a set "
+                "difference taken now would be grounded on a suite the mutation "
+                "shrank rather than on the assertion — the loss can hide the very "
+                "failure the probe exists to surface; "
+                f"{probe.target_path} was restored byte-for-byte",
+            ),
+            ran=ran_count(run.output),
+            baseline_ran=str(baseline_count),
+        )
     probed = failing_tests(run.output)
     reddened = tuple(sorted(probed - baseline))
     healed = tuple(sorted(baseline - probed))
@@ -1046,6 +1079,7 @@ def measure(
         healed=healed,
         baseline=tuple(sorted(baseline)),
         ran=ran_count(run.output),
+        baseline_ran=str(baseline_count),
     )
 
 
@@ -1230,10 +1264,19 @@ def report(results: list[Result], spec: Spec) -> None:
     print("|---|---|---|---|")
     for result in results:
         reddened = ", ".join(result.reddened) or "—"
-        detail = "; ".join(result.reasons) or (
-            f"ran={result.ran}"
-            + (f"; healed {', '.join(result.healed)}" if result.healed else "")
-        )
+        # Both counts print whenever both are known — including alongside a
+        # refusal reason — so a mutation that shrank the collected set (`LCR-12`)
+        # shows the drop in the evidence table instead of only in prose.
+        parts = list(result.reasons)
+        if result.ran:
+            parts.append(
+                f"ran={result.ran}/{result.baseline_ran}"
+                if result.baseline_ran
+                else f"ran={result.ran}"
+            )
+        if result.healed:
+            parts.append(f"healed {', '.join(result.healed)}")
+        detail = "; ".join(parts) or "—"
         print(f"| `{result.probe_id}` | {result.verdict} | {reddened} | {detail} |")
 
 

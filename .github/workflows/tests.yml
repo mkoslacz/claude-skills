@@ -33,6 +33,10 @@ jobs:
         run: python -m coverage report --include='references/finding_guard.py' --fail-under=91
       - name: Python coverage floor — tools/
         run: python -m coverage report --include='tools/*' --fail-under=83
+      - name: Python coverage floor — scratch_workspace.py
+        run: python -m coverage report --include='references/scratch_workspace.py' --fail-under=78
+      - name: Python coverage floor — review-cycle-phase-contract.py
+        run: python -m coverage report --include='references/review-cycle-phase-contract.py' --fail-under=85
       - name: Compute lossless guard base
         id: guard-base
         run: |

@@ -637,6 +637,7 @@ CALLER_WORKSPACE_BYPASS = re.compile(
     r"ScratchWorkspace\s*\(|(?:workspace|verifier)\s*\.\s*operation\s*\("
 )
 EXECUTABLE_CLONE_ROUTE = re.compile(r"(?<![A-Za-z])git\s+clone\s+(?:--\S+\s+)*\S+")
+MARKDOWN_SECTION = re.compile(r"(?m)^#{1,6} ")
 GLOBAL_ZERO_ROUTE = re.compile(
     r"scratch_workspace\.py\s+audit\s+--repo\s+\S+\s+--assert-clean\b"
 )
@@ -2105,16 +2106,25 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
     @staticmethod
     def active_probe_route_defects(text: str) -> list[str]:
         """Lower-level executable routes that active instructions may never expose."""
-        text = " ".join(text.split())
+        joined = " ".join(text.split())
         defects = []
-        if DIRECT_PROBE_RUNNER.search(text):
+        if DIRECT_PROBE_RUNNER.search(joined):
             defects.append("direct-runner")
-        if CALLER_WORKSPACE_BYPASS.search(text):
+        if CALLER_WORKSPACE_BYPASS.search(joined):
             defects.append("workspace-bypass")
-        if (
-            "scratch_workspace.py" in text or "mutation-probe" in text
-        ) and EXECUTABLE_CLONE_ROUTE.search(text):
-            defects.append("clone-route")
+        # A clone is an alternative *probe route* only where it sits beside the probe
+        # subject, so this reads one Markdown section at a time rather than the whole
+        # document joined into a single string.  Document scope was over-broad: it
+        # cannot tell the toolkit's own `git clone` install instruction from a probe
+        # bypass once any other section names the module — which the published
+        # coverage-floor line now does, in a block three files must keep byte-identical.
+        for section in MARKDOWN_SECTION.split(text):
+            block = " ".join(section.split())
+            if (
+                "scratch_workspace.py" in block or "mutation-probe" in block
+            ) and EXECUTABLE_CLONE_ROUTE.search(block):
+                defects.append("clone-route")
+                break
         return defects
 
     @staticmethod
@@ -2261,6 +2271,16 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             "workspace-bypass", self.active_probe_route_defects(bypass_mutation)
         )
         self.assertIn("clone-route", self.active_probe_route_defects(clone_mutation))
+
+        # Section scope must stay load-bearing in both directions: a clone beside the
+        # probe subject is still a route, while one in an unrelated section is not.
+        same_section = "## Probe\nRun `git clone --local <target> /tmp/p` for scratch_workspace.py.\n"
+        split_sections = (
+            "## Install\nRun `git clone https://example.invalid/toolkit.git ~/toolkit`.\n"
+            "\n## Quality gates\nRun `coverage report --include='references/scratch_workspace.py'`.\n"
+        )
+        self.assertIn("clone-route", self.active_probe_route_defects(same_section))
+        self.assertNotIn("clone-route", self.active_probe_route_defects(split_sections))
 
     def test_every_documented_managed_route_uses_the_fixed_grammar(self) -> None:
         records = tracked_markdown_records()

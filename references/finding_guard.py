@@ -76,7 +76,11 @@ SEVERITY_HEADINGS = frozenset({"sev", "severity"})
 # day — the operator reads staleness off the column and the run stays testable.
 REPORT_STAMP = re.compile(r"-(\d{4})(\d{2})(\d{2})-\d{4}(?=[^/]*\.md$)")
 UNKNOWN_CELL = "—"
-HANDOFF_ITEM = re.compile(r"^-\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
+# CommonMark has three bullet markers and renders them identically; a scanner
+# that recognised only `-` read a `*` or `+` Handoff as zero fields, which
+# left `Artifact.active` False and dropped the whole artifact — findings
+# included — out of the graph (CR-02).
+HANDOFF_ITEM = re.compile(r"^[-*+]\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
 BACKTICK_REF = re.compile(
     rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
 )
@@ -202,9 +206,41 @@ class Analysis:
 # instead of restating it, and
 # `test_the_parser_is_configured_as_the_commonmark_preset` compares the
 # configured parser against the library's own preset, which is the half that
-# fails when someone reaches for `gfm-like`, `js-default` or `zero`.
+# fails when someone reaches for `gfm-like`, `js-default` or `zero`. That
+# comparison is now also what `_BLOCK_ONLY` below is measured against, in
+# configuration and over the whole corpus.
 PRESET = "commonmark"
 _COMMONMARK = MarkdownIt(PRESET)
+
+
+def _disable_inline(parser: MarkdownIt) -> None:
+    """Turn off the one core rule nothing in this module reads the output of.
+
+    `inline` walks every `inline` token the block pass produced and tokenizes
+    its emphasis runs, backtick spans and links into children. `_read_markdown`
+    opens none of them: it reads the `map` of the `QUOTED_BLOCKS` tokens and
+    `StateBlock`'s line marks, and the block pass has already fixed both by the
+    time this rule runs. Measured over the tracked corpus (`CR-08`), the
+    discarded half is about half the parse time — paid ~3.5× per artifact, at
+    every lifecycle step.
+
+    It takes the parser rather than building one so that the two instances this
+    module holds are constructed by the same expression on the same preset, and
+    this single named call is the whole of the difference between them.
+    `_COMMONMARK` is never passed here: it *is* the preset, pinned as such.
+    """
+    parser.core.ruler.disable("inline")
+
+
+# The reader's own parser. A second instance rather than a rule disabled on the
+# shared one, because disabling a rule on `_COMMONMARK` would (correctly) redden
+# the assertion that pins it against the library's `commonmark`, and that pin is
+# what every rule in this module rests on. The two are not assumed to agree:
+# `test_both_parsers_read_every_tracked_document_identically` runs
+# `_read_markdown` over every tracked `*.md` with each instance and compares the
+# whole of what it returns, which is the assertion that makes this safe.
+_BLOCK_ONLY = MarkdownIt(PRESET)
+_disable_inline(_BLOCK_ONLY)
 
 # The block types whose contents CommonMark does **not** parse as Markdown, so
 # no line inside one can carry lifecycle identity. That is the meaning; the
@@ -267,6 +303,11 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     blockquote. The value keeps the block's first line so `_swallowed_lifecycle`
     can name what ate a report's content.
 
+    Both halves are read off `_BLOCK_ONLY`, which is `_COMMONMARK`'s preset with
+    the core rule producing neither of them turned off. Nothing here parses less
+    Markdown for it: the block structure is the same block structure, measured
+    file by file over the whole corpus.
+
     `setdefault` and `min(end, len(lines))` are both **defensive**, and the
     honest reading is that neither branch has a reachable input here (`IV-17`):
     CommonMark gives these three token types no children, so none of them can
@@ -277,9 +318,9 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     first, and the outermost-wins rule these two expressions encode would then
     have a subject.
     """
-    state = StateCore(content, _COMMONMARK, {})
-    _COMMONMARK.core.process(state)
-    block = StateBlock(state.src, _COMMONMARK, state.env, [])
+    state = StateCore(content, _BLOCK_ONLY, {})
+    _BLOCK_ONLY.core.process(state)
+    block = StateBlock(state.src, _BLOCK_ONLY, state.env, [])
     lines = [
         state.src[block.bMarks[index] : block.eMarks[index]]
         for index in range(block.lineMax)
@@ -1276,11 +1317,32 @@ def analyze(root: Path) -> Analysis:
     return Analysis(artifacts, errors)
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
-    """Run a git subcommand with a 60-second timeout.
+# `git status`/`diff`/`ls-files` all honour the target repository's own
+# `core.fsmonitor`, which names an executable program the repository's
+# author controls — and this guard's mandated flow runs *inside* the
+# audited project. Without this, opening a tampered checkout and running
+# the toolkit's own mandated gate executes that repository's chosen
+# program as the operator, silently, with exit 0 (CR-01).
+# `references/scratch_workspace.py` defines the identical `-c
+# core.fsmonitor=false` for exactly this reason; `_git` gets the same
+# insulation rather than a locally invented one.
+#
+# Nothing broader is stripped here. Blanket-discarding `GIT_*` or disabling
+# global configuration — as the managed-probe module does, for its own,
+# narrower purpose — would also drop `safe.directory`, which legitimately
+# lives in global config and is what lets an operator run this guard
+# against a checkout owned by another user. This module only ever reads a
+# repository, so the executable hook is the one thing worth closing.
+_HOST_GIT_CONFIG = ("-c", "core.fsmonitor=false")
 
-    Returns a CompletedProcess on success or a timeout error string on
-    TimeoutExpired, which is routed through the normal error channel.
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
+    """Run a git subcommand with a 60-second timeout, insulated from the
+    target repository's `core.fsmonitor`.
+
+    Returns a CompletedProcess on success, a timeout error string on
+    TimeoutExpired, or an OSError message string (e.g., when git is not found),
+    all routed through the normal error channel.
 
     THE INVARIANT: no caller may touch `.returncode` or `.stdout` on this
     return value without first ruling out the `str` case — a caller that
@@ -1310,7 +1372,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
     """
     try:
         return subprocess.run(
-            ["git", "-C", str(root), *args],
+            ["git", *_HOST_GIT_CONFIG, "-C", str(root), *args],
             check=False,
             capture_output=True,
             text=True,
@@ -1318,6 +1380,8 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} timed out (60s)"
+    except OSError as e:
+        return f"git not found ({e.strerror})"
 
 
 def _default_base(root: Path) -> tuple[str | None, list[str]]:

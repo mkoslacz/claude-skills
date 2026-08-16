@@ -8,6 +8,7 @@ and when unrelated temporary data sits beside the toolkit's exact managed prefix
 
 from __future__ import annotations
 
+import ast
 import contextlib
 from collections.abc import Callable
 import io
@@ -597,6 +598,94 @@ with ScratchWorkspace(
             )
         )
 
+    def test_teardown_survives_a_child_left_unwritable_directory(self) -> None:
+        """An unwritable leftover no longer wedges the repository for every later probe."""
+        with ScratchWorkspace(
+            self.repository,
+            "worker:unwritable-residue",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            wedge = path / "child-left-unwritable"
+            wedge.mkdir()
+            (wedge / "residue.txt").write_text("child residue\n", encoding="utf-8")
+            # An ordinary outcome for an arbitrary project's test suite: `git clean -ffdx`
+            # exits 1 here, and teardown used to abandon the lease on that exit.
+            wedge.chmod(0o500)
+        self.assertFalse(path.exists())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:after-unwritable-residue",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as later:
+            self.assertTrue(later.prepare().is_dir())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_unwritable_repair_runs_only_after_the_registered_row_proof(self) -> None:
+        """The chmod walk is charged to a proven lease, never to an unproven path."""
+        identity = resolve_repository(self.repository)
+        order: list[str] = []
+        original_registered_row = scratch_workspace._registered_row
+        original_restore = scratch_workspace._restore_owner_directory_access
+
+        def record_row(*args: object, **kwargs: object) -> object:
+            order.append("registered-row")
+            return original_registered_row(*args, **kwargs)  # type: ignore[arg-type]
+
+        def record_restore(*args: object, **kwargs: object) -> object:
+            order.append("restore")
+            return original_restore(*args, **kwargs)  # type: ignore[arg-type]
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:restore-ordering",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            workspace.prepare()
+            with (
+                mock.patch.object(
+                    scratch_workspace, "_registered_row", side_effect=record_row
+                ),
+                mock.patch.object(
+                    scratch_workspace,
+                    "_restore_owner_directory_access",
+                    side_effect=record_restore,
+                ),
+            ):
+                workspace.close()
+        self.assertIn("restore", order)
+        self.assertIn("registered-row", order)
+        self.assertLess(order.index("registered-row"), order.index("restore"), order)
+
+        foreign = self.platform_temp / "foreign-unwritable"
+        (foreign / "locked").mkdir(parents=True)
+        (foreign / "locked" / "control.txt").write_text("foreign\n", encoding="utf-8")
+        (foreign / "locked").chmod(0o500)
+        try:
+            with self.assertRaises(ScratchWorkspaceSafetyError):
+                scratch_workspace._remove_registered_path(
+                    identity,
+                    managed_root_for(identity, self.platform_temp),
+                    foreign,
+                    "not a lease",
+                )
+            self.assertEqual(stat.S_IMODE(os.lstat(foreign / "locked").st_mode), 0o500)
+        finally:
+            (foreign / "locked").chmod(0o700)
+
     def test_teardown_revalidates_the_row_after_clean_before_unlock(self) -> None:
         """A changed lease after exact clean is preserved without unlock or remove."""
         identity = resolve_repository(self.repository)
@@ -1147,6 +1236,59 @@ print("nested-config-stable", config_path.read_bytes() == before)
             )
         )
 
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
+    def test_child_path_prepend_shadows_only_git(self) -> None:
+        """The developer `bin` prepend no longer replaces the operator's own interpreter."""
+        developer_git = Path(scratch_workspace._child_git_executable())
+        operator_python = shutil.which("python3")
+        self.assertIsNotNone(operator_python, "this host has no bare python3 to shadow")
+        assert operator_python is not None
+        script = (
+            "import os, shutil, sys\n"
+            "print('interpreter', os.path.realpath(sys.executable))\n"
+            "print('resolved-git', shutil.which('g' + 'it'))\n"
+            "print('path', os.environ['PATH'])\n"
+        )
+        with ScratchWorkspace(
+            self.repository,
+            "worker:child-path-shim",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            completed = workspace.run(("python3", "-c", script))
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            reported = dict(
+                line.split(" ", 1) for line in completed.stdout.splitlines() if line
+            )
+            shims = (
+                workspace.checkout_path / scratch_workspace._CHILD_SHIM_DIRECTORY_NAME
+            )
+            # The prepended directory is the whole boundary: only what it contains can be
+            # resolved ahead of the operator's own entries.
+            self.assertEqual(
+                sorted(item.name for item in shims.iterdir()), ["git"], str(shims)
+            )
+            entries = reported["path"].split(os.pathsep)
+            self.assertEqual(entries[0], os.fspath(shims))
+            self.assertNotIn(os.fspath(developer_git.parent), entries)
+            # The shadowed `git` still reaches the developer binary, never the xcrun shim,
+            # while a bare `python3` reaches the operator's own interpreter.
+            resolved_git = os.path.realpath(reported["resolved-git"])
+            self.assertEqual(
+                resolved_git, os.path.realpath(developer_git), completed.stdout
+            )
+            self.assertNotEqual(resolved_git, "/usr/bin/git")
+            self.assertEqual(
+                reported["interpreter"],
+                os.path.realpath(operator_python),
+                completed.stdout,
+            )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
     def test_materialization_preserves_controlled_global_and_repository_config(
         self,
     ) -> None:
@@ -1341,6 +1483,458 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertFalse(thread.is_alive(), "peer capacity admission did not finish")
         self.assertEqual(peer_errors, [])
         self.assertTrue(family.is_dir())
+
+    def test_capacity_walk_treats_a_vanished_peer_entry_as_benign(self) -> None:
+        """A live peer's file vanishing mid-walk no longer refuses an unrelated owner."""
+        peer = ScratchWorkspace(
+            self.repository,
+            "worker:churning-peer",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with peer:
+            peer_path = peer.prepare()
+            victim = peer_path / "vanishes-mid-walk.txt"
+            victim.write_text("about to vanish\n", encoding="utf-8")
+
+            original_lstat = os.lstat
+            vanished = False
+
+            def flaky_lstat(target: object, *args: object, **kwargs: object) -> object:
+                nonlocal vanished
+                if not vanished and Path(os.fspath(target)) == victim:  # type: ignore[arg-type]
+                    vanished = True
+                    raise FileNotFoundError(2, "No such file or directory", victim)
+                return original_lstat(target, *args, **kwargs)  # type: ignore[arg-type]
+
+            with (
+                mock.patch.object(
+                    scratch_workspace.os, "lstat", side_effect=flaky_lstat
+                ),
+                ScratchWorkspace(
+                    self.repository,
+                    "worker:unrelated-owner",
+                    ref=self.base_sha,
+                    temporary_root=self.platform_temp,
+                ) as owner,
+            ):
+                owner_path = owner.prepare()
+                self.assertTrue(vanished, "the simulated concurrent delete never ran")
+                self.assertTrue(owner_path.is_dir())
+                evidence = owner.admission_evidence
+                self.assertIsNotNone(evidence)
+                assert evidence is not None
+                self.assertTrue(evidence.admitted, evidence.as_dict())
+
+            # A real, non-vanishing failure on the identical walk must still refuse.
+            def broken_lstat(target: object, *args: object, **kwargs: object) -> object:
+                if Path(os.fspath(target)) == victim:  # type: ignore[arg-type]
+                    raise PermissionError(13, "Permission denied", victim)
+                return original_lstat(target, *args, **kwargs)  # type: ignore[arg-type]
+
+            with mock.patch.object(
+                scratch_workspace.os, "lstat", side_effect=broken_lstat
+            ):
+                self.assertTrue(
+                    scratch_workspace._path_metadata(victim.parent)[2],
+                    "a genuine permission failure must still set failed",
+                )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_every_module_subprocess_carries_an_explicit_bound(self) -> None:
+        """No call in this module may wait on a child or on Git without a deadline."""
+        source = Path(scratch_workspace.__file__).resolve().read_text(encoding="utf-8")
+        unbounded = [
+            node.lineno
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "subprocess"
+            and node.func.attr in {"run", "Popen"}
+            and not any(keyword.arg == "timeout" for keyword in node.keywords)
+        ]
+        self.assertEqual(unbounded, [], f"unbounded subprocess calls at {unbounded}")
+        # The bound is chosen by what the command materializes, not by its call site.
+        self.assertEqual(
+            scratch_workspace._git_timeout_seconds(["rev-parse", "--show-toplevel"]),
+            scratch_workspace.GIT_PLUMBING_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            scratch_workspace._git_timeout_seconds(
+                ["worktree", "list", "--porcelain", "-z"]
+            ),
+            scratch_workspace.GIT_PLUMBING_TIMEOUT_SECONDS,
+        )
+        for materializing in (
+            ["-c", "core.hooksPath=/dev/null", "clean", "-ffdx"],
+            ["-c", "core.symlinks=true", "reset", "--hard", self.base_sha],
+            ["worktree", "add", "--detach", "/somewhere", self.base_sha],
+            ["worktree", "remove", "--force", "/somewhere"],
+        ):
+            with self.subTest(command=materializing):
+                self.assertEqual(
+                    scratch_workspace._git_timeout_seconds(materializing),
+                    scratch_workspace.GIT_CHECKOUT_TIMEOUT_SECONDS,
+                )
+
+    def test_a_stuck_git_and_a_held_registry_lock_both_refuse_by_name(self) -> None:
+        """One wedged peer must not hang every other owner of the repository forever."""
+        identity = resolve_repository(self.repository)
+
+        def hang(*_args: object, **kwargs: object) -> object:
+            raise subprocess.TimeoutExpired(
+                cmd=["git"], timeout=float(kwargs.get("timeout") or 0.0)
+            )
+
+        with (
+            mock.patch.object(scratch_workspace.subprocess, "run", side_effect=hang),
+            self.assertRaisesRegex(ScratchWorkspaceError, "exceeded its 60s bound"),
+        ):
+            scratch_workspace._run_git(self.repository, ["rev-parse", "HEAD"])
+
+        released = threading.Event()
+        acquired = threading.Event()
+        failures: list[BaseException] = []
+
+        def hold_the_lock() -> None:
+            try:
+                with scratch_workspace._registry_transaction(identity):
+                    acquired.set()
+                    released.wait(30)
+            except BaseException as error:  # pragma: no cover - reported by the test
+                failures.append(error)
+                acquired.set()
+
+        holder = threading.Thread(target=hold_the_lock)
+        holder.start()
+        try:
+            self.assertTrue(acquired.wait(30), "the peer never took the registry lock")
+            # A different thread's `flock` is a different descriptor, but the process-local
+            # reentrancy guard is not: take the deadline on a real second process instead.
+            waiter = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys\n"
+                    "sys.path.insert(0, sys.argv[1])\n"
+                    "from references import scratch_workspace\n"
+                    "scratch_workspace.REGISTRY_LOCK_TIMEOUT_SECONDS = 0.5\n"
+                    "identity = scratch_workspace.resolve_repository(sys.argv[2])\n"
+                    "try:\n"
+                    "    with scratch_workspace._registry_transaction(identity):\n"
+                    "        print('unexpectedly acquired')\n"
+                    "except scratch_workspace.ScratchWorkspaceSafetyError as error:\n"
+                    "    print('refused', error)\n",
+                    os.fspath(Path(__file__).resolve().parents[1]),
+                    os.fspath(self.repository),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+        finally:
+            released.set()
+            holder.join(30)
+        self.assertEqual(failures, [])
+        self.assertEqual(waiter.returncode, 0, waiter.stderr)
+        self.assertIn("refused", waiter.stdout)
+        self.assertIn("still held after 0.5s", waiter.stdout)
+        self.assertNotIn("unexpectedly acquired", waiter.stdout)
+
+    def test_run_probes_timeout_reaches_the_child(self) -> None:
+        """`run-probes --timeout` is the CLI lever for the child's own wall-clock bound."""
+        self.assertEqual(
+            scratch_workspace._positive_number("2.5"),
+            2.5,
+        )
+        for rejected in ("0", "-1", "nope", "inf"):
+            with (
+                self.subTest(value=rejected),
+                self.assertRaises(scratch_workspace.argparse.ArgumentTypeError),
+            ):
+                scratch_workspace._positive_number(rejected)
+
+        seen: list[float | None] = []
+
+        def record(
+            _self: _ScratchWorkspace, *_args: object, **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            seen.append(kwargs.get("timeout"))  # type: ignore[arg-type]
+            raise ScratchWorkspaceError("probe child stopped before execution")
+
+        with mock.patch.object(_ScratchWorkspace, "run", record):
+            status, payload = scratch_workspace._run_probes(
+                repository=self.repository,
+                ref=self.base_sha,
+                owner="worker:timeout-plumbing",
+                specs=("owned.txt",),
+                overlays=(),
+                limits=_TEST_CAPACITY,
+                child_timeout=3.5,
+                temporary_root=self.platform_temp,
+            )
+        self.assertEqual(status, 1)
+        self.assertEqual(seen, [3.5])
+        self.assertEqual(payload["child_timeout_seconds"], 3.5)
+
+    def test_capacity_admission_charges_only_the_owners_own_checkout(self) -> None:
+        """A peer's mid-allocation write no longer mischarges or removes this owner's checkout."""
+        peer = ScratchWorkspace(
+            self.repository,
+            "worker:capacity-peer",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with peer:
+            peer_path = peer.prepare()
+            noisy_bytes = b"x" * (4 * (1 << 20))
+
+            def noisy_estimator(
+                identity: scratch_workspace.RepositoryIdentity,
+                base_sha: str,
+                allocation_root: Path,
+            ) -> scratch_workspace.CheckoutEstimate:
+                (peer_path / "peer-mid-allocation-write.bin").write_bytes(noisy_bytes)
+                return scratch_workspace._estimate_checkout_capacity(
+                    identity, base_sha, allocation_root
+                )
+
+            with ScratchWorkspace(
+                self.repository,
+                "worker:capacity-owner",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+                _capacity_estimator=noisy_estimator,
+            ) as owner:
+                owner_path = owner.prepare()
+                self.assertTrue(owner_path.is_dir())
+                evidence = owner.admission_evidence
+                self.assertIsNotNone(evidence)
+                assert evidence is not None
+                self.assertTrue(evidence.admitted, evidence.as_dict())
+                self.assertIsNone(evidence.refusal_reason)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def _fixture_repository(self, name: str) -> tuple[Path, str]:
+        """One independent disposable repository for an estimator-shape case."""
+        repository = self.temp_root / name
+        self._git("init", "-q", repository)
+        self._git("-C", repository, "config", "user.email", "tests@example.invalid")
+        self._git("-C", repository, "config", "user.name", "Scratch Workspace Tests")
+        (repository / "tracked.txt").write_bytes(b"line\n" * 1_000)
+        self._git("-C", repository, "add", ".")
+        self._git("-C", repository, "commit", "-qm", "base")
+        return repository, self._git(
+            "-C", repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+    def test_estimator_bounds_the_ordinary_production_repository_shapes(self) -> None:
+        """`* text=auto` and a submodule allocate instead of refusing before allocation."""
+        (self.repository / ".gitattributes").write_text(
+            "* text=auto\n", encoding="utf-8"
+        )
+        (self.repository / "crlf-candidate.txt").write_bytes(b"line\n" * 5_000)
+        self._git(
+            "-C",
+            self.repository,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{self.base_sha},vendor/submodule",
+        )
+        self._git("-C", self.repository, "add", ".gitattributes", "crlf-candidate.txt")
+        self._git("-C", self.repository, "commit", "-qm", "text=auto plus a submodule")
+        base = self._git("-C", self.repository, "rev-parse", "HEAD").stdout.strip()
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:production-shapes",
+            ref=base,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn("CRLF worst case", estimate.method)
+            self.assertIn("1 submodule entries", estimate.method)
+            self.assertTrue((path / "vendor" / "submodule").is_dir())
+            # The bound is only useful if it is never smaller than what landed on disk.
+            _logical, allocated, failed = scratch_workspace._path_metadata(path)
+            self.assertFalse(failed)
+            self.assertIsNotNone(allocated)
+            assert allocated is not None
+            self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+            if sys.platform == "darwin":
+                completed = workspace.run(
+                    (sys.executable, "-c", "print('probed')"),
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn("probed", completed.stdout)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_estimator_still_refuses_only_the_unboundable_transforms(self) -> None:
+        """A size a Git query cannot bound is named, never silently estimated wrong."""
+        cases = (
+            (
+                "working-tree-encoding",
+                lambda repository: (repository / ".gitattributes").write_text(
+                    "tracked.txt working-tree-encoding=UTF-16\n", encoding="utf-8"
+                ),
+                None,
+                "working-tree-encoding checkout transform",
+            ),
+            (
+                "custom-filter",
+                lambda repository: (repository / ".gitattributes").write_text(
+                    "tracked.txt filter=custom\n", encoding="utf-8"
+                ),
+                None,
+                "custom checkout filters",
+            ),
+            (
+                "sparse-checkout",
+                None,
+                ("core.sparseCheckout", "true"),
+                "core.sparseCheckout materializes only part",
+            ),
+        )
+        for name, write_attributes, config, expected in cases:
+            with self.subTest(case=name):
+                repository, base = self._fixture_repository(f"estimator-{name}")
+                if write_attributes is not None:
+                    write_attributes(repository)
+                    self._git("-C", repository, "add", ".gitattributes")
+                    self._git("-C", repository, "commit", "-qm", name)
+                    base = self._git(
+                        "-C", repository, "rev-parse", "HEAD"
+                    ).stdout.strip()
+                if config is not None:
+                    self._git("-C", repository, "config", *config)
+                with self.assertRaisesRegex(ScratchWorkspaceSafetyError, expected):
+                    scratch_workspace._estimate_checkout_capacity(
+                        resolve_repository(repository), base, self.platform_temp
+                    )
+
+        # A disabled sparse checkout is ordinary configuration and must not refuse.
+        repository, base = self._fixture_repository("estimator-sparse-disabled")
+        self._git("-C", repository, "config", "core.sparseCheckout", "false")
+        self._git("-C", repository, "config", "core.autocrlf", "true")
+        estimate = scratch_workspace._estimate_checkout_capacity(
+            resolve_repository(repository), base, self.platform_temp
+        )
+        self.assertIn("repository line-ending config expands=True", estimate.method)
+        self.assertIn(
+            "CRLF worst case (every LF doubled) applied to 1 paths", estimate.method
+        )
+
+    def test_post_allocation_capacity_refusal_still_uses_root_wide_totals(self) -> None:
+        """max-managed-bytes and min-free-bytes remain genuinely global post-checks."""
+        peer = ScratchWorkspace(
+            self.repository,
+            "worker:global-limit-peer",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with peer:
+            peer_path = peer.prepare()
+            identity = resolve_repository(self.repository)
+            root = managed_root_for(identity, self.platform_temp)
+            baseline = scratch_workspace._capacity_snapshot(identity, root)
+            # Leave enough headroom for the new owner's own small estimated checkout,
+            # but not enough once the peer's mid-allocation write also lands on the root.
+            tight_limits = CapacityLimits(
+                max_live_owners=32,
+                max_managed_bytes=baseline.allocated_bytes + (1 << 20),
+                min_free_bytes=1,
+            )
+            noisy_bytes = b"x" * (2 * (1 << 20))
+
+            def noisy_estimator(
+                identity: scratch_workspace.RepositoryIdentity,
+                base_sha: str,
+                allocation_root: Path,
+            ) -> scratch_workspace.CheckoutEstimate:
+                (peer_path / "peer-mid-allocation-write.bin").write_bytes(noisy_bytes)
+                return scratch_workspace._estimate_checkout_capacity(
+                    identity, base_sha, allocation_root
+                )
+
+            owner = ScratchWorkspace(
+                self.repository,
+                "worker:global-limit-owner",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+                capacity_limits=tight_limits,
+                _capacity_estimator=noisy_estimator,
+            )
+            with (
+                self.assertRaises(scratch_workspace.CapacityAdmissionError) as caught,
+                owner,
+            ):
+                owner.prepare()
+            self.assertEqual(
+                caught.exception.evidence.refusal_reason,
+                "post-allocation-managed-bytes-exceeded",
+            )
+            self.assertIsNone(owner.path)
+
+        calls = 0
+
+        def draining_disk_usage(_path: Path) -> tuple[int, int, int]:
+            nonlocal calls
+            calls += 1
+            # The first call is the pre-mutation `free_before` reading; every call after
+            # models free space draining below the reserve once the checkout lands.
+            free = (1 << 30) if calls == 1 else 0
+            return (1 << 30, 0, free)
+
+        drained_owner = ScratchWorkspace(
+            self.repository,
+            "worker:global-free-space-owner",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            capacity_limits=CapacityLimits(
+                max_live_owners=32, max_managed_bytes=1 << 40, min_free_bytes=1
+            ),
+            _disk_usage_reader=draining_disk_usage,
+        )
+        with (
+            self.assertRaises(scratch_workspace.CapacityAdmissionError) as caught,
+            drained_owner,
+        ):
+            drained_owner.prepare()
+        self.assertEqual(
+            caught.exception.evidence.refusal_reason,
+            "post-allocation-free-space-reserve",
+        )
+        self.assertIsNone(drained_owner.path)
+
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
 
     def test_concurrent_distinct_owners_and_same_owner_race_are_bounded(self) -> None:
         """Distinct live owners isolate paths; a same-owner race can register only one."""
@@ -1752,6 +2346,128 @@ except BaseException as error:
         self.assertTrue(any("owner-path-mismatch" in item for item in audit.violations))
         self.assertIn(duplicate_owner, audit.duplicate_owners)
 
+    def test_recovery_reclaims_a_stale_lease_whose_checkout_directory_is_gone(
+        self,
+    ) -> None:
+        """A reaped checkout directory no longer wedges the repository for every later probe."""
+        crashed = self._crash_owner("worker:vanished-directory")
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        stale_path = root / scratch_workspace._owner_path_name(
+            "worker:vanished-directory"
+        )
+        self.assertTrue(stale_path.is_dir())
+        shutil.rmtree(stale_path)
+
+        stuck = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(stuck.is_ok(), stuck.as_dict())
+        self.assertTrue(
+            any("missing-or-symlinked-path" in item for item in stuck.violations)
+        )
+
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(report.reclaimed, (stale_path,))
+        self.assertEqual(report.preserved, ())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:next-after-vanished-reclaim",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as next_owner:
+            allocated = next_owner.prepare()
+            self.assertTrue(allocated.is_dir())
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_recovery_of_a_missing_path_still_preserves_every_ambiguous_lease(
+        self,
+    ) -> None:
+        """A vanished directory alone is reclaimable; every other defect still refuses."""
+        identity = resolve_repository(self.repository)
+
+        live_owner = "worker:vanished-but-live"
+        live_path = self._add_fixture_worktree(
+            scratch_workspace._owner_path_name(live_owner),
+            Lease(
+                identity.value,
+                live_owner,
+                os.getpid(),
+                # This process is alive with this exact start identity, so the lease is
+                # "live" even though its checkout directory below is about to vanish.
+                ScratchWorkspace(
+                    self.repository,
+                    "worker:vanished-but-live-identity",
+                    ref=self.base_sha,
+                    temporary_root=self.platform_temp,
+                ).lease.process_start,
+                "1" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        shutil.rmtree(live_path)
+
+        unprovable_owner = "worker:vanished-but-unprovable"
+        unprovable_path = self._add_fixture_worktree(
+            scratch_workspace._owner_path_name(unprovable_owner),
+            Lease(
+                identity.value,
+                unprovable_owner,
+                os.getpid(),
+                "definitely-not-this-process",
+                "2" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        shutil.rmtree(unprovable_path)
+
+        foreign_owner = "worker:vanished-but-foreign"
+        foreign_path = self._add_fixture_worktree(
+            scratch_workspace._owner_path_name(foreign_owner),
+            Lease(
+                f"sha256:{'9' * 64}",
+                foreign_owner,
+                99_999_999,
+                "dead-process",
+                "3" * 32,
+                self.base_sha,
+            ).to_reason(),
+        )
+        shutil.rmtree(foreign_path)
+
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(report.reclaimed, ())
+        self.assertEqual(
+            set(report.preserved), {live_path, unprovable_path, foreign_path}
+        )
+        remaining = {
+            record.path.absolute()
+            for record in scratch_workspace.list_worktree_records(identity)
+        }
+        self.assertIn(live_path.absolute(), remaining)
+        self.assertIn(unprovable_path.absolute(), remaining)
+        self.assertIn(foreign_path.absolute(), remaining)
+
+        audit = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(audit.is_ok(), audit.as_dict())
+        self.assertTrue(any("lease-unprovable" in item for item in audit.violations))
+        self.assertTrue(
+            any("foreign-repository-lease" in item for item in audit.violations)
+        )
+
     def test_bloat_audit_proves_one_common_object_store_and_zero_residue(self) -> None:
         """Linked worktrees share one common directory; a control has independent stores."""
         with (
@@ -2046,6 +2762,98 @@ with ScratchWorkspace(
                         self.repository, temporary_root=self.platform_temp
                     ).is_ok(assert_clean=True)
                 )
+
+    def test_sigint_mid_allocation_releases_the_checkout_without_exit_cleanup(
+        self,
+    ) -> None:
+        """A SIGINT after registration but before `_allocate` returns still releases it.
+
+        `signal_script` above proves the already-working case: a SIGINT delivered once
+        `prepare()` has already returned relies on the normal `with` exit calling `close()`
+        with an exact path.  This drives the interrupt while still inside `_allocate` — the
+        exact window `_path` used to stay `None` through — so the release can only have come
+        from the allocation guard or the handler's own reentrant `close()`, never `__exit__`
+        finding a path it was handed after the fact.
+        """
+        script = """
+from pathlib import Path
+import os
+import signal
+import sys
+from references.scratch_workspace import CapacityLimits, ScratchWorkspace
+
+original_materialize = ScratchWorkspace._materialize_overlay
+
+
+def interrupt_after_registration(self, *args, **kwargs):
+    os.kill(os.getpid(), signal.SIGINT)
+    return original_materialize(self, *args, **kwargs)
+
+
+ScratchWorkspace._materialize_overlay = interrupt_after_registration
+
+with ScratchWorkspace(
+    Path(sys.argv[1]),
+    'worker:interrupted-mid-allocation',
+    ref=sys.argv[2],
+    capacity_limits=CapacityLimits(32, 1 << 40, 1),
+    temporary_root=Path(sys.argv[3]),
+) as workspace:
+    workspace.prepare()
+"""
+        terminated = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                script,
+                os.fspath(self.repository),
+                self.base_sha,
+                os.fspath(self.platform_temp),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertNotEqual(
+            terminated.returncode, 0, terminated.stdout + terminated.stderr
+        )
+        self.assertIn("KeyboardInterrupt", terminated.stderr)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_interrupt_before_worktree_add_releases_nothing_and_does_not_error(
+        self,
+    ) -> None:
+        """An interrupt before `worktree add` has produced anything is a clean no-op."""
+
+        def interrupting_estimator(
+            identity: scratch_workspace.RepositoryIdentity,
+            base_sha: str,
+            allocation_root: Path,
+        ) -> scratch_workspace.CheckoutEstimate:
+            raise KeyboardInterrupt
+
+        workspace = ScratchWorkspace(
+            self.repository,
+            "worker:interrupted-before-add",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            _capacity_estimator=interrupting_estimator,
+        )
+        with self.assertRaises(KeyboardInterrupt), workspace:
+            workspace.prepare()
+        self.assertIsNone(workspace.path)
+        self.assertFalse(workspace.allocation_attempted)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
 
     def test_lease_schema_rejects_unsafe_or_partial_authority(self) -> None:
         """The lock reason is typed compact data, not an permissive marker surrogate."""

@@ -173,9 +173,11 @@ what the reading shows, and let the two stand next to each other.
 The closure was legitimate — an operator decision, a reviewed exemption, an accepted trade — and the
 observable the finding was about reads the same as at emission.
 
-**Worked example — `OP-03`, closed by `IMPL-26`.** The finding's entire subject was a 39,579 B
-mandatory invocation path. It closed by recording a reviewed exemption, a decision that was
-measurement-led and correct. `design-prototype/SKILL.md` is still 39,579 B.
+**Worked example — `OP-03`, closed by `IMPL-26`.** The finding's entire subject was
+`design-prototype/SKILL.md`'s mandatory invocation-byte measurement, recorded at 39,579 B when the
+finding was emitted. It closed by recording a reviewed exemption, a decision that was
+measurement-led and correct — `tools/skill_payload_budget.py` is the source for whatever the figure
+reads today, not a number restated here.
 
 **Class B is not an accusation.** Nobody did anything wrong, and the row does not ask for the
 decision to be revisited. It records that the cost the finding was about is unchanged, so the fact

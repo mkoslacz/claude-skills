@@ -2212,6 +2212,81 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             frozenset({repair_card}),
         )
 
+    def test_direct_origin_target_iv_refuses_an_unrelated_still_open_target_op(
+        self,
+    ) -> None:
+        """A planned OP this route cannot retain blocks the replan, never vanishes."""
+
+        repair_guide = "docs/impl-guides/direct-origin-subset-guide.md"
+        repair_card = f"{repair_guide}#IMPL-01"
+
+        def evidence_for(chain_head: str, target_iv: str) -> object:
+            return target_iv_replan_evidence(
+                CONTRACT,
+                guide=repair_guide,
+                source_reports=frozenset({chain_head}),
+                card_sources={repair_card: frozenset({target_iv, SOURCE_OP_01})},
+                direct_origin_provenance=CONTRACT.DirectTargetIVOriginProvenance(
+                    current_head=chain_head,
+                    direct_current_iv=target_iv,
+                    origin_card=CARD_B,
+                    direct_current_iv_cards=frozenset({CARD_B}),
+                    origin_op=SOURCE_OP_01,
+                    origin_card_sources=frozenset({SOURCE_OP_01}),
+                ),
+            )
+
+        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
+        widened = subject.pointers.target_open_refs | frozenset({SECOND_SOURCE_OP_01})
+        subject.pointers = CONTRACT.replace(
+            subject.pointers,
+            target_open_refs=widened,
+            global_open_set=subject.pointers.global_open_set
+            | frozenset({SECOND_SOURCE_OP_01}),
+            target_subset=widened,
+        )
+        subject.target_findings = subject.target_findings | frozenset(
+            {SECOND_SOURCE_OP_01}
+        )
+        before = (
+            subject.pointers,
+            subject.target_cards,
+            subject.target_findings,
+            dict(subject.open_target_ivs),
+            subject.phase,
+        )
+
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "only remaining target-open refs"
+        ):
+            subject.accept_target_iv_guide(
+                evidence=evidence_for(chain_head, target_iv),
+                target_cards=frozenset({repair_card}),
+                invocation_interface_cards=frozenset(),
+            )
+
+        self.assertEqual(
+            (
+                subject.pointers,
+                subject.target_cards,
+                subject.target_findings,
+                dict(subject.open_target_ivs),
+                subject.phase,
+            ),
+            before,
+        )
+
+        exact_subject, exact_head, exact_iv = direct_origin_target_iv_subject(CONTRACT)
+        exact_subject.accept_target_iv_guide(
+            evidence=evidence_for(exact_head, exact_iv),
+            target_cards=frozenset({repair_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        exact_two = frozenset({exact_iv, SOURCE_OP_01})
+        self.assertEqual(exact_subject.pointers.target_open_refs, exact_two)
+        self.assertEqual(exact_subject.pointers.target_subset, exact_two)
+        self.assertEqual(exact_subject.target_findings, exact_two)
+
     def test_direct_origin_target_iv_refusals_are_atomic(self) -> None:
         """Malformed roots, relations, and card sources never reset the branch."""
 
@@ -2716,6 +2791,12 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         finally:
             sys.modules.pop(exclusivity_name, None)
 
+        # The inherited-subset guard co-guards every state that leaves a target
+        # ref this route cannot retain, so a case whose own guard also protects
+        # such a state disables both, exactly as the global-open case below does.
+        subset_guard = (
+            "            if self.pointers.target_open_refs != exact_direct_origin_refs:"
+        )
         acceptance_mutations = (
             (
                 "current_head",
@@ -2738,6 +2819,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 "one_current_iv",
                 (
                     "            if target_ivs != frozenset({direct_origin.direct_current_iv}):",
+                    subset_guard,
                 ),
                 lambda contract, subject: (
                     setattr(
@@ -2855,6 +2937,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 "origin_target_open",
                 (
                     "            if direct_origin.origin_op not in self.pointers.target_open_refs:",
+                    subset_guard,
                 ),
                 lambda contract, subject: (
                     setattr(
@@ -2868,6 +2951,32 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     ),
                     evidence_for(contract),
                 )[1],
+                lambda _evidence: None,
+            ),
+            (
+                "exact_inherited_subset",
+                (subset_guard,),
+                lambda contract, subject: (
+                    setattr(
+                        subject,
+                        "target_findings",
+                        subject.target_findings | frozenset({SECOND_SOURCE_OP_01}),
+                    ),
+                    setattr(
+                        subject,
+                        "pointers",
+                        contract.replace(
+                            subject.pointers,
+                            target_open_refs=subject.pointers.target_open_refs
+                            | frozenset({SECOND_SOURCE_OP_01}),
+                            global_open_set=subject.pointers.global_open_set
+                            | frozenset({SECOND_SOURCE_OP_01}),
+                            target_subset=subject.pointers.target_subset
+                            | frozenset({SECOND_SOURCE_OP_01}),
+                        ),
+                    ),
+                    evidence_for(contract),
+                )[2],
                 lambda _evidence: None,
             ),
             (
@@ -6947,6 +7056,77 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         subject.declare_success()
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertEqual(subject.pointers.global_open_set, frozenset({legacy}))
+
+    def test_stalled_outcome_refuses_to_finish_and_cannot_launder_into_success(
+        self,
+    ) -> None:
+        """A terminator fired mid-outcome must not be laundered into success.
+
+        Reproduces the exact defect: an outcome is begun, a global stall fires
+        and blocks the machine, yet ``outcomes.current_source`` is still set.
+        Before the guard, ``finish_outcome`` would complete anyway and set
+        ``Phase.EFFECT_PLAN``, overwriting ``Phase.BLOCKED``; ``declare_success``
+        would then see a non-``BLOCKED`` phase and let the stop through.
+        """
+
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(subject, iteration=1)
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+        empty = subject.pointers.global_open_set
+        self.assertEqual(empty, frozenset())
+        first_quiet = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=empty,
+            current_open=empty,
+            target_subset=frozenset(),
+        )
+        self.assertIsNone(subject.record_iteration(first_quiet))
+        second_quiet = CONTRACT.IterationSnapshot.derive(
+            iteration=3,
+            previous_open=empty,
+            current_open=empty,
+            target_subset=frozenset(),
+        )
+        handover = subject.record_iteration(second_quiet)
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.STALL)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(subject.terminal_reason, CONTRACT.StopReason.STALL)
+        self.assertIsNotNone(subject.outcomes.current_source)
+
+        # Half one: the outcome begun before the stall must not be allowed to
+        # finish on the now-terminal machine.
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "already terminal"):
+            subject.finish_outcome(
+                outcome_report="docs/audits/outcome-source-20260808-1210.md",
+                emitted_effect_refs=(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertIsNotNone(subject.outcomes.current_source)
+
+        # Half two: even if some future path mutated ``phase`` away from
+        # BLOCKED while the terminator stayed fired -- exactly what the
+        # pre-fix ``finish_outcome`` did by setting ``Phase.EFFECT_PLAN`` --
+        # ``declare_success`` must still refuse, because it now gates on
+        # ``terminal_reason`` rather than on the phase label.
+        subject.phase = CONTRACT.Phase.EFFECT_PLAN
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "never success"):
+            subject.declare_success()
 
 
 class SevenSourceForwardDeliveryTests(unittest.TestCase):

@@ -957,6 +957,31 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("tools", source)
         self.assertIn("references", source)
 
+    def test_mypy_files_pins_tools_and_references(self) -> None:
+        """IMPL-16: the mypy strict gate must open every .py file under tools/
+        and references/. The `files` config was narrowed to only
+        `["tools", "references/finding_guard.py"]`, so the two largest modules
+        (scratch_workspace.py and review-cycle-phase-contract.py) were never
+        opened, and mypy's follow-imports did not reach them. Both pass `--strict`
+        when checked directly, so the gate was being declined at zero cost.
+
+        This test pins the list so the next module added to `references/` cannot
+        escape the same way. Parsed with `tomllib`, never grepped, so a reordering
+        or an added comment cannot defeat the assertion.
+        """
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        files = config.get("tool", {}).get("mypy", {}).get("files", [])
+        self.assertIn("tools", files, "tools/ must be included in mypy files config")
+        self.assertIn(
+            "references", files, "references/ must be included in mypy files config"
+        )
+        # Verify that the directory form reaches the hyphenated file
+        self.assertTrue(
+            (ROOT / "references" / "review-cycle-phase-contract.py").is_file(),
+            "references/review-cycle-phase-contract.py should exist to verify "
+            "the directory form can reach hyphenated names",
+        )
+
 
 class DocumentedTemplateTests(unittest.TestCase):
     """The templates the delivery skills prescribe must pass the check they mandate."""

@@ -102,10 +102,9 @@ The three-argument form above is **active**. Its gate opened on 2026-08-08: both
 `python3 -m unittest tests.test_review_cycle_phase_contract` is green. Documentation or passing
 tests without independent card verification never open a gate; this one was opened by both.
 
-The prelude this replaced required printing the verification-report path before invoking. It is
-retired rather than merely satisfied: the printed line was produced by whoever already held the
-path, so it proved nothing a fresh process cannot be handed directly. The path is now the third
-argument, which a validator reads instead of a caller asserting.
+The prelude this replaced required printing the verification-report path before invoking; a
+printed line proved nothing a fresh process cannot be handed directly. The path is now the third
+argument, which a validator reads instead of a caller printing it.
 
 ## BEFORE YOU START
 
@@ -253,7 +252,9 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
     Reuse one owner only for that agent's serial spec batch; distinct owners may run concurrently.
     Retain its JSON admission/result/owner-local closeout, which preserves valid live peers. A
     refusal is evidence: replan limits or concurrency, never execute in source or use another
-    checkout route. Follow `references/review-lifecycle.md`'s complete safety boundary.
+    checkout route. Follow `references/review-lifecycle.md`'s complete safety boundary. The
+    managed child boundary is macOS-only; on another host the route refuses before allocation, and
+    the card records that refusal.
 11. **Integrate only after every agent has joined or reached a terminal state.** A worker self-check
     is not independent evidence. On the integrated exact commit, use the same grammar with a
     distinct `integrator:<identity>` for every `## Probe results` row. After its owner-local

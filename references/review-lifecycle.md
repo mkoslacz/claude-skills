@@ -16,11 +16,10 @@ disappear silently:
   (see `## Finding decisions`);
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
 
-This guarantees retention and routing of emitted findings. It cannot guarantee that a reviewer
-detects every defect in the first place. It also does not cover `HAND-nn` conversion-review
-handoff-gap identities — a documented exclusion, not a gap in the tracked-prefix guarantee above:
-carry-forward there is reviewer procedure until a measurably dropped row triggers guard-vocabulary
-work (see `references/conversion-review-modes.md`).
+This guarantees retention and routing of emitted findings. It cannot guarantee a reviewer detects
+every defect first. It also excludes `HAND-nn` conversion-review handoff-gap identities — an
+exclusion: carry-forward is reviewer procedure until a dropped row triggers guard-vocabulary work
+(see `references/conversion-review-modes.md`).
 
 `## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
 and an unmet effect opens a new finding rather than mutating an earlier outcome.
@@ -173,8 +172,9 @@ boundary, and serially reuses one lazy detached checkout for repeated specs in t
   Never invoke `git clone`, create a private object store, write shared Git configuration, or retain
   a marker, receipt, daemon, extra ref, sweeper, or parallel backend. Common Git administration is
   shared, so the child may not mutate configuration, refs, hooks, worktree administration, reflogs,
-  or object maintenance. The boundary is deliberately non-reentrant on Darwin and does not promise
-  network or hostile-code confinement.
+  or object maintenance. The boundary is macOS-only and deliberately non-reentrant on Darwin, and
+  does not promise network or hostile-code confinement; off Darwin the route refuses before
+  allocation and the card records that refusal.
 - The owner releases its exact registered path on success, setup/child failure, exception,
   `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
   revalidates before unlock/removal, and fails closed if a physical path remains. Unregistered

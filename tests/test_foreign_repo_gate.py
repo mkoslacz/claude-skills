@@ -237,6 +237,31 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("code-review-report-v9.md", result.stdout + result.stderr)
 
+    def test_a_repository_configured_fsmonitor_never_executes(self) -> None:
+        """CR-01: a target-controlled `core.fsmonitor` program must not run.
+
+        `git status`/`diff`/`ls-files` all honour a repository's own
+        `core.fsmonitor`, and this guard's mandated flow runs *inside* the
+        audited project — so a hostile checkout could make `check` execute a
+        program of the target's choosing as the operator, silently, with exit
+        0. Follows the marker shape `tests/test_scratch_workspace_contract.py`
+        already uses for the identical class in the managed-probe module: a
+        marker program the fsmonitor writes to, asserted absent afterwards.
+        """
+        marker = Path(self.scratch.name) / "fsmonitor-ran"
+        fsmonitor = Path(self.scratch.name) / "fsmonitor.sh"
+        fsmonitor.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
+        fsmonitor.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(fsmonitor))
+
+        result = self.check()
+
+        self.assertFalse(
+            marker.exists(),
+            "a repository-configured fsmonitor executed during a guard run",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_rewriting_a_committed_report_is_refused(self) -> None:
         path = self.repo / "docs" / "audits" / "code-review-report-v1.md"
         path.write_text(

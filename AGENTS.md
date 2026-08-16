@@ -58,6 +58,8 @@ Treat local vault and MCP/network availability as separate states.
 python3 -m coverage run --branch -m unittest discover -s tests -t .
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
+python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=78
+python3 -m coverage report --include='references/review-cycle-phase-contract.py' --fail-under=85
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .

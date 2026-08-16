@@ -2682,6 +2682,8 @@ class DeliveryPhaseMachine:
             # original target card it names and that card's sole originating
             # OP.  The dirty verification remains the only direct guide root;
             # the card and OP are typed closure proof, not general ancestry.
+            # Like both siblings it also declares the exact subset it inherits,
+            # so no arm silently drops a planned, still-open target ref.
             assert isinstance(direct_origin, DirectTargetIVOriginProvenance)
             if direct_origin.current_head != chain_head:
                 raise EvidenceViolation(
@@ -2720,6 +2722,12 @@ class DeliveryPhaseMachine:
             exact_direct_origin_refs = frozenset(
                 {direct_origin.direct_current_iv, direct_origin.origin_op}
             )
+            if self.pointers.target_open_refs != exact_direct_origin_refs:
+                raise ScopeViolation(
+                    "a direct-origin target-IV replan requires its current IV and "
+                    "origin OP to be the only remaining target-open refs; retain "
+                    "any other still-open target ref through carried provenance"
+                )
             if not exact_direct_origin_refs <= self.pointers.global_open_set:
                 raise EvidenceViolation(
                     "direct-origin IV and OP must remain open in global O(n)"
@@ -3102,6 +3110,8 @@ class DeliveryPhaseMachine:
         emitted_effect_refs: tuple[str, ...],
         entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
     ) -> None:
+        if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
+            raise TransitionViolation(f"delivery is already terminal: {self.phase}")
         if self.outcomes.current_source is None:
             raise TransitionViolation("no outcome is currently running")
         exact_outcome_report = _exact_markdown_path(
@@ -3596,7 +3606,7 @@ class DeliveryPhaseMachine:
         return self.blocked_handover
 
     def declare_success(self) -> None:
-        if self.phase is Phase.BLOCKED:
+        if self.terminal_reason is not None:
             raise TransitionViolation(
                 f"a {self.terminal_reason} stop is blocked, never success"
             )

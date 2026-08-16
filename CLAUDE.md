@@ -219,6 +219,8 @@ Local vault availability never implies MCP/network health.
 python3 -m coverage run --branch -m unittest discover -s tests -t .
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
+python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=78
+python3 -m coverage report --include='references/review-cycle-phase-contract.py' --fail-under=85
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
@@ -248,15 +250,13 @@ npm run format:check
 npm run lint
 ```
 
-`SKILL.md` target: 30,000 bytes. Hard cap: 50,000 bytes, no waivers. The target carries one
-reviewed exemption, recorded with its measurement and reason in `tools/skill_payload_budget.py`
-(`TARGET_EXEMPTIONS`): `design-prototype/SKILL.md` (39,579 B), whose scaffold/complete routes,
+`SKILL.md` target: 30,000 bytes. Hard cap: 50,000 bytes, no waivers. The target's reviewed
+exemptions are recorded with their measurement and reason in `tools/skill_payload_budget.py`
+(`TARGET_EXEMPTIONS`) — that file, not this paragraph, is the source of truth for which skills are
+exempt and their current byte counts. `design-prototype/SKILL.md`'s scaffold/complete routes,
 stakeholder loop, refresh workflow and use-case sections are pinned inside named phase sections
-by two phase-scoped contract-test suites, so the over-target mass cannot move to on-demand
-references. The tool fails when a recorded exemption goes stale. `vault-review/SKILL.md` took the
-shrink rather than a second exemption when `## Expected effects` landed (29,979 → 29,554 B): its
-`## TIPS FOR THE REVIEWER` section was a third restatement of rules that survive at their canonical
-homes, so cutting it bought 446 B of headroom without losing a rule. Multi-area checklist detail
+by two phase-scoped contract-test suites, so its over-target mass cannot move to on-demand
+references. The tool fails when a recorded exemption goes stale. Multi-area checklist detail
 belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
@@ -460,9 +460,6 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   without losing a rule. `IMPL-9`'s +344 B on `references/untrusted-content.md` breached the same
   family and the ceiling moved instead — that text *is* the capability the card exists to add, on
   the one file all 20 skills read. Ask which of the two you have before reaching for either.
-  Watch the per-file target separately from the family ceiling: `vault-review/SKILL.md` sits at
-  29,947 B against the 30,000 B target with no `TARGET_EXEMPTIONS` entry, so the next editorial line
-  in that file fails `tools/skill_payload_budget.py` outright.
 - The npm-audit policy CLI tests use a temp empty-policy fixture, never the live
   `npm-audit-policy.json` — a real reviewed exception is UNMATCHED against fixture audits, so
   coupling the tests to the live file reddens the suite exactly when the policy is doing its job.

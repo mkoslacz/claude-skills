@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any
 
@@ -152,6 +153,63 @@ _CHILD_SANDBOX_PROFILE = "\n".join(
         '(deny file-write* (literal (param "WORKTREE_GIT")))',
     )
 )
+_CHILD_SHIM_DIRECTORY_NAME = ".scratch-child-bin"
+
+GIT_PLUMBING_TIMEOUT_SECONDS = 60.0
+"""Seconds one host-Git registry/plumbing query may run before it is killed.
+
+Every call this module makes runs against a local checkout — `rev-parse`,
+`ls-tree`, `cat-file`, `check-attr`, `config`, `worktree list/lock/unlock` — and
+answers from local metadata in milliseconds.  Most of them also run *inside*
+`_registry_transaction`, so a call that never returns does not hang one probe:
+it hangs every other owner of that repository, including owners trying to
+release their own lease.  A minute is roughly three orders of magnitude above
+the observed cost and still covers a cold page cache on a large repository,
+which is exactly the margin `references/finding_guard.py` chose for the same
+class of call.  Beyond it the process is stuck, not slow, and a named refusal is
+strictly better than an unbounded wait nobody can diagnose.
+"""
+
+GIT_CHECKOUT_TIMEOUT_SECONDS = 900.0
+"""Seconds one host-Git call that materializes a whole checkout may run.
+
+`worktree add`, `worktree remove`, `reset --hard`, `clean -ffdx` and `checkout`
+write or delete every path in the tree, so their cost is the repository's size
+rather than a metadata lookup and a large repository legitimately takes minutes.
+`GIT_PLUMBING_TIMEOUT_SECONDS` is therefore not transferable here — it would
+kill ordinary healthy work — and this bound is sized like
+`tools/probe_runner.py`'s command bound: a safety backstop against a wedged
+process, not a performance budget.
+"""
+
+_GIT_MATERIALIZING_COMMANDS = frozenset({"checkout", "clean", "reset"})
+_GIT_MATERIALIZING_WORKTREE_ACTIONS = frozenset({"add", "remove"})
+
+REGISTRY_LOCK_TIMEOUT_SECONDS = 120.0
+"""Seconds this helper waits for the shared Git-registry transaction lock.
+
+The lock serializes registry mutation for every owner of one repository, and a
+bare blocking `flock(LOCK_EX)` made one stuck peer indefinitely fatal for all of
+them, with no diagnostic at all.  The bound is deliberately larger than
+`GIT_PLUMBING_TIMEOUT_SECONDS` and smaller than
+`GIT_CHECKOUT_TIMEOUT_SECONDS`: a healthy peer holds the lock for one
+`worktree add` plus its plumbing, while a peer still holding it after two
+minutes is wedged and every waiter is better served by a named refusal that
+reports the live leases than by waiting forever.
+"""
+
+REGISTRY_LOCK_POLL_SECONDS = 0.05
+
+CHILD_PROBE_TIMEOUT_SECONDS = 3600.0
+"""Default seconds one managed child may run before it is killed and refused.
+
+The child is `tools/probe_runner.py`, which already bounds each individual probe
+command at `COMMAND_TIMEOUT_SECONDS` (900 s) and may run two of them per probe
+and several probes per spec.  This outer bound therefore cannot be that number —
+it would kill legitimate work — and exists only so an unkillable child cannot
+hold the managed checkout, its lease, and the operator's session forever.
+`run-probes --timeout` raises or lowers it explicitly per invocation.
+"""
 
 
 class ScratchWorkspaceError(RuntimeError):
@@ -533,20 +591,79 @@ def _host_git_invocation(
     )
 
 
+def _git_positional_words(args: Sequence[str]) -> tuple[str, ...]:
+    """Return the argv words that name a subcommand, skipping options and their values."""
+    words: list[str] = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            skip_value = False
+            continue
+        if arg in {"-c", "-C", "--config-env", "--git-dir", "--work-tree"}:
+            skip_value = True
+            continue
+        if arg.startswith("-"):
+            continue
+        words.append(arg)
+        if len(words) == 2:
+            break
+    return tuple(words)
+
+
+def _git_timeout_seconds(args: Sequence[str]) -> float:
+    """Bound one host-Git call by what it materializes, not by which call site made it.
+
+    Deriving the bound here rather than passing it per call site is deliberate: a new
+    call site cannot forget to carry one, and the choice stays readable next to the two
+    constants that explain it.
+    """
+    words = _git_positional_words(args)
+    if not words:
+        return GIT_PLUMBING_TIMEOUT_SECONDS
+    if words[0] in _GIT_MATERIALIZING_COMMANDS:
+        return GIT_CHECKOUT_TIMEOUT_SECONDS
+    if (
+        words[0] == "worktree"
+        and len(words) > 1
+        and words[1] in _GIT_MATERIALIZING_WORKTREE_ACTIONS
+    ):
+        return GIT_CHECKOUT_TIMEOUT_SECONDS
+    return GIT_PLUMBING_TIMEOUT_SECONDS
+
+
+def _git_timeout_error(
+    command: Sequence[str], args: Sequence[str], error: subprocess.TimeoutExpired
+) -> ScratchWorkspaceError:
+    """Convert a killed host-Git call into this module's own typed refusal.
+
+    Every caller already handles `ScratchWorkspaceError`; leaving `TimeoutExpired` to
+    escape would turn a bounded plumbing call into an untyped crash that skips the exact
+    cleanup paths built around this error type.
+    """
+    return ScratchWorkspaceError(
+        f"Git command exceeded its {error.timeout:g}s bound and was killed: "
+        f"{' '.join(list(command[:1]) + list(args))}"
+    )
+
+
 def _run_git(
     source_root: Path, args: Sequence[str], *, text: bool = True, check: bool = True
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     """Run insulated host Git with argv only and retain useful safety stderr."""
     command, environment = _host_git_invocation(source_root, args)
-    completed = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        env=environment,
-        text=text,
-        encoding="utf-8" if text else None,
-        errors="replace" if text else None,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            env=environment,
+            text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
+            timeout=_git_timeout_seconds(args),
+        )
+    except subprocess.TimeoutExpired as error:
+        raise _git_timeout_error(command, args, error) from error
     if check and completed.returncode:
         stderr = (
             completed.stderr.decode("utf-8", "replace")
@@ -565,14 +682,18 @@ def _run_git_input(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one insulated host-Git plumbing query with byte input and output."""
     command, environment = _host_git_invocation(source_root, args)
-    completed = subprocess.run(
-        command,
-        input=input_bytes,
-        check=False,
-        capture_output=True,
-        close_fds=True,
-        env=environment,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            input=input_bytes,
+            check=False,
+            capture_output=True,
+            close_fds=True,
+            env=environment,
+            timeout=_git_timeout_seconds(args),
+        )
+    except subprocess.TimeoutExpired as error:
+        raise _git_timeout_error(command, args, error) from error
     if completed.returncode:
         raise ScratchWorkspaceError(
             f"Git command failed ({completed.returncode}): {' '.join(command[:1] + list(args))}\n"
@@ -653,6 +774,9 @@ def _owner_path_name(owner: str) -> str:
     return f"{role}-{digest[:32]}"
 
 
+_REGISTRY_LOCAL = threading.local()
+
+
 @contextlib.contextmanager
 def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
     """Serialize this helper's registry mutations without creating lifecycle state.
@@ -661,12 +785,27 @@ def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
     marker or lockfile.  It disappears with the file descriptor (including after a crash),
     while Git's worktree registry and typed lock reason remain the only durable authority.
     The process-local RLock also closes the gap between independent descriptors in threads.
+
+    A thread that already holds this transaction can reach here again reentrantly — the
+    installed SIGINT/SIGTERM handler's own `close()` call, fired while the interrupted
+    thread is still inside an earlier `_registry_transaction` block further up its own
+    stack.  BSD `flock` treats every `open()` as an independent lock even within one
+    process, so a naive nested `os.open` + `flock(LOCK_EX)` here would block on the lock
+    this very thread is already holding and deadlock forever.  Track this thread's held
+    identities and skip re-opening/re-locking on such reentry instead.
     """
     with _REGISTRY_THREAD_GUARD:
         thread_lock = _REGISTRY_THREAD_LOCKS.setdefault(
             identity.value, threading.RLock()
         )
     with thread_lock:
+        held: set[str] | None = getattr(_REGISTRY_LOCAL, "held", None)
+        if held is None:
+            held = set()
+            _REGISTRY_LOCAL.held = held
+        if identity.value in held:
+            yield
+            return
         try:
             import fcntl
         except ImportError as error:
@@ -681,19 +820,60 @@ def _registry_transaction(identity: RepositoryIdentity) -> Iterator[None]:
                 f"cannot open Git common directory for a registry transaction: {error}"
             ) from error
         try:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
-            except OSError as error:
-                raise ScratchWorkspaceSafetyError(
-                    f"cannot lock Git common directory for a registry transaction: {error}"
-                ) from error
+            deadline = time.monotonic() + REGISTRY_LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ScratchWorkspaceSafetyError(
+                            "Git registry transaction lock is still held after "
+                            f"{REGISTRY_LOCK_TIMEOUT_SECONDS:g}s; "
+                            f"{_registry_lock_holders(identity)}"
+                        ) from None
+                    time.sleep(REGISTRY_LOCK_POLL_SECONDS)
+                except OSError as error:
+                    raise ScratchWorkspaceSafetyError(
+                        f"cannot lock Git common directory for a registry transaction: {error}"
+                    ) from error
+            held.add(identity.value)
             try:
                 yield
             finally:
+                held.discard(identity.value)
                 with contextlib.suppress(OSError):
                     fcntl.flock(descriptor, fcntl.LOCK_UN)
         finally:
             os.close(descriptor)
+
+
+def _registry_lock_holders(identity: RepositoryIdentity) -> str:
+    """Name the live managed leases a refused lock waiter should look at.
+
+    An advisory `flock` records no holder, so the actionable evidence is Git's own
+    registry: the typed leases that exist for this repository and the processes they
+    name.  This reads only what `audit` already reads, never blocks on the lock it is
+    reporting about, and degrades to an explicit non-claim rather than masking the
+    refusal it is being formatted into.
+    """
+    try:
+        records = list_worktree_records(identity)
+    except (ScratchWorkspaceError, OSError) as error:
+        return f"the live managed leases could not be read ({error})"
+    holders = []
+    for record in records:
+        lease = (
+            Lease.from_reason(record.locked_reason)
+            if record.locked_reason is not None
+            else None
+        )
+        if lease is None or lease.repository != identity.value:
+            continue
+        holders.append(f"{lease.owner} (pid {lease.pid}, {_lease_state(lease)})")
+    if not holders:
+        return "no live managed lease for this repository holds it"
+    return "live managed leases: " + ", ".join(sorted(holders))
 
 
 def _darwin_process_start_identity(pid: int) -> str | None:
@@ -774,14 +954,20 @@ def _process_start_identity(pid: int) -> str | None:
         # After pid+comm, the state is index 0; starttime is overall field 22 => index 19.
         if len(fields) > 19:
             return f"proc-start:{fields[19]}"
-    completed = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)],
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        completed = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            # A single process-table lookup; an unbounded one here would hang allocation
+            # before a lease even exists, with nothing for audit to point at.
+            timeout=GIT_PLUMBING_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     value = completed.stdout.strip()
     return f"ps-lstart:{value}" if completed.returncode == 0 and value else None
 
@@ -969,6 +1155,69 @@ def _registered_row(
     return None
 
 
+def _registered_missing_stale_row(
+    identity: RepositoryIdentity, root: Path, path: Path, reason: str
+) -> WorktreeRecord | None:
+    """Mirror `_registered_row`, but only for the exact missing-path + stale combination.
+
+    Every other registry defect — a foreign or invalid lease, an owner/path mismatch, a
+    base-SHA drift, or a live/unprovable lease — still returns ``None`` here and falls
+    through to ordinary preservation; this widens nothing beyond the one combination
+    `IMPL-06` targets.
+    """
+    for record in list_worktree_records(identity):
+        if record.path.absolute() != path.absolute():
+            continue
+        if record.locked_reason != reason:
+            continue
+        lease, issues = _record_matches_repository(record, identity, root)
+        if lease is not None or issues != ("missing-or-symlinked-path",):
+            continue
+        reclaimable = Lease.from_reason(reason)
+        if reclaimable is not None and _lease_state(reclaimable) == "stale":
+            return record
+    return None
+
+
+def _reclaim_missing_stale_path(
+    identity: RepositoryIdentity, root: Path, path: Path, reason: str
+) -> None:
+    """Unlock and remove one exact stale lease whose checkout directory is already gone.
+
+    A registry row whose only defect is a missing directory otherwise wedges every future
+    allocation for this repository (`_capacity_snapshot` refuses categorically), and an
+    ordinary temp reaper can delete a dead owner's checkout after a SIGKILL or a reboot.
+    Nothing physical can be lost here because the directory does not exist: this never
+    runs `clean -ffdx` (nothing to clean) and never calls `git worktree prune` (forbidden;
+    see `references/review-lifecycle.md`), only the same typed `worktree unlock` +
+    `worktree remove --force` pair `_remove_registered_path` uses for a present checkout.
+    """
+    if _registered_missing_stale_row(identity, root, path, reason) is None:
+        raise ScratchWorkspaceSafetyError(
+            f"refusing to reclaim {path}: it is not the exact missing-path stale lease"
+        )
+    _run_git(
+        identity.source_root,
+        [*_TRUSTED_MUTATION_CONFIG, "worktree", "unlock", os.fspath(path)],
+    )
+    _run_git(
+        identity.source_root,
+        [*_TRUSTED_MUTATION_CONFIG, "worktree", "remove", "--force", os.fspath(path)],
+    )
+    if any(
+        record.path.absolute() == path.absolute()
+        for record in list_worktree_records(identity)
+    ):
+        raise ScratchWorkspaceSafetyError(
+            f"Git left the exact registry row for {path} after reclaiming its missing checkout"
+        )
+    if _lstat(path) is not None:
+        raise ScratchWorkspaceSafetyError(
+            f"a path reappeared at {path} while reclaiming its missing checkout"
+        )
+    _empty_parent_if_safe(root)
+
+
 def _empty_parent_if_safe(root: Path) -> None:
     """Remove one exact empty repository root, leaving the shared family stable."""
     try:
@@ -1069,6 +1318,43 @@ def _repair_exact_relocated_git_pointer(
         raise
 
 
+def _restore_owner_directory_access(path: Path) -> None:
+    """Restore owner traverse/write bits on directories inside one proven lease path.
+
+    An arbitrary project's test suite ordinarily leaves a directory its own owner cannot
+    write — `0500` is enough — and `git clean -ffdx` then exits non-zero, which used to
+    abort teardown after `close()` had already latched `_closed` and wedge every later
+    probe for the repository.
+
+    This is deliberately narrow.  The caller must already have proven, through
+    `_registered_row`, that `path` is this owner's exact registered lease under the
+    managed root and free of symlinked components; nothing here re-derives that, and
+    nothing here may run on a foreign or unregistered path.  The walk never follows a
+    symlink, never leaves the subtree, changes directories only, and adds only the owner
+    bits Git needs to delete what it created.  A chmod this process is not permitted to
+    make is left alone: the exact registered-row and physical-path proofs after removal
+    are what must fail closed, not a partial repair here.
+    """
+    for current, directories, _files in os.walk(path, topdown=True, followlinks=False):
+        candidates = [Path(current), *(Path(current) / name for name in directories)]
+        for candidate in candidates:
+            try:
+                info = os.lstat(candidate)
+            except OSError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                continue
+            mode = stat.S_IMODE(info.st_mode)
+            restored = mode | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
+            if restored == mode:
+                continue
+            # `lstat` already proved this is a directory, but only a no-follow `chmod` keeps
+            # that true against a swap.  Hosts without `lchmod` fall back to the plain call.
+            follow = os.chmod not in os.supports_follow_symlinks
+            with contextlib.suppress(OSError):
+                os.chmod(candidate, restored, follow_symlinks=follow)
+
+
 def _remove_registered_path(
     identity: RepositoryIdentity, root: Path, path: Path, reason: str
 ) -> None:
@@ -1104,7 +1390,21 @@ def _remove_registered_path(
             raise ScratchWorkspaceSafetyError(
                 f"refusing to remove {path}: relocation repair changed the exact lease"
             )
-    _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+    # Only now, with the exact registered lease proven above, may this touch the tree.
+    _restore_owner_directory_access(path)
+    clean_error: ScratchWorkspaceError | None = None
+    try:
+        _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+    except ScratchWorkspaceSafetyError:
+        # An ownership or containment refusal is never something to continue past; only the
+        # clean's own non-zero exit is.
+        raise
+    except ScratchWorkspaceError as error:
+        # That exit is not a reason to abandon the lease: `close()` has already latched
+        # `_closed`, so aborting here left a registered checkout no documented route could
+        # remove.  Carry the failure and let the typed unlock/remove pair below try, with the
+        # registered-row and physical-path proofs deciding whether teardown really succeeded.
+        clean_error = error
     if (
         _registered_row(
             identity,
@@ -1160,7 +1460,7 @@ def _remove_registered_path(
     if physical_path_remains:
         raise ScratchWorkspaceSafetyError(
             f"Git removed the registration for {path} but the exact physical path remains"
-        )
+        ) from clean_error
     _empty_parent_if_safe(root)
 
 
@@ -1210,9 +1510,24 @@ def _recover_stale_workspaces_locked(
             record_root,
             expected_repository=expected_repository,
         )
+        # A checkout directory an ordinary temp reaper already deleted (SIGKILL, reboot)
+        # always carries `missing-or-symlinked-path`, which nulls `lease` above and would
+        # otherwise wedge this repository for every later allocation forever.  Recover the
+        # typed lease directly, but only when that is the *sole* defect and the lease is
+        # under this repository's own managed root: every other combination — a foreign or
+        # invalid lease, an owner/path mismatch, a base-SHA drift, or relocation to a prior
+        # digest — still falls through to ordinary preservation, unchanged.
+        reclaim_missing = False
         if (
             lease is None
-            or issues
+            and issues == ("missing-or-symlinked-path",)
+            and record_root == root
+        ):
+            lease = Lease.from_reason(record.locked_reason or "")
+            reclaim_missing = lease is not None
+        if (
+            lease is None
+            or (issues and not reclaim_missing)
             or owner_counts.get(lease.owner, 0) != 1
             or _lease_state(lease) != "stale"
         ):
@@ -1230,12 +1545,20 @@ def _recover_stale_workspaces_locked(
             if current_owner_count != 1:
                 preserved.append(record.path)
                 continue
-            _remove_registered_path(
-                identity,
-                record_root,
-                record.path,
-                lease.to_reason(),
-            )
+            if reclaim_missing:
+                _reclaim_missing_stale_path(
+                    identity,
+                    record_root,
+                    record.path,
+                    lease.to_reason(),
+                )
+            else:
+                _remove_registered_path(
+                    identity,
+                    record_root,
+                    record.path,
+                    lease.to_reason(),
+                )
         except ScratchWorkspaceError:
             # A race after the snapshot is intentionally preservation, not a broader retry.
             preserved.append(record.path)
@@ -1245,7 +1568,15 @@ def _recover_stale_workspaces_locked(
 
 
 def _path_metadata(path: Path) -> tuple[int, int | None, bool]:
-    """Measure below one exact path without following symlinks or leaving its subtree."""
+    """Measure below one exact path without following symlinks or leaving its subtree.
+
+    A live peer mutates its own checkout outside the registry lock (`reset --hard`,
+    `clean -ffdx`, child writes under `.scratch-child-tmp`), so an entry this walk has
+    already queued can vanish before its `lstat`/`scandir` call runs.  That race is
+    benign: skip the vanished entry and count it as zero rather than failing the whole
+    measurement.  Any other `OSError` (permission denied, I/O error, ...) is a real
+    failure and still sets `failed`, on this owner's own root exactly as on a peer's.
+    """
     logical = 0
     allocated: int | None = 0
     failed = False
@@ -1254,6 +1585,8 @@ def _path_metadata(path: Path) -> tuple[int, int | None, bool]:
         current = stack.pop()
         try:
             info = os.lstat(current)
+        except FileNotFoundError:
+            continue
         except OSError:
             failed = True
             continue
@@ -1271,6 +1604,8 @@ def _path_metadata(path: Path) -> tuple[int, int | None, bool]:
                             stack.append(Path(child.path))
                         else:
                             stack.append(Path(child.path))
+            except FileNotFoundError:
+                pass
             except OSError:
                 failed = True
     return logical, allocated, failed
@@ -1692,24 +2027,33 @@ def _child_sandbox_executable() -> str:
         raise ScratchWorkspaceSafetyError(
             "generic child probes require an executable native sandbox-exec write boundary"
         )
-    probe = subprocess.run(
-        [
-            os.fspath(_CHILD_SANDBOX_EXECUTABLE),
-            "-D",
-            "WRITABLE_ROOT=/tmp",
-            "-D",
-            "WORKTREE_GIT=/tmp/.git",
-            "-p",
-            _CHILD_SANDBOX_PROFILE,
-            "/usr/bin/true",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        close_fds=True,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                os.fspath(_CHILD_SANDBOX_EXECUTABLE),
+                "-D",
+                "WRITABLE_ROOT=/tmp",
+                "-D",
+                "WORKTREE_GIT=/tmp/.git",
+                "-p",
+                _CHILD_SANDBOX_PROFILE,
+                "/usr/bin/true",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            close_fds=True,
+            # This runs `/usr/bin/true` behind the boundary: it is a capability question, not
+            # work, so it gets the same plumbing bound as a local Git metadata query.
+            timeout=GIT_PLUMBING_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ScratchWorkspaceSafetyError(
+            "native sandbox-exec did not answer the managed child profile probe within "
+            f"{GIT_PLUMBING_TIMEOUT_SECONDS:g}s"
+        ) from error
     if probe.returncode:
         if "sandbox_apply: Operation not permitted" in probe.stderr:
             raise ScratchWorkspaceSafetyError(
@@ -1752,7 +2096,14 @@ def _child_git_executable() -> str:
             encoding="utf-8",
             errors="replace",
             close_fds=True,
+            # A read-only toolchain query; it answers instantly or the host is wedged.
+            timeout=GIT_PLUMBING_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as error:
+        raise ScratchWorkspaceSafetyError(
+            "system xcode-select did not resolve the developer toolchain within "
+            f"{GIT_PLUMBING_TIMEOUT_SECONDS:g}s"
+        ) from error
     except OSError as error:
         raise ScratchWorkspaceSafetyError(
             "generic child probes could not resolve the system Git toolchain"
@@ -2041,6 +2392,22 @@ def _pinned_tree_entries(
                 "pinned tree topology could not be validated"
             )
         mode_bytes, object_type, object_sha_bytes = fields
+        if object_type == b"commit" and mode_bytes == b"160000":
+            # A submodule gitlink materializes as one empty directory: `git worktree add`
+            # never populates it.  Record it as pinned topology so a declared overlay still
+            # cannot replace it, and read no blob for it.
+            try:
+                gitlink = _safe_relative_path(os.fsdecode(raw_path))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise ScratchWorkspaceSafetyError(
+                    "pinned tree has unsupported path or object metadata"
+                ) from error
+            directories.add(gitlink)
+            for parent in gitlink.parents:
+                if parent == Path("."):
+                    break
+                directories.add(parent)
+            continue
         if object_type != b"blob" or mode_bytes not in {
             b"100644",
             b"100755",
@@ -2255,18 +2622,53 @@ def _checkout_config_values(
     return tuple(values)
 
 
+def _line_ending_worst_case(size: int) -> int:
+    """Bound a materialized blob whose LF bytes may each become CRLF."""
+    return size * 2
+
+
+def _ident_worst_case(size: int) -> int:
+    """Bound a materialized blob whose `$Id$` keywords are all expanded.
+
+    `$Id$` is five bytes and checks out as `$Id: <40 hex>$`, forty-one bytes longer, so a
+    blob made of nothing but keywords is the worst case.
+    """
+    return size + (size // 5) * 41
+
+
 def _estimate_checkout_capacity(
     identity: RepositoryIdentity, base_sha: str, allocation_root: Path
 ) -> CheckoutEstimate:
-    """Conservatively estimate one checkout from its pinned tree and attributes."""
-    autocrlf_values = _checkout_config_values(identity, "core.autocrlf")
-    if any(value.strip().lower() != b"false" for value in autocrlf_values):
+    """Conservatively estimate one checkout from its pinned tree and attributes.
+
+    A transform that changes materialized *size* is bounded rather than refused: the
+    estimator only owes a number that is never smaller than what lands on disk, and
+    `* text=auto` — the single most common `.gitattributes` line there is — used to refuse
+    the mandated probe route outright on an enormous share of real repositories.  Only
+    transforms whose output size cannot be bounded from Git metadata alone still refuse:
+    a custom filter, an LFS smudge, and `working-tree-encoding`.
+    """
+    # `input` keeps LF in the working tree; only `true`/`crlf`-style values expand.  An
+    # unrecognised value is treated as expanding, which is the conservative direction.
+    config_line_endings_expand = any(
+        value.strip().lower() not in {b"false", b"input"}
+        for value in _checkout_config_values(identity, "core.autocrlf")
+    ) or any(
+        value.strip().lower() != b"lf"
+        for value in _checkout_config_values(identity, "core.eol")
+    )
+    # `git worktree add` copies `info/sparse-checkout` into the new worktree, so an enabled
+    # cone materializes a subset this full-tree walk cannot see.  That would leave the
+    # recorded estimate describing a tree that never exists; refuse by name instead, so the
+    # operator can disable sparse checkout for the probe rather than read a wrong number.
+    if any(
+        value.strip().lower() not in {b"false", b"0", b"no", b"off"}
+        for value in _checkout_config_values(identity, "core.sparseCheckout")
+    ):
         raise ScratchWorkspaceSafetyError(
-            "core.autocrlf can transform checkout bytes and cannot be estimated safely"
-        )
-    if _checkout_config_values(identity, "core.eol"):
-        raise ScratchWorkspaceSafetyError(
-            "core.eol can transform checkout bytes and cannot be estimated safely"
+            "core.sparseCheckout materializes only part of the pinned tree, so this "
+            "full-tree estimate would not describe the checkout; disable sparse checkout "
+            "for this repository before running a managed probe"
         )
     listing = _run_git(
         identity.source_root,
@@ -2276,6 +2678,7 @@ def _estimate_checkout_capacity(
     assert isinstance(listing, bytes)
     entries: list[tuple[str, str, int, bytes]] = []
     paths: list[bytes] = []
+    submodule_paths: list[bytes] = []
     for raw_entry in listing.split(b"\0"):
         if not raw_entry:
             continue
@@ -2293,9 +2696,14 @@ def _estimate_checkout_capacity(
             raise ScratchWorkspaceSafetyError(
                 "Git tree entry has unsupported metadata"
             ) from error
+        if object_type == b"commit" and mode == "160000":
+            # `git worktree add` leaves a gitlink as an empty directory, so it costs one
+            # directory entry and no bytes.  Its size column is `-`, never an integer.
+            submodule_paths.append(raw_path)
+            continue
         if object_type != b"blob" or mode == "160000":
             raise ScratchWorkspaceSafetyError(
-                "submodules or non-blob checkout entries cannot be estimated safely"
+                "non-blob checkout entries cannot be estimated safely"
             )
         try:
             size = int(size_bytes)
@@ -2356,8 +2764,10 @@ def _estimate_checkout_capacity(
     logical_bytes = 0
     allocated_bytes = 0
     lfs_bytes = 0
+    line_ending_bounded = 0
+    ident_bounded = 0
     directories: set[bytes] = {b""}
-    for _mode, object_sha, blob_size, raw_path in entries:
+    for mode, object_sha, blob_size, raw_path in entries:
         values = {
             attribute: attribute_values.get((raw_path, attribute))
             for attribute in checkout_attributes
@@ -2366,13 +2776,13 @@ def _estimate_checkout_capacity(
             raise ScratchWorkspaceSafetyError(
                 "Git checkout materialization attribute state was incomplete"
             )
-        for attribute in checkout_attributes[1:]:
-            attribute_value = values[attribute]
-            if attribute_value not in {b"unspecified", b"unset"}:
-                raise ScratchWorkspaceSafetyError(
-                    f"Git {attribute.decode('ascii')} checkout transform cannot be "
-                    "estimated safely"
-                )
+        encoding_value = values[b"working-tree-encoding"]
+        if encoding_value not in {b"unspecified", b"unset"}:
+            # Unlike a line-ending or keyword rewrite, a re-encode's output size depends on
+            # the blob's own code points, which Git metadata alone cannot bound.
+            raise ScratchWorkspaceSafetyError(
+                "Git working-tree-encoding checkout transform cannot be estimated safely"
+            )
         filter_value = values[b"filter"]
         assert isinstance(filter_value, bytes)
         materialized_size = blob_size
@@ -2387,11 +2797,40 @@ def _estimate_checkout_capacity(
             raise ScratchWorkspaceSafetyError(
                 "custom checkout filters cannot be estimated safely"
             )
+        # A symlink's blob is its target path and Git rewrites nothing inside it.
+        if mode != "120000":
+            if values[b"ident"] not in {b"unspecified", b"unset"}:
+                materialized_size = _ident_worst_case(materialized_size)
+                ident_bounded += 1
+            text_value = values[b"text"]
+            eol_value = values[b"eol"]
+            # `unset` is `-text`, an explicitly binary path Git never rewrites, and an
+            # explicit `eol=lf` pins the checkout to LF.  Any other declared value —
+            # `set`, `auto`, `crlf`, `native` — can turn each LF into CRLF, and
+            # `unspecified` falls back to this repository's own `core.autocrlf`/`core.eol`.
+            declared = text_value != b"unspecified" or eol_value not in {
+                b"unspecified",
+                b"unset",
+            }
+            if (
+                text_value != b"unset"
+                and eol_value != b"lf"
+                and (declared or config_line_endings_expand)
+            ):
+                materialized_size = _line_ending_worst_case(materialized_size)
+                line_ending_bounded += 1
         logical_bytes += materialized_size
         allocated_bytes += _round_allocation(materialized_size, unit)
         components = raw_path.split(b"/")[:-1]
         current = b""
         for component in components:
+            current = component if not current else current + b"/" + component
+            directories.add(current)
+
+    # A gitlink costs the empty directory `git worktree add` leaves behind, and nothing else.
+    for raw_path in submodule_paths:
+        current = b""
+        for component in raw_path.split(b"/"):
             current = component if not current else current + b"/" + component
             directories.add(current)
 
@@ -2404,7 +2843,11 @@ def _estimate_checkout_capacity(
         lfs_bytes=lfs_bytes,
         method=(
             "git ls-tree blob sizes rounded to filesystem allocation unit "
-            f"{unit}, plus directory/.git overhead and declared Git LFS object sizes"
+            f"{unit}, plus directory/.git overhead and declared Git LFS object sizes; "
+            f"repository line-ending config expands={config_line_endings_expand}; "
+            f"CRLF worst case (every LF doubled) applied to {line_ending_bounded} paths; "
+            f"$Id$ keyword worst case applied to {ident_bounded} paths; "
+            f"{len(submodule_paths)} submodule entries counted as empty directories"
         ),
     )
 
@@ -2864,12 +3307,20 @@ class ScratchWorkspace:
                     raise ScratchWorkspaceSafetyError(
                         "Git did not register the exact new managed lease"
                     )
+                # The registered lease is exact and proven from here on, so an interrupt
+                # (SIGINT/SIGTERM) reaching the installed handler mid-allocation now has a
+                # real path to release instead of finding `_path` still `None` and no-op'ing.
+                self._path = path
                 self._materialize_overlay(path, initial_overlay, reset=True)
+                _own_logical, own_allocated, own_measurement_failed = _path_metadata(
+                    path
+                )
                 after = _capacity_snapshot(self.identity, self.managed_root)
                 free_after = _free_bytes(allocation_root, self._disk_usage_reader)
-                actual_increment = after.allocated_bytes - before.allocated_bytes
                 post_refusal: str | None = None
-                if actual_increment > estimate.allocated_bytes:
+                if own_measurement_failed or own_allocated is None:
+                    post_refusal = "checkout-measurement-unavailable"
+                elif own_allocated > estimate.allocated_bytes:
                     post_refusal = "checkout-exceeded-conservative-estimate"
                 elif after.allocated_bytes > limits.max_managed_bytes:
                     post_refusal = "post-allocation-managed-bytes-exceeded"
@@ -2901,7 +3352,7 @@ class ScratchWorkspace:
                     self._pinned_attribute_snapshots = ()
                     self._pinned_directories = frozenset()
                     raise CapacityAdmissionError(evidence)
-            except Exception:
+            except BaseException:
                 if (
                     self._allocation_attempted
                     and self._allocation_created is False
@@ -2923,11 +3374,11 @@ class ScratchWorkspace:
                             self.lease.to_reason(),
                         )
                 _empty_parent_if_safe(self.managed_root)
+                self._path = None
                 self._overlay_snapshots.clear()
                 self._pinned_attribute_snapshots = ()
                 self._pinned_directories = frozenset()
                 raise
-        self._path = path
         return path
 
     def _materialize_overlay(
@@ -3037,7 +3488,8 @@ class ScratchWorkspace:
         child_home = worktree / ".scratch-child-home"
         child_temp = worktree / ".scratch-child-tmp"
         child_cache = worktree / ".scratch-child-cache"
-        for directory in (child_home, child_temp, child_cache):
+        child_shims = worktree / _CHILD_SHIM_DIRECTORY_NAME
+        for directory in (child_home, child_temp, child_cache, child_shims):
             directory.mkdir(mode=0o700, exist_ok=True)
         # Avoid ambient hooks/config and direct every routine child write into the isolated tree.
         env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -3072,8 +3524,18 @@ class ScratchWorkspace:
                 env[key] = value
         # This must run after caller extras: a bare Git spawned by an interpreter has to use the
         # regular developer binary, not an ambient `/usr/bin/git` xcrun shim.
+        #
+        # Prepend a child-local directory holding exactly one link to that binary rather than
+        # the developer `bin` itself.  That directory also carries a `python3` — 3.9.6 on a
+        # stock Xcode host — so prepending it shadowed the operator's own interpreter while
+        # `PYTHONPATH` stayed inherited, and every documented `python3 -m unittest ...` probe
+        # crashed at import before collecting a test.  It lives inside the checkout, which is
+        # the only root the sandbox profile makes writable and the tree teardown removes.
+        shim = child_shims / "git"
+        shim.unlink(missing_ok=True)
+        shim.symlink_to(git_executable)
         env["PATH"] = os.pathsep.join(
-            (os.fspath(Path(git_executable).parent), env.get("PATH", os.defpath))
+            (os.fspath(child_shims), env.get("PATH", os.defpath))
         )
         return env
 
@@ -3140,6 +3602,9 @@ class ScratchWorkspace:
         if Path(argv[0]).name.casefold() in {"git", "git.exe"}:
             argv = (git_executable, *argv[1:])
         path = self.prepare(overlay)
+        # An unbounded child holds this owner's checkout, its lease, and every peer waiting
+        # for the registry lock, so the default is a bound rather than `None`.
+        child_timeout = CHILD_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
         try:
             completed = subprocess.run(
                 _sandboxed_child_command(sandbox_executable, path, argv),
@@ -3150,9 +3615,16 @@ class ScratchWorkspace:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=timeout,
+                timeout=child_timeout,
                 close_fds=True,
             )
+        except subprocess.TimeoutExpired as error:
+            with contextlib.suppress(Exception):
+                self.close()
+            raise ScratchWorkspaceError(
+                f"probe child exceeded its {child_timeout:g}s bound and was killed: "
+                f"{' '.join(argv)}"
+            ) from error
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
@@ -3346,6 +3818,7 @@ def _run_probes(
     specs: Sequence[str | os.PathLike[str]],
     overlays: Sequence[str | os.PathLike[str]],
     limits: CapacityLimits,
+    child_timeout: float = CHILD_PROBE_TIMEOUT_SECONDS,
     temporary_root: str | os.PathLike[str] | None = None,
     capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
     disk_usage_reader: DiskUsageReader = shutil.disk_usage,
@@ -3377,6 +3850,7 @@ def _run_probes(
             "base_sha": base_sha,
             "owner": validated_owner if validated_owner is not None else owner,
             "limits": limits.as_dict(),
+            "child_timeout_seconds": child_timeout,
             "specs": (
                 [path.as_posix() for path in spec_paths] if spec_paths else raw_specs
             ),
@@ -3460,6 +3934,7 @@ def _run_probes(
                         ".",
                     ),
                     overlay=declared_paths,
+                    timeout=child_timeout,
                     check=False,
                 )
                 results.append(
@@ -3531,6 +4006,16 @@ def _positive_integer(value: str) -> int:
         raise argparse.ArgumentTypeError("must be a positive integer") from error
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def _positive_number(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive number") from error
+    if not parsed > 0 or parsed != parsed or parsed == float("inf"):
+        raise argparse.ArgumentTypeError("must be a positive number")
     return parsed
 
 
@@ -3636,6 +4121,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run_probes.add_argument("--min-free-bytes", type=_positive_integer, required=True)
     run_probes.add_argument(
+        "--timeout",
+        type=_positive_number,
+        default=CHILD_PROBE_TIMEOUT_SECONDS,
+        help=(
+            "seconds one child may run before it is killed and the spec refused "
+            f"(default {CHILD_PROBE_TIMEOUT_SECONDS:g})"
+        ),
+    )
+    run_probes.add_argument(
         "--json", action="store_true", required=True, help="emit stable JSON evidence"
     )
     args = parser.parse_args(argv)
@@ -3652,6 +4146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             specs=args.spec,
             overlays=args.overlay,
             limits=limits,
+            child_timeout=args.timeout,
         )
         print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return status

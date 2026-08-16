@@ -140,6 +140,8 @@ host identity and Tailscale endpoint are independently verified.
 python3 -m coverage run --branch -m unittest discover -s tests -t .
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
+python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=78
+python3 -m coverage report --include='references/review-cycle-phase-contract.py' --fail-under=85
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
@@ -170,6 +172,7 @@ npm run lint
 ```
 
 The skill-body target is 30,000 bytes and the hard cap is 50,000 bytes. The hard cap is
-waiver-free; the target carries a single reviewed exemption (`design-prototype`), recorded with
-its measurement in `tools/skill_payload_budget.py`, and the tool fails when a recorded exemption
-goes stale. Inspect real worker prompts or loaded references when their cost matters.
+waiver-free; the target's reviewed exemptions are recorded with their measurement in
+`tools/skill_payload_budget.py` (`TARGET_EXEMPTIONS`), which is the source of truth for which
+skills are exempt and their current byte counts — the tool fails when a recorded exemption goes
+stale. Inspect real worker prompts or loaded references when their cost matters.

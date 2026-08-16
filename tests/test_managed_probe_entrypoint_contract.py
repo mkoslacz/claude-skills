@@ -32,6 +32,23 @@ from references.scratch_workspace import (
 )
 
 
+def _sandbox_boundary_available() -> bool:
+    """Probe the macOS-only managed child boundary once, not per test.
+
+    ``ScratchWorkspace.run()`` resolves ``_child_sandbox_executable()`` before every child and
+    before any worktree allocation, so on a non-Darwin host it refuses pre-admission every time.
+    """
+    try:
+        scratch_workspace._child_sandbox_executable()
+    except ScratchWorkspaceSafetyError:
+        return False
+    return True
+
+
+_SANDBOX_BOUNDARY_AVAILABLE = _sandbox_boundary_available()
+_SANDBOX_BOUNDARY_SKIP_REASON = "the managed child boundary is macOS-only; run() refuses before allocation off Darwin"
+
+
 class ManagedProbeEntrypointContractTests(unittest.TestCase):
     """Use a foreign repository with no toolkit files as the target."""
 
@@ -150,6 +167,40 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertEqual(adds, [])
         self.assertIsNone(workspace.path)
         self.assertFalse(managed_root_for(identity, self.platform_temp).exists())
+
+    def _assert_real_estimator_admits(self, expected_method: str) -> None:
+        """A transform that only changes materialized size is bounded, never refused.
+
+        The bound is worth having only if it is never smaller than what lands on disk,
+        so this measures the checkout it just created rather than trusting the number.
+        """
+        with ScratchWorkspace(
+            self.repository,
+            "worker:bounded-checkout",
+            ref=self.base_sha,
+            capacity_limits=self._limits(),
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            self.assertIsNone(evidence.refusal_reason)
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn(expected_method, estimate.method)
+            _logical, allocated, failed = scratch_workspace._path_metadata(path)
+            self.assertFalse(failed)
+            self.assertIsNotNone(allocated)
+            assert allocated is not None
+            self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
 
     def _run_cli(
         self,
@@ -998,6 +1049,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             status_before,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_preallocation_refusal_reports_existing_foreign_control(self) -> None:
         """Closeout never claims an untouched foreign owner-path control is absent."""
         owner = "worker:foreign-preallocation-control"
@@ -1033,6 +1085,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.assertFalse(evidence["owner_closeout"]["clean"])
         self.assertEqual(foreign_path.read_bytes(), before)
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_preallocation_refusal_reports_foreign_row_at_owner_path(self) -> None:
         """A foreign registry row at this owner path stays untouched and non-clean."""
         owner = "worker:foreign-owner-path-row"
@@ -1078,6 +1131,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             registry_before,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_refusal_precedes_root_and_worktree_add_with_json_evidence(self) -> None:
         """Budget and failed-estimation refusals allocate no root, row, path, or bytes."""
         identity = resolve_repository(self.repository)
@@ -1225,6 +1279,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             ):
                 CapacityLimits(*limits)
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_post_add_overlay_setup_failure_reports_allocation_and_cleans(self) -> None:
         """An injected post-add copy failure reports the allocation it cleaned."""
         overlay = self.repository / "live-overlay.txt"
@@ -1296,6 +1351,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             status_before,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_add_error_after_registration_reports_and_cleans_allocation(self) -> None:
         """A nonzero add after exact registration cannot masquerade as zero allocation."""
         identity = resolve_repository(self.repository)
@@ -1351,6 +1407,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             source_before,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_unsafe_or_duplicate_live_inputs_refuse_before_allocation(self) -> None:
         directory_overlay = self.repository / "directory-overlay"
         directory_overlay.mkdir()
@@ -1443,6 +1500,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             worktrees_before,
         )
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_two_live_owners_overlap_and_duplicate_or_third_refuse(self) -> None:
         """Allocation lock is short: peers execute together and owner-cap refusal is zero-state."""
         limits = self._limits(owners=2, managed=1 << 33)
@@ -1598,6 +1656,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             self.assertEqual(current.managed_registered_count, 1)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
 
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
     def test_missing_skip_worktree_overlay_refuses_before_allocation(self) -> None:
         """A sparse omission cannot be misrepresented as an intentional deletion overlay."""
         sparse = self.repository / "sparse-overlay.txt"
@@ -1649,18 +1708,18 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self._commit_fixture_change("custom checkout filter")
         self._assert_real_estimator_refuses("custom checkout filters")
 
-    def test_real_estimator_refuses_crlf_transform_before_allocation(self) -> None:
+    def test_real_estimator_bounds_crlf_transform_before_allocation(self) -> None:
         expanded = self.repository / "expanded.txt"
         expanded.write_bytes(b"line\n" * 20_000)
         (self.repository / ".gitattributes").write_text(
             "expanded.txt text eol=crlf\n", encoding="utf-8"
         )
         self._commit_fixture_change("CRLF checkout transform")
-        self._assert_real_estimator_refuses("text checkout transform")
+        self._assert_real_estimator_admits("CRLF worst case")
 
-    def test_real_estimator_refuses_autocrlf_config_before_allocation(self) -> None:
+    def test_real_estimator_bounds_autocrlf_config_before_allocation(self) -> None:
         self._git("-C", self.repository, "config", "core.autocrlf", "true")
-        self._assert_real_estimator_refuses("core.autocrlf")
+        self._assert_real_estimator_admits("CRLF worst case")
 
     def test_real_estimator_refuses_missing_lfs_declaration_before_allocation(
         self,
@@ -1716,7 +1775,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self._assert_real_estimator_refuses("declared object size 12345 bytes")
         self.assertEqual(lfs_snapshot(), before)
 
-    def test_real_estimator_refuses_submodule_before_allocation(self) -> None:
+    def test_real_estimator_bounds_submodule_before_allocation(self) -> None:
         self._git(
             "-C",
             self.repository,
@@ -1729,7 +1788,7 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.base_sha = self._git(
             "-C", self.repository, "rev-parse", "HEAD"
         ).stdout.strip()
-        self._assert_real_estimator_refuses("submodules")
+        self._assert_real_estimator_admits("submodule entries counted as empty")
 
     def test_relocation_recovers_only_exact_stale_prior_digest_lease(self) -> None:
         """Moved-repo recovery is registry-driven and preserves live/foreign controls."""

@@ -916,6 +916,20 @@ else:
     print("Ran 1 test")
 """
 
+# `LCR-12`: the mutation drops a test *without erroring* — the shape a deleted
+# test method or a narrowed discovery pattern actually leaves. `ran` stays
+# positive and nothing collapses, so `uncollected_reason` clears both runs; the
+# reddened difference is empty either way, which is what used to read as a
+# passing `green-control` instead of the collection loss it actually is.
+SHRINKS_WHEN_MUTATED = """import pathlib
+
+if "GUARD" in pathlib.Path("target.txt").read_text():
+    print("FAIL: test_known_red (fake.Suite.test_known_red)")
+    print("Ran 3 tests")
+else:
+    print("Ran 1 test")
+"""
+
 SELECTS_NOTHING = """print("Ran 0 tests")
 """
 
@@ -1101,6 +1115,53 @@ class UncollectedRunTests(unittest.TestCase):
             self.assertIn("probed-uncollected", result.reasons[0])
             self.assertIn("restored byte-for-byte", result.reasons[0])
             self.assertEqual(target.read_bytes(), before)
+
+    def test_a_mutation_that_shrinks_the_collected_set_is_refused_not_green(
+        self,
+    ) -> None:
+        """`LCR-12`: the empty difference a deleted test method leaves behind
+        must not read as a passing `green-control`. Both runs report a positive
+        count and neither collapses, so only comparing the two counts catches
+        the loss — a baseline-only or probed-only check clears this fixture."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, SHRINKS_WHEN_MUTATED)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(predicted=()), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("collection-shrunk", result.reasons[0])
+            self.assertIn("collected 1 tests", result.reasons[0])
+            self.assertIn("baseline collected 3", result.reasons[0])
+            self.assertEqual(result.ran, "1")
+            self.assertEqual(result.baseline_ran, "3")
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_probe_that_legitimately_adds_tests_is_not_refused(self) -> None:
+        """The edge case named in the card: a probed count *above* the
+        baseline's is exactly what a probe that adds coverage under its own
+        mutation looks like, and must still be measured normally."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Reuses `COLLAPSING_WHEN_MUTATED`'s shape in reverse: the guarded
+            # (baseline) run reports fewer tests than the mutated run does.
+            grows_when_mutated = (
+                'import pathlib\n\nif "GUARD" in '
+                'pathlib.Path("target.txt").read_text():\n'
+                '    print("Ran 1 test")\nelse:\n'
+                '    print("FAIL: test_guard_present (fake.Suite.test_guard_present)")\n'
+                '    print("Ran 2 tests")\n'
+            )
+            target = self.tree(root, grows_when_mutated)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.reddened, ("test_guard_present",))
+            self.assertEqual(result.ran, "2")
+            self.assertEqual(result.baseline_ran, "1")
+            self.assertEqual(target.read_text(encoding="utf-8"), TARGET)
 
     def refuse_a_run_that_reported_nothing(self, command: str, suite: str) -> None:
         """One cause, measured twice: the command's own output, then the verdict.
@@ -2170,6 +2231,45 @@ class InProcessCommandLineTests(unittest.TestCase):
 
         self.assertIn("| `PROBE-SET` | match | test_b, test_a |", rendered)
         self.assertIn("| `PROBE-GREEN` | green-control | — | ran=42 |", rendered)
+
+    def test_the_table_prints_both_counts_when_a_baseline_is_known(self) -> None:
+        """`LCR-12`: a collection loss must be visible in the table, not only in
+        prose — so a result carrying `baseline_ran` prints `ran=<probed>/
+        <baseline>` even on a refused row, alongside its refusal reason."""
+        out = io.StringIO()
+        results = [
+            probe_runner.Result(
+                "PROBE-MATCH", "match", reddened=("test_a",), ran="2", baseline_ran="2"
+            ),
+            probe_runner.Result(
+                "PROBE-SHRUNK",
+                "refused",
+                reasons=("collection-shrunk: the mutation collected 1 tests",),
+                ran="1",
+                baseline_ran="3",
+            ),
+        ]
+        measured = probe_runner.Probe(
+            probe_id="PROBE-MATCH",
+            target_path=GUARD_FILE,
+            payload_old="x",
+            payload_new="y",
+            command="true",
+            predicted=("test_a",),
+        )
+        with contextlib.redirect_stdout(out):
+            probe_runner.report(results, probe_runner.Spec(probes=[measured]))
+        rendered = out.getvalue()
+
+        self.assertIn(
+            "| `PROBE-MATCH` | match | test_a | ran=2/2 |",
+            rendered,
+        )
+        self.assertIn(
+            "| `PROBE-SHRUNK` | refused | — | collection-shrunk: the mutation "
+            "collected 1 tests; ran=1/3 |",
+            rendered,
+        )
 
 
 if __name__ == "__main__":

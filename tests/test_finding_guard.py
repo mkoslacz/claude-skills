@@ -381,6 +381,21 @@ QUOTED_FINDINGS = """# Findings quote
 - Next: `none`
 """
 
+HANDOFF_BULLET_MARKERS = """# Bullet markers
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+
+## Handoff
+{b} Source: `operator request`
+{b} Scope: `CR-01`
+{b} State: `reviewed`
+{b} Evidence: `uncommitted`
+{b} Next: `none`
+"""
+
 QUOTED_HANDOFF = """# Handoff quote
 
 ```markdown
@@ -1386,6 +1401,23 @@ class FindingGuardTests(unittest.TestCase):
 
         return slow_git
 
+    def missing_git(self) -> Callable[..., object]:
+        """A `subprocess.run` stand-in that raises FileNotFoundError for git.
+
+        Every other call is passed through to the real `subprocess.run`, so the
+        guard's own file work is unaffected. Simulates the case where git is not
+        found on the system.
+        """
+        original_run = subprocess.run
+
+        def no_git(*args: object, **kwargs: object) -> object:
+            command = args[0]
+            if isinstance(command, list) and "git" in command:
+                raise FileNotFoundError(2, "No such file or directory", "git")
+            return original_run(*args, **kwargs)  # type: ignore[call-overload]
+
+        return no_git
+
     def test_bare_check_fails_when_rev_parse_times_out(self) -> None:
         """A wedged git must fail a bare `check`, not read as a clean gate.
 
@@ -2176,6 +2208,28 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(len(analysis.errors), 1, analysis.errors)
             self.assertIn("## Handoff sits inside the fence", analysis.errors[0])
             self.assertIn("emits and closes nothing", analysis.errors[0])
+
+    def test_every_commonmark_bullet_marker_activates_a_handoff(self) -> None:
+        """CR-02: `-`, `*` and `+` render identically, so all three must parse.
+
+        `HANDOFF_ITEM` used to recognise only `-`; a Handoff written with `*`
+        or `+` then parsed to an empty dict, `Artifact.active` was False, and
+        the whole artifact — findings included — was filtered out of the
+        graph. A test narrowing the marker class back to `-` alone must fail
+        this on `*` and `+`.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for marker in ("-", "*", "+"):
+                self.write(
+                    root,
+                    "docs/audits/bullets.md",
+                    HANDOFF_BULLET_MARKERS.format(b=marker),
+                )
+                artifact = GUARD.parse_artifact(root, root / "docs/audits/bullets.md")
+
+                self.assertTrue(artifact.active, f"{marker!r} bullet did not activate")
+                self.assertEqual(artifact.findings, ["CR-01"])
 
     def test_an_unclosed_fence_swallows_the_rest_of_the_file(self) -> None:
         """Swallowing the rest is correct; doing it silently was the defect."""
@@ -3037,6 +3091,102 @@ class FindingGuardTests(unittest.TestCase):
                     f"{preset} is indistinguishable from the guard's parser; this "
                     "assertion has stopped comparing anything",
                 )
+
+    def test_the_readers_parser_is_the_preset_without_the_inline_core_rule(
+        self,
+    ) -> None:
+        """`CR-08`: the whole of what `_BLOCK_ONLY` differs from the preset by.
+
+        The assertion above pins the instance `_read_markdown` no longer reads
+        through, so by itself it would now leave the reader free to run under
+        any parser at all. This one pins the reader's instance against the same
+        library preset and names the entire difference: one core rule, off.
+
+        The **inline ruler** is compared as well, and that is the half worth
+        stating. `inline` is the core rule that hands each `inline` token to
+        the inline ruler; emptying that ruler instead would leave a parser
+        still walking every token and still running the tokenizer over its
+        content, one character at a time with no rule left to consume any of
+        it — slower than the preset rather than faster. Turning off the core
+        rule skips the walk, and skips nothing the block pass decided.
+        """
+        preset = parser_configuration(MarkdownIt(GUARD.PRESET))
+        options, core, block, inline = parser_configuration(GUARD._BLOCK_ONLY)
+
+        self.assertIn(
+            "inline",
+            preset[1],
+            "the preset no longer runs an `inline` core rule; the reader's "
+            "parser is now subtracting something that was never there",
+        )
+        self.assertEqual(options, preset[0])
+        self.assertEqual(core, tuple(rule for rule in preset[1] if rule != "inline"))
+        self.assertEqual(block, preset[2])
+        self.assertEqual(inline, preset[3])
+
+    def test_both_parsers_read_every_tracked_document_identically(self) -> None:
+        """`CR-08`: the sweep that makes the disabled rule safe, not plausible.
+
+        `_read_markdown` returns a line array and a quoted map, and the claim
+        the reader's parser rests on is that neither depends on the core rule
+        it stops running. That is measured rather than argued: every tracked
+        `*.md` is read twice **through the shipped function** — once as it
+        stands, once with the module constant swapped for the full-preset
+        instance — and both halves of both results are compared.
+
+        Patching the constant rather than restating the derivation here is what
+        keeps this an assertion about the two parsers. A copy of `_read_markdown`
+        living in this file would drift from the one that ships, and the sweep
+        would quietly become a comparison of the copy against itself.
+
+        The floors stop it passing on nothing: a corpus that stopped resolving,
+        a reader that returned empty results, or a corpus with no quoted line in
+        it would each satisfy every comparison without measuring the difference.
+        The swap itself is measured for the same reason — a `_read_markdown`
+        that went back to reading through `_COMMONMARK` would make every
+        comparison below a parser against itself, and pass in silence.
+        """
+        self.assertIn(
+            "inline",
+            GUARD._COMMONMARK.core.ruler.get_active_rules(),
+            "the two instances no longer differ; this sweep compares a parser "
+            "with itself",
+        )
+        self.assertNotIn("inline", GUARD._BLOCK_ONLY.core.ruler.get_active_rules())
+        with (
+            patch.object(GUARD, "_BLOCK_ONLY", object()),
+            self.assertRaises(
+                AttributeError,
+                msg="`_read_markdown` no longer reads through `_BLOCK_ONLY`, so "
+                "swapping that constant below measures nothing",
+            ),
+        ):
+            GUARD._read_markdown(SOURCE)
+
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", "*.md"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        paths = [record for record in listed.stdout.split("\0") if record]
+        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+
+        read_lines = quoted_lines = 0
+        for relative in paths:
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            lines, quoted = GUARD._read_markdown(text)
+            with patch.object(GUARD, "_BLOCK_ONLY", GUARD._COMMONMARK):
+                full_lines, full_quoted = GUARD._read_markdown(text)
+            read_lines += len(lines)
+            quoted_lines += len(quoted)
+
+            self.assertEqual(lines, full_lines, f"{relative}: the line arrays differ")
+            self.assertEqual(quoted, full_quoted, f"{relative}: the quoted maps differ")
+
+        self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
+        self.assertGreater(quoted_lines, 1_000, "the sweep saw almost no quoted line")
 
     def test_reader_visible_masking_preserves_every_source_line(self) -> None:
         """Inline comments and strikes disappear without moving later lines.
@@ -5233,6 +5383,30 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git status timed out (60s)", stderr)
+
+    def test_check_fails_when_git_is_not_found(self) -> None:
+        """An unresolvable git binary is caught and reported through the error channel.
+
+        This proves the fix for CR-09: when git is not found on the system (e.g.,
+        on a minimal container), the guard catches the OSError and routes it through
+        the normal error channel instead of raising a traceback.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.missing_git()
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git not found", stderr)
+            # Ensure no Python traceback is present
+            self.assertNotIn("Traceback", stderr)
+            self.assertNotIn("FileNotFoundError", stderr)
 
     def test_check_fails_when_the_immutability_lookup_times_out(self) -> None:
         """A wedged `git show` must fail the run, not answer "not committed".
