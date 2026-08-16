@@ -5567,8 +5567,44 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         assert handover is not None
         self.assertEqual(handover.stop_reason, CONTRACT.StopReason.SCOPE_GATE)
         self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(handover.snapshot, subject.pointers)
+        self.assertEqual(subject._last_ledger_iteration, 2)
         self.assertEqual(handover.snapshot.global_entered, frozenset({target, outside}))
+        self.assertEqual(handover.snapshot.target_subset, frozenset({target}))
         self.assertIn(outside, handover.snapshot.global_open_set)
+        self.assertIn(outside, handover.triggering_evidence)
+
+    def test_full_reaudit_rejects_report_ref_missing_from_ledger_atomically(
+        self,
+    ) -> None:
+        """A fresh CR already in O(n-1) is not an entered closing-audit ref."""
+
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        subject = self.full_machine_with_prior(target)
+        self.drain_full_outcomes(
+            subject,
+            remaining_global=frozenset({target}),
+        )
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "every ref from the fresh full re-audit must enter",
+        ):
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=snapshot,
+                entering_ref_accounting=(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
 
     def test_full_reaudit_rejects_stale_report_reused_guide_and_wrong_handoff_source(
         self,
@@ -5809,6 +5845,79 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             )
         with self.assertRaises(CONTRACT.TransitionViolation):
             subject.declare_success()
+
+    def test_full_reaudit_rejects_omitted_same_subject_prior_open_recurrence(
+        self,
+    ) -> None:
+        """The source LCR's exact recurrence regression remains directly runnable."""
+
+        prior = f"{FULL_OPENING}#CR-02"
+        subject = self.full_machine_with_prior(prior)
+        self.drain_full_outcomes(
+            subject,
+            remaining_global=frozenset({prior}),
+        )
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({prior, target}),
+            target_subset=frozenset({target}),
+        )
+        target_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="persisted defect",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+        )
+        prior_accounting = (
+            CONTRACT.PriorOpenRefAccounting(
+                ref=prior,
+                subject="persisted defect",
+            ),
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({target}),
+            "fresh_cr_severities": fresh_cr_severities(target),
+            "snapshot": snapshot,
+            "entering_ref_accounting": target_accounting,
+            "guide": guide,
+            "target_cards": frozenset({card}),
+            "guide_source_reports": frozenset({report}),
+            "prior_open_ref_accounting": prior_accounting,
+            "card_sources": {card: frozenset({target, prior})},
+        }
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "recurrence links must exhaustively cover",
+        ):
+            subject.accept_full_reaudit(
+                **evidence,
+                prior_open_recurrence_links=(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        link = CONTRACT.PriorOpenRecurrenceLink(
+            current_ref=target,
+            prior_ref=prior,
+            subject="persisted defect",
+        )
+        handover = subject.accept_full_reaudit(
+            **evidence,
+            prior_open_recurrence_links=(link,),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
+        self.assertEqual(handover.snapshot, subject.pointers)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
 
     def test_record_iteration_rejects_snapshot_not_derived_from_stored_open_set(
         self,
