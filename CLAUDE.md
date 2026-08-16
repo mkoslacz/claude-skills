@@ -104,7 +104,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | open-threads | derived snapshot of work still open in text artifacts |
 | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
 | outcome-review | verify that a closed finding's expected effect actually landed |
-| review-cycle | emit the review-to-delivery cycle as a bounded plan; invokes no skill itself |
+| review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
 | session-wrap-up / brain-memory | preserve project and personal operational context |
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
@@ -154,21 +154,29 @@ Local vault availability never implies MCP/network health.
   a per-agent `effort` (this round's `Workflow`) resolves it per card; one without (`Agent`)
   collapses the effort coordinate to the orchestrator's own session-wide value instead. The choice
   is stated, never silent, and the finer call needs an explicit user opt-in to multi-agent
-  orchestration — per turn, never carried over from a previous round.
+  orchestration — per turn, never carried over from a previous round. An active Review Cycle `run`
+  directive supplies that opt-in in every driven turn of its bounded cycle. Emitting `plan-only` or
+  a standalone Goal package does not; a later explicit activation is a new run request and supplies
+  opt-in from that point.
   `references/runtime-execution.md` Step 2 owns the rule.
-- The within-row escalation-reason list narrowed from four to two (operator-directed): the previous
-  four fired on nearly every card in a review-driven toolkit. `references/runtime-execution.md`'s
-  `## Advisory calibration` now allows the stronger alternative only for a prior attempt at this
-  tier that produced a `failed` outcome (the re-attempt case), or a card that is genuinely
-  architectural or structurally unusual, or that carries complexity a careful reading cannot
-  dissolve — being important, being depended on, or verifying someone else's work is not enough. A
-  reason matching most of a round's cards is evidence the reason is too loose, not that the round
-  is hard.
-- A failed card is re-attempted one step up, once — `economy` → `standard` → `high`, then the
-  within-row alternative at `high` (where the prior `failed` outcome is itself the named escalation
-  reason above). An impossible card (missing dependency, an API that doesn't exist) never
-  escalates and stays terminal. `start-impl/SKILL.md` and `references/runtime-execution.md` own
-  the ladder.
+- `--runtime-profile promoted` is the runtime-neutral, explicit override for `standard` cards. On
+  Codex the default rung is Luna at its strongest accepted effort; the promoted rung is Terra at
+  its strongest accepted effort. The active 2026-08-15 launch API names those effort values `max`
+  and `ultra` respectively. On Claude the ordered pair is Sonnet 5 `xhigh` default → Opus 5
+  `medium` promoted. Live enumeration always wins. The guide records this global profile even when
+  it has zero standard cards; only standard card/agent projections carry the optional promoted
+  field, and cards never name a vendor model. `references/runtime-execution.md` owns the mapping.
+- A failed card is re-attempted one calibrated rung up, once. On Codex `standard/default` therefore
+  goes Luna → Terra; an explicitly promoted standard card goes Terra → high/Sol. An impossible card
+  (missing dependency, an API that does not exist) never escalates and stays terminal. On Claude,
+  `standard/default` goes Sonnet 5 `xhigh` → Opus 5 `medium`, while `standard/promoted` goes Opus 5
+  `medium` → high/Opus 5 `xhigh`; the arrow's destination is the sole retry, not an alternative.
+  `start-impl/SKILL.md` and `references/runtime-execution.md` own the ladder.
+- A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
+  floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
+  implementation and verification reports copy that identity; a parent plan need not pre-name
+  future immutable guides. A second-generation mismatch blocks resume instead of discovering or
+  minting another package. `references/goal-loop.md` owns the contract.
 - Asked for the live session effort, the orchestrator can get back an answer the chosen call's
   effort parameter does not accept — a session-mode name rather than a point on the scale. That is
   **not a resolution**: record it verbatim, name it explicitly as off-scale, resolve the effort half
@@ -362,8 +370,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   unconstrained — `"row": ""` satisfies `startswith` for every row, so `row` is now asserted
   non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
-- Review → plan → implementation → verification is user-driven; skills never invoke one another.
-  Conversational `/impl-guide` and `review-cycle` `capability`/`direct-change` must first clear
+- Skills normally hand off rather than invoke one another. `review-cycle` is the sole bounded
+  orchestrator: a target plus checkable outcomes defaults to `run`, invokes the planning/delivery/
+  verification/outcome steps, and needs no second prompt; explicit `plan-only` builds the complete
+  guide/Goal package and stops before `/start-impl`. Conversational `/impl-guide` and `review-cycle`
+  `capability`/`direct-change` must first clear
   `references/operator-intake-research.md`; one English `OP-nn` report follows only after its
   material gates clear. `capability` needs reference evidence; `direct-change` does not. A
   `delivery_round` is an admitted `/start-impl` → fresh independent `/impl-verify`, never a guide,

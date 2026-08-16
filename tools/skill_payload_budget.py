@@ -151,6 +151,13 @@ def main() -> int:
             print(f"exempt over target: {skill} — {TARGET_EXEMPTIONS[skill]}")
 
     stale = stale_exemptions(measurements)
+    over_target = [item for item in measurements if item.status == "over-target"]
+    for item in over_target:
+        print(
+            f"target breach: {item.skill} measures {item.bytes} B; shrink it to "
+            f"{TARGET_BYTES} B or add a reviewed TARGET_EXEMPTIONS entry",
+            file=sys.stderr,
+        )
     for skill in stale:
         print(
             f"stale exemption: {skill} no longer measures over the target, or its "
@@ -159,7 +166,7 @@ def main() -> int:
             file=sys.stderr,
         )
     over_cap = any(item.status == "over-cap" for item in measurements)
-    return 1 if over_cap or stale else 0
+    return 1 if over_target or over_cap or stale else 0
 
 
 if __name__ == "__main__":

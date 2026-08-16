@@ -99,11 +99,11 @@ TEMPLATE_MARKERS = {
 MARKDOWN_BLOCK = re.compile(r"^```markdown\n(.*?)^```", re.MULTILINE | re.DOTALL)
 ANY_FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
-# "sol" is deliberately absent: as a bare substring it matches "resolve". Shared because
-# both `test_runtime_execution_contract.py` (the vendor-neutrality sweeps over the
-# planner and the adapter) and `test_report_content_contract.py` (`names_a_model`, read
-# against report content) need one answer to "what is a model name" — a forked second
-# list would let the two readers disagree about it.
+# Shared because both `test_runtime_execution_contract.py` (the vendor-neutrality sweeps
+# over the planner and the adapter) and `test_report_content_contract.py`
+# (`names_a_model`, read against report content) need one answer to "what is a model
+# name" — a forked second list would let the two readers disagree about it. The matcher
+# is token-boundary-safe: `sol` is a model token, but the `sol` inside `resolve` is not.
 VENDOR_MODEL_NAMES = (
     "opus",
     "sonnet",
@@ -112,9 +112,25 @@ VENDOR_MODEL_NAMES = (
     "gpt-",
     "luna",
     "terra",
+    "sol",
     "o3",
     "gemini",
 )
+_VENDOR_MODEL_TOKENS = tuple(name.rstrip("-") for name in VENDOR_MODEL_NAMES)
+VENDOR_MODEL_PATTERN = re.compile(
+    rf"(?<!\w)(?:{'|'.join(re.escape(name) for name in _VENDOR_MODEL_TOKENS)})(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def contains_vendor_model(text: str) -> bool:
+    """Return whether *text* contains a calibrated vendor-model token.
+
+    A boundary is required on both sides so a short model name such as ``sol`` does
+    not match an ordinary word such as ``resolve``. The shared pattern deliberately
+    matches the model family prefix in names such as ``gpt-5.6-sol`` as well.
+    """
+    return VENDOR_MODEL_PATTERN.search(text) is not None
 
 
 def markdown_blocks(path: Path) -> list[str]:

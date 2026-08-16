@@ -43,6 +43,11 @@ Cards carry `**Reasoning tier:** high | standard | economy`, never a model name.
 table below specifies combinations, not models. Resolve them against the options the launch call
 chosen in Step 1 offers **in this session**:
 
+Every guide records `**Start profile:** default | promoted`, even with zero `standard` cards.
+`promoted` starts every present or future standard card at the next ordered rung. Only a standard
+card projects `**Starting profile:** promoted`; disagreement with the guide, use on another tier,
+or inference from difficulty is invalid.
+
 | Runtime | Where both coordinates are applied |
 |---|---|
 | Claude Code | the chosen launch call's per-agent model and reasoning-effort parameters, using the values that call accepts right now |
@@ -59,20 +64,26 @@ Rules:
   work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
   verification carry the quality burden. Never use it for planning or verification cards; when
   uncertain, keep `standard`.
-- A verification card resolves at a tier at least as strong as the tier the card it verifies was
-  implemented at, and never at `economy`.
+- A verification card resolves at a rung at least as strong as the final tier/profile/model/effort rung
+  used to implement the card, and never at `economy`.
 - A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
   Step 4). A bundle a plan knowingly kept and said so runs at the strongest tier among its cards —
   the `max()` a bare tier range hides — and the implementation report names the cards that were
   uplifted and the guide-execution-wave boundary the split would have cost. This is the only home of that rule;
   planner and executor cite it.
+- A mixed-start-profile agent is the same plan defect: one agent resolves to one tier/profile
+  combination. Default and `promoted` standard cards run in separate guide execution waves.
 - **Choosing between launch calls is part of the mapping.** Where the session offers both a call
   that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
   one that does not: the turn already carries the opt-in → use the finer call and resolve effort per
   card; no opt-in and the plan spans **more than one tier** → **stop and ask** for it, naming
   exactly which cards resolve off-table without it; no opt-in and the guide execution wave is single-tier →
   proceed on the simpler call and **ask for nothing**, because nothing is lost. The opt-in is per
-  turn and is never carried over from a previous guide execution wave.
+  turn and is never carried over from a previous guide execution wave. An active Review Cycle
+  `run` directive explicitly authorizing bounded multi-agent orchestration is part of every driven
+  turn and supplies that turn's opt-in. Merely emitting a condition in `plan-only` or standalone
+  goal mode never does; a later explicit operator activation is a new run request and supplies the
+  opt-in from that point.
 - **A call that accepts a per-agent effort resolves the effort from the card's tier, exactly as it
   resolves the model.** Never a model picked per card against an effort picked per guide execution wave.
 - **An inherited effort is a resolution decision, not a degradation.** Where the chosen call carries
@@ -101,12 +112,12 @@ Rules:
   the orchestrator states, not a failure that stops the guide execution wave.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the guide execution wave.
-- **A card that fails is re-attempted one step up, once.** The step is the next tier while one
-  exists (`economy` → `standard` → `high`); at `high` there is no fourth tier, so the step is the
-  within-row alternative named under *Advisory calibration*, where a prior `failed` outcome is
-  itself a named escalation reason. One step per card per guide execution wave, never a retry loop: a card that
-  fails at the top of its ladder stays `failed` and is reported exactly as today. A verification
-  card's ladder starts at its floor (the verification-card rule above). The ladder answers
+- **A card that fails is re-attempted one calibrated rung up, once.** `economy` advances to
+  `standard/default`; `standard/default` uses a same-tier promoted rung when the advisory declares
+  one, otherwise `high`; `standard/promoted` advances to `high`; and `high` uses its within-row
+  alternative when one exists. One step per card per guide execution wave, never a retry loop: a card that fails at
+  the top stays `failed` and is reported exactly as today. A verification card's ladder starts at
+  its final implementation rung (the verification-card rule above). The ladder answers
   *difficulty* only — a failure caused by a plan defect (a missing dependency, a wrong path) goes
   back to the guide, not up a tier. The implementation report names the failed attempt, the step
   taken, and the failure as the escalation reason in its `Reasoning tier applied` field.
@@ -117,7 +128,7 @@ Capability requirements work the same way. `**Requires:** isolated workspace` me
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, satisfy the
 requirement with the shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
-## Advisory calibration (measured 2026-08-03)
+## Advisory calibration (measured 2026-08-03; Codex route amended 2026-08-15)
 
 The mapping rules above stay model-name-free; this table is the one deliberate exception — dated
 advisory calibration for the two families this toolkit runs on today. The runtime's enumerated
@@ -127,35 +138,34 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 
 | Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at `xhigh`/`max` ($5/$30) |
-| `standard` | Sonnet 5 at `xhigh` ($3/$15) or Opus 5 at `medium` | Sol at `high` or Luna at `xhigh` ($1/$6) |
+| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (active 2026-08-15 Codex API: `ultra`; $5/$30) |
+| `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
 | `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at `xhigh`/`medium` |
 
-- Terra ($2.50/$15) is deliberately skipped: Luna and Sol sit on the Pareto frontier ahead of it,
-  so every Terra configuration has an equal-or-better Luna or Sol setting.
-- Luna at `xhigh` beats Opus 4.8 on the Artificial Analysis Coding Agent Index at roughly a quarter
-  of the cost — that, not Terra, is the economical implement-tier pick.
+- Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
+  retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.
+  Codex: default Luna → sole retry Terra; promoted starts on Terra → sole retry high/Sol.
+- The active Codex collaboration API on 2026-08-15 exposed Luna through `max` and Terra/Sol through
+  `ultra`. Enumerate again before launch: operator shorthand such as “ultra” means the strongest
+  accepted profile, not permission to send a literal value the selected model rejects. Record the
+  actual effort token used.
 - A runtime exposing neither family follows the generic rule unchanged: strongest available option,
   degradation recorded.
-- **Within a row, the first-listed combination is the default.** Both options are usually available
-  in the same session, so availability alone does not decide. Pick the alternative only for a named
-  reason, and record that reason with the resolved combination in the implementation report. The
-  primary reason is evidence, not prediction: **a prior attempt at this tier produced a `failed`
-  outcome** — that buys `Fable 5 xhigh/high` over `Opus 5 xhigh` for the re-attempt alone, **and
-  only at `high`**: below `high` the ladder's own tier step already carries a failed card to the
-  next tier, so a prior failure there is the escalation itself, never a within-row reason — the
-  same scoping applies to the `economy` row's alternative. The only other route to either
+- **Within a row, the first-listed combination is the default unless an ordered promoted rung is
+  shown.** Pick another alternative only for a named reason and record it with the resolved
+  combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
+  rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`; for Sol it
+  buys the strongest accepted effort only when the initial call was constrained below it. A Sol
+  call already at the strongest accepted effort is the top and has no retry rung. The only other route to either high-row
   alternative is a card that is genuinely architectural or structurally unusual, or that carries
   complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle contract is the
   worked example; being important, being depended on, or verifying someone else's work is not. A
-  reason that matches most of a guide execution wave's cards is evidence the reason is too loose, not that the
-  guide execution wave is hard: record that and re-measure the wording. `Opus 5 medium` over `Sonnet 5 xhigh`
-  answers a short, latency-sensitive workstream — never a prior failure, which escalates to `high`
-  instead. `Luna xhigh` over `Sol high` is a cost move rather than an escalation: take it when the
-  card sits near the `economy` boundary and cost dominates. No named reason → first-listed.
+  reason that matches most of a guide execution wave's cards is evidence the reason is too loose,
+  not that the guide execution wave is hard: record that and re-measure the wording. No named
+  reason or profile → first-listed.
 - **A launch call with a model selector but no effort selector** collapses each combination to its
-  model. Step 2 governs the effort half; here only the within-row default applies, so the cheaper
-  first-listed model wins unless a named reason escalates.
+  model. Step 2 governs the effort half; the default/profile/failure ladder still selects the model,
+  and the missing effort is reported rather than silently repaired.
 
 ## Step 3 — choose the workspace mode
 
@@ -251,6 +261,6 @@ notice afterwards; the check costs one command.
 - any tier that degraded, any card that resolved off-table, and the cards uplifted by a
   knowingly-kept mixed bundle, each with what it resolved to;
 - the HEAD each agent reported, and any mismatch and its resolution;
-- a verification report additionally records the implementing tier it read from the
-  implementation report — `not stated` where that report is missing or omits it; an unreadable
-  tier is an abstention, not a failure.
+- a verification report additionally records the final implementing rung it read from the
+  implementation report — tier, start profile, named model, and named effort — with `not stated`
+  for each missing component; an unreadable rung is an abstention, not a failure.

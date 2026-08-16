@@ -94,7 +94,9 @@ multi-area checklists in on-demand shared references.
 Current version: see `version.txt` — this file never repeats the number. Active skills do not
 read or write the retired graph archive.
 
-Execution is runtime-neutral: cards state a reasoning tier and a capability requirement, never a
-vendor model name. `references/runtime-execution.md` maps that tier to the active runtime, defines
+Execution is runtime-neutral: cards state a reasoning tier, an optional start profile, and a
+capability requirement, never a vendor model name. `references/runtime-execution.md` maps them to the active runtime, defines
 the isolated and shared-directory paths, and requires every agent to report the commit it started
-from before doing work.
+from before doing work. Every guide records one global `Start profile` even when it has no standard
+card. Every in-loop guide and delivery report copies the same exact Goal doc, First guide, and Parent
+cycle identity; IV/EFF/full replans never mint another Goal package.

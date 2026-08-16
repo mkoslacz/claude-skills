@@ -1,9 +1,8 @@
-"""Executable contract for Review Cycle's direct-change entry.
+"""Executable contract for Review Cycle's direct-change entry and bounded driver.
 
-The skill is an emitter, not an executor. These tests therefore pin the source-report
-and cycle-plan contracts it documents, exercise one representative emitted report
-through the real lifecycle parser, and keep the routing examples in the behavioural
-fixture connected to the direct-entry rules.
+These tests pin the source-report, cycle-plan, execution-mode, and route-selection
+contracts, exercise one representative emitted report through the real lifecycle parser,
+and keep the routing examples connected to the direct-entry rules.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
+from tests.contract_support import contains_vendor_model
 from tests.support import load_guard
 
 
@@ -39,6 +39,54 @@ FAMILIES_FIXTURE_PATH = (
 IMMUTABLE_REPORT_BASE = "adacfa115f9a449b7550ee6fb25bdd4a79f35db4"
 FIXTURE_REPORT_RELATIVE = "docs/audits/operator-findings-direct-change-contract.md"
 GUARD = load_guard("finding_guard_review_cycle_change_brief_contract")
+
+FULL_PROFILE_RULE_TOKENS = (
+    "{profile}",
+    "empty",
+    "default",
+    " --runtime-profile promoted",
+    "promoted",
+    "planner",
+    "vendor",
+)
+
+# The full route owns a small but load-bearing command transformation.  Keeping the
+# two values as separate literal-preserving patterns makes this a check of what each
+# documented surface *binds*, rather than a tautology that substitutes values chosen
+# by the test after it has read the prose.  The Polish Goal condition has an
+# assignment-shaped spelling; the other four normative surfaces use prose.
+FULL_PROFILE_BINDINGS = {
+    "default_empty": (
+        re.compile(
+            r"(?:`?\{profile\}`?|profile)\s*(?::|is|=)\s*"
+            r"(?:the\s+)?(?:empty(?:\s+suffix)?|\"\")\s*"
+            r"(?:for|when|dla)\s*"
+            r"(?:start profile is\s+|start_profile=)?`?default`?"
+        ),
+    ),
+    "promoted_suffix": (
+        re.compile(
+            r"(?:exact(?:ly)?\s+)?[`\"]?\s*--runtime-profile promoted[`\"]?\s*"
+            r"(?:for|when|dla)\s*"
+            r"(?:start profile is\s+|start_profile=)?`?promoted`?"
+        ),
+    ),
+    "default_suffix": (
+        re.compile(
+            r"(?:exact(?:ly)?\s+)?[`\"]?\s*--runtime-profile promoted[`\"]?\s*"
+            r"(?:for|when|dla)\s*"
+            r"(?:start profile is\s+|start_profile=)?`?default`?"
+        ),
+    ),
+    "promoted_empty": (
+        re.compile(
+            r"(?:`?\{profile\}`?|profile)\s*(?::|is|=)\s*"
+            r"(?:the\s+)?(?:empty(?:\s+suffix)?|\"\")\s*"
+            r"(?:for|when|dla)\s*"
+            r"(?:start profile is\s+|start_profile=)?`?promoted`?"
+        ),
+    ),
+}
 
 POLISH_REPOSITORY_WORD = re.compile(
     r"\b(?:Bazowy|Gdy|brak|przeczytaj|prześledź|prośba|korekta|pozostałe|"
@@ -151,6 +199,15 @@ def normalized(text: str) -> str:
     return " ".join(text.split())
 
 
+def full_profile_binding_counts(text: str) -> dict[str, int]:
+    """Count each profile-to-suffix binding stated by a full-route surface."""
+    collapsed = normalized(text).casefold()
+    return {
+        name: sum(len(pattern.findall(collapsed)) for pattern in patterns)
+        for name, patterns in FULL_PROFILE_BINDINGS.items()
+    }
+
+
 def region(text: str, start: str, end: str) -> str:
     """Return a raw documented region whose example contains nested headings."""
     start_index = text.find(start)
@@ -238,7 +295,9 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             "never silently downgrade to `direct-change`",
             capability_entry_text,
         )
-        self.assertIn("the first `/impl-guide` source", normalized(skill))
+        self.assertIn(
+            "Use this report as the first `/impl-guide` source", normalized(skill)
+        )
         self.assertIn("`capability` requires one exact target", entry_reference)
         self.assertIn("never silently downgrade to `direct-change`", entry_reference)
         self.assertRegex(
@@ -284,6 +343,11 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 case = cases[contract]
                 self.assertEqual(case["expected"], ["review-cycle"])
                 self.assertFalse(case["reference_supplied"])
+
+        one_shot = cases["execute-default-pl"]
+        self.assertEqual(one_shot["expected"], ["review-cycle"])
+        self.assertEqual(one_shot["execution_mode"], "run")
+        self.assertFalse(one_shot["reference_supplied"])
         full_review = next(
             case
             for case in fixture(ROUTING_FIXTURE_PATH)["briefs"]
@@ -393,7 +457,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         direct_entry_text = normalized(direct_change_entry(read(SKILL_PATH)))
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
         self.assertIn(
-            "Root the first `/impl-guide` only in this report", direct_entry_text
+            "Use this report as the first `/impl-guide` source", direct_entry_text
         )
         self.assertIn(
             "legacy refs remain integrity evidence outside scope until the scope gate passes",
@@ -442,6 +506,153 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, skill)
 
+    def test_cycle_plan_preserves_the_explicit_runtime_profile_on_every_plan(
+        self,
+    ) -> None:
+        skill = normalized(read(SKILL_PATH))
+        entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
+        self.assertIn("| runtime profile | `default` or `promoted` |", skill)
+        self.assertIn("**Start profile:** {default | promoted}", skill)
+        self.assertIn(
+            "/impl-guide {exact source report path} {floor}{PROFILE} --goal", skill
+        )
+        self.assertIn(
+            "/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-"
+            "{short-scope}.md {floor}{PROFILE}",
+            skill,
+        )
+        self.assertIn(
+            "/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}", skill
+        )
+        for token in FULL_PROFILE_RULE_TOKENS:
+            self.assertIn(token, skill.lower())
+        self.assertIn("runtime-profile preservation", skill)
+        self.assertIn(
+            "/impl-guide {exact report path} {severity floor}{PROFILE} --goal",
+            entry_reference,
+        )
+        self.assertIn("placeholder never persists", entry_reference)
+
+    def test_every_full_reaudit_replan_preserves_floor_and_profile(self) -> None:
+        skill_raw = read(SKILL_PATH)
+        full = normalized(
+            section(skill_raw, "### `full` — opt-in, from a review to a re-audit")
+        )
+        cycle_plan = normalized(
+            next(
+                block
+                for block in re.findall(
+                    r"```markdown\n(.*?)\n```", skill_raw, re.DOTALL
+                )
+                if "# Cycle plan" in block
+            )
+        )
+        goal_raw = read(ROOT / "references" / "goal-loop.md")
+        goal_playbook = normalized(
+            next(
+                block
+                for block in re.findall(r"```markdown\n(.*?)\n```", goal_raw, re.DOTALL)
+                if "# Goal —" in block
+            )
+        )
+        goal_condition_text = normalized(
+            next(
+                block
+                for block in re.findall(r"```text\n(.*?)\n```", goal_raw, re.DOTALL)
+                if "<exact-redo-report>" in block
+            )
+        )
+        phase_reference = normalized(
+            section(
+                read(ROOT / "references" / "prototype-delivery-phase-machine.md"),
+                "### Full-pipeline closing re-audit",
+            )
+        )
+
+        invocation_surfaces = {
+            "full route": (
+                full,
+                "/impl-guide {fresh report} {floor}{PROFILE}",
+                "{fresh report}",
+            ),
+            "cycle plan": (
+                cycle_plan,
+                "/impl-guide {fresh report} {floor}{PROFILE}",
+                "{fresh report}",
+            ),
+            "Goal playbook": (
+                goal_playbook,
+                "/impl-guide {exact redo report} {floor}{PROFILE}",
+                "{exact redo report}",
+            ),
+            "phase reference": (
+                phase_reference,
+                "/impl-guide {exact fresh code-review report} {floor}{PROFILE}",
+                "{exact fresh code-review report}",
+            ),
+        }
+        expected_profile_bindings = {
+            "default_empty": 1,
+            "promoted_suffix": 1,
+            "default_suffix": 0,
+            "promoted_empty": 0,
+        }
+        for surface, (body, command, report_path) in invocation_surfaces.items():
+            with self.subTest(surface=surface):
+                self.assertIn(command, body)
+                for token in FULL_PROFILE_RULE_TOKENS:
+                    self.assertIn(token, body.lower())
+                self.assertFalse(contains_vendor_model(body))
+                self.assertEqual(
+                    full_profile_binding_counts(body),
+                    expected_profile_bindings,
+                    f"{surface} must bind default to an empty suffix and promoted "
+                    "to the exact runtime-profile suffix, never the reverse",
+                )
+                for start_profile, suffix in (
+                    ("default", ""),
+                    ("promoted", " --runtime-profile promoted"),
+                ):
+                    with self.subTest(surface=surface, start_profile=start_profile):
+                        resolved = command.replace("{floor}", "medium").replace(
+                            "{PROFILE}", suffix
+                        )
+                        self.assertEqual(
+                            resolved,
+                            f"/impl-guide {report_path} medium{suffix}",
+                        )
+                        self.assertNotIn("{PROFILE}", resolved)
+                        self.assertFalse(contains_vendor_model(resolved))
+
+        condition_command = "/impl-guide <exact-redo-report> <severity_floor><PROFILE>"
+        self.assertIn(condition_command, goal_condition_text)
+        self.assertIn('PROFILE="" dla start_profile=default', goal_condition_text)
+        self.assertIn(
+            'PROFILE=" --runtime-profile promoted" dla start_profile=promoted',
+            goal_condition_text,
+        )
+        self.assertIn("nie wpisuj nazwy modelu ani dostawcy", goal_condition_text)
+        self.assertFalse(contains_vendor_model(goal_condition_text))
+        self.assertEqual(
+            full_profile_binding_counts(goal_condition_text),
+            expected_profile_bindings,
+            "Goal condition must preserve the same default/promoted suffix mapping",
+        )
+        for start_profile, suffix in (
+            ("default", ""),
+            ("promoted", " --runtime-profile promoted"),
+        ):
+            with self.subTest(surface="Goal condition", start_profile=start_profile):
+                resolved = condition_command.replace(
+                    "<severity_floor>", "medium"
+                ).replace("<PROFILE>", suffix)
+                self.assertEqual(
+                    resolved,
+                    f"/impl-guide <exact-redo-report> medium{suffix}",
+                )
+                self.assertNotIn("<PROFILE>", resolved)
+                self.assertFalse(contains_vendor_model(resolved))
+
     def test_every_iteration_prints_exact_open_set_deltas_and_target_refs(self) -> None:
         skill = read(SKILL_PATH)
         progress = normalized(
@@ -484,16 +695,227 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "commit")
 
-    def test_the_direct_entry_emits_but_never_auto_invokes(self) -> None:
+    def test_the_direct_entry_runs_by_default_and_plan_only_stops_before_impl(
+        self,
+    ) -> None:
         skill = read(SKILL_PATH)
         boundary = normalized(
-            section(skill, "## The boundary: this skill invokes nothing")
+            section(skill, "## Execution ownership and pause boundary")
         )
         direct_entry_text = normalized(direct_change_entry(skill))
-        self.assertIn("the harness is the invoker", boundary)
-        self.assertIn("It never runs a review skill", boundary)
-        self.assertIn("The harness then uses `/impl-guide`", direct_entry_text)
-        self.assertIn("write a source report", normalized(skill))
+        self.assertIn("defaults to `run`", boundary)
+        self.assertIn("do not ask for another prompt", boundary)
+        self.assertIn("Bare planning language", boundary)
+        self.assertIn("`plan-only` stops before `/start-impl`", boundary)
+        self.assertIn("invoke every legal next skill", boundary)
+        self.assertIn("In `run`, invoke `/impl-guide`", direct_entry_text)
+        self.assertIn("`plan-only` invokes the first `/impl-guide`", direct_entry_text)
+        self.assertIn("embedding that same condition", normalized(skill))
+        self.assertIn("never a second one", normalized(skill))
+        self.assertIn("Before planning, write", normalized(skill))
+
+        procedure = section(skill, "## Procedure")
+        step_6 = procedure.index("6. Save")
+        step_7 = procedure.index("7. `run`")
+        self.assertLess(step_6, step_7)
+        self.assertIn("`plan-only` prints the package and stops", procedure)
+
+    def test_every_tagged_mode_brief_matches_the_mode_resolution_rule(self) -> None:
+        cases = [
+            case
+            for case in fixture(ROUTING_FIXTURE_PATH)["briefs"]
+            if "execution_mode" in case
+        ]
+        self.assertEqual(
+            {case["execution_mode"] for case in cases},
+            {"run", "plan-only", "no-delivery"},
+        )
+        stop_markers = (
+            "plan-only",
+            "do not implement",
+            "tylko zaplanuj",
+            "bez implementacji",
+            "nie implementuj",
+        )
+        for case in cases:
+            brief = case["brief"].lower()
+            with self.subTest(brief=case["brief"]):
+                if case["request_kind"] == "meta-question":
+                    derived_mode = "no-delivery"
+                elif any(marker in brief for marker in stop_markers):
+                    derived_mode = "plan-only"
+                else:
+                    derived_mode = "run"
+                self.assertEqual(case["execution_mode"], derived_mode)
+
+        contracts = {case.get("contract"): case for case in cases}
+        self.assertEqual(contracts["planning-default-run-pl"]["execution_mode"], "run")
+        self.assertEqual(
+            contracts["meta-question-no-delivery"]["execution_mode"], "no-delivery"
+        )
+        self.assertEqual(
+            contracts["interrogative-action-run-pl"]["execution_mode"], "run"
+        )
+        self.assertTrue(contracts["interrogative-action-run-pl"]["brief"].endswith("?"))
+        self.assertEqual(
+            contracts["explicit-plan-only-pl"]["execution_mode"], "plan-only"
+        )
+        self.assertEqual(
+            contracts["delivery-guide-default-run"]["execution_mode"], "run"
+        )
+        self.assertEqual(
+            contracts["delivery-verification-default-run"]["execution_mode"], "run"
+        )
+        self.assertEqual(
+            contracts["delivery-guide-explicit-plan-only"]["execution_mode"],
+            "plan-only",
+        )
+        for contract in (
+            "delivery-guide-default-run",
+            "delivery-verification-default-run",
+            "delivery-guide-explicit-plan-only",
+        ):
+            with self.subTest(delivery_contract=contract):
+                self.assertTrue(contracts[contract]["reference_supplied"])
+                self.assertIn("docs/impl-guides/", contracts[contract]["brief"])
+        one_shot = contracts["execute-default-pl"]["brief"].lower()
+        for observable in ("ponowienie", "powód błędu", "test regresji"):
+            self.assertIn(observable, one_shot)
+
+    def test_entry_route_selection_has_all_five_decision_cases(self) -> None:
+        skill = normalized(read(SKILL_PATH))
+        entry = normalized(read(ENTRY_REFERENCE_PATH))
+        cases = {
+            "delivery": "An explicitly named existing report or guide selects `delivery`",
+            "direct-change": "outcomes without reference evidence defining them",
+            "capability": "Select `capability` automatically when the request binds an outcome to a supplied reference",
+            "nearby-reference": "mere nearby or integrity evidence does not select it",
+            "full": "`full` needs explicit opt-in",
+        }
+        for name, phrase in cases.items():
+            with self.subTest(route=name):
+                haystack = skill if name == "full" else entry
+                self.assertIn(phrase, haystack)
+
+    def test_midflight_delivery_reuses_the_existing_guide_for_goal_bootstrap(
+        self,
+    ) -> None:
+        cycle = normalized(read(SKILL_PATH))
+        planner_raw = read(ROOT / "impl-guide" / "SKILL.md")
+        resume_contract = normalized(
+            section(planner_raw, "### Goal-resume input (only with `--goal`)")
+        )
+        goal_step = normalized(
+            section(
+                planner_raw, "### Step 7: Goal handoff package (only with `--goal`)"
+            )
+        )
+        goal_loop = normalized(read(ROOT / "references" / "goal-loop.md"))
+        self.assertIn(
+            "exact active implementation guide or verification report",
+            resume_contract,
+        )
+        self.assertIn("Skip Steps 1–6 and run Step 7", resume_contract)
+        for field in ("`**Goal doc:**`", "`**First guide:**`", "`**Parent cycle:**`"):
+            with self.subTest(field=field):
+                self.assertIn(field, resume_contract)
+        self.assertIn("severity floor/filter", resume_contract)
+        self.assertIn("`**Start profile:**`", resume_contract)
+        for token in ("goal-doc and parent agree", "roots", "floor", "profile", "BCs"):
+            with self.subTest(resume_agreement=token):
+                self.assertIn(token, resume_contract)
+        self.assertIn("embedded condition", resume_contract)
+        self.assertIn("without rewriting", resume_contract)
+        self.assertIn("only when no package exists", resume_contract)
+        self.assertIn("path is absent", resume_contract)
+        self.assertIn("ambiguity fails closed", resume_contract)
+        self.assertIn("without duplicating a guide/goal-doc", resume_contract)
+        self.assertIn(
+            "without duplicating a guide/goal-doc or parsing either input as source findings",
+            resume_contract,
+        )
+        self.assertIn("is `BLOCKED`, never discovery", resume_contract)
+        self.assertIn("never discovery", resume_contract)
+        self.assertIn("Create it only when absent", goal_step)
+        self.assertIn("never overwrite, duplicate, or silently fork it", goal_step)
+        self.assertIn("Reuse its embedded condition byte-for-byte", goal_loop)
+        self.assertIn(
+            "None permits overwriting or forking immutable acceptance criteria",
+            goal_loop,
+        )
+        self.assertIn("For guide/verification resume, resolve the guide/sources", cycle)
+        self.assertIn(
+            "/impl-guide {exact current guide or verification report} --goal", cycle
+        )
+
+    def test_delivery_resume_defaults_to_run_and_replays_the_committed_phase(
+        self,
+    ) -> None:
+        cycle = normalized(read(SKILL_PATH))
+        goal_loop = normalized(read(ROOT / "references" / "goal-loop.md"))
+        self.assertIn(
+            "requested outcomes or an actionable named delivery artifact defaults to `run`",
+            cycle,
+        )
+        self.assertIn(
+            "| execution mode | `run` or `plan-only` | actionable change or delivery artifact → `run` |",
+            cycle,
+        )
+        self.assertIn(
+            "replay committed evidence through the oracle to derive clean, dirty, or IV phase",
+            cycle,
+        )
+        self.assertIn(
+            "seed its exact linked impl + verify reports; never infer `implement` from a path",
+            cycle,
+        )
+        self.assertIn(
+            "replay its committed implementation and verification ancestry",
+            goal_loop,
+        )
+
+    def test_full_plan_only_runs_the_opening_review_to_build_its_package(self) -> None:
+        cycle_raw = read(SKILL_PATH)
+        cycle = normalized(cycle_raw)
+        self.assertIn(
+            "`full` runs fresh `/extended-code-review` in **both** modes and captures its report",
+            cycle,
+        )
+        self.assertIn("Invoke `/impl-guide ... --goal` in both modes", cycle)
+        self.assertIn(
+            "`plan-only` prints the package and stops before `/start-impl`", cycle
+        )
+        procedure = normalized(section(cycle_raw, "## Procedure"))
+        opener = procedure.index("2. Read the delivery entry; `full` runs fresh")
+        package = procedure.index("5. Invoke `/impl-guide ... --goal` in both modes")
+        plan_only_stop = procedure.index(
+            "`plan-only` prints the package and stops before `/start-impl`"
+        )
+        run_activation = procedure.index("7. `run` activates Goal")
+        self.assertLess(opener, package)
+        self.assertLess(package, plan_only_stop)
+        self.assertLess(plan_only_stop, run_activation)
+
+    def test_full_route_has_a_compatible_opening_and_closing_code_review(self) -> None:
+        cycle = normalized(read(SKILL_PATH))
+        phase_reference = normalized(
+            read(ROOT / "references" / "prototype-delivery-phase-machine.md")
+        )
+        self.assertIn(
+            "| opening review | `extended-code-review` | none | `full` only", cycle
+        )
+        self.assertIn(
+            "/extended-code-review` — establishes the versioned code audit", cycle
+        )
+        self.assertIn("code re-review (`full` only)", cycle)
+        self.assertIn(
+            "`full` runs fresh `/extended-code-review` in **both** modes", cycle
+        )
+        self.assertIn("`/redo-code-review`; target CRs:", cycle)
+        self.assertIn("`/impl-guide {fresh report} {floor}{PROFILE}`", cycle)
+        self.assertIn("`accept_full_reaudit`", cycle)
+        self.assertIn("requires_closing_reaudit=True", phase_reference)
+        self.assertIn("preserving the cycle-wide `delivery_round`", phase_reference)
 
     def test_new_repository_artifacts_are_english_except_for_the_goal_condition(
         self,
@@ -585,7 +1007,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             (
                 "test_legacy_findings_stay_outside_the_first_guide",
                 SKILL_PATH,
-                "only in this report; legacy refs remain integrity evidence outside scope",
+                "as the first\n`/impl-guide` source; legacy refs remain integrity evidence outside scope",
                 "in every open report; legacy refs enter planning scope",
             ),
         )

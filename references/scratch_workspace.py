@@ -133,6 +133,7 @@ _REGISTRY_THREAD_GUARD = threading.Lock()
 _REGISTRY_THREAD_LOCKS: dict[str, Any] = {}
 _CHILD_SANDBOX_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 _XCODE_SELECT_EXECUTABLE = Path("/usr/bin/xcode-select")
+_HOST_GIT_CONFIG = ("-c", "core.fsmonitor=false")
 _NEUTRAL_ATTRIBUTES_CONFIG = ("-c", f"core.attributesFile={os.devnull}")
 _TRUSTED_MUTATION_CONFIG = (
     "-c",
@@ -505,13 +506,38 @@ ProbeSpecValidator = Callable[
 ]
 
 
+def _host_git_invocation(
+    source_root: Path, args: Sequence[str]
+) -> tuple[list[str], dict[str, str]]:
+    """Build a host-Git call insulated from caller routing and configuration.
+
+    Host Git reads repository-local configuration while it manages the linked-worktree
+    registry, so every such invocation must also disable the executable fsmonitor hook.
+    Caller-provided ``GIT_*`` variables can redirect that registry access or inject config;
+    discard them all before installing the small, explicit safe configuration below.
+    """
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
+    environment.update(
+        {
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    )
+    return (
+        ["git", *_HOST_GIT_CONFIG, "-C", os.fspath(source_root), *args],
+        environment,
+    )
+
+
 def _run_git(
     source_root: Path, args: Sequence[str], *, text: bool = True, check: bool = True
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-    """Run Git with argv only, retaining stderr for a useful safety error."""
-    command = ["git", "-C", os.fspath(source_root), *args]
-    environment = os.environ.copy()
-    environment["GIT_ATTR_NOSYSTEM"] = "1"
+    """Run insulated host Git with argv only and retain useful safety stderr."""
+    command, environment = _host_git_invocation(source_root, args)
     completed = subprocess.run(
         command,
         check=False,
@@ -537,10 +563,8 @@ def _run_git(
 def _run_git_input(
     source_root: Path, args: Sequence[str], input_bytes: bytes
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run one Git plumbing query with byte input and byte output."""
-    command = ["git", "-C", os.fspath(source_root), *args]
-    environment = os.environ.copy()
-    environment["GIT_ATTR_NOSYSTEM"] = "1"
+    """Run one insulated host-Git plumbing query with byte input and output."""
+    command, environment = _host_git_invocation(source_root, args)
     completed = subprocess.run(
         command,
         input=input_bytes,
@@ -946,13 +970,11 @@ def _registered_row(
 
 
 def _empty_parent_if_safe(root: Path) -> None:
-    """Remove only an exact empty managed directory; never recurse or touch temp siblings."""
+    """Remove one exact empty repository root, leaving the shared family stable."""
     try:
         root.rmdir()
     except OSError:
         return
-    with contextlib.suppress(OSError):
-        root.parent.rmdir()
 
 
 def _repair_exact_relocated_git_pointer(

@@ -1,18 +1,19 @@
 ---
 name: impl-guide
 description: >
-  Transforms a report (code review, product review, conversation findings) into
-  an actionable implementation guide for Claude Code with parallel agent
-  workstreams. Invoke when the user says: "impl guide", "implementation guide",
-  "create implementation plan", "turn report into tasks", "prepare guide",
-  "plan the implementation", "break this into agents".
-  Argument: path to the report file OR "conversation" if findings are in the chat.
-  Optional second argument: minimum severity filter — "critical", "medium", or "low" (default).
-  Only findings at or above this severity become cards (e.g., "/impl-guide docs/audits/code-review-report-v3.md critical").
-  Add the flag "--goal" to also emit a handoff package for Claude Code's /goal command
-  so the implement → verify → re-plan loop runs autonomously until a verifiable end state
-  (e.g., "/impl-guide --goal", "/impl-guide conversation --goal", "goal mode", "run in a loop", "pętla goal").
-  Saves to docs/impl-guides/.
+  Transforms code/product review, conversation, or chat findings into actionable
+  implementation guide for Claude Code with parallel agent workstreams. Invoke when
+  user says "impl guide", "implementation guide", "create implementation plan",
+  "turn report into tasks", "prepare guide", "plan the implementation", "break this
+  into agents". Argument: exact file path or "conversation". With `--goal`, exact
+  existing implementation guide or verification report is also a fail-closed resume
+  input. Second argument: minimum severity filter "critical", "medium", or "low"
+  (default); only findings at or above it are to become cards, e.g.
+  docs/audits/code-review-report-v3.md. Optional execution hint `--runtime-profile
+  promoted` selects the runtime adapter's promoted rung for standard-tier cards; omit
+  for default. Add the `--goal` flag to emit a handoff package/command so the implement
+  → verify → re-plan loop runs autonomously until a verifiable end state ("goal mode",
+  "run in a loop", "pętla goal"). Saves to docs/impl-guides/.
 ---
 
 # Implementation Guide Generator
@@ -46,6 +47,27 @@ Accepts an argument — the path to the source report:
 A loose actionable description in chat is `conversation` input for this procedure, not an unnamed
 report. It therefore follows the same researched-intake gate before any operator finding exists.
 
+### Goal-resume input (only with `--goal`)
+
+An exact active implementation guide or verification report may resume an existing Review Cycle:
+
+```text
+/impl-guide {exact-existing-impl-guide} --goal
+/impl-guide {exact-verification-report} --goal
+```
+
+Validate its Handoff and lineage; a report names one exact current guide. Follow
+`references/goal-loop.md`'s stable resolver: require the five-value identity — `**Goal doc:**`,
+`**First guide:**`, `**Parent cycle:**`, severity floor/filter, and `**Start profile:**` — copied
+byte-for-byte by a verification report. Validate that the goal-doc and parent agree on roots, floor,
+profile, and BCs; the parent need not pre-name later guides. An unattempted legacy first guide
+missing that tuple uses only the explicit `goal-loop.md` migration; it is not a normal resume. Any
+attempted or later-generation omission/mismatch is `BLOCKED`, never discovery.
+
+Reuse the goal-doc and embedded condition without rewriting. Create `{first-guide-stem}-goal.md`
+only when no package exists and the path is absent; ambiguity fails closed. Skip Steps 1–6 and run
+Step 7 without duplicating a guide/goal-doc or parsing either input as source findings.
+
 ### Validated implementation-readiness package
 
 The package route is explicit and fail-closed; a JSON file is never treated as an ordinary report
@@ -77,6 +99,15 @@ Optional flag — `--goal` (anywhere in the arguments):
 - In addition to the normal guide, emit a **goal handoff package** for Claude Code's built-in `/goal` command — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
 - Works with any source: a report path, `conversation`, or just a loose description in the chat.
 - Triggers **Step 7** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
+
+Optional execution hint — `--runtime-profile promoted` (anywhere in the arguments):
+- Record one guide-level `**Start profile:** promoted` when the operator explicitly asks to begin
+  standard one rung up; otherwise record `default`. Keep it even with zero standard cards. Project
+  `**Starting profile:** promoted` only onto standard cards.
+- Never infer it from severity, importance, complexity, architecture, or a previous failure. The
+  runtime adapter handles failures independently.
+- Reject any other value. The guide records only the runtime-neutral profile; model selection stays
+  in `references/runtime-execution.md`.
 
 If no path argument, consider only reports carrying the lightweight `## Handoff` block with all
 five fields: Source, Scope, State, Evidence, and Next. Choose one only when the user's request and
@@ -178,7 +209,7 @@ implemented package trace on its own `**Specification refs:**` line in the exact
 card also implements an original review finding, retain its original exact `**Source:**` line beside
 the OP source; do not substitute the package for that review identity.
 
-### Step 4: Compose guide execution waves by tier, then split by file ownership
+### Step 4: Compose guide execution waves by tier and start profile, then split by file ownership
 
 **Delivery-round boundary.** A guide execution wave (implementation wave) is a scheduling unit
 inside one guide. It MUST NOT consume or increment the Review Cycle's cycle-wide `delivery_round`:
@@ -186,12 +217,16 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
-Tier is a **guide-execution-wave assignment key**, not an agent-composition detail. File ownership
-constrains which cards may share a *guide execution wave*; it never forces two tiers into one *agent*,
-because a card can always move to another wave. Compose in this order:
+Tier plus start profile is a **guide-execution-wave assignment key**, not an agent-composition
+detail. File ownership constrains which cards may share a *guide execution wave*; it never forces
+two tier/profile combinations into one *agent*, because a card can always move to another wave.
+Compose in this order:
 
-1. **Group the cards by `Reasoning tier`, one tier per guide execution wave, cheapest first** — `economy`, then
-   `standard`, then `high`.
+1. **Group the cards by (`Reasoning tier`, `Starting profile`), one combination per guide execution
+   wave, cheapest first** — `economy`, then `standard`, then `high`; within `standard`, default
+   precedes `promoted`. Only a missing card/agent `Starting profile` means `default`; the mandatory
+   guide-level `Start profile` never defaults by omission. Under a promoted guide, every standard
+   card and agent explicitly carries `promoted`, which remains invalid outside `standard`.
 2. **Split each guide execution wave by file ownership.** A workstream = cards in that wave that touch
    the same files/modules OR depend on each other. Cards in DIFFERENT workstreams of the same wave must be
    fully independent — parallel execution without merge conflicts. List the files each workstream
@@ -200,9 +235,9 @@ because a card can always move to another wave. Compose in this order:
 3. **Re-check the dependency graph.** A blocker must never sit in a later wave than the card it
    blocks; move it up when it does.
 
-**A bare tier range in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
+**A bare tier range or mixed start profile in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
 and `reasoning: standard (IMPL-6, IMPL-8), economy (IMPL-7)` are both defects: one agent line
-resolves to one tier. A plan that knowingly keeps a mixed bundle writes the **resolved** tier and
+resolves to one tier and one start profile. A plan that knowingly keeps a mixed bundle writes the **resolved** tier and
 explains the mixture beside it — `reasoning: high (resolved from economy+high; IMPL-2 pays the
 uplift)` — so the cost is visible at plan time instead of emergent at run time. How such a bundle
 resolves at execution is the adapter's rule (`references/runtime-execution.md` Step 2).
@@ -231,7 +266,19 @@ Summarize these in the output (format below) so implementing agents know what ar
 3. `## Handoff` `Source:` names the exact predecessor path: the report this guide plans from, plus
    the previous attempt's exact path when this is a re-plan of the same scope. A second attempt is a
    new file linked to the first, never an edit of it.
-4. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
+4. Before the first card, write these exact guide-level rows:
+   - `**Toolkit version:** {version}`
+   - `**Source:** {exact predecessor path or paths}`
+   - `**Generated:** {timestamp}`
+   - `**Severity filter:** {critical | medium | low}`
+   - `**Start profile:** {default | promoted}`
+   - `**Goal doc:** {exact stable goal-doc path; in-loop guides only}`
+   - `**First guide:** {exact iteration-0 guide path; in-loop guides only}`
+   - `**Parent cycle:** {exact Review Cycle plan path | none — standalone goal; in-loop guides only}`
+
+Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
+none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
+IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
 5. Save, run the lossless check, and display to the user.
 
 Two runs inside the same minute collide and fail closed on the immutability guard. That is the
@@ -243,10 +290,19 @@ Skip this step entirely unless `--goal` was passed. When it was, **follow `refer
 
 1. **Confirm a verifiable end state.** Loose work descriptions are fine, but the success criterion must be concrete and checkable from a transcript. If it isn't derivable from the input, ask the user 1–2 questions to pin down acceptance criteria before generating anything.
 2. **Extract goal-level business acceptance criteria** (BC-1…) — the emergent outcome, NOT per-card DoD (impl-verify already covers per-card DoD).
-3. **Write the stable goal-doc** `docs/impl-guides/{name}-goal.md` (BC + loop playbook + guardrails) using the template in the reference. This file persists across all loop iterations; the per-iteration guide churns, the goal-doc does not.
-4. **Emit the paste-ready `/goal` condition string** in a fenced block for the user to copy. It encodes the directive, the transcript-surfaced check, the guardrails, and the iteration bound — with success and every stop branch all framed as "condition met" so `/goal` terminates instead of looping forever.
+3. **Create or reuse the stable goal-doc** at the exact path resolved above (BC + loop playbook +
+   guardrails). Create it only when absent. Its First guide, Parent cycle, severity floor, and Start
+   profile must equal the first guide's package identity. On resume, validate and reuse the immutable
+   file and its matching embedded condition; never overwrite, duplicate, or silently fork it.
+4. **Emit the activation-ready `/goal` condition string** in a fenced block. Standalone mode leaves
+   it for the user to paste; a parent Review Cycle receives the exact guide, goal-doc, and condition
+   and activates it directly in `run`. It encodes the directive, transcript check, guardrails, and
+   bound, with success and every stop branch framed as “condition met”.
 
-Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports — never re-extract BC; they live immutably in the goal-doc.
+Inside the loop, impl-guide runs without `--goal` on IV, EFF, and full re-plan reports — never
+re-extract BC; they live immutably in the goal-doc. Copy Goal doc, First guide, Parent cycle, severity
+floor, and Start profile onto every emitted guide. Preserve `--runtime-profile promoted` only when
+that goal-doc says so.
 
 ---
 
@@ -259,6 +315,7 @@ Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports 
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
 **Reasoning tier:** {high OR standard OR economy}
+**Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 
 #### Context
@@ -313,8 +370,8 @@ Follow the pattern in: [existing code that does something similar, if any]
 ## Execution plan
 
 Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
-Guide execution waves are composed by tier — one tier per wave, cheapest first — then split by file
-ownership inside each wave. All waves remain inside this guide's initial `/start-impl` attempt; no
+Guide execution waves are composed by tier and start profile — one combination per wave, cheapest
+first — then split by file ownership inside each wave. All waves remain inside this guide's initial `/start-impl` attempt; no
 wave alone consumes or increments `delivery_round`. That attempt's fresh verify completes one round;
 a dirty exact repair starts the next one, while outcome consumes none. Each agent below owns exactly
 the files listed for it; no path is owned by two agents, and no agent line carries a tier range.
@@ -335,12 +392,17 @@ Add one line per wave that knowingly keeps a mixed bundle: the resolved tier, th
 uplift, and the guide-execution-wave boundary the split would have cost. Omit it when every wave is
 single-tier.
 
-| Guide execution wave | Agents | Cards | Complexity | Reasoning | Dependencies |
-|-------|--------|-------|------------|-----------|--------------|
-| 1     | 1 | 2 | S | economy | none |
-| 2     | 1 | 2 | S | standard | wave 1 |
-| 3     | 1 | 3 | M | high | wave 2 |
-| 4     | 1 sequential | integration | S | high | wave 3 |
+Append `— starting profile: promoted` to each `standard` agent line and replace its table-row
+profile with `promoted` only when the guide-level Start profile is `promoted`; default remains
+implicit on cards and agent lines. The guide metadata still records either value when no standard
+card or standard wave exists.
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1     | 1 | 2 | S | economy | default | none |
+| 2     | 1 | 2 | S | standard | default | wave 1 |
+| 3     | 1 | 3 | M | high | default | wave 2 |
+| 4     | 1 sequential | integration | S | high | default | wave 3 |
 
 ## Handoff
 - Source: `{exact report path or operator request}`
@@ -356,6 +418,11 @@ single-tier.
 
 A card states what the work needs; it never names a vendor model. `start-impl` maps the tier onto
 whatever the active runtime exposes — see `references/runtime-execution.md`.
+
+`--runtime-profile promoted` is a runtime-neutral operator override for `standard` cards. Record the
+global value on every guide, including a guide with no standard card, and project `promoted` onto
+standard cards and their agent lines only. Never use it as a difficulty prediction or emit the card
+field on another tier. The runtime adapter maps the profile and owns its bounded failure promotion.
 
 **Assign `standard` when ALL of these are true:**
 - Card touches ≤3 files
@@ -397,4 +464,9 @@ another agent.
 
 **Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
 
-**Goal mode (`--goal`):** Tell the user to review the goal-doc and acceptance criteria, then **paste the emitted condition string after `/goal`** to start the autonomous loop. `/goal` becomes the orchestrator — it re-runs start-impl → impl-verify → business-verify → impl-guide each turn until the condition (success or a guardrail stop) is met. No `/start-impl` step needed first; the loop's iteration 1 runs it.
+**Goal mode (`--goal`):** Standalone, tell the user to review the goal-doc and paste the emitted
+condition after `/goal`. When invoked by Review Cycle, return the exact package to the parent; its
+`run` mode activates it without another user prompt, while `plan-only` stops here. The condition orchestrates start-impl → fresh impl-verify →
+repair/re-plan until cumulative clean → fresh outcome-review for every root/effect branch →
+business-verify, repeating IV/EFF work until success or a guardrail stop. No `/start-impl` step is
+needed first; iteration 1 runs it.

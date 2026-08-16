@@ -22,8 +22,8 @@ import unittest
 
 from tests.contract_support import (
     ROOT,
-    VENDOR_MODEL_NAMES,
     active_instruction_markdown,
+    contains_vendor_model,
     markdown_blocks,
     section_body,
     tracked_markdown_records,
@@ -34,7 +34,7 @@ from tests.contract_support import (
 # IV-01 (…-1041.md): the round's headline deliverable — the four-element termination
 # contract `CLAUDE.md` now records as a convention every future autonomous loop owes —
 # shipped falsifiable nowhere. Deleting the whole `## Termination` section, the
-# no-auto-invoke boundary, or the operator-gate list each left the suite green
+# execution/pause boundary, or the operator-gate list each left the suite green
 # (`PROBE-IV-D`/`-E`/`-F`). `review-cycle/SKILL.md`'s `## Cycle plan format` section
 # echoes two of these same bare heading names (`## Termination`, `## Operator gates`)
 # inside a fenced template a few lines further down — that echo is the *emitted plan's*
@@ -46,7 +46,7 @@ from tests.contract_support import (
 # under it.
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 TERMINATION_HEADING = "## Termination"
-BOUNDARY_HEADING = "## The boundary: this skill invokes nothing"
+BOUNDARY_HEADING = "## Execution ownership and pause boundary"
 OPERATOR_GATES_HEADING = "## Operator gates — the loop stops and asks; it never decides"
 TERMINATION_ELEMENT_KEYWORDS = (
     "open set",
@@ -60,6 +60,49 @@ TERMINATION_ELEMENT_KEYWORDS = (
 # sixth, unnumbered "### The four terminators..." heading is a summary table, not
 # a sixth element, and is deliberately excluded from the correspondence below.
 TERMINATION_NUMBERED_HEADING = re.compile(r"^### \d+\.\s")
+OPERATOR_GATE_IDS = frozenset(
+    {
+        "proposed-decision",
+        "version-bump",
+        "scope-change",
+        "decision-needed-card",
+        "non-converging-subject",
+    }
+)
+
+
+def operator_gate_ids(lines: list[str]) -> set[str]:
+    """Normalize the normative list and emitted-table wording to five semantic IDs."""
+    found: set[str] = set()
+    for line in lines:
+        lowered = " ".join(line.lower().split())
+        if "proposed decision" in lowered or "rejected` or `landed" in lowered:
+            found.add("proposed-decision")
+        if "version bump" in lowered or "changelog.md" in lowered:
+            found.add("version-bump")
+        if "scope change" in lowered or "outside the exact target lineage" in lowered:
+            found.add("scope-change")
+        if (
+            "decision-needed card" in lowered
+            or "marks as needing a decision" in lowered
+        ):
+            found.add("decision-needed-card")
+        if (
+            "non-converging subject" in lowered
+            or "not converging" in lowered
+            or "non-convergence" in lowered
+        ):
+            found.add("non-converging-subject")
+    return found
+
+
+def _fenced_goal_condition(text: str) -> str:
+    start = text.index("## Condition-string template")
+    match = re.search(r"```text\n(.*?)\n```", text[start:], re.DOTALL)
+    if match is None:
+        raise AssertionError("goal-loop condition template is missing")
+    return match.group(1)
+
 
 # --- the named-model rule, read out of report content --------------------------------
 #
@@ -394,19 +437,8 @@ def tier_rows(block: list[str]) -> list[str]:
 
 
 def names_a_model(text: str) -> bool:
-    """Whether `text` names a model, in the vocabulary the adapter tests already use.
-
-    `VENDOR_MODEL_NAMES` is reused rather than forked: a second list of model names would
-    drift from the one the vendor-neutrality sweeps read, and then two tests would
-    disagree about what a model name is. It has one known blind spot, recorded at its own
-    definition — `sol` is absent because as a bare substring it matches "resolve", and a
-    tier row is full of that word. A report resolving to that model would therefore read
-    as naming none. The answer then is to give the shared tuple a form that can hold the
-    name (a word-boundary pattern, since its other readers match substrings against whole
-    documents), never a private vocabulary here.
-    """
-    lowered = text.lower()
-    return any(vendor_name in lowered for vendor_name in VENDOR_MODEL_NAMES)
+    """Whether `text` names a calibrated model using the shared boundary matcher."""
+    return contains_vendor_model(text)
 
 
 def resolves_a_tier(row: str) -> bool:
@@ -436,6 +468,15 @@ def rows_naming_no_model(rows: list[str]) -> list[str]:
     description of a lookup is not a name.
     """
     return [row for row in rows_resolving_a_tier(rows) if not names_a_model(row)]
+
+
+class VendorModelMatcherTests(unittest.TestCase):
+    """LCR-07: model evidence and planner neutrality share one token-safe matcher."""
+
+    def test_sol_is_named_but_the_same_substring_in_resolve_is_not(self) -> None:
+        self.assertTrue(names_a_model("tier `high` -> **Sol** at `ultra`"))
+        self.assertFalse(names_a_model("tier `high` -> resolve the live setting"))
+        self.assertFalse(names_a_model("console output contains no model name"))
 
 
 class NamedModelInReportsTests(unittest.TestCase):
@@ -1231,7 +1272,7 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
 
 
 class ReviewCycleTerminationContractTests(unittest.TestCase):
-    """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, no-auto-invoke
+    """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, execution/pause
     boundary, and operator-gate list are the round's headline deliverable and shipped
     with no guard at all — each section deletes with the suite fully green. One
     assertion covering all three, pinned on shape rather than prose, so the cost table
@@ -1301,16 +1342,65 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
                     f"recorded keyword; it was named by {naming_keywords}",
                 )
 
-        # Element 2: the no-auto-invoke boundary stated.
-        boundary = section_body(text, BOUNDARY_HEADING)
-        self.assertIn("the harness is the invoker", boundary)
+        # Element 2: execution ownership and its explicit stop boundary are stated.
+        boundary = " ".join(section_body(text, BOUNDARY_HEADING).split())
+        self.assertIn("defaults to `run`", boundary)
+        self.assertIn("`plan-only` stops before", boundary)
+        self.assertIn("five cycle-governance gates", boundary)
+        self.assertIn("pre-package intake gates", boundary)
+        self.assertIn("runtime-resolution questions", boundary)
 
-        # Element 3: the operator-gate list non-empty.
+        # Element 3: the normative list, emitted table, and Goal directive carry the
+        # same five gates. Removing any single emitted row must change the derived set.
         gates = section_body(text, OPERATOR_GATES_HEADING)
         gate_items = [
             line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
         ]
-        self.assertGreaterEqual(len(gate_items), 1, "the operator-gate list is empty")
+        self.assertEqual(len(gate_items), 5)
+        self.assertEqual(operator_gate_ids(gate_items), set(OPERATOR_GATE_IDS))
+
+        plan_start = text.index(
+            "## Operator gates\n", text.index("## Cycle plan format")
+        )
+        plan_end = text.index("\n## Cost", plan_start)
+        plan_rows = [
+            line
+            for line in text[plan_start:plan_end].splitlines()
+            if line.startswith("|") and not line.startswith("|---")
+        ][1:]
+        self.assertEqual(len(plan_rows), 5)
+        self.assertEqual(operator_gate_ids(plan_rows), set(OPERATOR_GATE_IDS))
+        for index, row in enumerate(plan_rows):
+            with self.subTest(removed_row=row):
+                mutated = plan_rows[:index] + plan_rows[index + 1 :]
+                self.assertNotEqual(operator_gate_ids(mutated), set(OPERATOR_GATE_IDS))
+
+        goal_loop = (ROOT / "references" / "goal-loop.md").read_text(encoding="utf-8")
+        directive = _fenced_goal_condition(goal_loop)
+        self.assertEqual(operator_gate_ids([directive]), set(OPERATOR_GATE_IDS))
+
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        vocabulary_row = re.search(
+            r"^- (`[^\n]+?) are the whole vocabulary\.", lifecycle, re.MULTILINE
+        )
+        self.assertIsNotNone(vocabulary_row)
+        assert vocabulary_row is not None
+        decision_vocabulary = set(re.findall(r"`([a-z]+)`", vocabulary_row.group(1)))
+        self.assertEqual(len(decision_vocabulary), 3)
+        for surface_name, surface in (
+            ("normative list", gates),
+            ("emitted table", "\n".join(plan_rows)),
+            ("Goal condition", directive),
+        ):
+            with self.subTest(surface=surface_name):
+                present = {
+                    decision
+                    for decision in decision_vocabulary
+                    if re.search(rf"\b{re.escape(decision)}\b", surface)
+                }
+                self.assertEqual(present, decision_vocabulary)
 
 
 class IterationLedgerContractTests(unittest.TestCase):

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import stat
 import subprocess
 import sys
@@ -1177,6 +1178,169 @@ print("nested-config-stable", config_path.read_bytes() == before)
                 assert_clean=True
             )
         )
+
+    def test_host_git_disables_repository_fsmonitor_during_workspace_lifecycle(
+        self,
+    ) -> None:
+        """A repository fsmonitor program cannot escape through host Git setup or cleanup."""
+        marker = self.temp_root / "host-fsmonitor-ran"
+        fsmonitor = self.temp_root / "host-fsmonitor.sh"
+        fsmonitor.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' invoked >> {shlex.quote(os.fspath(marker))}\n"
+            "printf '%s\\n' token\n",
+            encoding="utf-8",
+        )
+        fsmonitor.chmod(0o755)
+        self._git(
+            "-C", self.repository, "config", "core.fsmonitor", os.fspath(fsmonitor)
+        )
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:host-fsmonitor",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            workspace.prepare()
+
+        self.assertFalse(
+            marker.exists(),
+            "repository-configured fsmonitor executed during a host Git invocation",
+        )
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_host_git_drops_caller_routing_and_config_environment(self) -> None:
+        """A request for a B-only SHA cannot route a named A workspace to repository B."""
+        peer_repository = self.temp_root / "redirect target"
+        self._git("init", "-q", peer_repository)
+        self._git("-C", peer_repository, "config", "user.email", "peer@example.invalid")
+        self._git("-C", peer_repository, "config", "user.name", "Redirect Target Tests")
+        (peer_repository / "peer-only.txt").write_text(
+            "peer-only commit\n", encoding="utf-8"
+        )
+        self._git("-C", peer_repository, "add", "peer-only.txt")
+        self._git("-C", peer_repository, "commit", "-qm", "peer only")
+        peer_sha = self._git("-C", peer_repository, "rev-parse", "HEAD").stdout.strip()
+        peer_worktrees_before = self._git(
+            "-C", peer_repository, "worktree", "list", "--porcelain", "-z"
+        ).stdout
+        poisoned_environment = {
+            "GIT_DIR": os.fspath(peer_repository / ".git"),
+            "GIT_WORK_TREE": os.fspath(peer_repository),
+            "GIT_INDEX_FILE": os.fspath(peer_repository / ".git" / "index"),
+            "GIT_OBJECT_DIRECTORY": os.fspath(peer_repository / ".git" / "objects"),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.fspath(
+                peer_repository / ".git" / "objects"
+            ),
+            "GIT_CONFIG_GLOBAL": os.fspath(peer_repository / ".git" / "config"),
+            "GIT_CONFIG_NOSYSTEM": "0",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": os.fspath(peer_repository),
+        }
+
+        with mock.patch.dict(os.environ, poisoned_environment, clear=False):
+            resolved_root = scratch_workspace._run_git(
+                self.repository, ["rev-parse", "--show-toplevel"]
+            ).stdout
+            resolved_root_from_input = scratch_workspace._run_git_input(
+                self.repository, ["rev-parse", "--show-toplevel"], b""
+            ).stdout
+            self.assertEqual(resolved_root, f"{self.repository.resolve()}\n")
+            self.assertEqual(
+                resolved_root_from_input,
+                os.fsencode(self.repository.resolve()) + b"\n",
+            )
+            with self.assertRaisesRegex(ScratchWorkspaceError, peer_sha):
+                ScratchWorkspace(
+                    self.repository,
+                    "worker:redirected-request",
+                    ref=peer_sha,
+                    temporary_root=self.platform_temp,
+                )
+
+        self.assertEqual(
+            self._git(
+                "-C", peer_repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+            peer_worktrees_before,
+        )
+
+    def test_cleanup_keeps_shared_family_for_peer_capacity_interleaving(self) -> None:
+        """One repository's close cannot remove the ancestor selected by another admission."""
+        peer_repository = self.temp_root / "peer capacity repository"
+        self._git("init", "-q", peer_repository)
+        self._git("-C", peer_repository, "config", "user.email", "peer@example.invalid")
+        self._git("-C", peer_repository, "config", "user.name", "Peer Capacity Tests")
+        (peer_repository / "peer.txt").write_text("peer\n", encoding="utf-8")
+        self._git("-C", peer_repository, "add", "peer.txt")
+        self._git("-C", peer_repository, "commit", "-qm", "peer base")
+        peer_sha = self._git("-C", peer_repository, "rev-parse", "HEAD").stdout.strip()
+
+        owner = ScratchWorkspace(
+            self.repository,
+            "worker:ancestor-owner",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        family = owner.managed_root.parent
+        estimate_started = threading.Event()
+        continue_estimate = threading.Event()
+
+        def paused_peer_estimate(
+            identity: scratch_workspace.RepositoryIdentity,
+            base_sha: str,
+            allocation_root: Path,
+        ) -> scratch_workspace.CheckoutEstimate:
+            if allocation_root != family:
+                raise AssertionError(
+                    f"peer selected unexpected allocation ancestor: {allocation_root}"
+                )
+            estimate_started.set()
+            if not continue_estimate.wait(timeout=10):
+                raise AssertionError("test did not resume peer capacity estimation")
+            return scratch_workspace._estimate_checkout_capacity(
+                identity, base_sha, allocation_root
+            )
+
+        peer = ScratchWorkspace(
+            peer_repository,
+            "worker:ancestor-peer",
+            ref=peer_sha,
+            temporary_root=self.platform_temp,
+            _capacity_estimator=paused_peer_estimate,
+        )
+        peer_errors: list[BaseException] = []
+
+        def allocate_peer() -> None:
+            try:
+                with peer:
+                    peer.prepare()
+            except BaseException as error:
+                peer_errors.append(error)
+
+        thread = threading.Thread(target=allocate_peer, daemon=True)
+        try:
+            with owner:
+                owner.prepare()
+                self.assertTrue(family.is_dir())
+                self.assertEqual(peer.managed_root.parent, family)
+                thread.start()
+                self.assertTrue(estimate_started.wait(timeout=10))
+                owner.close()
+        finally:
+            continue_estimate.set()
+            if thread.is_alive():
+                thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive(), "peer capacity admission did not finish")
+        self.assertEqual(peer_errors, [])
+        self.assertTrue(family.is_dir())
 
     def test_concurrent_distinct_owners_and_same_owner_race_are_bounded(self) -> None:
         """Distinct live owners isolate paths; a same-owner race can register only one."""

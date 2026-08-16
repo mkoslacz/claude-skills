@@ -1,6 +1,8 @@
-# Goal Loop — `/goal` handoff package
+# Goal Loop — `/goal` package and activation
 
-Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode runs, impl-guide produces a package you hand to Claude Code's built-in `/goal` command so it drives the implement → verify → re-plan loop autonomously until a verifiable end state.
+Single source of truth for **impl-guide goal mode** (`--goal`). Standalone impl-guide emits a package
+for Claude Code's built-in `/goal`; a parent Review Cycle `run` consumes and activates that same
+package directly so the operator owes no second prompt.
 
 For a delivery package that carries selective repair, cumulative verification, multiple effect sources,
 or an outcome queue, **MUST** read and dispatch to `references/prototype-delivery-phase-machine.md`.
@@ -9,7 +11,8 @@ invocation forms, the complete per-phase printout, and the immutable blocked led
 requirements into the Goal condition without summarizing fields away. A binary evaluator ending on
 the blocked branch stops execution; it never changes the delivery state to success.
 
-`/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
+`/goal` drives repeated turns when available. `review-cycle` is the toolkit orchestrator: in `run`
+it submits this condition directly, or drives the same phase machine itself when Goal is unavailable.
 
 ## How `/goal` consumes the package (binding constraints)
 
@@ -37,12 +40,71 @@ If the goal is loose (work is fine to describe loosely — the **success criteri
 
 ## Outputs (two files + one string)
 
-1. **The first impl-guide** — normal impl-guide output. A dirty planned card stays on that guide;
-   only a newly emitted target finding is re-planned from its exact report into a new guide.
-2. **The stable goal-doc** — `docs/impl-guides/{report-or-goal-name}-goal.md`. Persists across all iterations; the condition points at it. Holds the acceptance criteria, playbook, and guardrails. Template below.
-3. **The paste-ready condition string** — display in chat for the user to paste after `/goal`. Template below.
+1. **The first impl-guide** — normal impl-guide output, or the exact existing guide selected by a
+   Goal-resume input. A dirty planned card stays on that guide; only a newly emitted target finding
+   is re-planned from its exact report into a new guide. The first guide and every IV/EFF/full
+   replacement guide carry the same Goal doc, First guide, Parent cycle, severity floor, and Start
+   profile identity.
+2. **The stable goal-doc** — `docs/impl-guides/{first-guide-stem}-goal.md`. Persists across all iterations; the condition points at it. Create it once; a validated resume reuses it and never overwrites it.
+3. **The activation-ready condition string** — display it for standalone impl-guide; return it to a
+   parent Review Cycle, which submits it directly in `run`. Creating the string never activates it
+   or authorizes agents. Template below.
 
-Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports — it must not re-extract criteria; they already live, immutable, in the goal-doc.
+When `review-cycle` is the parent, return the exact guide, goal-doc, and filled condition to it.
+Never turn a `run` request into copy/paste instructions. `plan-only` deliberately leaves the same
+condition inactive and paste-ready and stops before `/start-impl`; only a later explicit operator
+activation starts it.
+
+On Goal-resume, resolve the current guide from the exact guide input or verification report, then
+require its complete stable identity and the report's byte-for-byte copy when the input is a report.
+For IV, EFF, and full second-generation verification resume, treat Goal doc, First guide, Parent
+cycle, Severity floor, and Start profile as one five-value tuple; a guide's `Severity filter` is the
+tuple's Severity floor. Resolve Goal doc → First guide → Parent cycle in that order, then require
+that exact tuple to equal the values in the current guide and its linked implementation and
+verification reports. The parent plan proves the stable package and never needs to pre-name later
+guides. Reuse its embedded condition byte-for-byte when it exists; otherwise regenerate the
+condition deterministically from that goal-doc. A second-generation guide/report missing or
+disagreeing on any identity field is `BLOCKED`; duplicate or empty identity rows fail the same way,
+before phase mutation. So does an ambiguous package or occupied unlinked goal path. None permits
+overwriting or forking immutable acceptance criteria.
+
+- For `impl-verify`, each outcome root/effect, and re-audit, launch a separate no-history agent;
+  each receives only:
+  - its exact invocation and paths;
+  - `references/untrusted-content.md`;
+  - a ban on passing implementation reasoning.
+  If fresh execution is unavailable, end `BLOCKED` rather than weakening independence.
+
+Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide
+runs without `--goal` on verify-reports — it must not re-extract criteria; they already live,
+immutable, in the goal-doc. Preserve `--runtime-profile promoted` only when that goal-doc says so.
+If `Resume artifact` is a verification report, replay its committed implementation and verification
+ancestry through the executable oracle before choosing a phase: clean goes to outcome; dirty or
+target-IV evidence goes to its legal repair/re-plan phase.
+
+## Legacy unattempted-package migration
+
+A first guide committed before the five-value tuple landed may name a Goal doc yet omit First guide
+or Parent cycle, while its Goal doc/parent plan uses an older shape. It is immutable history, not a
+normal Goal-resume input. Migrate it only when all of these are true:
+
+1. The exact legacy first guide is committed and has **no** implementation or verification report
+   naming it; `finding_guard.py open` still shows its source findings as not attempted.
+2. Its exact source refs, severity floor, profile, target scope, and accepted BCs can be copied
+   without reinterpretation. A changed source, added scope, or revised BC is a new planning request,
+   not a migration.
+3. Write one minute-stamped successor **guide, Goal doc, and parent cycle plan**. Across those three
+   root surfaces, render the same exact Goal doc, First guide (the successor guide), Parent cycle
+   (the successor plan), floor, and profile. Each records all exact legacy paths in a visible
+   `**Migration predecessor:**` row; the successor guide's Handoff also names its source report and
+   old guide, while its cards keep the original finding refs.
+
+The successor's goal doc copies the legacy target/BC meaning and says it is an explicit migration;
+it does not claim the malformed Goal doc was a valid stable package. Do not edit, delete, overlay,
+or silently discover around the predecessor. Execute only the successor guide and verify only its
+newer report. If any attempted implementation or verification evidence names the legacy guide,
+`BLOCKED`: a replacement would create competing card histories, so obtain an operator decision or
+plan a new reported finding instead.
 
 ## Goal-doc template
 
@@ -51,7 +113,14 @@ Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside 
 
 **Toolkit version:** {version from version.txt}
 **Generated:** {YYYY-MM-DD HH:MM:SS}
+**Goal doc:** {this exact goal-doc path}
 **First guide:** {path to the iteration-0 impl-guide}
+**Parent cycle:** {exact Review Cycle plan path | none — standalone goal}
+**Severity floor:** {critical | medium | low}
+**Start profile:** {default | promoted, copied from the first guide}
+**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}
+**Resume artifact:** {none | exact existing guide or verification report}
+**Source reports:** {ordered exact root paths copied from the first guide}
 
 ## Goal
 {One sentence: the business outcome we are converging toward.}
@@ -72,21 +141,38 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
    do not consume a round; an IV/EFF guide spends one only at its first `/start-impl`. Before agents,
    `begin_implementation_attempt` admits that exact attempt and its cards; report acceptance spends none.
 2. Derive the current in-memory state with `references/review-cycle-phase-contract.py`; execute only
-   its legal next phase and print its complete snapshot.
+   its legal next phase and print its complete snapshot. Replay a verification resume with its exact
+   linked implementation report and prior chain rather than resetting it to `implement`.
+   Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First guide, Parent cycle,
+   severity floor, and Start profile onto the new guide. It includes `--runtime-profile promoted`
+   only when this goal-doc records `promoted`; never infer it from a failure or the current model.
 3. `implement` emits an exact implementation report. `verify` is legal only against a newer exact
    report, named as `/impl-verify`'s second argument.
 4. Dirty verification with no target IV repairs only its exact selection. An open target IV is first
    recorded in `O(n)` and replanned through its exact IV guide before another implementation attempt.
    Clean verification may enter outcome only with empty target OP/IV/EFF, complete global checks,
    and the supplied closing chain head.
-5. Measure ordered original roots against that same head, then drain effect branches in order. An
+5. In a fresh session run `/outcome-review {current root or effect source} {closing chain head}`.
+   Measure ordered original roots against that same head, then drain effect branches in order. An
    emitted EFF replaces only its branch head; achieved emits nothing.
 6. Run **Business-verify** for every BC and print the pass/fail table before success.
+7. For `full`, construct the oracle with `requires_closing_reaudit=True`; drained outcomes stay at
+   `outcome` and cannot declare success. Dispatch fresh no-history `/redo-code-review`. If its exact
+   report has target CRs, run `/impl-guide {exact redo report} {floor}{PROFILE}` and pass the **new**
+   guide/report ledger plus any `PriorOpenRecurrenceLink` evidence for previously open same-subject refs
+   to `accept_full_reaudit`. It validates that package atomically, preserves cycle-wide counters, and returns to
+   `implement`. For this invocation, `{PROFILE}` is the empty suffix when Start profile is `default`
+   and exactly ` --runtime-profile promoted` when Start profile is `promoted`; resolve it before the
+   planner runs. The placeholder never reaches the planner, whose input stays runtime- and
+   vendor-neutral. With no at-or-above-floor CR, that checkpoint records the report and declares
+   success.
 
 ## Surface every turn (so the evaluator can judge)
 - The complete mandatory phase snapshot from `references/prototype-delivery-phase-machine.md`,
   including all pointers, pending implementation admission, queues, global sets, target subset, and
   entering-ref accounting.
+- The stable Goal doc, First guide, Parent cycle, severity floor, and Start profile copied by the
+  current guide and newest implementation/verification evidence.
 - BC pass/fail table.
 - Test count (must not drop vs previous iteration).
 
@@ -108,18 +194,22 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 
 ## Condition-string template
 
-Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it
-verbatim. The condition string is Polish operator-facing output under
+Fill the placeholders, keep it under 4000 chars, and display it in a fenced block. Standalone
+impl-guide leaves it copyable; parent Review Cycle `run` also submits it directly. The condition
+string is Polish operator-facing output under
 `references/polish-output-profile.md`: idiomatic Polish prose around verbatim machine tokens
 (commands, paths, IDs, field names, exact states).
 
 ```text
 Prowadź dostawę z {GOAL-DOC PATH} wyłącznie według
 references/prototype-delivery-phase-machine.md i wykonywalnego
-references/review-cycle-phase-contract.py. W każdej turze wyznacz legalną fazę i
+references/review-cycle-phase-contract.py. Aktywacja tej condition — bezpośrednia przez Review
+Cycle `run` albo późniejsza, jawna aktywacja przez operatora — zezwala w każdej turze tej
+ograniczonej pętli na multi-agent orchestration; samo wygenerowanie condition nie zezwala. W każdej turze wyznacz legalną fazę i
 wypisz: entry_projection, root_sources, work_source, effect_source, outcome_pending, effect_queue,
 current_effect_source, closure_guide, current_guide, pending_implementation_attempt, latest_impl_report,
 verification_chain_head, repair_cards, invocation_interface_cards, target_open_refs,
+goal_doc, first_guide, parent_cycle, severity_floor, start_profile,
 globalne O(n), left(n), entered(n), target_subset, dla każdego entering ref jego
 subject/cycle count/cost oraz delivery_round. Implement: przed każdym /start-impl wykonaj
 begin_implementation_attempt dla exact guide/cards; tylko admitted pending attempt uruchamia agentów,
@@ -129,16 +219,29 @@ nowszego exact impl-reportu: użyj /impl-verify <guide> <exact-impl-report>. Dir
 uruchamia pełną regresję, quality gates i holistic audit. Otwarty target IV najpierw wpisz do O(n) i
 przeplanuj przez jego exact IV guide — nie jest same-guide repair i blokuje kolejną próbę. Outcome wolno zacząć tylko
 po clean cumulative verify, pustym target OP/IV/EFF bieżącej gałęzi i zielonych global gates. Każdy
-oryginalny root zmierz osobno w świeżej sesji przeciw temu samemu exact chain head,
+re-plan przez /impl-guide kopiuje z goal-doc goal_doc, first_guide, parent_cycle, severity_floor i
+start_profile; dodaje --runtime-profile promoted wyłącznie, gdy start_profile=promoted.
+Każdy oryginalny root lub effect source zmierz osobno w świeżej sesji przez
+/outcome-review <current-source> <verification_chain_head> przeciw temu samemu exact chain head,
 potem opróżniaj effect_queue kolejno: EFF zastępuje tylko head własnej gałęzi,
 achieved nic nie emituje. Sprawdź {BC-1..BC-n} i wypisz tabelę pass/fail; nie osłabiaj
-testów. SUKCES wyłącznie gdy automat ma state=success: target_open_refs puste, roots
+testów. Fresh /impl-verify, każdy /outcome-review i /redo-code-review uruchamiaj jako osobny
+no-history agent, przekazując wyłącznie exact invocation/paths, references/untrusted-content.md i
+zakaz implementation reasoning; brak fresh execution kończy BLOCKED. Gdy pipeline=full, pozostaw
+oracle w outcome i uruchom fresh /redo-code-review. Gdy exact fresh report ma target CR, uruchom
+/impl-guide <exact-redo-report> <severity_floor><PROFILE>, gdzie PROFILE="" dla
+start_profile=default, a PROFILE=" --runtime-profile promoted" dla start_profile=promoted; usuń
+placeholder i nie wpisuj nazwy modelu ani dostawcy. Następnie
+accept_full_reaudit z nowym guide/report
+ledger; zachowaj cycle-wide counters i wróć do implement. Brak target CR pozwala checkpointowi
+zapisać closing re-review i dopiero wtedy state=success. SUKCES wyłącznie gdy automat ma state=success: target_open_refs puste, roots
 zmierzone, effect_queue pusta, latest outcome każdej gałęzi nie emituje EFF, global
 gates i wszystkie BC zielone. delivery_round to wyłącznie jedna próba /start-impl→świeży niezależny
 verify: pierwsza po guide, każda repair→fresh verify po dirty i pierwsza po IV/EFF guide. Outcome,
 guide execution waves, workstreams, fazy ani O(n) nie zużywają rundy. Dopiero szósta preflight
-begin_implementation_attempt po piątym verify, dwa kolejne globalnie puste left(n), recurrence,
-scope/operator/material-decision gate, niezielony global gate albo zero
+begin_implementation_attempt po piątym verify, dwa kolejne globalnie puste left(n), proposed
+decision (rejected/discharged/landed), version bump, scope change, decision-needed card, recurrence/non-convergence,
+niezielony global gate albo zero
 wdrożonych kart kończy state=BLOCKED z nowym immutable handoverem; BLOCKED nigdy nie
 jest sukcesem, choć kończy binarną pętlę Goal.
 ```

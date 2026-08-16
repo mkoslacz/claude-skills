@@ -45,8 +45,8 @@ from references import scratch_workspace
 from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
-    VENDOR_MODEL_NAMES,
     active_instruction_markdown,
+    contains_vendor_model,
     markdown_blocks,
     section_body,
     tracked_markdown_records,
@@ -130,14 +130,37 @@ FIELD_LABEL = re.compile(r"\*\*([^*]+?):\*\*")
 # `reasoning:` field must name exactly one tier outside parentheses. A parenthetical is
 # where a knowingly-kept bundle states its resolved tier, and a rationale paragraph that
 # names two tiers in prose is not an agent line at all. An entry with no `reasoning:`
-# field is a different rule (a card with no tier defaults to `high`) and is not read here.
+# field is a different agent-line shape and is not read here; card metadata has its own
+# parser below and must always name one valid tier.
 #
 # Committed guides are immutable, so this can never sweep `docs/impl-guides/`: it reads
 # the shipped template and the fixtures below, both of which a future edit can still fix.
 TIER_WORDS = ("economy", "standard", "high")
+PROFILE_WORDS = ("default", "promoted")
 AGENT_ENTRY = re.compile(r"^- \*\*Agent\b")
 PARENTHETICAL = re.compile(r"\([^()]*\)")
 REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
+STARTING_PROFILE_FIELD = re.compile(r"starting profile:\s*(.*)$", re.IGNORECASE)
+GUIDE_START_PROFILE_FIELD = re.compile(
+    r"^\*\*Start profile:\*\*\s*(.*?)\s*$", re.MULTILINE
+)
+WAVE_HEADING = re.compile(r"^### Guide execution wave\s+(\d+)\b")
+CARD_HEADING = re.compile(r"^###\s+(IMPL-\d+):\s+.+$", re.MULTILINE)
+CARD_REASONING_FIELD = re.compile(r"^\*\*Reasoning tier:\*\*\s*(.*?)\s*$", re.MULTILINE)
+CARD_STARTING_PROFILE_FIELD = re.compile(
+    r"^\*\*Starting profile:\*\*\s*(.*?)\s*$", re.MULTILINE
+)
+AGENT_CARD_LIST = re.compile(r"\*\*\s+—\s*(IMPL-\d+(?:\s*,\s*IMPL-\d+)*)\s+—")
+PROFILE_LABEL = re.compile(r"`(default|promoted)`")
+STANDARD_RETRY_LADDER = re.compile(
+    r"^- Both `standard` arrows are ordered, never alternatives\.\s*(.*?)"
+    r"(?=^- |\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+ADVISORY_CALIBRATION_SECTION = re.compile(
+    r"^## Advisory calibration\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+RETRY_RUNTIME_LABEL = re.compile(r"\b(Claude|Codex):")
 
 PLAN_WITH_TIER_RANGE = """## Execution plan
 
@@ -152,6 +175,8 @@ PLAN_WITH_TIER_RANGE = """## Execution plan
 # entry, a knowingly-kept bundle whose resolved tier is stated with the mixture in a
 # parenthetical, and a rationale paragraph naming two tiers in prose.
 PLAN_TIER_FIRST = """## Execution plan
+
+**Start profile:** default
 
 ### Guide execution wave 1 — `economy` (2 agents, parallel)
 - **Agent 1 — Workstream A: Guard** — IMPL-1, IMPL-4 — files: `src/guard/*` —
@@ -168,10 +193,104 @@ PLAN_TIER_FIRST = """## Execution plan
 Agent 3 is `standard` and not `high` under the file-count rule: the third file is
 propagation, not cross-module reasoning.
 
-| Guide execution wave | Agents | Cards | Complexity | Reasoning | Dependencies |
-|-------|--------|-------|------------|-----------|--------------|
-| 1 | 2 parallel | 3 | S | economy | none |
-| 2 | 1 | 2 | M | standard | wave 1 |
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1 | 2 parallel | 3 | S | economy | default | none |
+| 2 | 1 | 2 | M | standard | default | wave 1 |
+"""
+
+PLAN_WITH_MIXED_START_PROFILE = """## Execution plan
+
+**Start profile:** promoted
+
+### Guide execution wave 1 — `standard` (2 agents, parallel)
+- **Agent 1 — Workstream A: Guard** — IMPL-1 — files: `src/guard/*` —
+  complexity: S — reasoning: standard — starting profile: promoted
+- **Agent 2 — Workstream B: API** — IMPL-2 — files: `src/api/*` — complexity: S —
+  reasoning: standard — starting profile: default
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1 | 2 parallel | 2 | S | standard | promoted | none |
+"""
+
+PLAN_WITH_MISSING_PROMOTED_PROFILE = """## Execution plan
+
+**Start profile:** promoted
+
+### Guide execution wave 1 — `standard` (1 agent)
+- **Agent 1 — Workstream A: Guard** — IMPL-1 — files: `src/guard/*` —
+  complexity: S — reasoning: standard
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1 | 1 | 1 | S | standard | promoted | none |
+"""
+
+PROMOTED_GUIDE_WITHOUT_STANDARD = """# Implementation Guide
+
+**Start profile:** promoted
+
+### IMPL-1: Fixture
+
+**Reasoning tier:** economy
+
+### IMPL-2: Guard
+
+**Reasoning tier:** high
+
+## Execution plan
+
+### Guide execution wave 1 — `economy` (1 agent)
+- **Agent 1 — Workstream A: Fixture** — IMPL-1 — files: `src/fixture.py` —
+  complexity: S — reasoning: economy
+
+### Guide execution wave 2 — `high` (1 agent; after wave 1)
+- **Agent 2 — Workstream B: Guard** — IMPL-2 — files: `src/guard.py` —
+  complexity: M — reasoning: high
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1 | 1 | 1 | S | economy | default | none |
+| 2 | 1 | 1 | M | high | default | wave 1 |
+"""
+
+PROMOTED_GUIDE_CARD_ASSIGNMENTS = """# Implementation Guide
+
+**Start profile:** promoted
+
+### IMPL-1: Fixture
+
+**Reasoning tier:** economy
+
+### IMPL-2: Adapter
+
+**Reasoning tier:** standard
+**Starting profile:** promoted
+
+### IMPL-3: Guard
+
+**Reasoning tier:** high
+
+## Execution plan
+
+### Guide execution wave 1 — `economy` (1 agent)
+- **Agent 1 — Workstream A: Fixture** — IMPL-1 — files: `src/fixture.py` —
+  complexity: S — reasoning: economy
+
+### Guide execution wave 2 — `standard` (1 agent; after wave 1)
+- **Agent 2 — Workstream B: Adapter** — IMPL-2 — files: `src/adapter.py` —
+  complexity: M — reasoning: standard — starting profile: promoted
+
+### Guide execution wave 3 — `high` (1 agent; after wave 2)
+- **Agent 3 — Workstream C: Guard** — IMPL-3 — files: `src/guard.py` —
+  complexity: M — reasoning: high
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
+|-------|--------|-------|------------|-----------|---------------|--------------|
+| 1 | 1 | 1 | S | economy | default | none |
+| 2 | 1 | 1 | M | standard | promoted | wave 1 |
+| 3 | 1 | 1 | M | high | default | wave 2 |
 """
 
 
@@ -202,6 +321,207 @@ def bare_tier_ranges(plan: str) -> list[str]:
         if len(named) != 1:
             defects.append(entry)
     return defects
+
+
+def agent_entries_by_wave(plan: str) -> dict[int, list[str]]:
+    """Agent bullets keyed by the numbered guide execution wave containing them."""
+    entries: dict[int, list[str]] = {}
+    current_wave: int | None = None
+    current_entry: str | None = None
+
+    def flush() -> None:
+        nonlocal current_entry
+        if current_wave is not None and current_entry is not None:
+            entries.setdefault(current_wave, []).append(current_entry)
+        current_entry = None
+
+    for line in plan.splitlines():
+        heading = WAVE_HEADING.match(line)
+        if heading:
+            flush()
+            current_wave = int(heading.group(1))
+        elif AGENT_ENTRY.match(line):
+            flush()
+            current_entry = line.strip()
+        elif current_entry is not None and line.startswith(" ") and line.strip():
+            current_entry += " " + line.strip()
+        else:
+            flush()
+    flush()
+    return entries
+
+
+def single_named_value(value: str, vocabulary: tuple[str, ...]) -> str | None:
+    """Return the sole vocabulary token in a field, never a guessed default."""
+    named = [word for word in vocabulary if re.search(rf"\b{word}\b", value)]
+    return named[0] if len(named) == 1 else None
+
+
+def exact_named_value(value: str, vocabulary: tuple[str, ...]) -> str | None:
+    """Read one canonical metadata value, allowing only its optional code span."""
+    normalized = value.strip()
+    if normalized.startswith("`") and normalized.endswith("`"):
+        normalized = normalized[1:-1].strip()
+    return normalized if normalized in vocabulary else None
+
+
+def guide_start_profile(guide: str) -> str | None:
+    """The guide-level profile is mandatory and may never default by omission."""
+    fields = GUIDE_START_PROFILE_FIELD.findall(guide)
+    if len(fields) != 1:
+        return None
+    return exact_named_value(fields[0], PROFILE_WORDS)
+
+
+def implementation_card_blocks(guide: str) -> list[tuple[str, str]]:
+    """Return each ``IMPL-*`` card's identifier and metadata/body block."""
+    headings = list(CARD_HEADING.finditer(guide))
+    blocks = []
+    for index, heading in enumerate(headings):
+        next_card = (
+            headings[index + 1].start() if index + 1 < len(headings) else len(guide)
+        )
+        next_section = re.search(r"^#{1,2}\s", guide[heading.end() :], re.MULTILINE)
+        end = (
+            min(next_card, heading.end() + next_section.start())
+            if next_section is not None
+            else next_card
+        )
+        blocks.append((heading.group(1), guide[heading.end() : end]))
+    return blocks
+
+
+def implementation_card_assignments(
+    guide: str,
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """Parse card metadata into one resolved ``(tier, profile)`` pair per card."""
+    defects: list[str] = []
+    guide_profile = guide_start_profile(guide)
+    if guide_profile is None:
+        defects.append("guide has no single mandatory Start profile")
+        guide_profile = "default"
+
+    cards = implementation_card_blocks(guide)
+    if not cards:
+        return {}, [*defects, "guide has no implementation cards"]
+
+    assignments: dict[str, tuple[str, str]] = {}
+    for identifier, block in cards:
+        if identifier in assignments:
+            defects.append(f"guide declares duplicate card {identifier}")
+            continue
+
+        tier_fields = CARD_REASONING_FIELD.findall(block)
+        tier = (
+            exact_named_value(tier_fields[0], TIER_WORDS)
+            if len(tier_fields) == 1
+            else None
+        )
+        if tier is None:
+            defects.append(f"card {identifier} has no single valid reasoning tier")
+            continue
+
+        profile_fields = CARD_STARTING_PROFILE_FIELD.findall(block)
+        if not profile_fields:
+            start_profile = "default"
+            if tier == "standard" and guide_profile == "promoted":
+                defects.append(
+                    f"card {identifier} promoted standard card omits Starting profile"
+                )
+        elif len(profile_fields) != 1:
+            defects.append(f"card {identifier} has no single valid Starting profile")
+            continue
+        else:
+            parsed_profile = exact_named_value(profile_fields[0], PROFILE_WORDS)
+            if parsed_profile is None:
+                defects.append(
+                    f"card {identifier} has no single valid Starting profile"
+                )
+                continue
+            start_profile = parsed_profile
+            if start_profile == "default":
+                defects.append(
+                    f"card {identifier} must omit Starting profile for default"
+                )
+
+        expected_profile = guide_profile if tier == "standard" else "default"
+        assignment = (tier, start_profile)
+        assignments[identifier] = assignment
+        if start_profile != expected_profile:
+            defects.append(
+                f"card {identifier} resolves {assignment!r}, expected "
+                f"{(tier, expected_profile)!r}"
+            )
+        if profile_fields and not (tier == "standard" and guide_profile == "promoted"):
+            defects.append(
+                f"card {identifier} may project Starting profile only as promoted "
+                "standard work in a promoted guide"
+            )
+
+    return assignments, defects
+
+
+def execution_plan_card_assignments(
+    plan: str,
+    agent_assignments: dict[int, list[tuple[str, str]]],
+) -> tuple[dict[str, tuple[int, tuple[str, str]]], list[str]]:
+    """Bind every card listed by an execution-plan agent to that agent's resolved pair."""
+    assignments: dict[str, tuple[int, tuple[str, str]]] = {}
+    defects: list[str] = []
+    for wave, entries in agent_entries_by_wave(plan).items():
+        resolved_agents = agent_assignments.get(wave, [])
+        if len(entries) != len(resolved_agents):
+            defects.append(
+                f"wave {wave} cannot bind cards because an agent has no valid assignment"
+            )
+            continue
+        for entry, agent_assignment in zip(entries, resolved_agents, strict=True):
+            card_list = AGENT_CARD_LIST.search(entry)
+            if card_list is None:
+                defects.append(f"wave {wave} agent has no explicit IMPL card list")
+                continue
+            for identifier in card_list.group(1).replace(" ", "").split(","):
+                if identifier in assignments:
+                    defects.append(
+                        f"execution plan assigns card {identifier} to more than one agent"
+                    )
+                    continue
+                assignments[identifier] = (wave, agent_assignment)
+    return assignments, defects
+
+
+def guide_card_plan_assignments(
+    guide: str,
+) -> tuple[
+    dict[str, tuple[str, str]],
+    dict[str, tuple[int, tuple[str, str]]],
+    list[str],
+]:
+    """Reconcile card metadata with its named agent and wave assignment."""
+    cards, defects = implementation_card_assignments(guide)
+    _, agents, plan_defects = execution_plan_assignments(guide)
+    planned, membership_defects = execution_plan_card_assignments(guide, agents)
+    defects.extend(plan_defects)
+    defects.extend(membership_defects)
+
+    for identifier, assignment in cards.items():
+        planned_assignment = planned.get(identifier)
+        if planned_assignment is None:
+            defects.append(
+                f"card {identifier} is not assigned to an execution-plan agent"
+            )
+            continue
+        wave, agent_assignment = planned_assignment
+        if assignment != agent_assignment:
+            defects.append(
+                f"card {identifier} resolves {assignment!r}, but wave {wave} agent "
+                f"resolves {agent_assignment!r}"
+            )
+    for identifier in planned:
+        if identifier not in cards:
+            defects.append(f"execution plan assigns unknown card {identifier}")
+
+    return cards, planned, defects
 
 
 # --- probe execution and the probe-results table -------------------------------------
@@ -472,6 +792,259 @@ def table_rows(body: str) -> dict[str, str]:
     return rows
 
 
+def markdown_table(body: str, first_header: str) -> tuple[list[str], list[list[str]]]:
+    """Return one Markdown table selected by its first header cell."""
+    lines = body.splitlines()
+    for index, line in enumerate(lines[:-1]):
+        if not line.startswith("|"):
+            continue
+        header = markdown_cells(line)
+        if not header or header[0] != first_header:
+            continue
+        if not TABLE_SEPARATOR.match(lines[index + 1].strip()):
+            return header, []
+        rows = []
+        for row_line in lines[index + 2 :]:
+            if not row_line.startswith("|"):
+                break
+            rows.append(markdown_cells(row_line))
+        return header, rows
+    return [], []
+
+
+def ordered_profile_rungs(cell: str) -> list[tuple[str | None, str]]:
+    """Split an advisory cell into ordered rungs bound to their profile labels."""
+    rungs = []
+    for raw_rung in cell.split("→"):
+        labels = PROFILE_LABEL.findall(raw_rung)
+        rungs.append((labels[0] if len(labels) == 1 else None, raw_rung.strip()))
+    return rungs
+
+
+def standard_retry_ladders(
+    reference: str,
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """Read the one authoritative two-rung retry statement for each runtime.
+
+    The advisory table owns initial rung selection, while this adjacent statement
+    maps failure out of each standard rung.  It owns Claude's entire non-table
+    advisory surface: a second bullet or paragraph could contradict it in arbitrary
+    wording.
+    """
+    defects: list[str] = []
+    sections = ADVISORY_CALIBRATION_SECTION.findall(reference)
+    if len(sections) != 1:
+        return {}, ["runtime adapter has no single Advisory calibration section"]
+    advisory = sections[0]
+    advisory_non_table = "\n".join(
+        line for line in advisory.splitlines() if not line.lstrip().startswith("|")
+    )
+    if len(re.findall(r"\bClaude\b", advisory_non_table, re.IGNORECASE)) != 1:
+        defects.append(
+            "Advisory calibration names Claude outside its canonical standard retry ladder"
+        )
+    advisory_bullets = list(
+        re.finditer(
+            r"^- .*?(?=^(?:- |#{1,6}\s)|\Z)",
+            advisory,
+            re.MULTILINE | re.DOTALL,
+        )
+    )
+    claude_bullets = [
+        bullet for bullet in advisory_bullets if "Claude" in bullet.group(0)
+    ]
+    if len(claude_bullets) != 1:
+        defects.append(
+            "runtime adapter has no single authoritative runtime standard ladder statement"
+        )
+
+    matches = list(STANDARD_RETRY_LADDER.finditer(advisory))
+    if len(matches) != 1:
+        return {}, [*defects, "standard retry ladder statement is not unique"]
+    if claude_bullets and " ".join(claude_bullets[0].group(0).split()) != " ".join(
+        matches[0].group(0).split()
+    ):
+        defects.append(
+            "the sole Claude advisory bullet is not the canonical standard retry ladder"
+        )
+
+    reference_without_canonical_ladder = reference.replace(matches[0].group(0), "", 1)
+    prose_without_tables = "\n".join(
+        line
+        for line in reference_without_canonical_ladder.splitlines()
+        if not line.lstrip().startswith("|")
+    )
+    external_runtime_routing = []
+    for token in MarkdownIt("commonmark").parse(prose_without_tables):
+        if token.type != "inline":
+            continue
+        block = token.content.casefold()
+        has_runtime = bool(re.search(r"\b(?:claude|codex)\b", block))
+        has_standard_default = "standard/default" in block
+        has_routing_semantics = "standard" in block and any(
+            marker in block
+            for marker in (
+                "promoted",
+                "retry",
+                "re-attempt",
+                "unsuccessful",
+                "failure",
+                "failed",
+                "rung",
+            )
+        )
+        if has_runtime and (has_standard_default or has_routing_semantics):
+            external_runtime_routing.append(token.content)
+    if external_runtime_routing:
+        defects.append(
+            "runtime reference has runtime-specific standard/default routing outside "
+            "its canonical advisory ladder"
+        )
+
+    statement = " ".join(matches[0].group(1).split())
+    labels = list(RETRY_RUNTIME_LABEL.finditer(statement))
+    if [label.group(1) for label in labels] != ["Claude", "Codex"]:
+        return {}, [*defects, "standard retry ladder names each runtime exactly once"]
+
+    ladders: dict[str, tuple[str, str]] = {}
+    for index, label in enumerate(labels):
+        end = labels[index + 1].start() if index + 1 < len(labels) else len(statement)
+        clauses = statement[label.end() : end].strip().rstrip(".")
+        rungs = tuple(clause.strip() for clause in clauses.split(";"))
+        if len(rungs) != 2:
+            defects.append(
+                f"{label.group(1)} standard retry ladder has no two ordered rungs"
+            )
+            continue
+        if not rungs[0].startswith("default ") or not rungs[1].startswith(
+            "promoted starts on "
+        ):
+            defects.append(
+                f"{label.group(1)} standard retry ladder does not order default then promoted"
+            )
+            continue
+        if any("→ sole retry " not in rung for rung in rungs):
+            defects.append(
+                f"{label.group(1)} standard retry ladder does not name one sole retry per rung"
+            )
+            continue
+        ladders[label.group(1)] = rungs
+    return ladders, defects
+
+
+def execution_plan_assignments(
+    plan: str,
+) -> tuple[
+    dict[int, tuple[str, str]],
+    dict[int, list[tuple[str, str]]],
+    list[str],
+]:
+    """Parse and cross-check every wave/agent ``(tier, start-profile)`` pair."""
+    defects: list[str] = []
+    profile = guide_start_profile(plan)
+    if profile is None:
+        defects.append("guide has no single mandatory Start profile")
+        profile = "default"
+
+    header, rows = markdown_table(plan, "Guide execution wave")
+    if not header:
+        return {}, {}, [*defects, "execution plan has no wave assignment table"]
+    try:
+        wave_index = header.index("Guide execution wave")
+        tier_index = header.index("Reasoning")
+        profile_index = header.index("Start profile")
+    except ValueError:
+        return {}, {}, [*defects, "wave table lacks tier/profile columns"]
+
+    wave_assignments: dict[int, tuple[str, str]] = {}
+    for row in rows:
+        if len(row) != len(header):
+            defects.append("wave table row does not match its header")
+            continue
+        try:
+            wave = int(row[wave_index])
+        except ValueError:
+            defects.append(f"wave table has a non-numeric identity: {row[wave_index]}")
+            continue
+        tier = single_named_value(row[tier_index], TIER_WORDS)
+        start_profile = exact_named_value(row[profile_index], PROFILE_WORDS)
+        if tier is None:
+            defects.append(f"wave {wave} has no single reasoning tier")
+            continue
+        if start_profile is None:
+            defects.append(f"wave {wave} has no single start profile")
+            continue
+        expected_profile = profile if tier == "standard" else "default"
+        if start_profile != expected_profile:
+            defects.append(
+                f"wave {wave} resolves {(tier, start_profile)!r}, expected "
+                f"{(tier, expected_profile)!r}"
+            )
+        wave_assignments[wave] = (tier, start_profile)
+
+    agent_assignments: dict[int, list[tuple[str, str]]] = {}
+    for wave, entries in agent_entries_by_wave(plan).items():
+        for entry in entries:
+            reasoning = REASONING_FIELD.search(entry)
+            tier = (
+                None
+                if reasoning is None
+                else single_named_value(
+                    PARENTHETICAL.sub(" ", reasoning.group(1)), TIER_WORDS
+                )
+            )
+            if tier is None:
+                defects.append(f"wave {wave} agent has no single reasoning tier")
+                continue
+
+            profile_field = STARTING_PROFILE_FIELD.search(entry)
+            if profile_field is None:
+                start_profile = "default"
+                if tier == "standard" and profile == "promoted":
+                    defects.append(
+                        f"wave {wave} promoted standard agent omits Starting profile"
+                    )
+            else:
+                parsed_profile = exact_named_value(
+                    profile_field.group(1), PROFILE_WORDS
+                )
+                if parsed_profile is None:
+                    defects.append(f"wave {wave} agent has no single start profile")
+                    continue
+                start_profile = parsed_profile
+
+            assignment = (tier, start_profile)
+            agent_assignments.setdefault(wave, []).append(assignment)
+            expected_profile = profile if tier == "standard" else "default"
+            if start_profile != expected_profile:
+                defects.append(
+                    f"wave {wave} agent resolves {assignment!r}, expected "
+                    f"{(tier, expected_profile)!r}"
+                )
+
+        profiles = {assignment[1] for assignment in agent_assignments.get(wave, [])}
+        if len(profiles) > 1:
+            defects.append(f"wave {wave} mixes agent start profiles")
+
+    heading_waves = {
+        int(match.group(1))
+        for line in plan.splitlines()
+        if (match := WAVE_HEADING.match(line))
+    }
+    if heading_waves != set(wave_assignments):
+        defects.append("wave headings and assignment-table rows do not match")
+    for wave, assignments in agent_assignments.items():
+        wave_assignment = wave_assignments.get(wave)
+        defects.extend(
+            f"wave {wave} agent assignment {assignment!r} disagrees with "
+            f"wave assignment {wave_assignment!r}"
+            for assignment in assignments
+            if wave_assignment is not None and assignment != wave_assignment
+        )
+
+    return wave_assignments, agent_assignments, defects
+
+
 class RuntimeExecutionContractTests(unittest.TestCase):
     """The planning and execution contract must be expressible in every declared runtime."""
 
@@ -545,9 +1118,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             if heading is None
             else reference.replace(section_body(reference, heading), "")
         )
-        for vendor_name in VENDOR_MODEL_NAMES:
-            with self.subTest(term=vendor_name):
-                self.assertNotIn(vendor_name, outside.lower())
+        self.assertFalse(
+            contains_vendor_model(outside),
+            "runtime adapter contains a calibrated vendor-model token outside its "
+            "dated advisory calibration",
+        )
         self.assertIn("run time", reference)
 
     def test_the_adapter_calibrates_three_tiers_with_a_dated_table(self) -> None:
@@ -558,12 +1133,208 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         heading = self.advisory_heading(reference)
         self.assertIsNotNone(heading, "dated advisory calibration section missing")
         body = section_body(reference, str(heading))
+        collapsed_body = " ".join(body.split())
         self.assertIn("Claude family", body)
         self.assertIn("GPT-5.6 family", body)
         self.assertIn("no `effort` parameter; sending one errors", body)
-        self.assertIn("Pareto frontier", body)
+        header, rows = markdown_table(body, "Tier")
+        self.assertEqual(len(rows), 3, rows)
+        standard = next(row for row in rows if row[0] == "`standard`")
+        expected_bindings = {
+            "Claude family ($/MTok in/out)": (
+                ("default", "Sonnet 5 at `xhigh`"),
+                ("promoted", "Opus 5 at `medium`"),
+            ),
+            "GPT-5.6 family ($/MTok in/out)": (
+                ("default", "Luna at its strongest accepted effort"),
+                ("promoted", "Terra at its strongest accepted effort"),
+            ),
+        }
+        for runtime_column, expected in expected_bindings.items():
+            with self.subTest(runtime_column=runtime_column):
+                cell = standard[header.index(runtime_column)]
+                rungs = ordered_profile_rungs(cell)
+                self.assertEqual(
+                    [label for label, _ in rungs],
+                    [label for label, _ in expected],
+                )
+                self.assertEqual(len(rungs), len(expected))
+                for (_, rung), (_, combination) in zip(rungs, expected, strict=True):
+                    self.assertIn(combination, rung)
+        gpt_high = table_rows(body)["`high`"]
+        self.assertIn("Sol at its strongest accepted effort", gpt_high)
+        self.assertIn("`ultra`", gpt_high)
+        self.assertIn(
+            "Luna through `max` and Terra/Sol through `ultra`", collapsed_body
+        )
+        self.assertNotIn("deliberately skipped", body)
         self.assertIn("enumerated", body)
         self.assertIn("always win", body)
+
+    def test_standard_start_profile_is_explicit_runtime_neutral_and_bounded(
+        self,
+    ) -> None:
+        planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        collapsed_planner = " ".join(planner.split())
+        self.assertIn("--runtime-profile promoted", planner)
+        self.assertIn("**Start profile:** {default | promoted}", planner)
+        self.assertIn("**Starting profile:** promoted", planner)
+        self.assertIn("invalid outside `standard`", collapsed_planner)
+        self.assertIn("Never infer it from severity", planner)
+        self.assertIn("| Start profile |", planner)
+
+        reference = " ".join(self.runtime_reference().split())
+        self.assertIn("standard/default", reference)
+        self.assertIn("standard/promoted", reference)
+
+    def test_standard_retry_ladder_is_unique_and_matches_every_runtime_rung(
+        self,
+    ) -> None:
+        reference = self.runtime_reference()
+        ladders, defects = standard_retry_ladders(reference)
+        self.assertEqual(defects, [])
+        self.assertEqual(
+            ladders,
+            {
+                "Claude": (
+                    "default Sonnet 5 `xhigh` → sole retry Opus 5 `medium`",
+                    "promoted starts on Opus 5 `medium` → sole retry high/Opus 5 "
+                    "`xhigh`",
+                ),
+                "Codex": (
+                    "default Luna → sole retry Terra",
+                    "promoted starts on Terra → sole retry high/Sol",
+                ),
+            },
+        )
+
+        contradictory = reference.replace(
+            "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
+            "retry high/Sol.",
+            "Claude: default Sonnet 5 `xhigh` → sole retry high/Opus 5 `xhigh`; "
+            "promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`. "
+            "Codex: default Luna → sole retry Terra; promoted starts on Terra → sole "
+            "retry high/Sol.",
+        )
+        _, contradictory_defects = standard_retry_ladders(contradictory)
+        self.assertIn(
+            "standard retry ladder names each runtime exactly once",
+            contradictory_defects,
+        )
+
+        alternate_bullet = reference.replace(
+            "- The active Codex collaboration API",
+            "- Contradictory override: a Claude `standard/default` card may instead "
+            "be re-attempted with Sonnet 5 at `xhigh`.\n"
+            "- The active Codex collaboration API",
+            1,
+        )
+        _, alternate_defects = standard_retry_ladders(alternate_bullet)
+        self.assertIn(
+            "runtime adapter has no single authoritative runtime standard ladder statement",
+            alternate_defects,
+        )
+
+        exception_paragraph = reference.replace(
+            "\n## Step 3 — choose the workspace mode",
+            "\n### Exception\n\nClaude `standard/default` moves to Sonnet 5 at "
+            "`xhigh` after an unsuccessful first attempt.\n\n"
+            "## Step 3 — choose the workspace mode",
+            1,
+        )
+        _, exception_defects = standard_retry_ladders(exception_paragraph)
+        self.assertIn(
+            "Advisory calibration names Claude outside its canonical standard retry ladder",
+            exception_defects,
+        )
+
+        outside_advisory = reference.replace(
+            "## Step 3 — choose the workspace mode",
+            "## Step 3 — choose the workspace mode\n\nClaude standard/default cards "
+            "skip the promoted rung after an unsuccessful first attempt.",
+            1,
+        )
+        _, outside_defects = standard_retry_ladders(outside_advisory)
+        self.assertIn(
+            "runtime reference has runtime-specific standard/default routing outside "
+            "its canonical advisory ladder",
+            outside_defects,
+        )
+
+        for runtime in ("Claude", "Codex"):
+            with self.subTest(runtime=runtime):
+                standard_failure = reference.replace(
+                    "## Step 3 — choose the workspace mode",
+                    "## Step 3 — choose the workspace mode\n\n"
+                    f"{runtime} standard cards skip their retry after a failed attempt.",
+                    1,
+                )
+                _, standard_failure_defects = standard_retry_ladders(standard_failure)
+                self.assertIn(
+                    "runtime reference has runtime-specific standard/default routing "
+                    "outside its canonical advisory ladder",
+                    standard_failure_defects,
+                )
+
+    def test_promoted_guide_with_zero_standard_cards_keeps_global_profile(
+        self,
+    ) -> None:
+        planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        blocks = markdown_blocks(ROOT / "impl-guide" / "SKILL.md")
+        metadata = section_body(planner, "### Step 6: Save and display")
+        self.assertIn("`**Severity filter:** {critical | medium | low}`", metadata)
+        self.assertEqual(
+            metadata.count("`**Start profile:** {default | promoted}`"),
+            1,
+            "an emitted guide has exactly one global Start profile row",
+        )
+
+        card_templates = [
+            block
+            for block in blocks
+            if "**Reasoning tier:** {high OR standard OR economy}" in block
+        ]
+        self.assertEqual(len(card_templates), 1, card_templates)
+        self.assertIn(
+            "**Starting profile:** promoted {optional; standard only; omit for default}",
+            card_templates[0],
+        )
+        cards, planned_cards, defects = guide_card_plan_assignments(
+            PROMOTED_GUIDE_WITHOUT_STANDARD
+        )
+        self.assertEqual(defects, [])
+        self.assertEqual(
+            cards,
+            {"IMPL-1": ("economy", "default"), "IMPL-2": ("high", "default")},
+        )
+        self.assertEqual(
+            planned_cards,
+            {
+                "IMPL-1": (1, ("economy", "default")),
+                "IMPL-2": (2, ("high", "default")),
+            },
+        )
+
+        missing_metadata = PROMOTED_GUIDE_WITHOUT_STANDARD.replace(
+            "**Start profile:** promoted\n", "", 1
+        )
+        self.assertIn(
+            "guide has no single mandatory Start profile",
+            execution_plan_assignments(missing_metadata)[2],
+        )
+
+    def test_duplicate_guide_start_profile_is_a_plan_defect(self) -> None:
+        """LCR-04: a repeated guide field must not silently select either value."""
+        duplicate_metadata = PROMOTED_GUIDE_WITHOUT_STANDARD.replace(
+            "**Start profile:** promoted\n",
+            "**Start profile:** promoted\n**Start profile:** promoted\n",
+            1,
+        )
+        self.assertIsNone(guide_start_profile(duplicate_metadata))
+        self.assertIn(
+            "guide has no single mandatory Start profile",
+            execution_plan_assignments(duplicate_metadata)[2],
+        )
 
     def test_delivery_skills_speak_the_three_tier_vocabulary(self) -> None:
         # OP-02: cards are authored, executed, and verified by three skills;
@@ -577,7 +1348,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "never send `effort` to a model that rejects it", " ".join(executor.split())
         )
         verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("at least as strong as the tier", verifier)
+        self.assertIn(
+            "at least as strong as the card's final implementation rung", verifier
+        )
+        self.assertIn("tier/start-profile/model/effort", verifier)
         self.assertIn("never `economy`", verifier)
 
     def test_the_adapter_states_the_verification_tier_floor(self) -> None:
@@ -586,8 +1360,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # matching so this pins the rule, not its physical line break (IMPL-7).
         reference = " ".join(self.runtime_reference().split())
         self.assertIn(
-            "A verification card resolves at a tier at least as strong as the tier the "
-            "card it verifies was implemented at",
+            "A verification card resolves at a rung at least as strong as the final "
+            "tier/profile/model/effort rung used to implement the card",
             reference,
         )
 
@@ -737,29 +1511,30 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # assumed, so it is a named escalation reason — bounded to one step per round,
         # and recorded, or the escalation is indistinguishable from a free upgrade.
         reference = " ".join(self.runtime_reference().split())
-        self.assertIn("A card that fails is re-attempted one step up, once.", reference)
+        self.assertIn(
+            "A card that fails is re-attempted one calibrated rung up, once.",
+            reference,
+        )
         self.assertIn(
             "One step per card per guide execution wave, never a retry loop", reference
         )
         self.assertIn("stays `failed` and is reported", reference)
         self.assertIn(
-            "a prior attempt at this tier produced a `failed` outcome",
-            reference.lower(),
+            "a prior `failed` attempt is evidence, not prediction", reference.lower()
         )
         self.assertIn("the failure as the escalation reason", reference)
-        # IMPL-6 (…-0837): the ladder above says a failed card's step is the next
-        # tier while one exists; the calibration table's own prior-failure reason
-        # used to buy the within-row alternative in every row, including `standard`
-        # — two different answers for the same failed `standard` card, with the
-        # `standard`-row half of the escalation clause never reachable. Scope the
-        # clause to the one row where the ladder's step *is* within-row: `high`,
-        # where no further tier exists — and pin the `economy` row's alternative to
-        # the same scoping so the two rules cannot drift apart in either direction.
+        # The standard row deliberately has two ordered rungs: default and promoted.
+        # Starting at the promoted rung consumes that same-tier step, so its sole
+        # retry advances to high. High still owns only a within-row alternative.
         self.assertIn(
-            "**and only at `high`**: below `high` the ladder's own tier step "
-            "already carries a failed card to the next tier, so a prior failure "
-            "there is the escalation itself, never a within-row reason — the same "
-            "scoping applies to the `economy` row's alternative.",
+            "`standard/default` uses a same-tier promoted rung when the advisory "
+            "declares one, otherwise `high`; `standard/promoted` advances to `high`; "
+            "and `high` uses its within-row alternative when one exists.",
+            reference,
+        )
+        self.assertIn(
+            "A Sol call already at the strongest accepted effort is the top and has "
+            "no retry rung.",
             reference,
         )
 
@@ -789,11 +1564,21 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # the verification-report list item itself, the line that makes
         # `impl-verify`'s citation to this section resolve; assert it directly.
         self.assertIn(
-            "a verification report additionally records the implementing tier it "
-            "read from the implementation report",
+            "a verification report additionally records the final implementing rung "
+            "it read from the implementation report",
             record,
         )
-        self.assertIn("an unreadable tier is an abstention, not a failure", record)
+        self.assertIn("tier, start profile, named model, and named effort", record)
+        self.assertIn("an unreadable rung is an abstention, not a failure", record)
+        verification_template = self.verification_report_template()
+        self.assertIn(
+            "verifier's final tier/profile/model/effort rung",
+            verification_template,
+        )
+        self.assertIn(
+            "final implementing rung from the implementation report",
+            verification_template,
+        )
 
     def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
         # P. The orchestrating session's own effort is the effort half of every agent a
@@ -816,8 +1601,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "An impossible card is not a hard card and never escalates.", executor
         )
         self.assertIn(
-            "Card failed at its tier but is not impossible → re-attempt it "
-            "one step up, once, per `references/runtime-execution.md` Step 2",
+            "Card failed at its rung but is not impossible → re-attempt it at the "
+            "next calibrated rung, once, per `references/runtime-execution.md` Step 2",
             executor,
         )
 
@@ -952,14 +1737,24 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
         self.assertIn("The opt-in is per turn", step_two)
+        self.assertIn(
+            "An active Review Cycle `run` directive explicitly authorizing bounded "
+            "multi-agent orchestration",
+            step_two,
+        )
+        self.assertIn("Merely emitting a condition in `plan-only`", step_two)
+        self.assertIn(
+            "later explicit operator activation is a new run request", step_two
+        )
         record = " ".join(section_body(reference, REPORT_RECORD_HEADING).split())
         self.assertIn("which sub-agent launch call was used, and why", record)
 
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
-        for vendor_name in VENDOR_MODEL_NAMES:
-            with self.subTest(term=vendor_name):
-                self.assertNotIn(vendor_name, planner.lower())
+        self.assertFalse(
+            contains_vendor_model(planner),
+            "planner/card text contains a calibrated vendor-model token",
+        )
         self.assertIn("**Reasoning tier:**", planner)
         self.assertIn("**Requires:**", planner)
         self.assertIn("| Reasoning |", planner)
@@ -1009,6 +1804,102 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(len(agent_entries(PLAN_TIER_FIRST)), 3)
         self.assertEqual(bare_tier_ranges(PLAN_TIER_FIRST), [])
 
+    def test_plan_resolves_one_tier_profile_pair_per_agent_and_wave(self) -> None:
+        waves, agents, defects = execution_plan_assignments(PLAN_TIER_FIRST)
+        self.assertEqual(defects, [])
+        self.assertEqual(
+            waves,
+            {1: ("economy", "default"), 2: ("standard", "default")},
+        )
+        self.assertEqual(
+            agents,
+            {
+                1: [("economy", "default"), ("economy", "default")],
+                2: [("standard", "default")],
+            },
+        )
+
+    def test_mixed_start_profiles_in_one_wave_are_a_plan_defect(self) -> None:
+        _, _, defects = execution_plan_assignments(PLAN_WITH_MIXED_START_PROFILE)
+        self.assertIn("wave 1 mixes agent start profiles", defects)
+
+    def test_promoted_standard_agent_cannot_omit_its_profile(self) -> None:
+        _, _, defects = execution_plan_assignments(PLAN_WITH_MISSING_PROMOTED_PROFILE)
+        self.assertIn("wave 1 promoted standard agent omits Starting profile", defects)
+
+    def test_agent_and_table_start_profiles_must_be_exact_values(self) -> None:
+        qualified_agent_profile = PLAN_WITH_MISSING_PROMOTED_PROFILE.replace(
+            "  complexity: S — reasoning: standard\n",
+            "  complexity: S — reasoning: standard — starting profile: promoted "
+            "if capacity allows\n",
+            1,
+        )
+        _, _, agent_defects = execution_plan_assignments(qualified_agent_profile)
+        self.assertIn("wave 1 agent has no single start profile", agent_defects)
+
+        qualified_table_profile = PLAN_WITH_MISSING_PROMOTED_PROFILE.replace(
+            "| 1 | 1 | 1 | S | standard | promoted | none |",
+            "| 1 | 1 | 1 | S | standard | promoted if capacity allows | none |",
+            1,
+        )
+        _, _, table_defects = execution_plan_assignments(qualified_table_profile)
+        self.assertIn("wave 1 has no single start profile", table_defects)
+
+    def test_card_metadata_reconciles_with_its_agent_and_wave(self) -> None:
+        cards, planned_cards, defects = guide_card_plan_assignments(
+            PROMOTED_GUIDE_CARD_ASSIGNMENTS
+        )
+        self.assertEqual(defects, [])
+        self.assertEqual(
+            cards,
+            {
+                "IMPL-1": ("economy", "default"),
+                "IMPL-2": ("standard", "promoted"),
+                "IMPL-3": ("high", "default"),
+            },
+        )
+        self.assertEqual(
+            planned_cards,
+            {
+                "IMPL-1": (1, ("economy", "default")),
+                "IMPL-2": (2, ("standard", "promoted")),
+                "IMPL-3": (3, ("high", "default")),
+            },
+        )
+
+    def test_card_must_name_one_tier_and_cannot_project_promoted_to_high(self) -> None:
+        ambiguous_tier = PROMOTED_GUIDE_CARD_ASSIGNMENTS.replace(
+            "**Reasoning tier:** economy",
+            "**Reasoning tier:** economy | high",
+            1,
+        )
+        _, _, ambiguous_defects = guide_card_plan_assignments(ambiguous_tier)
+        self.assertIn(
+            "card IMPL-1 has no single valid reasoning tier", ambiguous_defects
+        )
+
+        high_with_promoted = PROMOTED_GUIDE_CARD_ASSIGNMENTS.replace(
+            "### IMPL-3: Guard\n\n**Reasoning tier:** high\n",
+            "### IMPL-3: Guard\n\n**Reasoning tier:** high\n"
+            "**Starting profile:** promoted\n",
+            1,
+        )
+        _, _, high_defects = guide_card_plan_assignments(high_with_promoted)
+        self.assertIn(
+            "card IMPL-3 resolves ('high', 'promoted'), expected ('high', 'default')",
+            high_defects,
+        )
+        self.assertIn(
+            "card IMPL-3 may project Starting profile only as promoted standard work "
+            "in a promoted guide",
+            high_defects,
+        )
+        self.assertIn(
+            "card IMPL-3 resolves ('high', 'promoted'), but wave 3 agent resolves "
+            "('high', 'default')",
+            high_defects,
+        )
+
     def test_the_shipped_plan_template_resolves_one_tier_per_agent(self) -> None:
         template = self.execution_plan_template()
         self.assertTrue(agent_entries(template), "the template shows no agent line")
@@ -1018,14 +1909,42 @@ class ExecutionPlanTierTests(unittest.TestCase):
         for tier in TIER_WORDS:
             with self.subTest(tier=tier):
                 self.assertIn(f"reasoning: {tier}", template)
+        template_with_profile = "**Start profile:** default\n\n" + template
+        waves, agents, defects = execution_plan_assignments(template_with_profile)
+        self.assertEqual(defects, [])
+        self.assertEqual(
+            waves,
+            {
+                1: ("economy", "default"),
+                2: ("standard", "default"),
+                3: ("high", "default"),
+                4: ("high", "default"),
+            },
+        )
+        self.assertEqual(
+            agents,
+            {
+                1: [("economy", "default")],
+                2: [("standard", "default")],
+                3: [("high", "default")],
+            },
+        )
 
     def test_the_planner_composes_execution_waves_by_tier_then_by_ownership(
         self,
     ) -> None:
         planner = " ".join(self.planner().split())
-        self.assertIn("Tier is a **guide-execution-wave assignment key**", planner)
-        self.assertIn("one tier per guide execution wave, cheapest first", planner)
-        self.assertIn("A bare tier range in an agent line is a plan defect", planner)
+        self.assertIn(
+            "Tier plus start profile is a **guide-execution-wave assignment key**",
+            planner,
+        )
+        self.assertIn(
+            "one combination per guide execution wave, cheapest first", planner
+        )
+        self.assertIn(
+            "A bare tier range or mixed start profile in an agent line is a plan defect",
+            planner,
+        )
 
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:
         planner = " ".join(self.planner().split())

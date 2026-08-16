@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import copy
 import importlib.util
 import sys
 import types
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -33,6 +35,8 @@ VERIFY_1 = "docs/impl-guides/guide-verify-report-20260808-1201.md"
 IMPL_2 = "docs/impl-guides/guide-impl-report-20260808-1202.md"
 VERIFY_2 = "docs/impl-guides/guide-verify-report-20260808-1203.md"
 CHECKS = CONTRACT.GlobalChecks(True, True, True)
+FULL_OPENING = "docs/audits/code-review-report-v8.md"
+FULL_OPENING_CR = f"{FULL_OPENING}#CR-01"
 ORIGIN_GUIDE_CARD = (
     "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
     "semantics-impl-guide-20260808-2137.md#IMPL-02"
@@ -62,6 +66,7 @@ MANDATORY_PHASE_FIELDS = (
     "entered(n)",
     "target_subset",
     "entering_ref_accounting",
+    "severity_floor",
     "delivery_round",
 )
 
@@ -123,11 +128,16 @@ def machine() -> object:
 
 
 def implementation(
-    report: str, order: int, cards: frozenset[str], feedback: str | None = None
+    report: str,
+    order: int,
+    cards: frozenset[str],
+    feedback: str | None = None,
+    *,
+    guide: str = GUIDE,
 ) -> object:
     return CONTRACT.ImplementationEvidence(
         report=report,
-        guide=GUIDE,
+        guide=guide,
         order=order,
         attempted_cards=cards,
         feedback_verification=feedback,
@@ -161,10 +171,11 @@ def verification(
     outcomes: dict[str, str],
     target_ivs: dict[str, frozenset[str]] | None = None,
     checks: object = CHECKS,
+    guide: str = GUIDE,
 ) -> object:
     return CONTRACT.VerificationEvidence(
         report=report,
-        guide=GUIDE,
+        guide=guide,
         implementation_report=implementation_report,
         implementation_order=implementation_order,
         previous_verification_report=previous,
@@ -193,6 +204,33 @@ def target_iv_replan_evidence(
         direct_origin_provenance=direct_origin_provenance,
         carried_provenance=carried_provenance,
         recarried_provenance=recarried_provenance,
+    )
+
+
+def admit_effect_guide(
+    subject: object,
+    *,
+    guide: str,
+    target_cards: frozenset[str],
+    invocation_interface_cards: frozenset[str],
+    card_sources: dict[str, frozenset[str]] | None = None,
+) -> object:
+    """Model Markdown-derived EFF guide evidence for the current queue head."""
+
+    batch = subject.outcomes.effect_pending[0]
+    exact_sources = (
+        card_sources
+        if card_sources is not None
+        else {card: frozenset(batch.refs) for card in target_cards}
+    )
+    return subject.accept_effect_guide(
+        evidence=CONTRACT.EffectReplanEvidence(
+            guide=guide,
+            source_report=batch.source_report,
+            card_sources=exact_sources,
+        ),
+        target_cards=target_cards,
+        invocation_interface_cards=invocation_interface_cards,
     )
 
 
@@ -562,6 +600,10 @@ def recarried_target_iv_subject(
         global_open_set=prior_global,
         target_subset=prior_target,
     )
+    # This test injects the canonical OP as a still-open target before the
+    # re-carried verification. Keep the in-memory lineage equal to that
+    # persisted target projection rather than relying on stale pointer state.
+    subject.target_findings = prior_target
     if (
         subject.begin_implementation_attempt(
             guide=intermediate_guide,
@@ -668,7 +710,115 @@ def entering_accounting(*refs: str) -> tuple[object, ...]:
     )
 
 
+def fresh_cr_severities(
+    *refs: str,
+    severity: object = CONTRACT.FindingSeverity.MEDIUM,
+) -> tuple[object, ...]:
+    return tuple(CONTRACT.FreshCRSeverity(ref=ref, severity=severity) for ref in refs)
+
+
+class StatefulAttributeSnapshot:
+    """A duck-typed snapshot that changes O(n) after its delta reads."""
+
+    def __init__(
+        self,
+        *,
+        iteration: int,
+        initial_open_set: frozenset[str],
+        later_open_set: frozenset[str],
+        left: frozenset[str],
+        entered: frozenset[str],
+        target_subset: frozenset[str],
+    ) -> None:
+        self._iteration = iteration
+        self._initial_open_set = initial_open_set
+        self._later_open_set = later_open_set
+        self._left = left
+        self._entered = entered
+        self._target_subset = target_subset
+        self.reads: list[str] = []
+        self._open_set_reads = 0
+
+    @property
+    def iteration(self) -> int:
+        self.reads.append("iteration")
+        return self._iteration
+
+    @property
+    def open_set(self) -> frozenset[str]:
+        self.reads.append("open_set")
+        self._open_set_reads += 1
+        return (
+            self._initial_open_set
+            if self._open_set_reads <= 3
+            else self._later_open_set
+        )
+
+    @property
+    def left(self) -> frozenset[str]:
+        self.reads.append("left")
+        return self._left
+
+    @property
+    def entered(self) -> frozenset[str]:
+        self.reads.append("entered")
+        return self._entered
+
+    @property
+    def target_subset(self) -> frozenset[str]:
+        self.reads.append("target_subset")
+        return self._target_subset
+
+
+class StatefulAttributePointers:
+    """A fake bundle that records any constructor attribute reads."""
+
+    def __init__(self) -> None:
+        self.reads: list[str] = []
+
+    def __getattr__(self, name: str) -> object:
+        self.reads.append(name)
+        raise AssertionError(f"constructor read fake pointer field {name}")
+
+
 class CumulativeClosureTests(unittest.TestCase):
+    def test_replaying_committed_verification_resume_derives_clean_dirty_and_iv_phases(
+        self,
+    ) -> None:
+        clean = machine()
+        admit_and_accept_implementation(clean, implementation(IMPL_1, 1, CARDS))
+        clean.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        self.assertEqual(clean.phase, CONTRACT.Phase.VERIFY_CLEAN)
+
+        dirty = machine()
+        first_dirty_pass(dirty)
+        self.assertEqual(dirty.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(dirty.open_target_ivs, {})
+
+        with_iv = machine()
+        admit_and_accept_implementation(with_iv, implementation(IMPL_1, 1, CARDS))
+        target_iv = f"{VERIFY_1}#IV-01"
+        with_iv.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+                target_ivs={target_iv: frozenset({CARD_B})},
+            )
+        )
+        self.assertEqual(with_iv.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(with_iv.open_target_ivs, {target_iv: frozenset({CARD_B})})
+
     def test_pre_start_admission_consumes_one_round_and_acceptance_consumes_none(
         self,
     ) -> None:
@@ -1348,6 +1498,87 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 )
             )
 
+    def test_report_paths_are_single_role_and_failed_verification_can_retry(
+        self,
+    ) -> None:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "cover every target"):
+            subject.accept_verification(
+                verification(
+                    report=VERIFY_1,
+                    implementation_report=IMPL_1,
+                    implementation_order=1,
+                    previous=None,
+                    outcomes={CARD_A: "verified"},
+                )
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+            )
+        )
+        subject.begin_implementation_attempt(
+            guide=GUIDE, attempted_cards=frozenset({CARD_B})
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
+            subject.accept_implementation(
+                implementation(IMPL_1, 2, frozenset({CARD_B}), VERIFY_1)
+            )
+        self.assertEqual(subject.__dict__, state_before)
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
+            subject.accept_verification(
+                verification(
+                    report=VERIFY_1,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=VERIFY_1,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                )
+            )
+        self.assertEqual(subject.__dict__, state_before)
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "verified"},
+            )
+        )
+
+        dual_role = "docs/impl-guides/dual-impl-report-verify-report-20260808-1230.md"
+        dual_subject = machine()
+        admit_and_accept_implementation(
+            dual_subject, implementation(dual_role, 1, CARDS)
+        )
+        state_before = copy.deepcopy(dual_subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
+            dual_subject.accept_verification(
+                verification(
+                    report=dual_role,
+                    implementation_report=dual_role,
+                    implementation_order=1,
+                    previous=None,
+                    outcomes={CARD_A: "verified", CARD_B: "verified"},
+                )
+            )
+        self.assertEqual(dual_subject.__dict__, state_before)
+
     def test_verify_dirty_cannot_enter_outcome(self) -> None:
         subject = machine()
         first_dirty_pass(subject)
@@ -1790,7 +2021,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         mutations = (
             (
                 "evidence-type-boundary",
-                "        if not isinstance(evidence, TargetIVReplanEvidence):",
+                "    if type(value) is not TargetIVReplanEvidence:",
                 {target_iv: frozenset({CARD_A})},
                 frozenset({iv_card}),
                 frozenset(),
@@ -1798,6 +2029,9 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     guide=iv_guide,
                     source_reports=frozenset({chain_head}),
                     card_sources={iv_card: frozenset({target_iv})},
+                    direct_origin_provenance=None,
+                    carried_provenance=None,
+                    recarried_provenance=None,
                 ),
             ),
             (
@@ -1888,7 +2122,8 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 self.assertEqual(
                     source.count(guard), 1, f"guard is not unique: {guard!r}"
                 )
-                mutated_source = source.replace(guard, "        if False:", 1)
+                indent = guard[: len(guard) - len(guard.lstrip())]
+                mutated_source = source.replace(guard, f"{indent}if False:", 1)
                 module_name = f"target_iv_replan_mutant_{index}"
                 mutant = types.ModuleType(module_name)
                 mutant.__file__ = str(CONTRACT_PATH)
@@ -2233,7 +2468,9 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 current_iv=foreign_iv,
                 origin_op="docs/impl-guides/not-an-origin.md#OP-01",
             )
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "immutable"):
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact DirectTargetIVOriginProvenance"
+        ):
             target_iv_replan_evidence(
                 CONTRACT,
                 guide=repair_guide,
@@ -2666,17 +2903,30 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     subject, _, _ = direct_origin_target_iv_subject(mutant)
                     evidence = prepare(mutant, subject)
                     mutate_evidence(evidence)
-                    with (
-                        self.assertRaises(AssertionError),
-                        self.assertRaises(
+                    if label == "current_head":
+                        # The typed proof is independently rehydrated at the
+                        # public boundary, so removing one later equality
+                        # check must still fail closed.
+                        with self.assertRaises(
                             (mutant.EvidenceViolation, mutant.ScopeViolation)
-                        ),
-                    ):
-                        subject.accept_target_iv_guide(
-                            evidence=evidence,
-                            target_cards=frozenset({repair_card}),
-                            invocation_interface_cards=frozenset(),
-                        )
+                        ):
+                            subject.accept_target_iv_guide(
+                                evidence=evidence,
+                                target_cards=frozenset({repair_card}),
+                                invocation_interface_cards=frozenset(),
+                            )
+                    else:
+                        with (
+                            self.assertRaises(AssertionError),
+                            self.assertRaises(
+                                (mutant.EvidenceViolation, mutant.ScopeViolation)
+                            ),
+                        ):
+                            subject.accept_target_iv_guide(
+                                evidence=evidence,
+                                target_cards=frozenset({repair_card}),
+                                invocation_interface_cards=frozenset(),
+                            )
                 finally:
                     sys.modules.pop(module_name, None)
 
@@ -3150,17 +3400,30 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     subject = values[0]
                     prepare(subject, values)
                     evidence = build_evidence(mutant, values)
-                    with (
-                        self.assertRaises(AssertionError),
-                        self.assertRaises(
+                    if label == "current-head-equality":
+                        # Rehydrating the carried proof keeps the earlier
+                        # constructor invariant live even if this redundant
+                        # admission equality is removed.
+                        with self.assertRaises(
                             (mutant.EvidenceViolation, mutant.ScopeViolation)
-                        ),
-                    ):
-                        subject.accept_target_iv_guide(
-                            evidence=evidence,
-                            target_cards=frozenset({carried_card}),
-                            invocation_interface_cards=frozenset(),
-                        )
+                        ):
+                            subject.accept_target_iv_guide(
+                                evidence=evidence,
+                                target_cards=frozenset({carried_card}),
+                                invocation_interface_cards=frozenset(),
+                            )
+                    else:
+                        with (
+                            self.assertRaises(AssertionError),
+                            self.assertRaises(
+                                (mutant.EvidenceViolation, mutant.ScopeViolation)
+                            ),
+                        ):
+                            subject.accept_target_iv_guide(
+                                evidence=evidence,
+                                target_cards=frozenset({carried_card}),
+                                invocation_interface_cards=frozenset(),
+                            )
                 finally:
                     sys.modules.pop(module_name, None)
 
@@ -3432,7 +3695,9 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 canonical_op_parents=frozenset({values[6]}),
             )
             evidence_for(CONTRACT, values, carried_provenance=carried)
-        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "immutable"):
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact RecarriedTargetIVProvenance"
+        ):
             target_iv_replan_evidence(
                 CONTRACT,
                 guide=recarried_guide,
@@ -4032,6 +4297,170 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 for pointer in MANDATORY_PHASE_FIELDS:
                     self.assertIn(f"{pointer}:", rendered)
 
+    def test_verification_rehydrates_global_checks_before_a_gate_can_run(self) -> None:
+        """A subclass or post-construction mutation cannot spoof global gates."""
+
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+
+        class ForgedChecks(CONTRACT.GlobalChecks):
+            @property
+            def missing(self) -> tuple[str, ...]:
+                return ()
+
+        forged = verification(
+            report=VERIFY_1,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous=None,
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        object.__setattr__(forged, "global_checks", ForgedChecks(False, False, False))
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact GlobalChecks"):
+            subject.accept_verification(forged)
+        self.assertEqual(subject.__dict__, state_before)
+
+        mutated = verification(
+            report=VERIFY_1,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous=None,
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        object.__setattr__(mutated.global_checks, "full_regression", False)
+        handover = subject.accept_verification(mutated)
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.GLOBAL_GATE)
+        self.assertEqual(handover.failed_global_checks, ("full regression",))
+
+    def test_target_iv_replan_rehydrates_proof_maps_and_target_cards(self) -> None:
+        """IV planning copies all caller-owned proof and card inputs atomically."""
+
+        subject, chain_head, target_iv = direct_origin_target_iv_subject(CONTRACT)
+        replan_guide = "docs/impl-guides/direct-origin-boundary-replan-guide.md"
+        replan_card_a = f"{replan_guide}#IMPL-01"
+        replan_card_b = f"{replan_guide}#IMPL-02"
+        proof = CONTRACT.DirectTargetIVOriginProvenance(
+            current_head=chain_head,
+            direct_current_iv=target_iv,
+            origin_card=CARD_B,
+            direct_current_iv_cards=frozenset({CARD_B}),
+            origin_op=SOURCE_OP_01,
+            origin_card_sources=frozenset({SOURCE_OP_01}),
+        )
+        evidence = target_iv_replan_evidence(
+            CONTRACT,
+            guide=replan_guide,
+            source_reports=frozenset({chain_head}),
+            card_sources={
+                replan_card_a: frozenset({target_iv, SOURCE_OP_01}),
+                replan_card_b: frozenset({target_iv, SOURCE_OP_01}),
+            },
+            direct_origin_provenance=proof,
+        )
+        object.__setattr__(
+            evidence.direct_origin_provenance,
+            "origin_card_sources",
+            frozenset({"docs/audits/foreign.md#OP-01"}),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "sole source"):
+            subject.accept_target_iv_guide(
+                evidence=evidence,
+                target_cards=frozenset({replan_card_a, replan_card_b}),
+                invocation_interface_cards=frozenset(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        valid_proof = CONTRACT.DirectTargetIVOriginProvenance(
+            current_head=chain_head,
+            direct_current_iv=target_iv,
+            origin_card=CARD_B,
+            direct_current_iv_cards=frozenset({CARD_B}),
+            origin_op=SOURCE_OP_01,
+            origin_card_sources=frozenset({SOURCE_OP_01}),
+        )
+        valid_evidence = target_iv_replan_evidence(
+            CONTRACT,
+            guide=replan_guide,
+            source_reports=frozenset({chain_head}),
+            card_sources={
+                replan_card_a: frozenset({target_iv, SOURCE_OP_01}),
+                replan_card_b: frozenset({target_iv, SOURCE_OP_01}),
+            },
+            direct_origin_provenance=valid_proof,
+        )
+        mutable_cards = {replan_card_a, replan_card_b}
+        subject.accept_target_iv_guide(
+            evidence=valid_evidence,
+            target_cards=mutable_cards,
+            invocation_interface_cards=set(),
+        )
+        mutable_cards.remove(replan_card_b)
+        self.assertEqual(
+            subject.target_cards, frozenset({replan_card_a, replan_card_b})
+        )
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "repair selection"):
+            subject.begin_implementation_attempt(
+                guide=replan_guide,
+                attempted_cards=frozenset({replan_card_a}),
+            )
+
+    def test_ledger_retains_existing_target_refs_and_machine_copies_initial_sets(
+        self,
+    ) -> None:
+        """A caller cannot erase a target via either input alias or O(n)."""
+
+        mutable_cards = set(CARDS)
+        mutable_findings = {SOURCE_OP_01}
+        subject = CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=None,
+                root_sources=(SOURCE,),
+                work_source=SOURCE,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(SOURCE,),
+                invocation_interface_cards=CARDS,
+                target_open_refs=frozenset({SOURCE_OP_01}),
+                global_open_set=frozenset({SOURCE_OP_01}),
+                target_subset=frozenset({SOURCE_OP_01}),
+            ),
+            target_cards=mutable_cards,
+            target_findings=mutable_findings,
+        )
+        mutable_cards.remove(CARD_B)
+        mutable_findings.clear()
+        self.assertEqual(subject.target_cards, CARDS)
+        self.assertEqual(subject.target_findings, frozenset({SOURCE_OP_01}))
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "repair selection"):
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_A}),
+            )
+
+        dropped = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset(),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "retain every"):
+            subject.record_iteration(dropped)
+        self.assertEqual(subject.__dict__, state_before)
+        subject.record_iteration(
+            CONTRACT.IterationSnapshot.derive(
+                iteration=1,
+                previous_open=subject.pointers.global_open_set,
+                current_open=frozenset({SOURCE_OP_01}),
+                target_subset=frozenset({SOURCE_OP_01}),
+            )
+        )
+
     def test_scope_changed_card_is_measured_while_unselected_cards_abstain(
         self,
     ) -> None:
@@ -4124,7 +4553,37 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             target_findings=target_refs,
         )
 
-    def make_clean(self, subject: object) -> None:
+    def full_machine(
+        self,
+        *,
+        severity_floor: object = CONTRACT.SeverityFloor.MEDIUM,
+    ) -> object:
+        return CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=None,
+                root_sources=(FULL_OPENING,),
+                work_source=FULL_OPENING,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(FULL_OPENING,),
+                invocation_interface_cards=CARDS,
+                target_open_refs=frozenset({FULL_OPENING_CR}),
+                global_open_set=frozenset({FULL_OPENING_CR}),
+                target_subset=frozenset({FULL_OPENING_CR}),
+                severity_floor=severity_floor,
+            ),
+            target_cards=CARDS,
+            target_findings=frozenset({FULL_OPENING_CR}),
+            requires_closing_reaudit=True,
+        )
+
+    def make_clean(
+        self,
+        subject: object,
+        *,
+        remaining_global: frozenset[str] = frozenset(),
+    ) -> None:
         admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         subject.accept_verification(
             verification(
@@ -4135,8 +4594,305 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 outcomes={CARD_A: "verified", CARD_B: "verified"},
             )
         )
-        record_target_closed(subject)
+        record_target_closed(subject, remaining_global=remaining_global)
         subject.enter_outcome()
+
+    def drain_full_outcomes(
+        self,
+        subject: object,
+        *,
+        remaining_global: frozenset[str] = frozenset(),
+    ) -> None:
+        self.make_clean(subject, remaining_global=remaining_global)
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+
+    def full_machine_with_prior(self, prior: str) -> object:
+        return CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=None,
+                root_sources=(FULL_OPENING,),
+                work_source=FULL_OPENING,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(FULL_OPENING,),
+                invocation_interface_cards=CARDS,
+                target_open_refs=frozenset({FULL_OPENING_CR}),
+                global_open_set=frozenset({FULL_OPENING_CR, prior}),
+                target_subset=frozenset({FULL_OPENING_CR}),
+                severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+            ),
+            target_cards=CARDS,
+            target_findings=frozenset({FULL_OPENING_CR}),
+            requires_closing_reaudit=True,
+        )
+
+    def test_full_pipeline_requires_one_typed_stored_severity_floor(self) -> None:
+        initial = self.full_machine()
+        missing_floor = replace(initial.pointers, severity_floor=None)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact stored SeverityFloor"
+        ):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=missing_floor,
+                target_cards=CARDS,
+                target_findings=frozenset({FULL_OPENING_CR}),
+                requires_closing_reaudit=True,
+            )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact SeverityFloor value"
+        ):
+            replace(initial.pointers, severity_floor="medium")
+
+    def test_full_reaudit_derives_complete_above_floor_targets_atomically(self) -> None:
+        subject = self.full_machine()
+        self.drain_full_outcomes(subject)
+        report = "docs/audits/code-review-report-v9.md"
+        critical = f"{report}#CR-01"
+        medium = f"{report}#CR-02"
+        low = f"{report}#CR-03"
+        targets = frozenset({critical, medium})
+        next_guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        critical_card = f"{next_guide}#IMPL-01"
+        medium_card = f"{next_guide}#IMPL-02"
+        severities = (
+            CONTRACT.FreshCRSeverity(
+                ref=critical,
+                severity=CONTRACT.FindingSeverity.CRITICAL,
+            ),
+            CONTRACT.FreshCRSeverity(
+                ref=medium,
+                severity=CONTRACT.FindingSeverity.MEDIUM,
+            ),
+            CONTRACT.FreshCRSeverity(
+                ref=low,
+                severity=CONTRACT.FindingSeverity.LOW,
+            ),
+        )
+        malicious_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({critical, medium, low}),
+            target_subset=frozenset({critical}),
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({critical, medium, low}),
+            "fresh_cr_severities": severities,
+            "snapshot": malicious_snapshot,
+            "entering_ref_accounting": entering_accounting(critical, medium, low),
+            "guide": next_guide,
+            "target_cards": frozenset({critical_card, medium_card}),
+            "guide_source_reports": frozenset({report}),
+            "card_sources": {
+                critical_card: frozenset({critical}),
+                medium_card: frozenset({medium}),
+            },
+        }
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "at-or-above-floor CR refs"
+        ):
+            subject.accept_full_reaudit(**evidence)
+        self.assertEqual(subject.__dict__, state_before)
+        self.assertEqual(subject.phase, CONTRACT.Phase.OUTCOME)
+        self.assertIsNone(subject.closing_reaudit_report)
+
+        corrected_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({critical, medium, low}),
+            target_subset=targets,
+        )
+        evidence["snapshot"] = corrected_snapshot
+        self.assertIsNone(subject.accept_full_reaudit(**evidence))
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.target_findings, targets)
+        self.assertEqual(subject.pointers.target_subset, targets)
+        self.assertEqual(subject.severity_floor, CONTRACT.SeverityFloor.MEDIUM)
+        self.assertEqual(subject.pointers.severity_floor, CONTRACT.SeverityFloor.MEDIUM)
+
+    def test_full_reaudit_uses_each_stored_severity_floor_for_target_selection(
+        self,
+    ) -> None:
+        report = "docs/audits/code-review-report-v9.md"
+        critical = f"{report}#CR-01"
+        medium = f"{report}#CR-02"
+        low = f"{report}#CR-03"
+        all_refs = frozenset({critical, medium, low})
+        severities = (
+            CONTRACT.FreshCRSeverity(
+                ref=critical,
+                severity=CONTRACT.FindingSeverity.CRITICAL,
+            ),
+            CONTRACT.FreshCRSeverity(
+                ref=medium,
+                severity=CONTRACT.FindingSeverity.MEDIUM,
+            ),
+            CONTRACT.FreshCRSeverity(
+                ref=low,
+                severity=CONTRACT.FindingSeverity.LOW,
+            ),
+        )
+        cases = (
+            (CONTRACT.SeverityFloor.CRITICAL, frozenset({critical})),
+            (CONTRACT.SeverityFloor.MEDIUM, frozenset({critical, medium})),
+            (CONTRACT.SeverityFloor.LOW, all_refs),
+        )
+        for floor, expected_targets in cases:
+            with self.subTest(severity_floor=floor):
+                subject = self.full_machine(severity_floor=floor)
+                self.drain_full_outcomes(subject)
+                guide = f"docs/impl-guides/code-review-report-v9-{floor}-impl-guide.md"
+                cards = frozenset(
+                    f"{guide}#IMPL-0{index}"
+                    for index, _ in enumerate(sorted(expected_targets), start=1)
+                )
+                sources = {
+                    card: frozenset({ref})
+                    for card, ref in zip(
+                        sorted(cards), sorted(expected_targets), strict=True
+                    )
+                }
+                incorrect_targets = all_refs - expected_targets
+                rejected_snapshot = CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=all_refs,
+                    target_subset=incorrect_targets,
+                )
+                evidence = {
+                    "report": report,
+                    "report_refs": all_refs,
+                    "fresh_cr_severities": severities,
+                    "snapshot": rejected_snapshot,
+                    "entering_ref_accounting": entering_accounting(*sorted(all_refs)),
+                    "guide": guide,
+                    "target_cards": cards,
+                    "guide_source_reports": frozenset({report}),
+                    "card_sources": sources,
+                }
+                state_before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(
+                    CONTRACT.ScopeViolation, "at-or-above-floor CR refs"
+                ):
+                    subject.accept_full_reaudit(**evidence)
+                self.assertEqual(subject.__dict__, state_before)
+
+                evidence["snapshot"] = CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=all_refs,
+                    target_subset=expected_targets,
+                )
+                self.assertIsNone(subject.accept_full_reaudit(**evidence))
+                self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+                self.assertEqual(subject.target_findings, expected_targets)
+                self.assertEqual(subject.pointers.target_subset, expected_targets)
+                self.assertEqual(subject.pointers.severity_floor, floor)
+
+    def test_full_reaudit_severity_evidence_is_typed_complete_unique_and_retryable(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.drain_full_outcomes(subject)
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        valid_row = CONTRACT.FreshCRSeverity(
+            ref=target,
+            severity=CONTRACT.FindingSeverity.MEDIUM,
+        )
+        forged_severity = CONTRACT.FreshCRSeverity(
+            ref=target,
+            severity=CONTRACT.FindingSeverity.MEDIUM,
+        )
+        object.__setattr__(forged_severity, "severity", "medium")
+        foreign_row = CONTRACT.FreshCRSeverity(
+            ref=f"{report}#CR-02",
+            severity=CONTRACT.FindingSeverity.MEDIUM,
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({target}),
+            "fresh_cr_severities": (valid_row,),
+            "snapshot": snapshot,
+            "entering_ref_accounting": entering_accounting(target),
+            "guide": guide,
+            "target_cards": frozenset({card}),
+            "guide_source_reports": frozenset({report}),
+            "card_sources": {card: frozenset({target})},
+        }
+        cases = (
+            (
+                "missing",
+                {"fresh_cr_severities": ()},
+                "cover every exact report ref",
+            ),
+            (
+                "foreign",
+                {"fresh_cr_severities": (foreign_row,)},
+                "cover every exact report ref",
+            ),
+            (
+                "duplicate",
+                {"fresh_cr_severities": (valid_row, valid_row)},
+                "must be unique",
+            ),
+            (
+                "attribute-compatible",
+                {
+                    "fresh_cr_severities": (
+                        types.SimpleNamespace(
+                            ref=target,
+                            severity=CONTRACT.FindingSeverity.MEDIUM,
+                        ),
+                    ),
+                },
+                "exact FreshCRSeverity rows",
+            ),
+            (
+                "forged-severity",
+                {"fresh_cr_severities": (forged_severity,)},
+                "exact FindingSeverity value",
+            ),
+            (
+                "non-tuple",
+                {"fresh_cr_severities": [valid_row]},
+                "tuple of fresh CR severity rows",
+            ),
+            (
+                "untyped-report-refs",
+                {"report_refs": {target}},
+                "report refs must be a frozenset",
+            ),
+        )
+        for label, overrides, message in cases:
+            with self.subTest(evidence=label):
+                state_before = copy.deepcopy(subject.__dict__)
+                bad_evidence = dict(evidence)
+                bad_evidence.update(overrides)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_full_reaudit(**bad_evidence)
+                self.assertEqual(subject.__dict__, state_before)
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact FindingSeverity value"
+        ):
+            CONTRACT.FreshCRSeverity(ref=target, severity="medium")
+        self.assertIsNone(subject.accept_full_reaudit(**evidence))
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
 
     def test_two_original_sources_share_one_clean_head_before_effect_work(
         self,
@@ -4167,6 +4923,143 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         self.assertEqual(subject.pointers.effect_source, first_outcome)
         self.assertEqual(subject.pointers.current_effect_source, first_outcome)
 
+    def test_outcome_reports_are_fresh_and_sequential_roots_remain_legal(self) -> None:
+        subject = self.combined_machine()
+        self.make_clean(subject)
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+        for colliding_path in (SOURCE, SECOND_SOURCE):
+            with self.subTest(colliding_path=colliding_path):
+                state_before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation, "must be fresh"
+                ):
+                    subject.finish_outcome(
+                        outcome_report=colliding_path,
+                        emitted_effect_refs=(),
+                    )
+                self.assertEqual(subject.__dict__, state_before)
+
+        first_outcome = "docs/audits/outcome-first-fresh.md"
+        subject.finish_outcome(outcome_report=first_outcome, emitted_effect_refs=())
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SECOND_SOURCE)
+
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
+            subject.finish_outcome(
+                outcome_report=first_outcome,
+                emitted_effect_refs=(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-second-fresh.md",
+            emitted_effect_refs=(),
+        )
+        subject.declare_success()
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_effect_replan_binds_guide_cards_and_first_queued_eff_refs_atomically(
+        self,
+    ) -> None:
+        subject = self.combined_machine()
+        self.make_clean(subject)
+        first_outcome = "docs/audits/outcome-source-20260808-1210.md"
+        second_outcome = "docs/audits/outcome-second-20260808-1211.md"
+        first_refs = frozenset({f"{first_outcome}#EFF-01", f"{first_outcome}#EFF-02"})
+        second_ref = f"{second_outcome}#EFF-01"
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+        subject.finish_outcome(
+            outcome_report=first_outcome,
+            emitted_effect_refs=tuple(sorted(first_refs)),
+            entering_ref_accounting=entering_accounting(*sorted(first_refs)),
+        )
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SECOND_SOURCE)
+        subject.finish_outcome(
+            outcome_report=second_outcome,
+            emitted_effect_refs=(second_ref,),
+            entering_ref_accounting=entering_accounting(second_ref),
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.EFFECT_PLAN)
+        effect_guide = "docs/impl-guides/first-queued-effect-guide.md"
+        effect_card_a = f"{effect_guide}#IMPL-01"
+        effect_card_b = f"{effect_guide}#IMPL-02"
+        effect_cards = frozenset({effect_card_a, effect_card_b})
+
+        foreign_guide = "docs/impl-guides/unrelated-effect-guide.md"
+        cases = (
+            (
+                "foreign-guide",
+                CONTRACT.EffectReplanEvidence(
+                    guide=foreign_guide,
+                    source_report=first_outcome,
+                    card_sources={CARD_A: first_refs},
+                ),
+                frozenset({CARD_A}),
+                frozenset(),
+                CONTRACT.ScopeViolation,
+                "belong to its proposed guide",
+            ),
+            (
+                "later-branch-source",
+                CONTRACT.EffectReplanEvidence(
+                    guide=effect_guide,
+                    source_report=second_outcome,
+                    card_sources={effect_card_a: frozenset({second_ref})},
+                ),
+                frozenset({effect_card_a}),
+                frozenset(),
+                CONTRACT.EvidenceViolation,
+                "first queued outcome report",
+            ),
+            (
+                "partial-first-batch",
+                CONTRACT.EffectReplanEvidence(
+                    guide=effect_guide,
+                    source_report=first_outcome,
+                    card_sources={effect_card_a: frozenset({min(first_refs)})},
+                ),
+                frozenset({effect_card_a}),
+                frozenset(),
+                CONTRACT.EvidenceViolation,
+                "cover every queued EFF ref",
+            ),
+            (
+                "missing-card-map",
+                CONTRACT.EffectReplanEvidence(
+                    guide=effect_guide,
+                    source_report=first_outcome,
+                    card_sources={effect_card_a: first_refs},
+                ),
+                effect_cards,
+                frozenset(),
+                CONTRACT.EvidenceViolation,
+                "map exactly every target card",
+            ),
+        )
+        for label, evidence, cards, interface_cards, error, message in cases:
+            with self.subTest(rejection=label):
+                state_before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(error, message):
+                    subject.accept_effect_guide(
+                        evidence=evidence,
+                        target_cards=cards,
+                        invocation_interface_cards=interface_cards,
+                    )
+                self.assertEqual(subject.__dict__, state_before)
+
+        self.assertIsNone(
+            admit_effect_guide(
+                subject,
+                guide=effect_guide,
+                target_cards=effect_cards,
+                invocation_interface_cards=CARDS,
+                card_sources={effect_card_a: first_refs, effect_card_b: first_refs},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.target_findings, first_refs)
+
     def test_outcome_rejects_missing_wrong_or_stale_closing_head(self) -> None:
         subject = machine()
         self.make_clean(subject)
@@ -4176,6 +5069,150 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact current"):
             subject.begin_next_outcome(wrong)
         self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+    def test_accounting_persistence_boundaries_reject_fakes_and_rebuild_typed_rows(
+        self,
+    ) -> None:
+        entered = f"{VERIFY_1}#IV-01"
+        fake = types.SimpleNamespace(
+            ref=entered,
+            subject="\tforged\nsubject ",
+            prior_cycle_count=0,
+            current_cycle_cost=1,
+        )
+        pointer_fields = {
+            "entry_projection": None,
+            "root_sources": (SOURCE,),
+            "work_source": SOURCE,
+            "effect_source": None,
+            "closure_guide": GUIDE,
+            "current_guide": GUIDE,
+            "target_open_refs": frozenset({SOURCE_OP_01, entered}),
+            "global_open_set": frozenset({SOURCE_OP_01, entered}),
+            "global_entered": frozenset({entered}),
+            "target_subset": frozenset({SOURCE_OP_01, entered}),
+        }
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact EnteringRefAccounting rows"
+        ):
+            CONTRACT.PhasePointers(
+                **pointer_fields,
+                entering_ref_accounting=(fake,),
+            )
+
+        typed = CONTRACT.EnteringRefAccounting(
+            ref=entered,
+            subject="original subject",
+            prior_cycle_count=0,
+            current_cycle_cost=1,
+        )
+        object.__setattr__(typed, "subject", "\tcanonical\n subject ")
+        pointers = CONTRACT.PhasePointers(
+            **pointer_fields,
+            entering_ref_accounting=(typed,),
+        )
+        self.assertEqual(
+            pointers.entering_ref_accounting[0].subject, "canonical subject"
+        )
+        self.assertIsNot(pointers.entering_ref_accounting[0], typed)
+
+        subject = machine()
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({SOURCE_OP_01, entered}),
+            target_subset=frozenset({SOURCE_OP_01, entered}),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact EnteringRefAccounting rows"
+        ):
+            subject.record_iteration(
+                snapshot,
+                entering_ref_accounting=(fake,),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        self.assertIsNone(
+            subject.record_iteration(
+                snapshot,
+                entering_ref_accounting=(typed,),
+            )
+        )
+        self.assertEqual(
+            subject.pointers.entering_ref_accounting[0].subject,
+            "canonical subject",
+        )
+
+        outcome_subject = self.combined_machine()
+        self.make_clean(outcome_subject)
+        self.assertEqual(outcome_subject.begin_next_outcome(VERIFY_1), SOURCE)
+        outcome = "docs/audits/outcome-source-20260808-1210.md"
+        effect = f"{outcome}#EFF-01"
+        fake_effect = types.SimpleNamespace(
+            ref=effect,
+            subject="forged effect",
+            prior_cycle_count=0,
+            current_cycle_cost=1,
+        )
+        state_before = copy.deepcopy(outcome_subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact EnteringRefAccounting rows"
+        ):
+            outcome_subject.finish_outcome(
+                outcome_report=outcome,
+                emitted_effect_refs=(effect,),
+                entering_ref_accounting=(fake_effect,),
+            )
+        self.assertEqual(outcome_subject.__dict__, state_before)
+        outcome_subject.finish_outcome(
+            outcome_report=outcome,
+            emitted_effect_refs=(effect,),
+            entering_ref_accounting=(
+                CONTRACT.EnteringRefAccounting(
+                    ref=effect,
+                    subject="\tcanonical\n effect ",
+                    prior_cycle_count=0,
+                    current_cycle_cost=1,
+                ),
+            ),
+        )
+        self.assertEqual(
+            outcome_subject.pointers.entering_ref_accounting[0].subject,
+            "canonical effect",
+        )
+
+    def test_machine_constructor_rejects_fake_pointers_and_freezes_a_copy(self) -> None:
+        fake = StatefulAttributePointers()
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "requires exact PhasePointers"
+        ):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=fake,
+                target_cards=CARDS,
+                target_findings=frozenset({SOURCE_OP_01}),
+            )
+        self.assertEqual(fake.reads, [])
+
+        original = self.full_machine().pointers
+        subject = CONTRACT.DeliveryPhaseMachine(
+            pointers=original,
+            target_cards=CARDS,
+            target_findings=frozenset({FULL_OPENING_CR}),
+            requires_closing_reaudit=True,
+        )
+        self.assertIsNot(subject.pointers, original)
+        original_open = subject.pointers.global_open_set
+        original_floor = subject.pointers.severity_floor
+        object.__setattr__(
+            original,
+            "global_open_set",
+            frozenset({FULL_OPENING_CR, "docs/audits/foreign.md#CR-01"}),
+        )
+        object.__setattr__(original, "severity_floor", CONTRACT.SeverityFloor.LOW)
+        self.assertEqual(subject.pointers.global_open_set, original_open)
+        self.assertEqual(subject.pointers.severity_floor, original_floor)
+        self.assertEqual(subject.severity_floor, CONTRACT.SeverityFloor.MEDIUM)
 
     def test_effect_branch_head_replaces_in_place_a_then_a2_before_b(self) -> None:
         queue = CONTRACT.OutcomeQueue.from_roots((SOURCE, SECOND_SOURCE))
@@ -4242,19 +5279,28 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             entering_ref_accounting=entering_accounting(effect_b),
         )
 
-        subject.accept_effect_guide(
-            guide=GUIDE,
-            target_cards=CARDS,
+        effect_a_guide = "docs/impl-guides/effect-a-guide.md"
+        effect_a_cards = frozenset(
+            {f"{effect_a_guide}#IMPL-01", f"{effect_a_guide}#IMPL-02"}
+        )
+        admit_effect_guide(
+            subject,
+            guide=effect_a_guide,
+            target_cards=effect_a_cards,
             invocation_interface_cards=CARDS,
         )
-        admit_and_accept_implementation(subject, implementation(IMPL_2, 2, CARDS))
+        admit_and_accept_implementation(
+            subject,
+            implementation(IMPL_2, 2, effect_a_cards, guide=effect_a_guide),
+        )
         subject.accept_verification(
             verification(
                 report=VERIFY_2,
                 implementation_report=IMPL_2,
                 implementation_order=2,
                 previous=None,
-                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                outcomes=dict.fromkeys(effect_a_cards, "verified"),
+                guide=effect_a_guide,
             )
         )
         record_target_closed(
@@ -4275,19 +5321,28 @@ class OutcomeAndTerminalTests(unittest.TestCase):
 
         impl_3 = "docs/impl-guides/guide-impl-report-20260808-1204.md"
         verify_3 = "docs/impl-guides/guide-verify-report-20260808-1205.md"
-        subject.accept_effect_guide(
-            guide=GUIDE,
-            target_cards=CARDS,
+        effect_a2_guide = "docs/impl-guides/effect-a2-guide.md"
+        effect_a2_cards = frozenset(
+            {f"{effect_a2_guide}#IMPL-01", f"{effect_a2_guide}#IMPL-02"}
+        )
+        admit_effect_guide(
+            subject,
+            guide=effect_a2_guide,
+            target_cards=effect_a2_cards,
             invocation_interface_cards=CARDS,
         )
-        admit_and_accept_implementation(subject, implementation(impl_3, 3, CARDS))
+        admit_and_accept_implementation(
+            subject,
+            implementation(impl_3, 3, effect_a2_cards, guide=effect_a2_guide),
+        )
         subject.accept_verification(
             verification(
                 report=verify_3,
                 implementation_report=impl_3,
                 implementation_order=3,
                 previous=None,
-                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                outcomes=dict.fromkeys(effect_a2_cards, "verified"),
+                guide=effect_a2_guide,
             )
         )
         record_target_closed(
@@ -4305,19 +5360,28 @@ class OutcomeAndTerminalTests(unittest.TestCase):
 
         impl_4 = "docs/impl-guides/guide-impl-report-20260808-1206.md"
         verify_4 = "docs/impl-guides/guide-verify-report-20260808-1207.md"
-        subject.accept_effect_guide(
-            guide=GUIDE,
-            target_cards=CARDS,
+        effect_b_guide = "docs/impl-guides/effect-b-guide.md"
+        effect_b_cards = frozenset(
+            {f"{effect_b_guide}#IMPL-01", f"{effect_b_guide}#IMPL-02"}
+        )
+        admit_effect_guide(
+            subject,
+            guide=effect_b_guide,
+            target_cards=effect_b_cards,
             invocation_interface_cards=CARDS,
         )
-        admit_and_accept_implementation(subject, implementation(impl_4, 4, CARDS))
+        admit_and_accept_implementation(
+            subject,
+            implementation(impl_4, 4, effect_b_cards, guide=effect_b_guide),
+        )
         subject.accept_verification(
             verification(
                 report=verify_4,
                 implementation_report=impl_4,
                 implementation_order=4,
                 previous=None,
-                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                outcomes=dict.fromkeys(effect_b_cards, "verified"),
+                guide=effect_b_guide,
             )
         )
         record_target_closed(subject, iteration=4)
@@ -4331,6 +5395,1163 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
         self.assertTrue(subject.outcomes.empty)
         self.assertEqual(subject.pointers.target_open_refs, frozenset())
+
+    def test_full_pipeline_cannot_succeed_before_clean_closing_reaudit(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.make_clean(subject)
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation, "closing fresh re-audit"
+        ):
+            subject.declare_success()
+
+        report = "docs/audits/code-review-report-v9.md"
+        below_floor = f"{report}#CR-09"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({below_floor}),
+            target_subset=frozenset(),
+        )
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({below_floor}),
+                fresh_cr_severities=fresh_cr_severities(
+                    below_floor,
+                    severity=CONTRACT.FindingSeverity.LOW,
+                ),
+                snapshot=snapshot,
+                entering_ref_accounting=entering_accounting(below_floor),
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertEqual(subject.closing_reaudit_report, report)
+        self.assertEqual(subject.pointers.global_open_set, frozenset({below_floor}))
+
+    def test_full_reaudit_target_creates_new_guide_and_preserves_cycle_bound(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.make_clean(subject)
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        below_floor = f"{report}#CR-02"
+        next_guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        next_card = f"{next_guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target, below_floor}),
+            target_subset=frozenset({target}),
+        )
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target, below_floor}),
+                fresh_cr_severities=(
+                    CONTRACT.FreshCRSeverity(
+                        ref=target,
+                        severity=CONTRACT.FindingSeverity.MEDIUM,
+                    ),
+                    CONTRACT.FreshCRSeverity(
+                        ref=below_floor,
+                        severity=CONTRACT.FindingSeverity.LOW,
+                    ),
+                ),
+                snapshot=snapshot,
+                entering_ref_accounting=entering_accounting(target, below_floor),
+                guide=next_guide,
+                target_cards=frozenset({next_card}),
+                guide_source_reports=frozenset({report}),
+                card_sources={next_card: frozenset({target})},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.current_guide, next_guide)
+        self.assertEqual(subject.pointers.root_sources, (report,))
+        self.assertEqual(subject.pointers.delivery_round, 1)
+
+        next_impl = "docs/impl-guides/redo-impl-report-20260808-1212.md"
+        next_verify = "docs/impl-guides/redo-verify-report-20260808-1213.md"
+        evidence = CONTRACT.ImplementationEvidence(
+            report=next_impl,
+            guide=next_guide,
+            order=2,
+            attempted_cards=frozenset({next_card}),
+            feedback_verification=None,
+        )
+        admit_and_accept_implementation(subject, evidence)
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=next_verify,
+                guide=next_guide,
+                implementation_report=next_impl,
+                implementation_order=2,
+                previous_verification_report=None,
+                outcomes={next_card: "verified"},
+                target_open_ivs={},
+                global_checks=CHECKS,
+            )
+        )
+        record_target_closed(
+            subject,
+            iteration=3,
+            remaining_global=frozenset({below_floor}),
+        )
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(next_verify), report)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-redo-20260808-1214.md",
+            emitted_effect_refs=(),
+        )
+        self.assertEqual(subject.pointers.delivery_round, 2)
+
+        closing = "docs/audits/code-review-report-v10.md"
+        closing_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=4,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({below_floor}),
+            target_subset=frozenset(),
+        )
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report=closing,
+                report_refs=frozenset(),
+                fresh_cr_severities=(),
+                snapshot=closing_snapshot,
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+        self.assertEqual(subject.closing_reaudit_report, closing)
+
+    def test_full_reaudit_scope_exception_rejects_simultaneous_outside_ref(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.make_clean(subject)
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        outside = "docs/audits/unrelated.md#OP-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target, outside}),
+            target_subset=frozenset({target}),
+        )
+        handover = subject.accept_full_reaudit(
+            report=report,
+            report_refs=frozenset({target}),
+            fresh_cr_severities=fresh_cr_severities(target),
+            snapshot=snapshot,
+            entering_ref_accounting=entering_accounting(target, outside),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.SCOPE_GATE)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(handover.snapshot.global_entered, frozenset({target, outside}))
+        self.assertIn(outside, handover.snapshot.global_open_set)
+
+    def test_full_reaudit_rejects_stale_report_reused_guide_and_wrong_handoff_source(
+        self,
+    ) -> None:
+        def drained() -> object:
+            subject = self.full_machine()
+            self.make_clean(subject)
+            subject.begin_next_outcome(VERIFY_1)
+            subject.finish_outcome(
+                outcome_report="docs/audits/outcome-source-20260808-1210.md",
+                emitted_effect_refs=(),
+            )
+            return subject
+
+        stale = drained()
+        stale_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=stale.pointers.global_open_set,
+            current_open=frozenset(),
+            target_subset=frozenset(),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "next immutable code-review version"
+        ):
+            stale.accept_full_reaudit(
+                report=FULL_OPENING,
+                report_refs=frozenset(),
+                fresh_cr_severities=(),
+                snapshot=stale_snapshot,
+            )
+
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        for label, guide, sources, message in (
+            (
+                "reused-guide",
+                GUIDE,
+                frozenset({report}),
+                "require a new guide",
+            ),
+            (
+                "wrong-handoff-source",
+                "docs/impl-guides/code-review-report-v9-impl-guide.md",
+                frozenset({FULL_OPENING}),
+                "Handoff sources must equal",
+            ),
+        ):
+            with self.subTest(label=label):
+                subject = drained()
+                card = f"{guide}#IMPL-01"
+                snapshot = CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=frozenset({target}),
+                    target_subset=frozenset({target}),
+                )
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_full_reaudit(
+                        report=report,
+                        report_refs=frozenset({target}),
+                        fresh_cr_severities=fresh_cr_severities(target),
+                        snapshot=snapshot,
+                        entering_ref_accounting=entering_accounting(target),
+                        guide=guide,
+                        target_cards=frozenset({card}),
+                        guide_source_reports=sources,
+                        card_sources={card: frozenset({target})},
+                    )
+
+    def test_invalid_full_reaudit_guide_is_atomic_and_corrected_retry_is_legal(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.make_clean(subject)
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "require a new guide"):
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=snapshot,
+                entering_ref_accounting=entering_accounting(target),
+                guide=GUIDE,
+                target_cards=frozenset({CARD_A}),
+                guide_source_reports=frozenset({report}),
+                card_sources={CARD_A: frozenset({target})},
+            )
+        self.assertEqual(subject.__dict__, state_before)
+        self.assertEqual(subject._last_ledger_iteration, 1)
+
+        next_guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        next_card = f"{next_guide}#IMPL-01"
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=snapshot,
+                entering_ref_accounting=entering_accounting(target),
+                guide=next_guide,
+                target_cards=frozenset({next_card}),
+                guide_source_reports=frozenset({report}),
+                card_sources={next_card: frozenset({target})},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.current_guide, next_guide)
+
+    def test_full_reaudit_linked_prior_open_recurrence_blocks_before_implementation(
+        self,
+    ) -> None:
+        prior = f"{FULL_OPENING}#CR-02"
+        subject = CONTRACT.DeliveryPhaseMachine(
+            pointers=CONTRACT.PhasePointers(
+                entry_projection=None,
+                root_sources=(FULL_OPENING,),
+                work_source=FULL_OPENING,
+                effect_source=None,
+                closure_guide=GUIDE,
+                current_guide=GUIDE,
+                outcome_pending=(FULL_OPENING,),
+                invocation_interface_cards=CARDS,
+                target_open_refs=frozenset({FULL_OPENING_CR}),
+                global_open_set=frozenset({FULL_OPENING_CR, prior}),
+                target_subset=frozenset({FULL_OPENING_CR}),
+                severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+            ),
+            target_cards=CARDS,
+            target_findings=frozenset({FULL_OPENING_CR}),
+            requires_closing_reaudit=True,
+        )
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+            )
+        )
+        record_target_closed(subject, remaining_global=frozenset({prior}))
+        subject.enter_outcome()
+        subject.begin_next_outcome(VERIFY_1)
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-source-20260808-1210.md",
+            emitted_effect_refs=(),
+        )
+
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        next_guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        next_card = f"{next_guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({prior, target}),
+            target_subset=frozenset({target}),
+        )
+        target_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="failed-payment retry",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+        )
+        recurrence_link = CONTRACT.PriorOpenRecurrenceLink(
+            current_ref=target,
+            prior_ref=prior,
+            subject="failed-payment retry",
+        )
+        legacy_only_card = f"{next_guide}#IMPL-02"
+        with self.assertRaisesRegex(
+            CONTRACT.ScopeViolation, "every full re-audit card must source"
+        ):
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=snapshot,
+                entering_ref_accounting=target_accounting,
+                guide=next_guide,
+                target_cards=frozenset({next_card, legacy_only_card}),
+                guide_source_reports=frozenset({report}),
+                prior_open_ref_accounting=(
+                    CONTRACT.PriorOpenRefAccounting(
+                        ref=prior,
+                        subject="failed-payment retry",
+                    ),
+                ),
+                prior_open_recurrence_links=(recurrence_link,),
+                card_sources={
+                    next_card: frozenset({target}),
+                    legacy_only_card: frozenset({prior}),
+                },
+            )
+        handover = subject.accept_full_reaudit(
+            report=report,
+            report_refs=frozenset({target}),
+            fresh_cr_severities=fresh_cr_severities(target),
+            snapshot=snapshot,
+            entering_ref_accounting=target_accounting,
+            guide=next_guide,
+            target_cards=frozenset({next_card}),
+            guide_source_reports=frozenset({report}),
+            prior_open_ref_accounting=(
+                CONTRACT.PriorOpenRefAccounting(
+                    ref=prior,
+                    subject="failed-payment retry",
+                ),
+            ),
+            prior_open_recurrence_links=(recurrence_link,),
+            card_sources={next_card: frozenset({target, prior})},
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(subject.pointers.global_open_set, frozenset({prior, target}))
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.begin_implementation_attempt(
+                guide=next_guide,
+                attempted_cards=frozenset({next_card}),
+            )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.declare_success()
+
+    def test_record_iteration_rejects_snapshot_not_derived_from_stored_open_set(
+        self,
+    ) -> None:
+        subject = machine()
+        entered = f"{VERIFY_1}#IV-01"
+        current = frozenset({SOURCE_OP_01, entered})
+        forged = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset(),
+            current_open=current,
+            target_subset=current,
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "derive from stored O.n-1."
+        ):
+            subject.record_iteration(
+                forged,
+                entering_ref_accounting=entering_accounting(SOURCE_OP_01, entered),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        corrected = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=current,
+            target_subset=current,
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                corrected,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        )
+
+    def test_snapshot_boundaries_reject_stateful_fakes_atomically_then_retry(
+        self,
+    ) -> None:
+        recorded = machine()
+        entered = f"{VERIFY_1}#IV-01"
+        real_record_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=recorded.pointers.global_open_set,
+            current_open=frozenset({SOURCE_OP_01, entered}),
+            target_subset=frozenset({SOURCE_OP_01, entered}),
+        )
+        forged_record_snapshot = StatefulAttributeSnapshot(
+            iteration=1,
+            initial_open_set=real_record_snapshot.open_set,
+            later_open_set=frozenset(
+                {SOURCE_OP_01, entered, "docs/audits/foreign.md#OP-01"}
+            ),
+            left=real_record_snapshot.left,
+            entered=real_record_snapshot.entered,
+            target_subset=real_record_snapshot.target_subset,
+        )
+        state_before = copy.deepcopy(recorded.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact IterationSnapshot"
+        ):
+            recorded.record_iteration(
+                forged_record_snapshot,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        self.assertEqual(forged_record_snapshot.reads, [])
+        self.assertEqual(recorded.__dict__, state_before)
+        self.assertIsNone(
+            recorded.record_iteration(
+                real_record_snapshot,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        )
+        self.assertEqual(
+            recorded.pointers.global_open_set, real_record_snapshot.open_set
+        )
+
+        subject = self.full_machine()
+        self.drain_full_outcomes(subject)
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        real_full_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        forged_full_snapshot = StatefulAttributeSnapshot(
+            iteration=2,
+            initial_open_set=real_full_snapshot.open_set,
+            later_open_set=frozenset({target, "docs/audits/foreign.md#OP-01"}),
+            left=real_full_snapshot.left,
+            entered=real_full_snapshot.entered,
+            target_subset=real_full_snapshot.target_subset,
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({target}),
+            "fresh_cr_severities": fresh_cr_severities(target),
+            "snapshot": forged_full_snapshot,
+            "entering_ref_accounting": entering_accounting(target),
+            "guide": guide,
+            "target_cards": frozenset({card}),
+            "guide_source_reports": frozenset({report}),
+            "card_sources": {card: frozenset({target})},
+        }
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact IterationSnapshot"
+        ):
+            subject.accept_full_reaudit(**evidence)
+        self.assertEqual(forged_full_snapshot.reads, [])
+        self.assertEqual(subject.__dict__, state_before)
+
+        evidence["snapshot"] = real_full_snapshot
+        self.assertIsNone(subject.accept_full_reaudit(**evidence))
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.global_open_set, frozenset({target}))
+
+    def test_full_reaudit_rejects_snapshot_whose_delta_does_not_match_stored_open_set(
+        self,
+    ) -> None:
+        prior = "docs/audits/code-review-report-v7.md#CR-09"
+        subject = self.full_machine_with_prior(prior)
+        self.drain_full_outcomes(subject, remaining_global=frozenset({prior}))
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        forged = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=frozenset(),
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        target_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="fresh target",
+                prior_cycle_count=0,
+                current_cycle_cost=1,
+            ),
+        )
+        prior_accounting = (
+            CONTRACT.PriorOpenRefAccounting(ref=prior, subject="unrelated legacy"),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "derive from stored O.n-1."
+        ):
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=forged,
+                entering_ref_accounting=target_accounting,
+                guide=guide,
+                target_cards=frozenset({card}),
+                guide_source_reports=frozenset({report}),
+                prior_open_ref_accounting=prior_accounting,
+                card_sources={card: frozenset({target})},
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        corrected = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=corrected,
+                entering_ref_accounting=target_accounting,
+                guide=guide,
+                target_cards=frozenset({card}),
+                guide_source_reports=frozenset({report}),
+                prior_open_ref_accounting=prior_accounting,
+                card_sources={card: frozenset({target})},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.global_left, frozenset({prior}))
+
+    def test_full_reaudit_normalises_subject_identity_before_recurrence_linking(
+        self,
+    ) -> None:
+        prior = "docs/audits/code-review-report-v7.md#CR-09"
+        subject = self.full_machine_with_prior(prior)
+        self.drain_full_outcomes(subject, remaining_global=frozenset({prior}))
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({prior, target}),
+            target_subset=frozenset({target}),
+        )
+        target_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="\u00a0same\tpersisted\n defect  ",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+        )
+        prior_accounting = (
+            CONTRACT.PriorOpenRefAccounting(
+                ref=prior,
+                subject="same\u00a0 persisted  defect\n",
+            ),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exhaustively cover"):
+            subject.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=snapshot,
+                entering_ref_accounting=target_accounting,
+                guide=guide,
+                target_cards=frozenset({card}),
+                guide_source_reports=frozenset({report}),
+                prior_open_ref_accounting=prior_accounting,
+                card_sources={card: frozenset({target})},
+            )
+        self.assertEqual(subject.__dict__, state_before)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.begin_implementation_attempt(
+                guide=guide,
+                attempted_cards=frozenset({card}),
+            )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.declare_success()
+
+        link = CONTRACT.PriorOpenRecurrenceLink(
+            current_ref=target,
+            prior_ref=prior,
+            subject="same  persisted\tdefect",
+        )
+        self.assertEqual(target_accounting[0].subject, "same persisted defect")
+        self.assertEqual(prior_accounting[0].subject, "same persisted defect")
+        self.assertEqual(link.subject, "same persisted defect")
+        handover = subject.accept_full_reaudit(
+            report=report,
+            report_refs=frozenset({target}),
+            fresh_cr_severities=fresh_cr_severities(target),
+            snapshot=snapshot,
+            entering_ref_accounting=target_accounting,
+            guide=guide,
+            target_cards=frozenset({card}),
+            guide_source_reports=frozenset({report}),
+            prior_open_ref_accounting=prior_accounting,
+            prior_open_recurrence_links=(link,),
+            card_sources={card: frozenset({target, prior})},
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+
+    def test_full_reaudit_rejects_forged_recurrence_rows_atomically_then_blocks(
+        self,
+    ) -> None:
+        prior = "docs/audits/code-review-report-v7.md#CR-09"
+        subject = self.full_machine_with_prior(prior)
+        self.drain_full_outcomes(subject, remaining_global=frozenset({prior}))
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({prior, target}),
+            target_subset=frozenset({target}),
+        )
+        entering = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="same persisted defect",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+        )
+        prior_rows = (
+            CONTRACT.PriorOpenRefAccounting(
+                ref=prior,
+                subject="same persisted defect",
+            ),
+        )
+        links = (
+            CONTRACT.PriorOpenRecurrenceLink(
+                current_ref=target,
+                prior_ref=prior,
+                subject="same persisted defect",
+            ),
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({target}),
+            "fresh_cr_severities": fresh_cr_severities(target),
+            "snapshot": snapshot,
+            "entering_ref_accounting": entering,
+            "guide": guide,
+            "target_cards": frozenset({card}),
+            "guide_source_reports": frozenset({report}),
+            "prior_open_ref_accounting": prior_rows,
+            "prior_open_recurrence_links": links,
+            "card_sources": {card: frozenset({target, prior})},
+        }
+        forged_cases = (
+            (
+                "entering row",
+                "entering_ref_accounting",
+                (
+                    types.SimpleNamespace(
+                        ref=target,
+                        subject="same persisted defect ",
+                        prior_cycle_count=1,
+                        current_cycle_cost=1,
+                    ),
+                ),
+                "exact EnteringRefAccounting rows",
+            ),
+            (
+                "prior-open row",
+                "prior_open_ref_accounting",
+                (
+                    types.SimpleNamespace(
+                        ref=prior,
+                        subject="same persisted defect ",
+                    ),
+                ),
+                "exact PriorOpenRefAccounting rows",
+            ),
+            (
+                "recurrence link",
+                "prior_open_recurrence_links",
+                (
+                    types.SimpleNamespace(
+                        current_ref=target,
+                        prior_ref=prior,
+                        subject="same persisted defect ",
+                    ),
+                ),
+                "exact PriorOpenRecurrenceLink rows",
+            ),
+        )
+        for label, field, forged_rows, message in forged_cases:
+            with self.subTest(row=label):
+                state_before = copy.deepcopy(subject.__dict__)
+                forged_evidence = dict(evidence)
+                forged_evidence[field] = forged_rows
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.accept_full_reaudit(**forged_evidence)
+                self.assertEqual(subject.__dict__, state_before)
+
+        handover = subject.accept_full_reaudit(**evidence)
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
+        self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
+
+    def test_full_reaudit_rejects_fresh_v10_directly_after_v8_atomically(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.drain_full_outcomes(subject)
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset(),
+            target_subset=frozenset(),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "next immutable code-review version"
+        ):
+            subject.accept_full_reaudit(
+                report="docs/audits/code-review-report-v10.md",
+                report_refs=frozenset(),
+                fresh_cr_severities=(),
+                snapshot=snapshot,
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        self.assertIsNone(
+            subject.accept_full_reaudit(
+                report="docs/audits/code-review-report-v9.md",
+                report_refs=frozenset(),
+                fresh_cr_severities=(),
+                snapshot=snapshot,
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_full_reaudit_recurrence_and_stall_commit_terminal_snapshots(self) -> None:
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+
+        recurrence = self.full_machine()
+        self.drain_full_outcomes(recurrence)
+        recurrence_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=recurrence.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        recurrence_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="recurring defect",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+        )
+        recurrence_handover = recurrence.accept_full_reaudit(
+            report=report,
+            report_refs=frozenset({target}),
+            fresh_cr_severities=fresh_cr_severities(target),
+            snapshot=recurrence_snapshot,
+            entering_ref_accounting=recurrence_accounting,
+            recurrence_refs=frozenset({target}),
+        )
+        self.assertIsNotNone(recurrence_handover)
+        assert recurrence_handover is not None
+        self.assertEqual(
+            recurrence_handover.stop_reason, CONTRACT.StopReason.RECURRENCE
+        )
+        self.assertEqual(recurrence_handover.snapshot, recurrence.pointers)
+        self.assertEqual(recurrence.pointers.global_entered, frozenset({target}))
+        frozen_recurrence = recurrence.blocked_handover
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            recurrence.accept_full_reaudit(
+                report=report,
+                report_refs=frozenset({target}),
+                fresh_cr_severities=fresh_cr_severities(target),
+                snapshot=recurrence_snapshot,
+                entering_ref_accounting=recurrence_accounting,
+            )
+        self.assertEqual(recurrence.blocked_handover, frozen_recurrence)
+
+        stall = self.full_machine()
+        self.drain_full_outcomes(stall)
+        first_empty_left = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=stall.pointers.global_open_set,
+            current_open=stall.pointers.global_open_set,
+            target_subset=frozenset(),
+        )
+        self.assertIsNone(stall.record_iteration(first_empty_left))
+        stall_snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=3,
+            previous_open=stall.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        stall_handover = stall.accept_full_reaudit(
+            report=report,
+            report_refs=frozenset({target}),
+            fresh_cr_severities=fresh_cr_severities(target),
+            snapshot=stall_snapshot,
+            entering_ref_accounting=entering_accounting(target),
+        )
+        self.assertIsNotNone(stall_handover)
+        assert stall_handover is not None
+        self.assertEqual(stall_handover.stop_reason, CONTRACT.StopReason.STALL)
+        self.assertEqual(stall_handover.snapshot, stall.pointers)
+        self.assertEqual(stall.pointers.global_entered, frozenset({target}))
+        self.assertEqual(stall._last_ledger_iteration, 3)
+
+    def test_full_reaudit_rejects_non_entering_recurrence_refs_atomically(
+        self,
+    ) -> None:
+        subject = self.full_machine()
+        self.drain_full_outcomes(subject)
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=2,
+            previous_open=subject.pointers.global_open_set,
+            current_open=frozenset({target}),
+            target_subset=frozenset({target}),
+        )
+        evidence = {
+            "report": report,
+            "report_refs": frozenset({target}),
+            "fresh_cr_severities": fresh_cr_severities(target),
+            "snapshot": snapshot,
+            "entering_ref_accounting": entering_accounting(target),
+            "guide": guide,
+            "target_cards": frozenset({card}),
+            "guide_source_reports": frozenset({report}),
+            "card_sources": {card: frozenset({target})},
+        }
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "recurrence refs must be entering refs"
+        ):
+            subject.accept_full_reaudit(
+                **evidence,
+                recurrence_refs=frozenset({FULL_OPENING_CR}),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        self.assertIsNone(subject.accept_full_reaudit(**evidence))
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+
+    def test_full_reaudit_invalid_recurrence_link_matrix_is_atomic_and_retryable(
+        self,
+    ) -> None:
+        prior = "docs/audits/code-review-report-v7.md#CR-09"
+        foreign = "docs/audits/code-review-report-v7.md#CR-77"
+        report = "docs/audits/code-review-report-v9.md"
+        target = f"{report}#CR-01"
+        other_target = f"{report}#CR-02"
+        guide = "docs/impl-guides/code-review-report-v9-impl-guide.md"
+        card = f"{guide}#IMPL-01"
+        other_card = f"{guide}#IMPL-02"
+        legacy_only_card = f"{guide}#IMPL-03"
+        target_accounting = (
+            CONTRACT.EnteringRefAccounting(
+                ref=target,
+                subject="persisted defect",
+                prior_cycle_count=1,
+                current_cycle_cost=1,
+            ),
+            CONTRACT.EnteringRefAccounting(
+                ref=other_target,
+                subject="new defect",
+                prior_cycle_count=0,
+                current_cycle_cost=1,
+            ),
+        )
+        prior_row = CONTRACT.PriorOpenRefAccounting(
+            ref=prior,
+            subject="persisted defect",
+        )
+        correct_link = CONTRACT.PriorOpenRecurrenceLink(
+            current_ref=target,
+            prior_ref=prior,
+            subject="persisted defect",
+        )
+        correct_cards = frozenset({card, other_card})
+        correct_sources = {
+            card: frozenset({target, prior}),
+            other_card: frozenset({other_target}),
+        }
+        cases = (
+            (
+                "missing-prior-accounting",
+                {"prior_open_ref_accounting": ()},
+                CONTRACT.EvidenceViolation,
+                "cover every CR",
+            ),
+            (
+                "duplicate-prior-accounting",
+                {"prior_open_ref_accounting": (prior_row, prior_row)},
+                CONTRACT.EvidenceViolation,
+                "must be unique",
+            ),
+            (
+                "foreign-prior-accounting",
+                {
+                    "prior_open_ref_accounting": (
+                        prior_row,
+                        CONTRACT.PriorOpenRefAccounting(
+                            ref=foreign,
+                            subject="persisted defect",
+                        ),
+                    )
+                },
+                CONTRACT.EvidenceViolation,
+                "cover every CR",
+            ),
+            (
+                "omitted-link",
+                {"prior_open_recurrence_links": ()},
+                CONTRACT.EvidenceViolation,
+                "exhaustively cover",
+            ),
+            (
+                "non-open-prior-link",
+                {
+                    "prior_open_recurrence_links": (
+                        CONTRACT.PriorOpenRecurrenceLink(
+                            current_ref=target,
+                            prior_ref=foreign,
+                            subject="persisted defect",
+                        ),
+                    )
+                },
+                CONTRACT.ScopeViolation,
+                "bind open prior",
+            ),
+            (
+                "subject-mismatch",
+                {
+                    "prior_open_recurrence_links": (
+                        CONTRACT.PriorOpenRecurrenceLink(
+                            current_ref=target,
+                            prior_ref=prior,
+                            subject="new defect",
+                        ),
+                    )
+                },
+                CONTRACT.ScopeViolation,
+                "same accounted subject",
+            ),
+            (
+                "duplicate-link",
+                {"prior_open_recurrence_links": (correct_link, correct_link)},
+                CONTRACT.EvidenceViolation,
+                "links must be unique",
+            ),
+            (
+                "linked-prior-omitted-from-cards",
+                {
+                    "card_sources": {
+                        card: frozenset({target}),
+                        other_card: frozenset({other_target}),
+                    }
+                },
+                CONTRACT.EvidenceViolation,
+                "share a card-source row",
+            ),
+            (
+                "prior-paired-with-wrong-fresh-target",
+                {
+                    "card_sources": {
+                        card: frozenset({target}),
+                        other_card: frozenset({other_target, prior}),
+                    }
+                },
+                CONTRACT.ScopeViolation,
+                "linked fresh same-subject target",
+            ),
+            (
+                "undeclared-card-source",
+                {
+                    "card_sources": {
+                        card: frozenset({target, prior, foreign}),
+                        other_card: frozenset({other_target}),
+                    }
+                },
+                CONTRACT.ScopeViolation,
+                "may source only fresh targets",
+            ),
+            (
+                "fresh-target-unplanned",
+                {
+                    "card_sources": {
+                        card: frozenset({target, prior}),
+                        other_card: frozenset({target}),
+                    }
+                },
+                CONTRACT.EvidenceViolation,
+                "plan every target",
+            ),
+            (
+                "legacy-only-card",
+                {
+                    "target_cards": frozenset({card, other_card, legacy_only_card}),
+                    "card_sources": {
+                        card: frozenset({target, prior}),
+                        other_card: frozenset({other_target}),
+                        legacy_only_card: frozenset({prior}),
+                    },
+                },
+                CONTRACT.ScopeViolation,
+                "must source at least one fresh target",
+            ),
+            (
+                "foreign-interface-card",
+                {
+                    "invocation_interface_cards": frozenset(
+                        {"docs/impl-guides/foreign-guide.md#IMPL-01"}
+                    )
+                },
+                CONTRACT.ScopeViolation,
+                "interface cards must belong",
+            ),
+        )
+
+        for label, overrides, error_type, message in cases:
+            with self.subTest(label=label):
+                subject = self.full_machine_with_prior(prior)
+                self.drain_full_outcomes(
+                    subject,
+                    remaining_global=frozenset({prior}),
+                )
+                snapshot = CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=subject.pointers.global_open_set,
+                    current_open=frozenset({prior, target, other_target}),
+                    target_subset=frozenset({target, other_target}),
+                )
+                evidence = {
+                    "report": report,
+                    "report_refs": frozenset({target, other_target}),
+                    "fresh_cr_severities": fresh_cr_severities(target, other_target),
+                    "snapshot": snapshot,
+                    "entering_ref_accounting": target_accounting,
+                    "guide": guide,
+                    "target_cards": correct_cards,
+                    "guide_source_reports": frozenset({report}),
+                    "prior_open_ref_accounting": (prior_row,),
+                    "prior_open_recurrence_links": (correct_link,),
+                    "card_sources": correct_sources,
+                }
+                evidence.update(overrides)
+                state_before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(error_type, message):
+                    subject.accept_full_reaudit(**evidence)
+                self.assertEqual(subject.__dict__, state_before)
+
+                handover = subject.accept_full_reaudit(
+                    report=report,
+                    report_refs=frozenset({target, other_target}),
+                    fresh_cr_severities=fresh_cr_severities(target, other_target),
+                    snapshot=snapshot,
+                    entering_ref_accounting=target_accounting,
+                    guide=guide,
+                    target_cards=correct_cards,
+                    guide_source_reports=frozenset({report}),
+                    prior_open_ref_accounting=(prior_row,),
+                    prior_open_recurrence_links=(correct_link,),
+                    card_sources=correct_sources,
+                )
+                self.assertIsNotNone(handover)
+                assert handover is not None
+                self.assertEqual(handover.stop_reason, CONTRACT.StopReason.RECURRENCE)
+                self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
 
     def test_effect_branch_lineage_cannot_adopt_a_sibling_effect(self) -> None:
         branch_a = "docs/audits/outcome-a.md#EFF-01"
@@ -4482,7 +6703,8 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 f"{delivery_round:02d}.md"
             )
             self.assertIsNone(
-                subject.accept_effect_guide(
+                admit_effect_guide(
+                    subject,
                     guide=guide,
                     target_cards=frozenset({card}),
                     invocation_interface_cards=frozenset(),
@@ -4540,7 +6762,8 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         sixth_guide = "docs/impl-guides/bound-round-6-guide.md"
         sixth_card = f"{sixth_guide}#IMPL-01"
         self.assertIsNone(
-            subject.accept_effect_guide(
+            admit_effect_guide(
+                subject,
                 guide=sixth_guide,
                 target_cards=frozenset({sixth_card}),
                 invocation_interface_cards=frozenset(),
@@ -4651,7 +6874,8 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         iteration: int,
         remaining_open: frozenset[str],
     ) -> None:
-        subject.accept_effect_guide(
+        admit_effect_guide(
+            subject,
             guide=guide,
             target_cards=frozenset({card}),
             invocation_interface_cards=FORWARD_INTERFACE_CARDS,
@@ -4961,6 +7185,160 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.BLOCKED)
         self.assertIn(foreign, handover.snapshot.global_open_set)
         self.assertNotIn(foreign, handover.snapshot.target_subset)
+
+
+class ArtifactFreshnessTests(unittest.TestCase):
+    """Every delivery artifact has one fresh role inside one phase machine."""
+
+    def test_constructor_rejects_a_path_that_is_both_source_and_guide(self) -> None:
+        source_card = f"{SOURCE}#IMPL-01"
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "both source and guide roles"
+        ):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=CONTRACT.PhasePointers(
+                    entry_projection=None,
+                    root_sources=(SOURCE,),
+                    work_source=SOURCE,
+                    effect_source=None,
+                    closure_guide=SOURCE,
+                    current_guide=SOURCE,
+                    outcome_pending=(SOURCE,),
+                    invocation_interface_cards=frozenset({source_card}),
+                    target_open_refs=frozenset({SOURCE_OP_01}),
+                    global_open_set=frozenset({SOURCE_OP_01}),
+                    target_subset=frozenset({SOURCE_OP_01}),
+                ),
+                target_cards=frozenset({source_card}),
+                target_findings=frozenset({SOURCE_OP_01}),
+            )
+
+    def _clean_combined_machine(self) -> object:
+        helper = OutcomeAndTerminalTests()
+        subject = helper.combined_machine()
+        helper.make_clean(subject)
+        return subject
+
+    def test_outcome_reports_are_fresh_for_each_root_and_role(self) -> None:
+        subject = self._clean_combined_machine()
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+
+        for collision in (SOURCE, VERIFY_1):
+            with self.subTest(collision=collision):
+                state_before = copy.deepcopy(subject.__dict__)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "fresh"):
+                    subject.finish_outcome(
+                        outcome_report=collision,
+                        emitted_effect_refs=(),
+                    )
+                self.assertEqual(subject.__dict__, state_before)
+
+        first_outcome = "docs/audits/outcome-fresh-root-a.md"
+        subject.finish_outcome(
+            outcome_report=first_outcome,
+            emitted_effect_refs=(),
+        )
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SECOND_SOURCE)
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "fresh"):
+            subject.finish_outcome(
+                outcome_report=first_outcome,
+                emitted_effect_refs=(),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        subject.finish_outcome(
+            outcome_report="docs/audits/outcome-fresh-root-b.md",
+            emitted_effect_refs=(),
+        )
+        subject.declare_success()
+        self.assertEqual(subject.phase, CONTRACT.Phase.SUCCESS)
+
+    def test_repair_reports_cannot_reuse_or_self_certify_an_earlier_role(self) -> None:
+        subject = machine()
+        first_dirty_pass(subject)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "fresh"):
+            subject.accept_implementation(
+                implementation(IMPL_1, 2, frozenset({CARD_B}), VERIFY_1)
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        fresh_impl = "docs/impl-guides/guide-impl-report-20260808-1204.md"
+        subject.accept_implementation(
+            implementation(fresh_impl, 2, frozenset({CARD_B}), VERIFY_1)
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "fresh"):
+            subject.accept_verification(
+                verification(
+                    report=VERIFY_1,
+                    implementation_report=fresh_impl,
+                    implementation_order=2,
+                    previous=VERIFY_1,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                )
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        subject.accept_verification(
+            verification(
+                report="docs/impl-guides/guide-verify-report-20260808-1205.md",
+                implementation_report=fresh_impl,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes={CARD_A: "not checked", CARD_B: "verified"},
+            )
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+
+    def test_one_dual_marker_path_cannot_be_implementation_and_verification(
+        self,
+    ) -> None:
+        subject = machine()
+        dual_role_report = (
+            "docs/impl-guides/dual-impl-report-20260808-1200-"
+            "verify-report-20260808-1201.md"
+        )
+        admit_and_accept_implementation(
+            subject,
+            implementation(dual_role_report, 1, CARDS),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "fresh"):
+            subject.accept_verification(
+                verification(
+                    report=dual_role_report,
+                    implementation_report=dual_role_report,
+                    implementation_order=1,
+                    previous=None,
+                    outcomes={CARD_A: "verified", CARD_B: "verified"},
+                )
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+    def test_artifact_paths_reject_hash_divergent_string_subclasses(self) -> None:
+        class HashDivergentPath(str):
+            def __hash__(self) -> int:
+                return id(self)
+
+        dual_role_report = HashDivergentPath(
+            "docs/impl-guides/dual-impl-report-20260808-1200-"
+            "verify-report-20260808-1201.md"
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact Markdown path"):
+            CONTRACT.ImplementationEvidence(
+                report=dual_role_report,
+                guide=GUIDE,
+                order=1,
+                attempted_cards=CARDS,
+            )
 
 
 if __name__ == "__main__":

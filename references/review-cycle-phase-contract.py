@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
 import re
+import unicodedata
 from types import MappingProxyType
 from typing import cast
 
@@ -41,6 +42,22 @@ class CardOutcome(StrEnum):
     BLOCKED = "blocked"
 
 
+class FindingSeverity(StrEnum):
+    """One normalised severity classified from a fresh finding row."""
+
+    CRITICAL = "critical"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class SeverityFloor(StrEnum):
+    """The immutable full-cycle planning floor, distinct from one row's class."""
+
+    CRITICAL = "critical"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
 class Phase(StrEnum):
     IMPLEMENT = "implement"
     VERIFY = "verify"
@@ -65,15 +82,37 @@ class StopReason(StrEnum):
 REPAIRABLE_OUTCOMES = frozenset(
     {CardOutcome.FAILED, CardOutcome.PARTIAL, CardOutcome.BLOCKED}
 )
+SEVERITY_RANK = MappingProxyType(
+    {
+        FindingSeverity.CRITICAL: 0,
+        FindingSeverity.MEDIUM: 1,
+        FindingSeverity.LOW: 2,
+    }
+)
+SEVERITY_FLOOR_RANK = MappingProxyType(
+    {
+        SeverityFloor.CRITICAL: 0,
+        SeverityFloor.MEDIUM: 1,
+        SeverityFloor.LOW: 2,
+    }
+)
 LIFECYCLE_ID = re.compile(r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d+")
+CODE_REVIEW_REPORT = re.compile(r"^code-review-report-v(\d+)\.md$")
+MAPPING_PROXY_TYPE: type[object] = type(MappingProxyType({}))
 
 
 def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) -> str:
+    if type(value) is not str:
+        raise EvidenceViolation(f"{kind} must be an exact Markdown path string")
     if not value or value != value.strip() or "#" in value:
         raise EvidenceViolation(f"{kind} must be one exact Markdown path")
     path = PurePosixPath(value)
     if path.is_absolute() or path.suffix != ".md" or ".." in path.parts:
         raise EvidenceViolation(f"{kind} must be a repository-relative Markdown path")
+    if path.as_posix() != value:
+        raise EvidenceViolation(
+            f"{kind} must use one canonical repository-relative Markdown path"
+        )
     if any(token in value for token in ("*", "?", "{", "}")):
         raise EvidenceViolation(f"{kind} must not contain discovery syntax")
     if marker is not None and marker not in path.name:
@@ -82,6 +121,8 @@ def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) ->
 
 
 def _exact_ref(value: str, *, prefix: str | None = None) -> str:
+    if type(value) is not str:
+        raise EvidenceViolation("Markdown identity must be an exact string")
     path, separator, identity = value.rpartition("#")
     if not separator or LIFECYCLE_ID.fullmatch(identity) is None:
         raise EvidenceViolation(f"{value!r} is not one exact Markdown identity")
@@ -91,9 +132,98 @@ def _exact_ref(value: str, *, prefix: str | None = None) -> str:
     return value
 
 
+def _normalise_ref_set(
+    values: object,
+    *,
+    boundary: str,
+    label: str,
+    prefix: str | None = None,
+    nonempty: bool = False,
+) -> frozenset[str]:
+    """Copy one exact set of Markdown identities at a public boundary."""
+
+    if type(values) not in {frozenset, set, tuple}:
+        raise EvidenceViolation(
+            f"{boundary} {label} must be an exact frozenset, set, or tuple"
+        )
+    exact_values: list[str] = []
+    exact_input = cast(frozenset[object] | set[object] | tuple[object, ...], values)
+    for value in exact_input:
+        if type(value) is not str:
+            raise EvidenceViolation(
+                f"{boundary} {label} must contain exact ref strings"
+            )
+        exact_values.append(_exact_ref(value, prefix=prefix))
+    exact = frozenset(exact_values)
+    if nonempty and not exact:
+        raise ScopeViolation(f"{boundary} {label} must not be empty")
+    return exact
+
+
+def _normalise_card_source_mapping(
+    values: object,
+    *,
+    boundary: str,
+    source_prefix: str | None = None,
+) -> Mapping[str, frozenset[str]]:
+    """Copy exact card-source rows before a phase transition reads them."""
+
+    if type(values) not in {dict, MAPPING_PROXY_TYPE}:
+        raise EvidenceViolation(
+            f"{boundary} card sources must be an exact dict or immutable mapping"
+        )
+    normalised: dict[str, frozenset[str]] = {}
+    for card, sources in cast(Mapping[object, object], values).items():
+        if type(card) is not str:
+            raise EvidenceViolation(
+                f"{boundary} card sources must use exact IMPL card identities"
+            )
+        exact_card = _exact_ref(card, prefix="IMPL-")
+        exact_sources = _normalise_ref_set(
+            sources,
+            boundary=boundary,
+            label=f"sources for {exact_card}",
+            prefix=source_prefix,
+            nonempty=True,
+        )
+        normalised[exact_card] = exact_sources
+    return MappingProxyType(normalised)
+
+
+def _code_review_version(value: str, *, kind: str) -> int:
+    exact = _exact_markdown_path(value, kind=kind)
+    path = PurePosixPath(exact)
+    if path.parent != PurePosixPath("docs/audits"):
+        raise EvidenceViolation(f"{kind} must live directly in docs/audits")
+    match = CODE_REVIEW_REPORT.fullmatch(path.name)
+    if match is None:
+        raise EvidenceViolation(f"{kind} must name code-review-report-vN.md")
+    return int(match.group(1))
+
+
+def _canonical_subject(value: str, *, empty_message: str) -> str:
+    """Return the stable recurrence identity for a human-authored subject.
+
+    Artifact headings frequently differ only in line wrapping, indentation, or
+    Unicode whitespace.  Those presentation differences must not let a fresh
+    CR evade the required prior-open recurrence link.
+    """
+
+    if not isinstance(value, str):
+        raise EvidenceViolation("recurrence subject must be text")
+    canonical = unicodedata.normalize("NFC", " ".join(value.split()))
+    if not canonical:
+        raise EvidenceViolation(empty_message)
+    return canonical
+
+
 def _normalise_outcomes(
     outcomes: Mapping[str, CardOutcome | str],
 ) -> Mapping[str, CardOutcome]:
+    if type(outcomes) not in {dict, MAPPING_PROXY_TYPE}:
+        raise EvidenceViolation(
+            "verification outcomes must be an exact dict or immutable mapping"
+        )
     normalised: dict[str, CardOutcome] = {}
     for card, raw_outcome in outcomes.items():
         _exact_ref(card, prefix="IMPL-")
@@ -110,6 +240,10 @@ def _normalise_outcomes(
 def _normalise_iv_cards(
     iv_cards: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]],
 ) -> Mapping[str, frozenset[str]]:
+    if type(iv_cards) not in {dict, MAPPING_PROXY_TYPE}:
+        raise EvidenceViolation(
+            "verification target IV rows must be an exact dict or immutable mapping"
+        )
     normalised: dict[str, frozenset[str]] = {}
     for finding, cards in iv_cards.items():
         _exact_ref(finding, prefix="IV-")
@@ -127,6 +261,15 @@ class GlobalChecks:
     full_regression: bool
     quality_gates: bool
     holistic_audit: bool
+
+    def __post_init__(self) -> None:
+        for label, value in (
+            ("full regression", self.full_regression),
+            ("quality gates", self.quality_gates),
+            ("holistic audit", self.holistic_audit),
+        ):
+            if type(value) is not bool:
+                raise EvidenceViolation(f"{label} check must be an exact bool")
 
     @property
     def missing(self) -> tuple[str, ...]:
@@ -146,6 +289,18 @@ class GlobalChecks:
                 "every verification, including a selective pass, requires: "
                 + ", ".join(self.missing)
             )
+
+
+def _normalise_global_checks(value: object, *, boundary: str) -> GlobalChecks:
+    """Rebuild global-gate facts before a transition trusts their properties."""
+
+    if type(value) is not GlobalChecks:
+        raise EvidenceViolation(f"{boundary} requires exact GlobalChecks")
+    return GlobalChecks(
+        full_regression=value.full_regression,
+        quality_gates=value.quality_gates,
+        holistic_audit=value.holistic_audit,
+    )
 
 
 @dataclass(frozen=True)
@@ -178,12 +333,180 @@ class EnteringRefAccounting:
 
     def __post_init__(self) -> None:
         _exact_ref(self.ref)
-        if not self.subject.strip():
-            raise EvidenceViolation("entering-ref subject must be non-empty")
+        object.__setattr__(
+            self,
+            "subject",
+            _canonical_subject(
+                self.subject,
+                empty_message="entering-ref subject must be non-empty",
+            ),
+        )
         if self.prior_cycle_count < 0:
             raise EvidenceViolation("prior cycle count must be non-negative")
         if self.current_cycle_cost < 1:
             raise EvidenceViolation("current cycle cost must be positive")
+
+
+@dataclass(frozen=True)
+class PriorOpenRefAccounting:
+    """Subject identity for one CR that was open in the preceding global set."""
+
+    ref: str
+    subject: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.ref, prefix="CR-")
+        object.__setattr__(
+            self,
+            "subject",
+            _canonical_subject(
+                self.subject,
+                empty_message="prior-open CR subject must be non-empty",
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class PriorOpenRecurrenceLink:
+    """Bind one fresh full re-audit target to an already-open same-subject CR."""
+
+    current_ref: str
+    prior_ref: str
+    subject: str
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.current_ref, prefix="CR-")
+        _exact_ref(self.prior_ref, prefix="CR-")
+        if self.current_ref == self.prior_ref:
+            raise EvidenceViolation(
+                "a recurrence link needs distinct current and prior refs"
+            )
+        object.__setattr__(
+            self,
+            "subject",
+            _canonical_subject(
+                self.subject,
+                empty_message="a recurrence link needs a non-empty subject",
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class FreshCRSeverity:
+    """One exact fresh-CR row and its normalised source severity."""
+
+    ref: str
+    severity: FindingSeverity
+
+    def __post_init__(self) -> None:
+        _exact_ref(self.ref, prefix="CR-")
+        if type(self.severity) is not FindingSeverity:
+            raise EvidenceViolation(
+                "fresh CR severity must be an exact FindingSeverity value"
+            )
+
+
+def _normalise_entering_ref_accounting(
+    rows: tuple[EnteringRefAccounting, ...], *, boundary: str
+) -> tuple[EnteringRefAccounting, ...]:
+    """Rebuild exact accounting rows before a public boundary consumes them.
+
+    Type annotations do not validate callers.  In particular, a namespace with
+    matching attributes would otherwise bypass the dataclass's subject
+    canonicalisation and become durable pointer state.
+    """
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation(f"{boundary} must be a tuple of accounting rows")
+    normalised: list[EnteringRefAccounting] = []
+    for row in rows:
+        if type(row) is not EnteringRefAccounting:
+            raise EvidenceViolation(
+                f"{boundary} must contain exact EnteringRefAccounting rows"
+            )
+        normalised.append(
+            EnteringRefAccounting(
+                ref=row.ref,
+                subject=row.subject,
+                prior_cycle_count=row.prior_cycle_count,
+                current_cycle_cost=row.current_cycle_cost,
+            )
+        )
+    return tuple(normalised)
+
+
+def _normalise_prior_open_ref_accounting(
+    rows: tuple[PriorOpenRefAccounting, ...], *, boundary: str
+) -> tuple[PriorOpenRefAccounting, ...]:
+    """Rebuild exact prior-open CR rows before recurrence matching."""
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation(f"{boundary} must be a tuple of prior-open rows")
+    normalised: list[PriorOpenRefAccounting] = []
+    for row in rows:
+        if type(row) is not PriorOpenRefAccounting:
+            raise EvidenceViolation(
+                f"{boundary} must contain exact PriorOpenRefAccounting rows"
+            )
+        normalised.append(PriorOpenRefAccounting(ref=row.ref, subject=row.subject))
+    return tuple(normalised)
+
+
+def _normalise_prior_open_recurrence_links(
+    rows: tuple[PriorOpenRecurrenceLink, ...], *, boundary: str
+) -> tuple[PriorOpenRecurrenceLink, ...]:
+    """Rebuild exact recurrence links before their subject equality is trusted."""
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation(f"{boundary} must be a tuple of recurrence links")
+    normalised: list[PriorOpenRecurrenceLink] = []
+    for row in rows:
+        if type(row) is not PriorOpenRecurrenceLink:
+            raise EvidenceViolation(
+                f"{boundary} must contain exact PriorOpenRecurrenceLink rows"
+            )
+        normalised.append(
+            PriorOpenRecurrenceLink(
+                current_ref=row.current_ref,
+                prior_ref=row.prior_ref,
+                subject=row.subject,
+            )
+        )
+    return tuple(normalised)
+
+
+def _normalise_fresh_cr_severities(
+    rows: tuple[FreshCRSeverity, ...], *, boundary: str
+) -> tuple[FreshCRSeverity, ...]:
+    """Rebuild typed fresh-row severity facts before target selection."""
+
+    if type(rows) is not tuple:
+        raise EvidenceViolation(f"{boundary} must be a tuple of fresh CR severity rows")
+    normalised: list[FreshCRSeverity] = []
+    for row in rows:
+        if type(row) is not FreshCRSeverity:
+            raise EvidenceViolation(
+                f"{boundary} must contain exact FreshCRSeverity rows"
+            )
+        normalised.append(FreshCRSeverity(ref=row.ref, severity=row.severity))
+    refs = tuple(row.ref for row in normalised)
+    if len(set(refs)) != len(refs):
+        raise EvidenceViolation("full re-audit fresh CR severity rows must be unique")
+    return tuple(normalised)
+
+
+def _targets_at_or_above_floor(
+    rows: tuple[FreshCRSeverity, ...], *, floor: SeverityFloor
+) -> frozenset[str]:
+    """Derive the only fresh CRs that a full re-audit may plan."""
+
+    if type(floor) is not SeverityFloor:
+        raise EvidenceViolation("severity floor must be an exact SeverityFloor value")
+    return frozenset(
+        row.ref
+        for row in rows
+        if SEVERITY_RANK[row.severity] <= SEVERITY_FLOOR_RANK[floor]
+    )
 
 
 class VerificationRoute(StrEnum):
@@ -219,14 +542,21 @@ class ImplementationAttemptAdmission:
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="implementation-attempt guide")
-        if not 1 <= self.delivery_round <= 5:
+        if type(self.delivery_round) is not int or not 1 <= self.delivery_round <= 5:
             raise EvidenceViolation(
                 "implementation-attempt round must be between one and five"
             )
-        if not self.attempted_cards:
-            raise EvidenceViolation("implementation-attempt admission needs cards")
-        for card in self.attempted_cards:
-            _exact_ref(card, prefix="IMPL-")
+        object.__setattr__(
+            self,
+            "attempted_cards",
+            _normalise_ref_set(
+                self.attempted_cards,
+                boundary="implementation-attempt admission",
+                label="attempted cards",
+                prefix="IMPL-",
+                nonempty=True,
+            ),
+        )
         if self.verification_feedback is not None:
             _exact_markdown_path(
                 self.verification_feedback,
@@ -404,6 +734,7 @@ class PhasePointers:
     global_entered: frozenset[str] = frozenset()
     target_subset: frozenset[str] = frozenset()
     entering_ref_accounting: tuple[EnteringRefAccounting, ...] = ()
+    severity_floor: SeverityFloor | None = None
     delivery_round: int = 0
 
     def __post_init__(self) -> None:
@@ -496,7 +827,19 @@ class PhasePointers:
             )
         if not self.target_subset <= self.global_open_set:
             raise ScopeViolation("target subset must be contained in global O(n)")
-        accounting_refs = tuple(item.ref for item in self.entering_ref_accounting)
+        if (
+            self.severity_floor is not None
+            and type(self.severity_floor) is not SeverityFloor
+        ):
+            raise EvidenceViolation(
+                "severity floor must be an exact SeverityFloor value"
+            )
+        entering_ref_accounting = _normalise_entering_ref_accounting(
+            self.entering_ref_accounting,
+            boundary="PhasePointers entering-ref accounting",
+        )
+        object.__setattr__(self, "entering_ref_accounting", entering_ref_accounting)
+        accounting_refs = tuple(item.ref for item in entering_ref_accounting)
         if len(set(accounting_refs)) != len(accounting_refs):
             raise EvidenceViolation("entering-ref accounting contains duplicate refs")
         if set(accounting_refs) != set(self.global_entered):
@@ -555,6 +898,7 @@ class PhasePointers:
             ("entered(n)", self.global_entered),
             ("target_subset", self.target_subset),
             ("entering_ref_accounting", accounting),
+            ("severity_floor", self.severity_floor),
             ("delivery_round", f"{self.delivery_round}/5"),
         )
         return "\n".join(f"{label}: {shown(value)}" for label, value in rows)
@@ -573,18 +917,39 @@ class ImplementationEvidence:
             self.report, kind="implementation evidence", marker="-impl-report-"
         )
         _exact_markdown_path(self.guide, kind="implementation guide")
-        if self.order < 1:
+        if type(self.order) is not int or self.order < 1:
             raise EvidenceViolation("implementation evidence order must be positive")
-        if not self.attempted_cards:
+        exact_attempted_cards = _normalise_ref_set(
+            self.attempted_cards,
+            boundary="implementation evidence",
+            label="attempted cards",
+            prefix="IMPL-",
+        )
+        if not exact_attempted_cards:
             raise EvidenceViolation("implementation evidence must name attempted cards")
-        for card in self.attempted_cards:
-            _exact_ref(card, prefix="IMPL-")
+        object.__setattr__(self, "attempted_cards", exact_attempted_cards)
         if self.feedback_verification is not None:
             _exact_markdown_path(
                 self.feedback_verification,
                 kind="feedback verification",
                 marker="-verify-report-",
             )
+
+
+def _normalise_implementation_evidence(
+    value: object, *, boundary: str
+) -> ImplementationEvidence:
+    """Rebuild implementation evidence before it becomes machine state."""
+
+    if type(value) is not ImplementationEvidence:
+        raise EvidenceViolation(f"{boundary} requires exact ImplementationEvidence")
+    return ImplementationEvidence(
+        report=value.report,
+        guide=value.guide,
+        order=value.order,
+        attempted_cards=value.attempted_cards,
+        feedback_verification=value.feedback_verification,
+    )
 
 
 @dataclass(frozen=True)
@@ -608,7 +973,7 @@ class VerificationEvidence:
             kind="verified implementation report",
             marker="-impl-report-",
         )
-        if self.implementation_order < 1:
+        if type(self.implementation_order) is not int or self.implementation_order < 1:
             raise EvidenceViolation("verified implementation order must be positive")
         if self.previous_verification_report is not None:
             _exact_markdown_path(
@@ -620,6 +985,33 @@ class VerificationEvidence:
         object.__setattr__(
             self, "target_open_ivs", _normalise_iv_cards(self.target_open_ivs)
         )
+        object.__setattr__(
+            self,
+            "global_checks",
+            _normalise_global_checks(
+                self.global_checks,
+                boundary="verification evidence global checks",
+            ),
+        )
+
+
+def _normalise_verification_evidence(
+    value: object, *, boundary: str
+) -> VerificationEvidence:
+    """Rebuild verification facts so forged frozen rows cannot alter a gate."""
+
+    if type(value) is not VerificationEvidence:
+        raise EvidenceViolation(f"{boundary} requires exact VerificationEvidence")
+    return VerificationEvidence(
+        report=value.report,
+        guide=value.guide,
+        implementation_report=value.implementation_report,
+        implementation_order=value.implementation_order,
+        previous_verification_report=value.previous_verification_report,
+        outcomes=value.outcomes,
+        target_open_ivs=value.target_open_ivs,
+        global_checks=value.global_checks,
+    )
 
 
 @dataclass(frozen=True)
@@ -893,6 +1285,70 @@ class RecarriedTargetIVProvenance:
         object.__setattr__(self, "origin_card_sources", exact_origin_sources)
 
 
+def _normalise_direct_target_iv_origin(
+    value: object, *, boundary: str
+) -> DirectTargetIVOriginProvenance:
+    """Rebuild the finite direct-origin proof at a public boundary."""
+
+    if type(value) is not DirectTargetIVOriginProvenance:
+        raise EvidenceViolation(
+            f"{boundary} requires exact DirectTargetIVOriginProvenance"
+        )
+    return DirectTargetIVOriginProvenance(
+        current_head=value.current_head,
+        direct_current_iv=value.direct_current_iv,
+        origin_card=value.origin_card,
+        direct_current_iv_cards=value.direct_current_iv_cards,
+        origin_op=value.origin_op,
+        origin_card_sources=value.origin_card_sources,
+    )
+
+
+def _normalise_carried_target_iv_provenance(
+    value: object, *, boundary: str
+) -> CarriedTargetIVProvenance:
+    """Rebuild the one-hop carried proof at a public boundary."""
+
+    if type(value) is not CarriedTargetIVProvenance:
+        raise EvidenceViolation(f"{boundary} requires exact CarriedTargetIVProvenance")
+    return CarriedTargetIVProvenance(
+        current_head=value.current_head,
+        direct_current_iv=value.direct_current_iv,
+        predecessor_report=value.predecessor_report,
+        current_head_predecessor_reports=value.current_head_predecessor_reports,
+        carried_predecessor_iv=value.carried_predecessor_iv,
+        canonical_op=value.canonical_op,
+        canonical_op_parents=value.canonical_op_parents,
+    )
+
+
+def _normalise_recarried_target_iv_provenance(
+    value: object, *, boundary: str
+) -> RecarriedTargetIVProvenance:
+    """Rebuild the fixed two-hop carried proof at a public boundary."""
+
+    if type(value) is not RecarriedTargetIVProvenance:
+        raise EvidenceViolation(
+            f"{boundary} requires exact RecarriedTargetIVProvenance"
+        )
+    return RecarriedTargetIVProvenance(
+        current_head=value.current_head,
+        direct_current_iv=value.direct_current_iv,
+        immediate_predecessor_report=value.immediate_predecessor_report,
+        current_head_parent_reports=value.current_head_parent_reports,
+        immediate_predecessor_iv=value.immediate_predecessor_iv,
+        ancestor_report=value.ancestor_report,
+        immediate_predecessor_parent_reports=value.immediate_predecessor_parent_reports,
+        ancestor_iv=value.ancestor_iv,
+        canonical_op=value.canonical_op,
+        canonical_op_parents=value.canonical_op_parents,
+        origin_card=value.origin_card,
+        ancestor_iv_cards=value.ancestor_iv_cards,
+        origin_op=value.origin_op,
+        origin_card_sources=value.origin_card_sources,
+    )
+
+
 @dataclass(frozen=True)
 class TargetIVReplanEvidence:
     """Immutable Markdown-derived lineage for one target-IV replan guide.
@@ -914,6 +1370,10 @@ class TargetIVReplanEvidence:
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="target IV replan guide")
+        if type(self.source_reports) not in {frozenset, set, tuple}:
+            raise EvidenceViolation(
+                "target IV replan source reports must be an exact frozenset, set, or tuple"
+            )
         exact_source_reports = frozenset(
             _exact_markdown_path(source, kind="target IV replan source report")
             for source in self.source_reports
@@ -922,25 +1382,30 @@ class TargetIVReplanEvidence:
             raise EvidenceViolation(
                 "target IV replan evidence requires complete guide source reports"
             )
-        direct_origin = self.direct_origin_provenance
-        if direct_origin is not None and not isinstance(
-            direct_origin, DirectTargetIVOriginProvenance
-        ):
-            raise EvidenceViolation(
-                "direct-origin target-IV provenance must be immutable DirectTargetIVOriginProvenance"
+        direct_origin = (
+            None
+            if self.direct_origin_provenance is None
+            else _normalise_direct_target_iv_origin(
+                self.direct_origin_provenance,
+                boundary="target-IV evidence direct-origin provenance",
             )
-        carried = self.carried_provenance
-        if carried is not None and not isinstance(carried, CarriedTargetIVProvenance):
-            raise EvidenceViolation(
-                "carried target-IV provenance must be immutable CarriedTargetIVProvenance"
+        )
+        carried = (
+            None
+            if self.carried_provenance is None
+            else _normalise_carried_target_iv_provenance(
+                self.carried_provenance,
+                boundary="target-IV evidence carried provenance",
             )
-        recarried = self.recarried_provenance
-        if recarried is not None and not isinstance(
-            recarried, RecarriedTargetIVProvenance
-        ):
-            raise EvidenceViolation(
-                "re-carried target-IV provenance must be immutable RecarriedTargetIVProvenance"
+        )
+        recarried = (
+            None
+            if self.recarried_provenance is None
+            else _normalise_recarried_target_iv_provenance(
+                self.recarried_provenance,
+                boundary="target-IV evidence re-carried provenance",
             )
+        )
         provenance_forms = tuple(
             provenance
             for provenance in (direct_origin, carried, recarried)
@@ -984,23 +1449,71 @@ class TargetIVReplanEvidence:
             | carried_reports
             | recarried_reports
         )
-        exact_card_sources: dict[str, frozenset[str]] = {}
-        for card, sources in self.card_sources.items():
-            exact_card = _exact_ref(card, prefix="IMPL-")
-            exact_sources = frozenset(_exact_ref(source) for source in sources)
-            if not exact_sources:
-                raise EvidenceViolation(
-                    "target IV replan evidence requires sources for every mapped card"
-                )
+        exact_card_sources = _normalise_card_source_mapping(
+            self.card_sources,
+            boundary="target IV replan evidence",
+        )
+        for exact_sources in exact_card_sources.values():
             if {
                 source.rpartition("#")[0] for source in exact_sources
             } - permitted_reports:
                 raise EvidenceViolation(
                     "target IV replan card sources must belong to its direct or typed transitive provenance reports"
                 )
-            exact_card_sources[exact_card] = exact_sources
         object.__setattr__(self, "source_reports", exact_source_reports)
-        object.__setattr__(self, "card_sources", MappingProxyType(exact_card_sources))
+        object.__setattr__(self, "card_sources", exact_card_sources)
+        object.__setattr__(self, "direct_origin_provenance", direct_origin)
+        object.__setattr__(self, "carried_provenance", carried)
+        object.__setattr__(self, "recarried_provenance", recarried)
+
+
+def _normalise_target_iv_replan_evidence(
+    value: object, *, boundary: str
+) -> TargetIVReplanEvidence:
+    """Rebuild the complete IV proof tree before it changes a live branch."""
+
+    if type(value) is not TargetIVReplanEvidence:
+        raise EvidenceViolation(f"{boundary} requires exact TargetIVReplanEvidence")
+    return TargetIVReplanEvidence(
+        guide=value.guide,
+        source_reports=value.source_reports,
+        card_sources=value.card_sources,
+        direct_origin_provenance=value.direct_origin_provenance,
+        carried_provenance=value.carried_provenance,
+        recarried_provenance=value.recarried_provenance,
+    )
+
+
+@dataclass(frozen=True)
+class EffectReplanEvidence:
+    """Immutable Markdown-derived binding for one queued EFF replan guide.
+
+    The current effect batch has exactly one outcome-report source.  Every
+    planned target card must both belong to this proposed guide and retain one
+    or more of that batch's exact ``EFF-nn`` rows.  This deliberately prevents
+    a same-phase caller from substituting a plausible but unrelated guide.
+    """
+
+    guide: str
+    source_report: str
+    card_sources: Mapping[str, frozenset[str] | set[str] | tuple[str, ...]]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.guide, kind="effect replan guide")
+        _exact_markdown_path(self.source_report, kind="effect replan source report")
+        exact_card_sources = _normalise_card_source_mapping(
+            self.card_sources,
+            boundary="effect replan evidence",
+            source_prefix="EFF-",
+        )
+        for exact_sources in exact_card_sources.values():
+            if {source.rpartition("#")[0] for source in exact_sources} != {
+                self.source_report
+            }:
+                raise EvidenceViolation(
+                    "effect replan card sources must belong only to its exact outcome report"
+                )
+        object.__setattr__(self, "card_sources", exact_card_sources)
 
 
 def select_repair_cards(
@@ -1130,6 +1643,245 @@ class IterationSnapshot:
         )
 
 
+def _normalise_iteration_snapshot(
+    snapshot: IterationSnapshot, *, boundary: str
+) -> IterationSnapshot:
+    """Copy one exact snapshot before a boundary reads its ledger fields.
+
+    A frozen dataclass is not a trust boundary: callers can mutate one through
+    ``object.__setattr__`` and an attribute-compatible object can change values
+    between the validation and commit reads.  Capture and validate every field
+    once, then make the rest of the transition use this fresh frozen copy.
+    """
+
+    if type(snapshot) is not IterationSnapshot:
+        raise EvidenceViolation(f"{boundary} requires an exact IterationSnapshot")
+
+    iteration = snapshot.iteration
+    open_set = snapshot.open_set
+    left = snapshot.left
+    entered = snapshot.entered
+    target_subset = snapshot.target_subset
+    if type(iteration) is not int or iteration < 0:
+        raise EvidenceViolation(
+            f"{boundary} snapshot iteration must be a non-negative int"
+        )
+
+    def exact_refs(values: frozenset[str], *, label: str) -> frozenset[str]:
+        if type(values) is not frozenset:
+            raise EvidenceViolation(f"{boundary} snapshot {label} must be a frozenset")
+        normalised: list[str] = []
+        for ref in values:
+            if type(ref) is not str:
+                raise EvidenceViolation(
+                    f"{boundary} snapshot {label} must contain exact ref strings"
+                )
+            normalised.append(_exact_ref(ref))
+        return frozenset(normalised)
+
+    exact_open_set = exact_refs(open_set, label="open_set")
+    exact_left = exact_refs(left, label="left")
+    exact_entered = exact_refs(entered, label="entered")
+    exact_target_subset = exact_refs(target_subset, label="target_subset")
+    if not exact_target_subset <= exact_open_set:
+        raise ScopeViolation("target subset must be a subset of O(n)")
+    return IterationSnapshot(
+        iteration=iteration,
+        open_set=exact_open_set,
+        left=exact_left,
+        entered=exact_entered,
+        target_subset=exact_target_subset,
+    )
+
+
+def _normalise_phase_pointers(
+    pointers: PhasePointers, *, boundary: str
+) -> PhasePointers:
+    """Freeze one exact pointer bundle before the machine stores it.
+
+    ``PhasePointers`` is intentionally a plain in-memory value.  Rebuilding it
+    here keeps an attribute-compatible object, or a post-construction mutation
+    of a frozen dataclass, from changing open-set or severity evidence after
+    constructor validation.
+    """
+
+    if type(pointers) is not PhasePointers:
+        raise EvidenceViolation(f"{boundary} requires exact PhasePointers")
+
+    entry_projection = pointers.entry_projection
+    root_sources = pointers.root_sources
+    work_source = pointers.work_source
+    effect_source = pointers.effect_source
+    closure_guide = pointers.closure_guide
+    current_guide = pointers.current_guide
+    pending_attempt = pointers.pending_implementation_attempt
+    latest_implementation_report = pointers.latest_implementation_report
+    verification_chain_head = pointers.verification_chain_head
+    outcome_pending = pointers.outcome_pending
+    effect_queue = pointers.effect_queue
+    current_effect_source = pointers.current_effect_source
+    repair_cards = pointers.repair_cards
+    invocation_interface_cards = pointers.invocation_interface_cards
+    target_open_refs = pointers.target_open_refs
+    global_open_set = pointers.global_open_set
+    global_left = pointers.global_left
+    global_entered = pointers.global_entered
+    target_subset = pointers.target_subset
+    entering_ref_accounting = pointers.entering_ref_accounting
+    severity_floor = pointers.severity_floor
+    delivery_round = pointers.delivery_round
+
+    def exact_path(value: object, *, label: str, marker: str | None = None) -> str:
+        if type(value) is not str:
+            raise EvidenceViolation(
+                f"{boundary} {label} must be an exact Markdown path"
+            )
+        return _exact_markdown_path(value, kind=f"{boundary} {label}", marker=marker)
+
+    def optional_path(
+        value: object, *, label: str, marker: str | None = None
+    ) -> str | None:
+        if value is None:
+            return None
+        return exact_path(value, label=label, marker=marker)
+
+    def exact_paths(
+        value: object, *, label: str, marker: str | None = None
+    ) -> tuple[str, ...]:
+        if type(value) is not tuple:
+            raise EvidenceViolation(
+                f"{boundary} {label} must be a tuple of exact paths"
+            )
+        return tuple(exact_path(item, label=label, marker=marker) for item in value)
+
+    def exact_refs(
+        value: object, *, label: str, prefix: str | None = None
+    ) -> frozenset[str]:
+        if type(value) is not frozenset:
+            raise EvidenceViolation(f"{boundary} {label} must be a frozenset")
+        normalised: list[str] = []
+        for ref in value:
+            if type(ref) is not str:
+                raise EvidenceViolation(
+                    f"{boundary} {label} must contain exact ref strings"
+                )
+            normalised.append(_exact_ref(ref, prefix=prefix))
+        return frozenset(normalised)
+
+    exact_entry_projection = optional_path(entry_projection, label="entry projection")
+    exact_root_sources = exact_paths(root_sources, label="root sources")
+    exact_work_source = exact_path(work_source, label="work source")
+    exact_effect_source = optional_path(effect_source, label="effect source")
+    exact_closure_guide = exact_path(closure_guide, label="closure guide")
+    exact_current_guide = exact_path(current_guide, label="current guide")
+    if pending_attempt is None:
+        exact_pending_attempt = None
+    else:
+        if type(pending_attempt) is not ImplementationAttemptAdmission:
+            raise EvidenceViolation(
+                f"{boundary} pending implementation attempt must be exact"
+            )
+        exact_pending_attempt = ImplementationAttemptAdmission(
+            guide=exact_path(
+                pending_attempt.guide,
+                label="pending implementation guide",
+            ),
+            delivery_round=pending_attempt.delivery_round,
+            attempted_cards=exact_refs(
+                pending_attempt.attempted_cards,
+                label="pending implementation cards",
+                prefix="IMPL-",
+            ),
+            verification_feedback=optional_path(
+                pending_attempt.verification_feedback,
+                label="pending implementation verification feedback",
+                marker="-verify-report-",
+            ),
+        )
+    exact_latest_implementation_report = optional_path(
+        latest_implementation_report,
+        label="latest implementation report",
+        marker="-impl-report-",
+    )
+    exact_verification_chain_head = optional_path(
+        verification_chain_head,
+        label="verification chain head",
+        marker="-verify-report-",
+    )
+    exact_outcome_pending = exact_paths(outcome_pending, label="outcome pending")
+    if type(effect_queue) is not tuple:
+        raise EvidenceViolation(f"{boundary} effect queue must be a tuple")
+    exact_effect_queue: list[EffectBatch] = []
+    for batch in effect_queue:
+        if type(batch) is not EffectBatch:
+            raise EvidenceViolation(
+                f"{boundary} effect queue must contain exact EffectBatch rows"
+            )
+        if type(batch.refs) is not tuple:
+            raise EvidenceViolation(f"{boundary} effect batch refs must be a tuple")
+        exact_refs_in_batch: list[str] = []
+        for ref in batch.refs:
+            if type(ref) is not str:
+                raise EvidenceViolation(
+                    f"{boundary} effect batch refs must contain exact ref strings"
+                )
+            exact_refs_in_batch.append(_exact_ref(ref, prefix="EFF-"))
+        exact_effect_queue.append(
+            EffectBatch(
+                branch_origin=exact_path(batch.branch_origin, label="effect origin"),
+                source_report=exact_path(batch.source_report, label="effect source"),
+                refs=tuple(exact_refs_in_batch),
+            )
+        )
+    exact_current_effect_source = optional_path(
+        current_effect_source,
+        label="current effect source",
+    )
+    exact_repair_cards = exact_refs(repair_cards, label="repair cards", prefix="IMPL-")
+    exact_interface_cards = exact_refs(
+        invocation_interface_cards,
+        label="invocation interface cards",
+        prefix="IMPL-",
+    )
+    exact_target_open_refs = exact_refs(target_open_refs, label="target open refs")
+    exact_global_open_set = exact_refs(global_open_set, label="global open set")
+    exact_global_left = exact_refs(global_left, label="global left")
+    exact_global_entered = exact_refs(global_entered, label="global entered")
+    exact_target_subset = exact_refs(target_subset, label="target subset")
+    exact_accounting = _normalise_entering_ref_accounting(
+        entering_ref_accounting,
+        boundary=f"{boundary} entering-ref accounting",
+    )
+    if severity_floor is not None and type(severity_floor) is not SeverityFloor:
+        raise EvidenceViolation(f"{boundary} severity floor must be exact")
+    if type(delivery_round) is not int:
+        raise EvidenceViolation(f"{boundary} delivery round must be an int")
+    return PhasePointers(
+        entry_projection=exact_entry_projection,
+        root_sources=exact_root_sources,
+        work_source=exact_work_source,
+        effect_source=exact_effect_source,
+        closure_guide=exact_closure_guide,
+        current_guide=exact_current_guide,
+        pending_implementation_attempt=exact_pending_attempt,
+        latest_implementation_report=exact_latest_implementation_report,
+        verification_chain_head=exact_verification_chain_head,
+        outcome_pending=exact_outcome_pending,
+        effect_queue=tuple(exact_effect_queue),
+        current_effect_source=exact_current_effect_source,
+        repair_cards=exact_repair_cards,
+        invocation_interface_cards=exact_interface_cards,
+        target_open_refs=exact_target_open_refs,
+        global_open_set=exact_global_open_set,
+        global_left=exact_global_left,
+        global_entered=exact_global_entered,
+        target_subset=exact_target_subset,
+        entering_ref_accounting=exact_accounting,
+        severity_floor=severity_floor,
+        delivery_round=delivery_round,
+    )
+
+
 @dataclass
 class OutcomeQueue:
     """Ordered roots, then ordered branches whose head is replaced in place."""
@@ -1171,13 +1923,20 @@ class OutcomeQueue:
         if self.current_source is None:
             raise TransitionViolation("no outcome is currently running")
         _exact_markdown_path(outcome_report, kind="outcome report")
+        if type(emitted_effect_refs) is not tuple:
+            raise EvidenceViolation("emitted effect refs must be an exact tuple")
+        exact_effect_refs = tuple(
+            _exact_ref(ref, prefix="EFF-") for ref in emitted_effect_refs
+        )
+        if len(set(exact_effect_refs)) != len(exact_effect_refs):
+            raise EvidenceViolation("emitted effect refs must be duplicate-free")
         batch = None
         if self.current_kind == "root":
-            if emitted_effect_refs:
+            if exact_effect_refs:
                 batch = EffectBatch(
                     branch_origin=self.current_source,
                     source_report=outcome_report,
-                    refs=emitted_effect_refs,
+                    refs=exact_effect_refs,
                 )
                 self.effect_pending.append(batch)
         elif self.current_kind == "effect":
@@ -1185,11 +1944,11 @@ class OutcomeQueue:
                 raise TransitionViolation("effect outcome lost its current branch")
             if self.effect_pending[0] != self.current_effect:
                 raise TransitionViolation("effect branch order changed while measuring")
-            if emitted_effect_refs:
+            if exact_effect_refs:
                 batch = EffectBatch(
                     branch_origin=self.current_effect.branch_origin,
                     source_report=outcome_report,
-                    refs=emitted_effect_refs,
+                    refs=exact_effect_refs,
                 )
                 self.effect_pending[0] = batch
             else:
@@ -1256,19 +2015,62 @@ class DeliveryPhaseMachine:
     MAX_DELIVERY_ROUNDS = 5
     GLOBAL_STALL_WINDOW = 2
 
+    @staticmethod
+    def _require_disjoint_source_and_guide_paths(pointers: PhasePointers) -> None:
+        """Allow same-role pointer aliases, never an artifact's source→guide swap."""
+
+        source_paths = {
+            *pointers.root_sources,
+            pointers.work_source,
+            *pointers.outcome_pending,
+        }
+        for path in (
+            pointers.entry_projection,
+            pointers.effect_source,
+            pointers.current_effect_source,
+        ):
+            if path is not None:
+                source_paths.add(path)
+        for batch in pointers.effect_queue:
+            source_paths.add(batch.branch_origin)
+            source_paths.add(batch.source_report)
+
+        guide_paths = {pointers.closure_guide, pointers.current_guide}
+        if pointers.pending_implementation_attempt is not None:
+            guide_paths.add(pointers.pending_implementation_attempt.guide)
+        collisions = source_paths & guide_paths
+        if collisions:
+            raise EvidenceViolation(
+                "one artifact path cannot hold both source and guide roles: "
+                + ", ".join(sorted(collisions))
+            )
+
     def __init__(
         self,
         *,
         pointers: PhasePointers,
         target_cards: frozenset[str],
         target_findings: frozenset[str],
+        requires_closing_reaudit: bool = False,
     ) -> None:
-        if not target_cards or not target_findings:
-            raise ScopeViolation("delivery target must name cards and source findings")
-        for card in target_cards:
-            _exact_ref(card, prefix="IMPL-")
-        for finding in target_findings:
-            _exact_ref(finding)
+        pointers = _normalise_phase_pointers(
+            pointers,
+            boundary="DeliveryPhaseMachine",
+        )
+        self._require_disjoint_source_and_guide_paths(pointers)
+        target_cards = _normalise_ref_set(
+            target_cards,
+            boundary="DeliveryPhaseMachine",
+            label="target cards",
+            prefix="IMPL-",
+            nonempty=True,
+        )
+        target_findings = _normalise_ref_set(
+            target_findings,
+            boundary="DeliveryPhaseMachine",
+            label="target findings",
+            nonempty=True,
+        )
         if pointers.outcome_pending != pointers.root_sources:
             raise EvidenceViolation(
                 "a new delivery chain starts with every ordered root outcome pending"
@@ -1302,7 +2104,31 @@ class DeliveryPhaseMachine:
         self._outcome_closing_head: str | None = None
         self._empty_left_streak = 0
         self._last_ledger_iteration = 0
+        self.requires_closing_reaudit = requires_closing_reaudit
+        self.severity_floor: SeverityFloor | None = None
+        self.closing_reaudit_report: str | None = None
+        self._seen_guides = {pointers.current_guide, pointers.closure_guide}
+        self._current_audit_report: str | None = None
+        self._current_audit_version: int | None = None
+        if requires_closing_reaudit:
+            if len(pointers.root_sources) != 1:
+                raise EvidenceViolation(
+                    "a full pipeline must start from one exact opening code audit"
+                )
+            if type(pointers.severity_floor) is not SeverityFloor:
+                raise EvidenceViolation(
+                    "a full pipeline requires one exact stored SeverityFloor"
+                )
+            self.severity_floor = pointers.severity_floor
+            self._current_audit_report = pointers.root_sources[0]
+            self._current_audit_version = _code_review_version(
+                pointers.root_sources[0], kind="full opening audit"
+            )
         self.outcomes = OutcomeQueue.from_roots(pointers.outcome_pending)
+        # A path can play one artifact role in one machine only.  Start with all
+        # admitted source and guide paths, then retain successful report paths
+        # even after a replan replaces the visible pointers.
+        self._used_artifact_paths = self._active_artifact_role_paths()
 
     def _sync_outcome_pointers(self) -> None:
         self.pointers = replace(
@@ -1315,6 +2141,103 @@ class DeliveryPhaseMachine:
                 else None
             ),
         )
+
+    def _active_artifact_role_paths(self) -> set[str]:
+        """Return every source, guide, and currently-addressable report path."""
+
+        paths = set(self._seen_guides)
+        pointers = self.pointers
+        paths.update(pointers.root_sources)
+        paths.add(pointers.work_source)
+        for path in (
+            pointers.entry_projection,
+            pointers.effect_source,
+            pointers.current_effect_source,
+            pointers.latest_implementation_report,
+            pointers.verification_chain_head,
+            self.closing_reaudit_report,
+            self._current_audit_report,
+        ):
+            if path is not None:
+                paths.add(path)
+        if pointers.pending_implementation_attempt is not None:
+            paths.add(pointers.pending_implementation_attempt.guide)
+            if (
+                pointers.pending_implementation_attempt.verification_feedback
+                is not None
+            ):
+                paths.add(pointers.pending_implementation_attempt.verification_feedback)
+        paths.update(pointers.outcome_pending)
+        paths.update(self.outcomes.root_pending)
+        if self.outcomes.current_source is not None:
+            paths.add(self.outcomes.current_source)
+        batches = (
+            *pointers.effect_queue,
+            *self.outcomes.effect_pending,
+        )
+        if self.outcomes.current_effect is not None:
+            batches = (*batches, self.outcomes.current_effect)
+        for batch in batches:
+            paths.add(batch.branch_origin)
+            paths.add(batch.source_report)
+        return paths
+
+    def _require_fresh_artifact_path(self, path: str, *, kind: str) -> None:
+        if path in self._used_artifact_paths | self._active_artifact_role_paths():
+            raise EvidenceViolation(
+                f"{kind} must be fresh and must not collide with an existing "
+                "source, guide, or report"
+            )
+
+    def _remember_artifact_path(self, path: str) -> None:
+        self._used_artifact_paths.add(path)
+
+    def _require_next_snapshot(
+        self,
+        snapshot: IterationSnapshot,
+        *,
+        enforce_target_lineage: bool = True,
+    ) -> IterationSnapshot:
+        """Bind one canonical ledger observation to the stored O(n-1)."""
+
+        exact_snapshot = _normalise_iteration_snapshot(
+            snapshot,
+            boundary="ledger observation",
+        )
+
+        expected_iteration = self._last_ledger_iteration + 1
+        if exact_snapshot.iteration != expected_iteration:
+            raise EvidenceViolation(
+                f"expected ledger observation {expected_iteration}, "
+                f"got {exact_snapshot.iteration}"
+            )
+        stored_open = self.pointers.global_open_set
+        expected_left = stored_open - exact_snapshot.open_set
+        expected_entered = exact_snapshot.open_set - stored_open
+        if (
+            exact_snapshot.left != expected_left
+            or exact_snapshot.entered != expected_entered
+        ):
+            raise EvidenceViolation(
+                "ledger snapshot deltas must derive from stored O(n-1); "
+                f"expected left={sorted(expected_left)} and "
+                f"entered={sorted(expected_entered)}"
+            )
+        if enforce_target_lineage:
+            # A new ledger row may introduce a fresh target only when the
+            # surrounding phase has its own typed evidence.  It must never
+            # silently drop an already-open target or a fresh dirty-IV.  The
+            # prior target projection is therefore a required subset, rather
+            # than a closed universe that would reject legal re-carried rows.
+            required_target_subset = (
+                exact_snapshot.open_set & self.pointers.target_open_refs
+            ) | frozenset(self.open_target_ivs)
+            if not required_target_subset <= exact_snapshot.target_subset:
+                raise ScopeViolation(
+                    "ledger target subset must retain every still-open target ref; "
+                    f"required {sorted(required_target_subset)}"
+                )
+        return exact_snapshot
 
     def begin_implementation_attempt(
         self,
@@ -1356,18 +2279,31 @@ class DeliveryPhaseMachine:
         _exact_markdown_path(guide, kind="implementation-attempt guide")
         if guide != self.pointers.current_guide:
             raise EvidenceViolation("implementation attempt belongs to another guide")
-        expected = self.required_implementation_cards(
-            changed_declared_scope=changed_declared_scope
+        exact_attempted_cards = _normalise_ref_set(
+            attempted_cards,
+            boundary="begin_implementation_attempt",
+            label="attempted cards",
+            prefix="IMPL-",
+            nonempty=True,
         )
-        if attempted_cards != expected:
+        exact_changed_declared_scope = _normalise_ref_set(
+            changed_declared_scope,
+            boundary="begin_implementation_attempt",
+            label="changed declared scope",
+            prefix="IMPL-",
+        )
+        expected = self.required_implementation_cards(
+            changed_declared_scope=exact_changed_declared_scope
+        )
+        if exact_attempted_cards != expected:
             raise ScopeViolation(
                 "implementation attempt must equal the repair selection; "
-                f"expected {sorted(expected)}, got {sorted(attempted_cards)}"
+                f"expected {sorted(expected)}, got {sorted(exact_attempted_cards)}"
             )
         admission = ImplementationAttemptAdmission(
             guide=guide,
             delivery_round=self.pointers.delivery_round + 1,
-            attempted_cards=attempted_cards,
+            attempted_cards=exact_attempted_cards,
             verification_feedback=self.pointers.verification_chain_head,
         )
         self.pointers = replace(
@@ -1396,6 +2332,39 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "a replanned guide cannot replace an admitted implementation attempt"
             )
+        _exact_markdown_path(guide, kind="replanned guide")
+        if guide in self._seen_guides:
+            raise EvidenceViolation("every IV/EFF replan requires a new exact guide")
+        self._require_fresh_artifact_path(guide, kind="replanned guide")
+        target_cards = _normalise_ref_set(
+            target_cards,
+            boundary="replanned guide",
+            label="target cards",
+            prefix="IMPL-",
+            nonempty=True,
+        )
+        target_findings = _normalise_ref_set(
+            target_findings,
+            boundary="replanned guide",
+            label="target findings",
+            nonempty=True,
+        )
+        invocation_interface_cards = _normalise_ref_set(
+            invocation_interface_cards,
+            boundary="replanned guide",
+            label="invocation interface cards",
+            prefix="IMPL-",
+        )
+        target_open_refs = _normalise_ref_set(
+            target_open_refs,
+            boundary="replanned guide",
+            label="target open refs",
+        )
+        global_open_set = _normalise_ref_set(
+            global_open_set,
+            boundary="replanned guide",
+            label="global open set",
+        )
 
         self.target_cards = target_cards
         self.target_findings = target_findings
@@ -1421,6 +2390,8 @@ class DeliveryPhaseMachine:
             global_open_set=global_open_set,
             target_subset=target_open_refs,
         )
+        self._seen_guides.add(guide)
+        self._remember_artifact_path(guide)
         self.phase = Phase.IMPLEMENT
 
     def record_iteration(
@@ -1445,32 +2416,40 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "cannot record a ledger observation while an implementation attempt is pending"
             )
-        expected_iteration = self._last_ledger_iteration + 1
-        if snapshot.iteration != expected_iteration:
-            raise EvidenceViolation(
-                f"expected ledger observation {expected_iteration}, "
-                f"got {snapshot.iteration}"
-            )
-        accounting_refs = {item.ref for item in entering_ref_accounting}
+        exact_entering_ref_accounting = _normalise_entering_ref_accounting(
+            entering_ref_accounting,
+            boundary="record_iteration entering-ref accounting",
+        )
+        exact_repair_cards = _normalise_ref_set(
+            repair_cards,
+            boundary="record_iteration",
+            label="repair cards",
+            prefix="IMPL-",
+        )
+        exact_recurrence_refs = _normalise_ref_set(
+            recurrence_refs,
+            boundary="record_iteration",
+            label="recurrence refs",
+        )
+        snapshot = self._require_next_snapshot(snapshot)
+        accounting_refs = {item.ref for item in exact_entering_ref_accounting}
         if accounting_refs != set(snapshot.entered):
             raise EvidenceViolation(
                 "every globally entering ref requires exact subject/cycle/cost accounting"
             )
-        if recurrence_refs - snapshot.entered:
+        if exact_recurrence_refs - snapshot.entered:
             raise EvidenceViolation(
                 "recurrence refs must be entering refs in this iteration"
             )
-        for card in repair_cards:
-            _exact_ref(card, prefix="IMPL-")
         self.pointers = replace(
             self.pointers,
-            repair_cards=repair_cards,
+            repair_cards=exact_repair_cards,
             target_open_refs=snapshot.target_subset,
             global_open_set=snapshot.open_set,
             global_left=snapshot.left,
             global_entered=snapshot.entered,
             target_subset=snapshot.target_subset,
-            entering_ref_accounting=entering_ref_accounting,
+            entering_ref_accounting=exact_entering_ref_accounting,
         )
         self._last_ledger_iteration = snapshot.iteration
         entered_legacy = snapshot.entered - snapshot.target_subset
@@ -1483,12 +2462,12 @@ class DeliveryPhaseMachine:
                 ),
                 next_action="operator must explicitly approve a new scoped run",
             )
-        if recurrence_refs:
+        if exact_recurrence_refs:
             return self.stop(
                 StopReason.RECURRENCE,
                 triggering_evidence=(
                     "non-converging entering subjects: "
-                    + ", ".join(sorted(recurrence_refs))
+                    + ", ".join(sorted(exact_recurrence_refs))
                 ),
                 next_action="operator must decide whether the subject gets another cycle",
             )
@@ -1509,6 +2488,12 @@ class DeliveryPhaseMachine:
     def required_implementation_cards(
         self, *, changed_declared_scope: frozenset[str] = frozenset()
     ) -> frozenset[str]:
+        changed_declared_scope = _normalise_ref_set(
+            changed_declared_scope,
+            boundary="required_implementation_cards",
+            label="changed declared scope",
+            prefix="IMPL-",
+        )
         if self.open_target_ivs:
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before repair selection"
@@ -1530,7 +2515,7 @@ class DeliveryPhaseMachine:
     def accept_effect_guide(
         self,
         *,
-        guide: str,
+        evidence: EffectReplanEvidence,
         target_cards: frozenset[str],
         invocation_interface_cards: frozenset[str],
     ) -> BlockedHandover | None:
@@ -1538,12 +2523,54 @@ class DeliveryPhaseMachine:
 
         if self.phase is not Phase.EFFECT_PLAN or not self.outcomes.effect_pending:
             raise TransitionViolation("effect guide requires the next queued branch")
-        _exact_markdown_path(guide, kind="effect guide")
-        if not target_cards:
-            raise ScopeViolation("effect guide must plan its emitted EFF refs")
-        for card in target_cards | invocation_interface_cards:
-            _exact_ref(card, prefix="IMPL-")
+        if type(evidence) is not EffectReplanEvidence:
+            raise EvidenceViolation(
+                "effect guide requires immutable exact EffectReplanEvidence"
+            )
+        # Rebuild the frozen record at the public boundary so a caller cannot
+        # mutate a previously admitted dataclass with ``object.__setattr__``.
+        evidence = EffectReplanEvidence(
+            guide=evidence.guide,
+            source_report=evidence.source_report,
+            card_sources=evidence.card_sources,
+        )
+        guide = evidence.guide
+        card_sources = cast(Mapping[str, frozenset[str]], evidence.card_sources)
+        exact_target_cards = _normalise_ref_set(
+            target_cards,
+            boundary="effect replan",
+            label="target cards",
+            prefix="IMPL-",
+            nonempty=True,
+        )
+        exact_interface_cards = _normalise_ref_set(
+            invocation_interface_cards,
+            boundary="effect replan",
+            label="invocation interface cards",
+            prefix="IMPL-",
+        )
+        if {card.rpartition("#")[0] for card in exact_target_cards} != {guide}:
+            raise ScopeViolation(
+                "every effect replan target card must belong to its proposed guide"
+            )
         batch = self.outcomes.effect_pending[0]
+        if evidence.source_report != batch.source_report:
+            raise EvidenceViolation(
+                "effect replan guide must be rooted only in the first queued outcome report"
+            )
+        if set(card_sources) != set(exact_target_cards):
+            raise EvidenceViolation(
+                "effect replan evidence must map exactly every target card"
+            )
+        batch_refs = frozenset(batch.refs)
+        if any(sources - batch_refs for sources in card_sources.values()):
+            raise EvidenceViolation(
+                "effect replan card sources may name only the first queued EFF refs"
+            )
+        if set().union(*card_sources.values()) != set(batch_refs):
+            raise EvidenceViolation(
+                "effect replan target-card sources must cover every queued EFF ref"
+            )
         all_effect_refs = frozenset(
             ref for pending in self.outcomes.effect_pending for ref in pending.refs
         )
@@ -1551,9 +2578,9 @@ class DeliveryPhaseMachine:
         target_open = self.pointers.target_open_refs | all_effect_refs
         self._reset_for_replanned_guide(
             guide=guide,
-            target_cards=target_cards,
-            target_findings=frozenset(batch.refs),
-            invocation_interface_cards=invocation_interface_cards,
+            target_cards=exact_target_cards,
+            target_findings=batch_refs,
+            invocation_interface_cards=exact_interface_cards,
             work_source=batch.source_report,
             target_open_refs=frozenset(target_open),
             global_open_set=frozenset(global_open),
@@ -1577,21 +2604,30 @@ class DeliveryPhaseMachine:
         delivery round.
         """
 
-        if not isinstance(evidence, TargetIVReplanEvidence):
-            raise EvidenceViolation(
-                "target IV guide requires immutable TargetIVReplanEvidence"
-            )
+        evidence = _normalise_target_iv_replan_evidence(
+            evidence,
+            boundary="accept_target_iv_guide",
+        )
         if self.phase is not Phase.VERIFY_DIRTY or not self.open_target_ivs:
             raise TransitionViolation(
                 "target IV guide requires a dirty verification with emitted target IVs"
             )
         guide = evidence.guide
         _exact_markdown_path(guide, kind="target IV guide")
-        if not target_cards:
-            raise ScopeViolation("target IV guide must plan its emitted IV refs")
+        target_cards = _normalise_ref_set(
+            target_cards,
+            boundary="target IV replan",
+            label="target cards",
+            prefix="IMPL-",
+            nonempty=True,
+        )
+        invocation_interface_cards = _normalise_ref_set(
+            invocation_interface_cards,
+            boundary="target IV replan",
+            label="invocation interface cards",
+            prefix="IMPL-",
+        )
         admitted_cards = target_cards | invocation_interface_cards
-        for card in admitted_cards:
-            _exact_ref(card, prefix="IMPL-")
         target_ivs = frozenset(self.open_target_ivs)
         chain_head = self.pointers.verification_chain_head
         if chain_head is None:
@@ -1618,6 +2654,12 @@ class DeliveryPhaseMachine:
             if evidence.source_reports != frozenset({chain_head}):
                 raise EvidenceViolation(
                     "target IV guide sources must equal the exact dirty verification report"
+                )
+            if self.pointers.target_open_refs != target_ivs:
+                raise ScopeViolation(
+                    "a direct-only target-IV replan requires its IVs to be the "
+                    "only remaining target-open refs; retain prior refs through "
+                    "typed direct-origin or carried provenance"
                 )
             if any(sources - target_ivs for sources in card_sources.values()):
                 raise EvidenceViolation(
@@ -1839,6 +2881,10 @@ class DeliveryPhaseMachine:
     ) -> None:
         """Accept evidence only for an already admitted `/start-impl` attempt."""
 
+        evidence = _normalise_implementation_evidence(
+            evidence,
+            boundary="accept_implementation",
+        )
         if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
             raise TransitionViolation(f"cannot implement from {self.phase}")
         if self.open_target_ivs:
@@ -1867,6 +2913,9 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "implementation evidence must name the verification feedback admitted before start"
             )
+        self._require_fresh_artifact_path(
+            evidence.report, kind="implementation evidence"
+        )
         self._latest_implementation = evidence
         self.pointers = replace(
             self.pointers,
@@ -1879,10 +2928,15 @@ class DeliveryPhaseMachine:
             ),
         )
         self.phase = Phase.VERIFY
+        self._remember_artifact_path(evidence.report)
 
     def accept_verification(
         self, evidence: VerificationEvidence
     ) -> BlockedHandover | None:
+        evidence = _normalise_verification_evidence(
+            evidence,
+            boundary="accept_verification",
+        )
         if self.phase is not Phase.VERIFY or self._latest_implementation is None:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
@@ -1912,6 +2966,7 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "verification must name the exact previous verification-chain head"
             )
+        self._require_fresh_artifact_path(evidence.report, kind="verification evidence")
         if evidence.global_checks.missing:
             return self.stop(
                 StopReason.GLOBAL_GATE,
@@ -1986,6 +3041,7 @@ class DeliveryPhaseMachine:
             if clean_cards and not self.open_target_ivs
             else Phase.VERIFY_DIRTY
         )
+        self._remember_artifact_path(evidence.report)
         return None
 
     def enter_outcome(self) -> None:
@@ -2048,19 +3104,35 @@ class DeliveryPhaseMachine:
     ) -> None:
         if self.outcomes.current_source is None:
             raise TransitionViolation("no outcome is currently running")
+        exact_outcome_report = _exact_markdown_path(
+            outcome_report, kind="outcome report"
+        )
+        self._require_fresh_artifact_path(exact_outcome_report, kind="outcome report")
+        if type(emitted_effect_refs) is not tuple:
+            raise EvidenceViolation("emitted effect refs must be an exact tuple")
+        exact_emitted_effect_refs = tuple(
+            _exact_ref(ref, prefix="EFF-") for ref in emitted_effect_refs
+        )
+        if len(set(exact_emitted_effect_refs)) != len(exact_emitted_effect_refs):
+            raise EvidenceViolation("emitted effect refs must be duplicate-free")
+        exact_entering_ref_accounting = _normalise_entering_ref_accounting(
+            entering_ref_accounting,
+            boundary="finish_outcome entering-ref accounting",
+        )
         old_effect_refs = (
             frozenset(self.outcomes.current_effect.refs)
             if self.outcomes.current_kind == "effect"
             and self.outcomes.current_effect is not None
             else frozenset()
         )
-        new_effect_refs = frozenset(emitted_effect_refs)
-        if {item.ref for item in entering_ref_accounting} != set(new_effect_refs):
+        new_effect_refs = frozenset(exact_emitted_effect_refs)
+        if {item.ref for item in exact_entering_ref_accounting} != set(new_effect_refs):
             raise EvidenceViolation(
                 "every emitted EFF requires exact subject/cycle/cost accounting"
             )
         self.outcomes.finish_current(
-            outcome_report=outcome_report, emitted_effect_refs=emitted_effect_refs
+            outcome_report=exact_outcome_report,
+            emitted_effect_refs=exact_emitted_effect_refs,
         )
         self._sync_outcome_pointers()
         target_open = (
@@ -2076,7 +3148,7 @@ class DeliveryPhaseMachine:
             global_left=old_effect_refs,
             global_entered=new_effect_refs,
             target_subset=frozenset(target_open),
-            entering_ref_accounting=entering_ref_accounting,
+            entering_ref_accounting=exact_entering_ref_accounting,
         )
         if not self.outcomes.root_pending and self.outcomes.effect_pending:
             next_batch = self.outcomes.effect_pending[0]
@@ -2087,6 +3159,417 @@ class DeliveryPhaseMachine:
                 current_effect_source=next_batch.source_report,
             )
             self.phase = Phase.EFFECT_PLAN
+        self._remember_artifact_path(exact_outcome_report)
+
+    def accept_full_reaudit(
+        self,
+        *,
+        report: str,
+        report_refs: frozenset[str],
+        fresh_cr_severities: tuple[FreshCRSeverity, ...],
+        snapshot: IterationSnapshot,
+        entering_ref_accounting: tuple[EnteringRefAccounting, ...] = (),
+        recurrence_refs: frozenset[str] = frozenset(),
+        guide: str | None = None,
+        target_cards: frozenset[str] = frozenset(),
+        guide_source_reports: frozenset[str] = frozenset(),
+        prior_open_ref_accounting: tuple[PriorOpenRefAccounting, ...] = (),
+        prior_open_recurrence_links: tuple[PriorOpenRecurrenceLink, ...] = (),
+        card_sources: Mapping[
+            str, frozenset[str] | set[str] | tuple[str, ...]
+        ] = MappingProxyType({}),
+        invocation_interface_cards: frozenset[str] = frozenset(),
+    ) -> BlockedHandover | None:
+        """Accept the fresh closing audit required by a ``full`` pipeline.
+
+        The delivery oracle deliberately stays in ``OUTCOME`` after its queue drains.
+        A full-cycle driver calls this method instead of ``declare_success``.  A clean
+        re-audit closes the machine; target CR findings replace the current delivery
+        root and guide while preserving the cycle-wide round, stall, and recurrence
+        counters.  The stored floor and complete typed fresh-row classifications,
+        not caller-selected refs, derive that target.  No second state store or
+        nested five-round budget is created.
+        """
+
+        if not self.requires_closing_reaudit:
+            raise TransitionViolation(
+                "a closing re-audit is legal only for a full pipeline"
+            )
+        if self.phase is not Phase.OUTCOME or not self.outcomes.empty:
+            raise TransitionViolation(
+                "full re-audit requires drained outcomes after cumulative clean"
+            )
+        exact_entering_ref_accounting = _normalise_entering_ref_accounting(
+            entering_ref_accounting,
+            boundary="accept_full_reaudit entering-ref accounting",
+        )
+        exact_prior_open_ref_accounting = _normalise_prior_open_ref_accounting(
+            prior_open_ref_accounting,
+            boundary="accept_full_reaudit prior-open CR accounting",
+        )
+        exact_prior_open_recurrence_links = _normalise_prior_open_recurrence_links(
+            prior_open_recurrence_links,
+            boundary="accept_full_reaudit prior-open recurrence links",
+        )
+        exact_fresh_cr_severities = _normalise_fresh_cr_severities(
+            fresh_cr_severities,
+            boundary="accept_full_reaudit fresh CR severity evidence",
+        )
+        exact_card_sources = _normalise_card_source_mapping(
+            card_sources,
+            boundary="accept_full_reaudit",
+            source_prefix="CR-",
+        )
+        exact_cards_argument = _normalise_ref_set(
+            target_cards,
+            boundary="accept_full_reaudit",
+            label="target cards",
+            prefix="IMPL-",
+        )
+        exact_interface_cards = _normalise_ref_set(
+            invocation_interface_cards,
+            boundary="accept_full_reaudit",
+            label="invocation interface cards",
+            prefix="IMPL-",
+        )
+        snapshot = self._require_next_snapshot(snapshot, enforce_target_lineage=False)
+        exact_report = _exact_markdown_path(
+            report,
+            kind="full re-audit report",
+            marker="code-review-report-v",
+        )
+        report_version = _code_review_version(
+            exact_report, kind="full closing re-audit report"
+        )
+        if self._current_audit_version is None or self._current_audit_report is None:
+            raise EvidenceViolation("full re-audit lost its opening audit lineage")
+        if (
+            exact_report == self._current_audit_report
+            or report_version != self._current_audit_version + 1
+        ):
+            raise EvidenceViolation(
+                "full re-audit must be the next immutable code-review version"
+            )
+        self._require_fresh_artifact_path(exact_report, kind="full re-audit report")
+        if type(report_refs) is not frozenset:
+            raise EvidenceViolation("full re-audit report refs must be a frozenset")
+        exact_report_refs = frozenset(
+            _exact_ref(ref, prefix="CR-") for ref in report_refs
+        )
+        if any(ref.rpartition("#")[0] != exact_report for ref in exact_report_refs):
+            raise EvidenceViolation(
+                "every full re-audit ref must belong to its exact report"
+            )
+        if {row.ref for row in exact_fresh_cr_severities} != set(exact_report_refs):
+            raise EvidenceViolation(
+                "full re-audit fresh CR severity evidence must cover every exact "
+                "report ref"
+            )
+        if (
+            type(self.pointers.severity_floor) is not SeverityFloor
+            or self.pointers.severity_floor is not self.severity_floor
+        ):
+            raise EvidenceViolation("full pipeline lost its stored severity floor")
+        exact_targets = _targets_at_or_above_floor(
+            exact_fresh_cr_severities,
+            floor=self.pointers.severity_floor,
+        )
+        if snapshot.target_subset != exact_targets:
+            raise ScopeViolation(
+                "full re-audit target subset must equal its at-or-above-floor CR refs"
+            )
+        if {item.ref for item in exact_entering_ref_accounting} != set(
+            snapshot.entered
+        ):
+            raise EvidenceViolation(
+                "every full re-audit ref requires exact subject/cycle/cost accounting"
+            )
+        exact_recurrence_refs = frozenset(
+            _exact_ref(ref, prefix="CR-") for ref in recurrence_refs
+        )
+        if exact_recurrence_refs - snapshot.entered:
+            raise EvidenceViolation(
+                "full re-audit recurrence refs must be entering refs"
+            )
+        if snapshot.entered != exact_report_refs:
+            unexpected = snapshot.entered - exact_report_refs
+            if unexpected:
+                self.pointers = replace(
+                    self.pointers,
+                    global_open_set=snapshot.open_set,
+                    global_left=snapshot.left,
+                    global_entered=snapshot.entered,
+                    target_open_refs=exact_targets,
+                    target_subset=exact_targets,
+                    entering_ref_accounting=exact_entering_ref_accounting,
+                )
+                self._last_ledger_iteration = snapshot.iteration
+                self._empty_left_streak = (
+                    self._empty_left_streak + 1 if not snapshot.left else 0
+                )
+                handover = self.stop(
+                    StopReason.SCOPE_GATE,
+                    triggering_evidence=(
+                        f"entered({snapshot.iteration}) outside the exact full "
+                        "re-audit report: " + ", ".join(sorted(unexpected))
+                    ),
+                    next_action="operator must explicitly approve a new scoped run",
+                )
+                self._remember_artifact_path(exact_report)
+                return handover
+            raise EvidenceViolation(
+                "every ref from the fresh full re-audit must enter its ledger observation"
+            )
+        next_empty_left_streak = self._empty_left_streak + 1 if not snapshot.left else 0
+
+        def commit_snapshot() -> None:
+            self.pointers = replace(
+                self.pointers,
+                global_open_set=snapshot.open_set,
+                global_left=snapshot.left,
+                global_entered=snapshot.entered,
+                target_open_refs=exact_targets,
+                target_subset=exact_targets,
+                entering_ref_accounting=exact_entering_ref_accounting,
+            )
+            self._last_ledger_iteration = snapshot.iteration
+            self._empty_left_streak = next_empty_left_streak
+
+        if exact_recurrence_refs:
+            commit_snapshot()
+            handover = self.stop(
+                StopReason.RECURRENCE,
+                triggering_evidence=(
+                    "non-converging full re-audit subjects: "
+                    + ", ".join(sorted(exact_recurrence_refs))
+                ),
+                next_action="operator must decide whether the subject gets another cycle",
+            )
+            self._remember_artifact_path(exact_report)
+            return handover
+        if next_empty_left_streak >= self.GLOBAL_STALL_WINDOW:
+            commit_snapshot()
+            handover = self.stop(
+                StopReason.STALL,
+                triggering_evidence=(
+                    f"global left(n) was empty for {next_empty_left_streak} "
+                    "consecutive ledger observations"
+                ),
+                next_action="operator must re-scope or end the work",
+            )
+            self._remember_artifact_path(exact_report)
+            return handover
+
+        exact_guide: str | None = None
+        exact_cards: frozenset[str] = frozenset()
+        normalised_sources: dict[str, frozenset[str]] = {}
+        linked_recurrence_refs: frozenset[str] = frozenset()
+        if not exact_targets:
+            if (
+                guide is not None
+                or exact_cards_argument
+                or guide_source_reports
+                or exact_prior_open_ref_accounting
+                or exact_prior_open_recurrence_links
+                or exact_card_sources
+                or exact_interface_cards
+            ):
+                raise ScopeViolation(
+                    "a clean full re-audit with no target findings must not invent a guide"
+                )
+        else:
+            if guide is None:
+                raise EvidenceViolation(
+                    "target findings from a full re-audit require a new exact impl-guide"
+                )
+            exact_guide = _exact_markdown_path(guide, kind="full re-audit guide")
+            if exact_guide in self._seen_guides:
+                raise EvidenceViolation(
+                    "target findings from a full re-audit require a new guide"
+                )
+            if exact_guide == exact_report:
+                raise EvidenceViolation(
+                    "full re-audit guide must not collide with its fresh report"
+                )
+            self._require_fresh_artifact_path(exact_guide, kind="full re-audit guide")
+            exact_guide_sources = frozenset(
+                _exact_markdown_path(source, kind="full re-audit guide source")
+                for source in guide_source_reports
+            )
+            if exact_guide_sources != frozenset({exact_report}):
+                raise EvidenceViolation(
+                    "full re-audit guide Handoff sources must equal the exact fresh report"
+                )
+            exact_cards = exact_cards_argument
+            if not exact_cards:
+                raise ScopeViolation("a target full re-audit guide must contain cards")
+            if {card.rpartition("#")[0] for card in exact_cards} != {exact_guide}:
+                raise ScopeViolation(
+                    "every full re-audit card must belong to the new exact guide"
+                )
+            if set(exact_card_sources) != set(exact_cards):
+                raise EvidenceViolation(
+                    "full re-audit card sources must cover every new target card"
+                )
+            entering_subjects = {
+                item.ref: item.subject for item in exact_entering_ref_accounting
+            }
+            prior_open_subjects: dict[str, str] = {}
+            for item in exact_prior_open_ref_accounting:
+                if item.ref in prior_open_subjects:
+                    raise EvidenceViolation(
+                        "full re-audit prior-open CR accounting must be unique"
+                    )
+                prior_open_subjects[item.ref] = item.subject
+            stored_prior_crs = frozenset(
+                ref
+                for ref in self.pointers.global_open_set
+                if ref.rpartition("#")[2].startswith("CR-")
+            )
+            if set(prior_open_subjects) != set(stored_prior_crs):
+                raise EvidenceViolation(
+                    "full re-audit prior-open CR accounting must cover every CR "
+                    "in stored O(n-1)"
+                )
+            required_recurrence_pairs = frozenset(
+                (current_ref, prior_ref)
+                for current_ref in exact_targets
+                for prior_ref, prior_subject in prior_open_subjects.items()
+                if entering_subjects[current_ref] == prior_subject
+            )
+            recurrence_pairs = {
+                (link.current_ref, link.prior_ref)
+                for link in exact_prior_open_recurrence_links
+            }
+            if len(recurrence_pairs) != len(exact_prior_open_recurrence_links):
+                raise EvidenceViolation("full re-audit recurrence links must be unique")
+            if any(
+                link.current_ref not in exact_targets
+                or entering_subjects.get(link.current_ref) != link.subject
+                or prior_open_subjects.get(link.prior_ref) != link.subject
+                for link in exact_prior_open_recurrence_links
+            ):
+                raise ScopeViolation(
+                    "each prior recurrence must bind open prior and fresh target CRs "
+                    "with the same accounted subject"
+                )
+            if recurrence_pairs != set(required_recurrence_pairs):
+                raise EvidenceViolation(
+                    "full re-audit recurrence links must exhaustively cover every "
+                    "same-subject prior-open CR"
+                )
+            linked_recurrence_refs = frozenset(
+                current_ref for current_ref, _ in required_recurrence_pairs
+            )
+            exact_prior_sources = frozenset(
+                prior_ref for _, prior_ref in required_recurrence_pairs
+            )
+            allowed_card_sources = exact_targets | exact_prior_sources
+            normalised_sources = dict(exact_card_sources)
+            if any(
+                not sources or sources - allowed_card_sources
+                for sources in normalised_sources.values()
+            ):
+                raise ScopeViolation(
+                    "full re-audit cards may source only fresh targets and declared open recurrences"
+                )
+            for sources in normalised_sources.values():
+                fresh_sources = sources & exact_targets
+                if not fresh_sources:
+                    raise ScopeViolation(
+                        "every full re-audit card must source at least one fresh target"
+                    )
+                for prior_source in sources & exact_prior_sources:
+                    if not any(
+                        (fresh_source, prior_source) in recurrence_pairs
+                        for fresh_source in fresh_sources
+                    ):
+                        raise ScopeViolation(
+                            "a prior recurrence may accompany only its linked fresh same-subject target"
+                        )
+            for current_ref, prior_ref in required_recurrence_pairs:
+                if not any(
+                    {current_ref, prior_ref} <= set(sources)
+                    for sources in normalised_sources.values()
+                ):
+                    raise EvidenceViolation(
+                        "every prior recurrence must share a card-source row with "
+                        "its linked fresh target"
+                    )
+            if set().union(*normalised_sources.values()) != set(allowed_card_sources):
+                raise EvidenceViolation(
+                    "the new full re-audit guide must plan every target and declared open recurrence"
+                )
+            if exact_interface_cards - exact_cards:
+                raise ScopeViolation(
+                    "full re-audit interface cards must belong to the new guide"
+                )
+
+        # Explicit terminal gates above may consume an observation before guide
+        # evidence validates. A link-derived recurrence instead reaches here only
+        # after its exhaustive evidence validates, preserving an atomic retry.
+        if linked_recurrence_refs:
+            commit_snapshot()
+            handover = self.stop(
+                StopReason.RECURRENCE,
+                triggering_evidence=(
+                    "non-converging full re-audit subjects: "
+                    + ", ".join(sorted(linked_recurrence_refs))
+                ),
+                next_action="operator must decide whether the subject gets another cycle",
+            )
+            self._remember_artifact_path(exact_report)
+            return handover
+        commit_snapshot()
+
+        if not exact_targets:
+            self._current_audit_report = exact_report
+            self._current_audit_version = report_version
+            self.closing_reaudit_report = exact_report
+            self.declare_success()
+            self._remember_artifact_path(exact_report)
+            return None
+
+        assert exact_guide is not None
+
+        carried_round = self.pointers.delivery_round
+        self.target_cards = exact_cards
+        self.target_findings = exact_targets
+        self.latest_measured_outcomes = {}
+        self.cumulative_outcomes = {}
+        self.open_target_ivs = {}
+        self._latest_implementation = None
+        self._last_verified_implementation_order = 0
+        self._last_global_checks = None
+        self._outcome_closing_head = None
+        self._current_audit_report = exact_report
+        self._current_audit_version = report_version
+        self._seen_guides.add(exact_guide)
+        self._remember_artifact_path(exact_report)
+        self._remember_artifact_path(exact_guide)
+        self.closing_reaudit_report = None
+        self.outcomes = OutcomeQueue.from_roots((exact_report,))
+        self.pointers = replace(
+            self.pointers,
+            root_sources=(exact_report,),
+            work_source=exact_report,
+            effect_source=None,
+            closure_guide=exact_guide,
+            current_guide=exact_guide,
+            pending_implementation_attempt=None,
+            latest_implementation_report=None,
+            verification_chain_head=None,
+            outcome_pending=(exact_report,),
+            effect_queue=(),
+            current_effect_source=None,
+            repair_cards=frozenset(),
+            invocation_interface_cards=exact_interface_cards,
+            target_open_refs=exact_targets,
+            target_subset=exact_targets,
+            delivery_round=carried_round,
+        )
+        self.phase = Phase.IMPLEMENT
+        return None
 
     def stop(
         self,
@@ -2120,6 +3603,10 @@ class DeliveryPhaseMachine:
         if self.phase is not Phase.OUTCOME or not self.outcomes.empty:
             raise TransitionViolation(
                 "success requires completed outcomes after a cumulative clean chain"
+            )
+        if self.requires_closing_reaudit and self.closing_reaudit_report is None:
+            raise TransitionViolation(
+                "full pipeline success requires an accepted closing fresh re-audit"
             )
         if self.pointers.target_open_refs:
             raise TransitionViolation(

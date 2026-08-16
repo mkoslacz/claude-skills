@@ -99,7 +99,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from tests.support import load_guard
 
@@ -139,9 +139,90 @@ CONDITION_MARKERS = frozenset(
 
 GUARD = load_guard("finding_guard_behaviour")
 
+LCR_11_AUDIT = ROOT / "docs" / "audits" / "latest-changes-review-20260816-0922.md"
 
-def load_fixture(name: str) -> dict:
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+class DeliveryRemeasurement(TypedDict):
+    previous_measured_max_bytes: int
+    current_measured_max_bytes: int
+    delta_bytes: int
+    component_deltas: dict[str, int]
+
+
+DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
+    "LCR-11": {
+        "previous_measured_max_bytes": 93_709,
+        "current_measured_max_bytes": 94_758,
+        "delta_bytes": 1_049,
+        "component_deltas": {
+            "references/runtime-execution.md": 983,
+            "impl-verify/SKILL.md": 66,
+        },
+    },
+    "post-LCR runtime/resume": {
+        "previous_measured_max_bytes": 94_758,
+        "current_measured_max_bytes": 95_258,
+        "delta_bytes": 500,
+        "component_deltas": {"post-LCR runtime/resume remediation": 500},
+    },
+    "latest": {
+        "previous_measured_max_bytes": 95_258,
+        "current_measured_max_bytes": 95_891,
+        "delta_bytes": 633,
+        "component_deltas": {
+            "final autonomous-cycle contract consolidation": 633,
+        },
+    },
+}
+
+
+def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
+    """Return every delivery history fact a single rationale failed to carry.
+
+    `current_remeasure` and `latest_remeasurement_rationale` are independently
+    user-facing evidence. Concatenating them let one silently borrow an old delta from
+    the other, so each one must say every retained transition and component itself.
+    """
+    defects: list[str] = []
+    for label, record in DELIVERY_REMEASUREMENT_HISTORY.items():
+        previous = record["previous_measured_max_bytes"]
+        current = record["current_measured_max_bytes"]
+        delta = record["delta_bytes"]
+        transition = f"{previous:,} -> {current:,} B"
+        delta_literal = f"+{delta:,} B"
+        if transition not in rationale:
+            defects.append(f"{label}: missing transition {transition}")
+        if delta_literal not in rationale:
+            defects.append(f"{label}: missing delta {delta_literal}")
+        for component, component_delta in record["component_deltas"].items():
+            component_literal = f"+{component_delta:,} B"
+            component_and_delta = re.compile(
+                rf"(?:{re.escape(component)}.{{0,96}}{re.escape(component_literal)}|"
+                rf"{re.escape(component_literal)}.{{0,96}}{re.escape(component)})"
+            )
+            if not component_and_delta.search(rationale):
+                defects.append(
+                    f"{label}: missing component arithmetic "
+                    f"{component} {component_literal}"
+                )
+    return defects
+
+
+def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Fail closed: JSON's last-key-wins behavior is not valid fixture metadata."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def load_fixture(name: str) -> dict[str, Any]:
+    return json.loads(
+        (FIXTURES / name).read_text(encoding="utf-8"),
+        object_pairs_hook=_json_object_without_duplicate_keys,
+    )
 
 
 def skill_files() -> dict[str, Path]:
@@ -408,6 +489,106 @@ class RoutingTests(unittest.TestCase):
             with self.subTest(skill=skill):
                 self.assertGreater(len(words), 10, f"{skill} description is too thin")
 
+    def test_raw_duplicate_language_key_is_rejected_before_routing(self) -> None:
+        """A later duplicate must not silently overwrite a brief's declared language."""
+        duplicate_language = '{"brief":"test","language":"en","language":"pl"}'
+        with self.assertRaisesRegex(ValueError, r"duplicate JSON key 'language'"):
+            json.loads(
+                duplicate_language,
+                object_pairs_hook=_json_object_without_duplicate_keys,
+            )
+
+    def test_recorded_routing_measurement_equals_the_live_corpus(self) -> None:
+        """The fixture's headline is evidence, not an unchecked historical caption."""
+        briefs = self.fixture["briefs"]
+        threshold = self.fixture["claim_threshold"]
+        omissions = 0
+        false_claims = 0
+        strongest_competitor = 0.0
+        for case in briefs:
+            ranking = rank_skills(case["brief"], self.corpus)
+            winner, top_score = ranking[0]
+            known_limit = case.get("known_limit")
+            if not known_limit and (winner not in case["expected"] or top_score <= 0):
+                omissions += 1
+            allowed = set(case["expected"]) | set(case.get("allowances", {}))
+            if known_limit:
+                allowed.add(known_limit["measured_winner"])
+            for skill, score in ranking:
+                if skill in allowed:
+                    continue
+                ratio = score / top_score if top_score else 0.0
+                strongest_competitor = max(strongest_competitor, ratio)
+                if ratio >= threshold:
+                    false_claims += 1
+
+        language_counts = {
+            language: sum(case["language"] == language for case in briefs)
+            for language in ("en", "pl")
+        }
+        live = {
+            "briefs": len(briefs),
+            "single_owner_briefs": sum(len(case["expected"]) == 1 for case in briefs),
+            "polish_briefs": language_counts["pl"],
+            "language_counts": language_counts,
+            "paraphrase_briefs": sum(bool(case.get("paraphrase")) for case in briefs),
+            "known_limits": sum(bool(case.get("known_limit")) for case in briefs),
+            "omissions": omissions,
+            "false_claims": false_claims,
+            "strongest_competitor_ratio": round(strongest_competitor, 3),
+        }
+        recorded = self.fixture["measured"]
+        self.assertEqual(
+            live,
+            {key: recorded[key] for key in live},
+            "routing-briefs.json's recorded measurement is stale",
+        )
+
+    def test_every_brief_declares_one_supported_language(self) -> None:
+        language_rule = self.fixture["language_rule"].casefold()
+        self.assertIn("only language classifier", language_rule)
+        self.assertIn("non-ascii", language_rule)
+        self.assertIn("punctuation", language_rule)
+        self.assertIn("never infer", language_rule)
+        languages = {case.get("language") for case in self.fixture["briefs"]}
+        self.assertEqual(languages, {"en", "pl"})
+        self.assertTrue(
+            all(case.get("language") in {"en", "pl"} for case in self.fixture["briefs"])
+        )
+
+    def test_typographic_punctuation_does_not_classify_a_brief_language(
+        self,
+    ) -> None:
+        punctuation_cases = [
+            case for case in self.fixture["briefs"] if "—" in case["brief"]
+        ]
+        by_language = {
+            language: [
+                case for case in punctuation_cases if case["language"] == language
+            ]
+            for language in ("en", "pl")
+        }
+        self.assertTrue(
+            by_language["en"],
+            "the corpus needs an English em-dash counterexample",
+        )
+        self.assertTrue(
+            by_language["pl"],
+            "the corpus needs a Polish em-dash counterexample",
+        )
+        self.assertEqual(
+            {case["language"] for case in punctuation_cases},
+            {"en", "pl"},
+            "typographic punctuation must not override explicit language metadata",
+        )
+
+    def test_ascii_polish_brief_keeps_its_explicit_language_identity(self) -> None:
+        """LCR-10: lack of diacritics is not evidence that a Polish brief is English."""
+        brief = "dobra sciagnij komentarze przejrzyj i zrob z tego petle goal"
+        matching = [case for case in self.fixture["briefs"] if case["brief"] == brief]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]["language"], "pl")
+
     def test_expected_owner_wins_every_brief(self) -> None:
         """Omission must be zero: the declared owner ranks first on its own brief.
 
@@ -570,12 +751,12 @@ class RoutingTests(unittest.TestCase):
         polish = {
             case["family"]
             for case in self.fixture["briefs"]
-            if any(ord(char) > 127 for char in case["brief"])
+            if case["language"] == "pl"
         }
         self.assertEqual(
             polish,
             set(families),
-            "every family needs at least one brief with non-ASCII (Polish) tokens",
+            "every family needs at least one brief explicitly labelled pl",
         )
 
     def test_every_family_and_every_installed_skill_is_accounted_for(self) -> None:
@@ -921,6 +1102,89 @@ class ContextCostTests(unittest.TestCase):
                     f"{live_max_skill} ({live_max_bytes} B), but context-budget.json "
                     f"still records measured_max_skill as "
                     f"{recorded['measured_max_skill']}.",
+                )
+
+    def test_delivery_remeasurement_delta_matches_structured_component_arithmetic(
+        self,
+    ) -> None:
+        """LCR-11: retain the audited history, not merely self-consistent sums."""
+        delivery = self.budget["families"]["delivery"]
+        records = {
+            "latest": delivery["latest_remeasurement"],
+            "post-LCR runtime/resume": delivery[
+                "post_lcr_runtime_resume_remeasurement"
+            ],
+            "LCR-11": delivery["lcr_11_remeasurement"],
+        }
+        for label, expected in DELIVERY_REMEASUREMENT_HISTORY.items():
+            with self.subTest(remeasurement=label):
+                remeasurement = records[label]
+                self.assertEqual(remeasurement, expected)
+                previous = expected["previous_measured_max_bytes"]
+                current = expected["current_measured_max_bytes"]
+                delta = expected["delta_bytes"]
+                components = expected["component_deltas"]
+                self.assertEqual(current - previous, delta)
+                self.assertEqual(sum(components.values()), delta)
+
+        self.assertEqual(
+            delivery["measured_max_bytes"],
+            DELIVERY_REMEASUREMENT_HISTORY["latest"]["current_measured_max_bytes"],
+        )
+        self.assertEqual(delivery["measured_max_skill"], "review-cycle")
+        self.assertEqual(
+            invocation_bytes(delivery["measured_max_skill"]),
+            delivery["measured_max_bytes"],
+            "the recorded delivery maximum must still be the live maximum's value",
+        )
+
+        audit = read(LCR_11_AUDIT)
+        for evidence in (
+            "The baseline was 93,709 B, so the actual mandatory-path delta is 1,049 B",
+            "`runtime-execution.md` +983 B",
+            "`impl-verify/SKILL.md` +66 B",
+            "compare 93,709 → 94,758 and component file sizes",
+        ):
+            with self.subTest(audit_evidence=evidence):
+                self.assertIn(evidence, audit)
+
+        latest = DELIVERY_REMEASUREMENT_HISTORY["latest"]
+        post_lcr = DELIVERY_REMEASUREMENT_HISTORY["post-LCR runtime/resume"]
+        lcr_11 = DELIVERY_REMEASUREMENT_HISTORY["LCR-11"]
+        self.assertEqual(
+            post_lcr["previous_measured_max_bytes"],
+            lcr_11["current_measured_max_bytes"],
+            "the post-LCR record must begin at the audited LCR-11 maximum",
+        )
+        self.assertEqual(
+            latest["previous_measured_max_bytes"],
+            post_lcr["current_measured_max_bytes"],
+            "the latest record must begin at the post-LCR maximum",
+        )
+        rationales = {
+            "current remeasure": self.budget["current_remeasure"],
+            "delivery latest remeasurement": delivery["latest_remeasurement_rationale"],
+        }
+        for rationale_name, rationale in rationales.items():
+            with self.subTest(rationale=rationale_name):
+                self.assertEqual(
+                    delivery_remeasurement_rationale_defects(rationale),
+                    [],
+                    f"{rationale_name} must independently carry every retained "
+                    "delivery remeasurement transition and component arithmetic",
+                )
+
+        # Mutation control: the other rationale remains clean, but removing a
+        # historical transition from either one must fail that one on its own.
+        historical_transition = "93,709 -> 94,758 B"
+        for rationale_name, rationale in rationales.items():
+            mutated = rationale.replace(historical_transition, "history omitted", 1)
+            with self.subTest(rationale_mutation=rationale_name):
+                self.assertNotEqual(mutated, rationale)
+                self.assertTrue(
+                    delivery_remeasurement_rationale_defects(mutated),
+                    "the mutation must fail independently instead of borrowing the "
+                    "transition from the other documented rationale",
                 )
 
     def test_the_mandatory_path_excludes_conditional_references(self) -> None:
@@ -2368,10 +2632,8 @@ class UntrustedContentWiringTests(unittest.TestCase):
 
 # The launch itself. Bounded to one sentence's worth of words so "how many agents to
 # launch" and "launching anything" — both live in `start-impl` — do not read as launches.
-# `spawn` is deliberately absent: `start-impl`'s single-workstream fallback is phrased
-# "without spawning sub-agents" and `review-cycle` says it "never spawns an agent", so
-# admitting that verb would put the two skills that state they do *not* fan out into the
-# obligated set.
+# `spawn` is deliberately absent: `start-impl`'s single-workstream fallback says "without
+# spawning sub-agents", so admitting that verb would classify a negative as a launch.
 LAUNCHES_AGENTS = re.compile(
     r"\blaunch(?:es|ing)?\b[^.\n]{0,40}?\b(?:sub-?)?agents?\b", re.I
 )
@@ -2382,6 +2644,7 @@ LAUNCHES_AGENTS = re.compile(
 # hands nothing to anyone.
 AGENT_BRIEF = re.compile(
     r"\beach\s+(?:launched\s+)?(?:sub-?)?agent\s+(?:gets|receives|is\s+given)\b"
+    r"|\beach\s+receives\b"
     r"|\b(?:give|provide|hand|pass)\s+each\s+(?:sub-?)?agent\b",
     re.I,
 )
@@ -2390,7 +2653,13 @@ AGENT_BRIEF = re.compile(
 # floor still catches is a pattern that quietly stops matching and leaves the sweep above
 # passing with nothing to judge.
 AGENT_BRIEF_FLOOR = frozenset(
-    {"extended-code-review", "redo-code-review", "start-impl", "vault-review"}
+    {
+        "extended-code-review",
+        "redo-code-review",
+        "review-cycle",
+        "start-impl",
+        "vault-review",
+    }
 )
 
 
@@ -2500,11 +2769,16 @@ class AgentBriefBoundaryTests(unittest.TestCase):
     def reference_text(self) -> str:
         return read(REFERENCES / UNTRUSTED_CONTENT)
 
+    def invocation_texts(self) -> dict[str, str]:
+        texts = skill_texts()
+        texts["review-cycle"] = invocation_text("review-cycle")
+        return texts
+
     def launchers(self, skills: dict[str, str]) -> set[str]:
         return {skill for skill, text in skills.items() if agent_launch_briefs(text)}
 
     def test_no_installed_launch_brief_omits_the_boundary(self) -> None:
-        defects = agent_brief_defects(skill_texts(), self.reference_text())
+        defects = agent_brief_defects(self.invocation_texts(), self.reference_text())
         self.assertEqual(defects, {}, "\n".join(defects.values()))
 
     def test_the_launch_set_covers_every_brief_the_verification_measured(self) -> None:
@@ -2512,7 +2786,7 @@ class AgentBriefBoundaryTests(unittest.TestCase):
         `for f in extended-code-review redo-code-review vault-review start-impl; do
         grep -A14 "Each agent gets" $f/SKILL.md | grep -c untrusted-content; done`
         and got 0, 0, 0, 0; those four are the smallest honest floor available."""
-        launchers = self.launchers(skill_texts())
+        launchers = self.launchers(self.invocation_texts())
         self.assertLessEqual(
             AGENT_BRIEF_FLOOR,
             launchers,
@@ -2528,7 +2802,7 @@ class AgentBriefBoundaryTests(unittest.TestCase):
         Probing one would prove only that one line matters — the narrow-guard shape this
         repository has now shipped six times.
         """
-        texts = skill_texts()
+        texts = self.invocation_texts()
         reference = self.reference_text()
         launchers = self.launchers(texts)
         self.assertGreaterEqual(
@@ -2624,9 +2898,8 @@ class AgentBriefBoundaryTests(unittest.TestCase):
         )
 
     def test_a_skill_that_never_launches_agents_owes_no_brief(self) -> None:
-        """The half that keeps this from collapsing into "every skill": `review-cycle`
-        emits a plan naming agents and spawns none, and `start-impl`'s own fallback is
-        phrased "without spawning sub-agents"."""
+        """The half that keeps this from collapsing into "every skill": a plan-only
+        emitter may name agents a later run would launch without launching them now."""
         text = (
             "# Probe\n\n## Step\n\n"
             "Read `docs/audits/report.md`. Emit a plan naming the agents a later "

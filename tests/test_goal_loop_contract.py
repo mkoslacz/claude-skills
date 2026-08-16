@@ -31,14 +31,27 @@ points (== characters here, since this repository's Markdown ships NFC), never
 
 from __future__ import annotations
 
+import hashlib
+import io
+import posixpath
 import re
+import subprocess
+import tarfile
+import tempfile
 import unittest
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import ClassVar
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
 from tests.contract_support import (
     ROOT,
     active_instruction_markdown,
+    markdown_blocks,
+    section_body,
     tracked_markdown_records,
 )
 from tests.support import load_guard
@@ -60,7 +73,581 @@ GOAL_CONDITION_CHAR_BOUND = 4000
 BOUND_WORDING = re.compile(r"4,?000\s*char", re.IGNORECASE)
 
 GOAL_DOC_PATTERN = re.compile(r"docs/impl-guides/[^/]+-goal\.md$")
+GOAL_PACKAGE_PATH = re.compile(r"docs/impl-guides/[^/]+\.md\Z")
+FIRST_GUIDE_PATH = re.compile(r"docs/impl-guides/[^/]*-impl-guide[^/]*\.md\Z")
+PARENT_CYCLE_PATH = re.compile(r"docs/impl-guides/review-cycle-[^/]+\.md\Z")
 BC_ID = re.compile(r"BC-(\d+)")
+
+SEVERITY_FLOORS = frozenset({"critical", "medium", "low"})
+START_PROFILES = frozenset({"default", "promoted"})
+STANDALONE_PARENT_CYCLE = "none — standalone goal"
+STANDALONE_PARENT_CYCLE_SURFACES = frozenset(
+    {"goal doc", "guide", "first guide", "current guide"}
+)
+
+GOAL_PACKAGE_ATTRIBUTES = (
+    "goal_doc",
+    "first_guide",
+    "parent_cycle",
+    "severity_floor",
+    "start_profile",
+)
+GOAL_PACKAGE_LABELS = {
+    "goal_doc": "Goal doc",
+    "first_guide": "First guide",
+    "parent_cycle": "Parent cycle",
+    "severity_floor": "Severity floor",
+    "start_profile": "Start profile",
+}
+GOAL_PACKAGE_MISMATCH_VALUES = {
+    "goal_doc": "docs/impl-guides/forked-goal.md",
+    "first_guide": "docs/impl-guides/forked-first-impl-guide.md",
+    "parent_cycle": "docs/impl-guides/review-cycle-forked-parent.md",
+    "severity_floor": "critical",
+    "start_profile": "default",
+}
+SECOND_GENERATION_SURFACES = (
+    "goal doc",
+    "first guide",
+    "parent cycle",
+    "current guide",
+    "implementation report",
+    "verification report",
+)
+FIRST_GENERATION_SURFACES = ("goal doc", "first guide", "parent cycle")
+
+# The instructions render these values, rather than merely naming their labels. A
+# wrong placeholder is a package fork disguised as a template edit, so each one is
+# pinned before the rendered Markdown is fed through the same tuple resolver as an
+# emitted package.
+GOAL_PACKAGE_TEMPLATE_VALUES = {
+    "goal doc": {
+        "goal_doc": "{this exact goal-doc path}",
+        "first_guide": "{path to the iteration-0 impl-guide}",
+        "parent_cycle": "{exact Review Cycle plan path | none — standalone goal}",
+        "severity_floor": "{critical | medium | low}",
+        "start_profile": "{default | promoted, copied from the first guide}",
+    },
+    "guide": {
+        "goal_doc": "{exact stable goal-doc path; in-loop guides only}",
+        "first_guide": "{exact iteration-0 guide path; in-loop guides only}",
+        "parent_cycle": (
+            "{exact Review Cycle plan path | none — standalone goal; "
+            "in-loop guides only}"
+        ),
+        "severity_floor": "{critical | medium | low}",
+        "start_profile": "{default | promoted}",
+    },
+    "implementation report": {
+        "goal_doc": "{exact Goal doc | none}",
+        "first_guide": "{exact First guide | none}",
+        "parent_cycle": "{exact Parent cycle | none}",
+        "severity_floor": "{exact package floor}",
+        "start_profile": "{exact package profile}",
+    },
+    "verification report": {
+        "goal_doc": "{exact Goal doc | none}",
+        "first_guide": "{exact First guide | none}",
+        "parent_cycle": "{exact Parent cycle | none}",
+        "severity_floor": "{exact package floor}",
+        "start_profile": "{exact package profile}",
+    },
+    "parent cycle": {
+        "goal_doc": "{exact stable goal-doc path}",
+        "first_guide": "{exact iteration-0 guide path}",
+        "parent_cycle": "{this exact cycle-plan path}",
+        "severity_floor": "{critical | medium | low}",
+        "start_profile": "{default | promoted}",
+    },
+}
+
+
+@dataclass(frozen=True)
+class GoalPackageIdentity:
+    goal_doc: str
+    first_guide: str
+    parent_cycle: str
+    severity_floor: str
+    start_profile: str
+
+
+class GoalPackageResolutionBlocked(ValueError):
+    """A second-generation artifact cannot prove one stable Goal package."""
+
+
+LCR_LEGACY_PACKAGE_PATHS = {
+    "goal doc": (
+        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
+        "20260816-1155-goal.md"
+    ),
+    "first guide": (
+        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
+        "20260816-1155.md"
+    ),
+    "parent cycle": "docs/impl-guides/review-cycle-delivery-20260816-1155.md",
+}
+LCR_SUCCESSOR_PACKAGE_PATHS = {
+    "goal doc": (
+        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
+        "20260816-1314-goal.md"
+    ),
+    "first guide": (
+        "docs/impl-guides/latest-changes-review-20260816-0922-impl-guide-"
+        "20260816-1314.md"
+    ),
+    "parent cycle": "docs/impl-guides/review-cycle-delivery-20260816-1314.md",
+}
+LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH = (
+    "docs/impl-guides/review-cycle-delivery-20260816-1314-open-set.md"
+)
+LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT = "4b446a4f5b4cfde3659894067f4c9e663336f371"
+LCR_SUCCESSOR_OPEN_SET_SHA256 = (
+    "d6bfefe5115e6d276ab69f5764f7e875bd19fc3d618c51954a1c9a7b6d17094c"
+)
+MIGRATION_PREDECESSOR_ROW = re.compile(
+    r"^(?:(?:[-+*]|\d+[.)])\s+)?\*\*Migration predecessor:\*\*\s+(.+?)\s*$",
+    re.MULTILINE,
+)
+MIGRATION_ACTIVE_STATE_ROWS = (
+    "**Migration state:** active successor; predecessor is unattempted and never executable",
+    "**Status:** active successor; predecessor package superseded before any attempt",
+)
+
+
+def _open_refs_at_commit(commit: str) -> list[str]:
+    """Reconstruct the emitted ordered open set from one immutable Git tree."""
+    archive = subprocess.run(
+        [
+            "git",
+            "archive",
+            "--format=tar",
+            commit,
+            "docs/audits",
+            "docs/impl-guides",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="goal-loop-open-set-") as directory:
+        historical_root = Path(directory)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as snapshot:
+            snapshot.extractall(historical_root, filter="data")
+        analysis = GUARD.analyze(historical_root)
+        if analysis.errors:
+            raise AssertionError(
+                "canonical emission tree failed lifecycle parsing: "
+                + "; ".join(sorted(analysis.errors))
+            )
+        return [finding for _state, finding, _evidence in GUARD.open_findings(analysis)]
+
+
+def _migration_surface(path: str, markdown: str) -> str:
+    if path.endswith("-goal.md") or markdown.startswith("# Goal —"):
+        return "goal doc"
+    if path.rsplit("/", maxsplit=1)[-1].startswith(
+        "review-cycle-"
+    ) or markdown.startswith("# Cycle plan —"):
+        return "parent cycle"
+    return "first guide"
+
+
+ATTEMPT_MARKDOWN_PATH = re.compile(
+    r"(?<![A-Za-z0-9_])((?:\.{1,2}/)?(?:[A-Za-z0-9_.%~-]+/)*[A-Za-z0-9_.%~-]+\.md)(?:#[A-Za-z0-9_-]+)?"
+)
+ATTEMPT_REPORT_HEADING = re.compile(
+    r"^\s*#\s+Implementation(?: Verification)? Report\b", re.MULTILINE
+)
+
+
+def _canonical_attempt_path(destination: str, *, report_path: str) -> str | None:
+    """Resolve a Markdown destination to the repository identity it names.
+
+    Historical attempt reports use both repository-relative ``docs/...`` forms
+    and same-directory Markdown links. Treat ``./docs/...`` as an explicit
+    repository spelling; otherwise resolve a relative destination against the
+    report directory. External and non-Markdown destinations are not guide
+    identity evidence.
+    """
+
+    target = unquote(destination.strip())
+    if not target or "://" in target or target.startswith("/"):
+        return None
+    if "#" in target:
+        target = target.split("#", maxsplit=1)[0]
+    if not target.endswith(".md"):
+        return None
+    if target.startswith("./docs/"):
+        candidate = target[2:]
+    elif target.startswith("docs/"):
+        candidate = target
+    else:
+        candidate = f"{PurePosixPath(report_path).parent.as_posix()}/{target}"
+    canonical = posixpath.normpath(candidate)
+    return canonical if canonical.startswith("docs/") else None
+
+
+def _markdown_link_destinations(markdown: str) -> set[str]:
+    """Destinations after CommonMark unescapes punctuation and HTML entities."""
+    destinations = set()
+    for token in MarkdownIt("commonmark").parse(markdown):
+        for child in token.children or ():
+            if child.type != "link_open":
+                continue
+            if isinstance(href := child.attrGet("href"), str):
+                destinations.add(href)
+    return destinations
+
+
+def _attempt_report_legacy_guide_links(
+    path: str, markdown: str, legacy_guides: set[str]
+) -> set[str]:
+    """Fail closed on any canonical legacy-guide link in an attempt artifact."""
+    filename = path.rsplit("/", maxsplit=1)[-1]
+    is_attempt_report = (
+        "-impl-report-" in filename
+        or "-verify-report-" in filename
+        or ATTEMPT_REPORT_HEADING.search(markdown) is not None
+    )
+    if not is_attempt_report:
+        return set()
+    destinations = {
+        match.group(1) for match in ATTEMPT_MARKDOWN_PATH.finditer(markdown)
+    } | _markdown_link_destinations(markdown)
+    resolved_paths = {
+        resolved
+        for destination in destinations
+        if (resolved := _canonical_attempt_path(destination, report_path=path))
+        is not None
+    }
+    return {
+        legacy_guide for legacy_guide in legacy_guides if legacy_guide in resolved_paths
+    }
+
+
+def _migration_legacy_first_guides(predecessors: set[str]) -> set[str]:
+    """The one guide member of a three-root migration predecessor package."""
+    return {
+        predecessor
+        for predecessor in predecessors
+        if not GOAL_DOC_PATTERN.fullmatch(predecessor)
+        and not PARENT_CYCLE_PATH.fullmatch(predecessor)
+    }
+
+
+def _require_unique_active_migration_successors(
+    artifacts: Mapping[str, str],
+) -> dict[str, set[GoalPackageIdentity]]:
+    """Fail closed when any immutable predecessor has two active successor packages.
+
+    Each predecessor path is a key, rather than the rendered three-path row as one
+    opaque key. A later artifact therefore cannot evade the guard by dropping one
+    legacy path while still claiming to replace another member of the old package.
+    """
+    paths_by_predecessor: dict[str, dict[GoalPackageIdentity, set[str]]] = {}
+    legacy_first_guides: set[str] = set()
+    for path, markdown in artifacts.items():
+        predecessor_rows = MIGRATION_PREDECESSOR_ROW.findall(markdown)
+        if not predecessor_rows:
+            continue
+        if len(predecessor_rows) != 1:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {path} must carry exactly one Migration predecessor row"
+            )
+        active_states = [
+            state for state in MIGRATION_ACTIVE_STATE_ROWS if state in markdown
+        ]
+        if len(active_states) != 1:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {path} must declare exactly one active successor state"
+            )
+        predecessors = re.findall(r"`([^`]+)`", predecessor_rows[0])
+        if len(predecessors) != 3 or len(set(predecessors)) != 3:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {path} must name exactly three distinct migration predecessors"
+            )
+        legacy_first_guides.update(_migration_legacy_first_guides(set(predecessors)))
+        surface = _migration_surface(path, markdown)
+        identity = _read_goal_package_identity(markdown, surface=surface)
+        self_identity_attribute = {
+            "goal doc": "goal_doc",
+            "first guide": "first_guide",
+            "parent cycle": "parent_cycle",
+        }[surface]
+        if getattr(identity, self_identity_attribute) != path:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: active successor root surface does not self-identify: {path}"
+            )
+        for predecessor in predecessors:
+            paths_by_predecessor.setdefault(predecessor, {}).setdefault(
+                identity, set()
+            ).add(path)
+
+    for path, markdown in artifacts.items():
+        attempted_legacy_guides = _attempt_report_legacy_guide_links(
+            path, markdown, legacy_first_guides
+        )
+        if attempted_legacy_guides:
+            raise GoalPackageResolutionBlocked(
+                "BLOCKED: legacy first guide has implementation or verification evidence: "
+                f"{path} names {', '.join(sorted(attempted_legacy_guides))}"
+            )
+
+    successors_by_predecessor: dict[str, set[GoalPackageIdentity]] = {}
+    for predecessor, packages in paths_by_predecessor.items():
+        if len(packages) != 1:
+            raise GoalPackageResolutionBlocked(
+                "BLOCKED: Migration predecessor has multiple active successor packages: "
+                f"{predecessor}"
+            )
+        identity, root_paths = next(iter(packages.items()))
+        expected_root_paths = {
+            identity.goal_doc,
+            identity.first_guide,
+            identity.parent_cycle,
+        }
+        if root_paths != expected_root_paths:
+            raise GoalPackageResolutionBlocked(
+                "BLOCKED: active successor package must contain exactly its three root "
+                f"surfaces for migration predecessor: {predecessor}"
+            )
+        successors_by_predecessor[predecessor] = {identity}
+    return successors_by_predecessor
+
+
+def _goal_package_labels(surface: str) -> dict[str, str]:
+    labels = dict(GOAL_PACKAGE_LABELS)
+    if surface in {"guide", "first guide", "current guide"}:
+        # Guides call the cycle-wide severity floor their `Severity filter`; every
+        # other package surface calls the same value `Severity floor`.
+        labels["severity_floor"] = "Severity filter"
+    return labels
+
+
+def _is_canonical_impl_guides_path(value: str) -> bool:
+    """Accept one normalized, repository-relative Markdown path under impl-guides.
+
+    The resolver works from text that can name future artifacts, so existence is not a
+    parsing precondition. It does require a single normal path segment below the
+    repository-owned directory: an absolute path, traversal, extra directory, slash
+    normalization, or non-Markdown target is not a package identity.
+    """
+    if not GOAL_PACKAGE_PATH.fullmatch(value) or "\\" in value:
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and path.as_posix() == value
+        and path.parts[:2] == ("docs", "impl-guides")
+        and len(path.parts) == 3
+    )
+
+
+def _validate_goal_package_value(value: str, *, attribute: str, surface: str) -> None:
+    """Reject values that agree textually but cannot identify a legal package root."""
+    label = GOAL_PACKAGE_LABELS[attribute]
+    if attribute == "severity_floor":
+        if value not in SEVERITY_FLOORS:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {surface} has invalid {label} {value!r}; expected one of "
+                "critical, medium, low"
+            )
+        return
+    if attribute == "start_profile":
+        if value not in START_PROFILES:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {surface} has invalid {label} {value!r}; expected one of "
+                "default, promoted"
+            )
+        return
+
+    if attribute == "parent_cycle" and value == STANDALONE_PARENT_CYCLE:
+        if surface in STANDALONE_PARENT_CYCLE_SURFACES:
+            return
+        raise GoalPackageResolutionBlocked(
+            f"BLOCKED: {surface} may not use the standalone {label} sentinel"
+        )
+
+    if not _is_canonical_impl_guides_path(value):
+        raise GoalPackageResolutionBlocked(
+            f"BLOCKED: {surface} has invalid {label} path {value!r}; expected a "
+            "normalized repository-relative docs/impl-guides/*.md path"
+        )
+    if attribute == "goal_doc" and not GOAL_DOC_PATTERN.fullmatch(value):
+        raise GoalPackageResolutionBlocked(
+            f"BLOCKED: {surface} has invalid {label} path {value!r}; expected a "
+            "docs/impl-guides/*-goal.md path"
+        )
+    if attribute == "first_guide" and not FIRST_GUIDE_PATH.fullmatch(value):
+        raise GoalPackageResolutionBlocked(
+            f"BLOCKED: {surface} has invalid {label} path {value!r}; expected an "
+            "iteration-0 impl-guide path"
+        )
+    if attribute == "parent_cycle" and not PARENT_CYCLE_PATH.fullmatch(value):
+        raise GoalPackageResolutionBlocked(
+            f"BLOCKED: {surface} has invalid {label} path {value!r}; expected a "
+            "review-cycle plan path"
+        )
+
+
+def _read_goal_package_identity(markdown: str, *, surface: str) -> GoalPackageIdentity:
+    values: dict[str, str] = {}
+    labels = _goal_package_labels(surface)
+    for attribute in GOAL_PACKAGE_ATTRIBUTES:
+        label = labels[attribute]
+        matches = re.findall(
+            rf"^(?:-\s+)?\*\*{re.escape(label)}:\*\*\s+(.+?)\s*$",
+            markdown,
+            re.MULTILINE,
+        )
+        canonical_label = GOAL_PACKAGE_LABELS[attribute]
+        if len(matches) != 1:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {surface} must carry exactly one {canonical_label} value"
+            )
+        value = matches[0].strip()
+        if value.startswith("`") and value.endswith("`"):
+            value = value[1:-1]
+        if not value:
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: {surface} has an empty {canonical_label} value"
+            )
+        _validate_goal_package_value(value, attribute=attribute, surface=surface)
+        values[attribute] = value
+    return GoalPackageIdentity(
+        goal_doc=values["goal_doc"],
+        first_guide=values["first_guide"],
+        parent_cycle=values["parent_cycle"],
+        severity_floor=values["severity_floor"],
+        start_profile=values["start_profile"],
+    )
+
+
+def _render_goal_package_identity(
+    identity: GoalPackageIdentity, *, surface: str, generation: str
+) -> str:
+    labels = _goal_package_labels(surface)
+    lines = [f"# {generation} second-generation {surface}", ""]
+    for attribute in GOAL_PACKAGE_ATTRIBUTES:
+        value = getattr(identity, attribute)
+        if attribute in {"goal_doc", "first_guide", "parent_cycle"}:
+            value = f"`{value}`"
+        prefix = "- " if surface.endswith("report") else ""
+        lines.append(f"{prefix}**{labels[attribute]}:** {value}")
+    return "\n".join(lines)
+
+
+def _replace_goal_package_value(
+    markdown: str,
+    *,
+    surface: str,
+    attribute: str,
+    previous: str,
+    replacement: str,
+) -> str:
+    """Mutate one rendered metadata row without changing any other package evidence."""
+    label = _goal_package_labels(surface)[attribute]
+    previous_rendered = (
+        f"`{previous}`"
+        if attribute in {"goal_doc", "first_guide", "parent_cycle"}
+        else previous
+    )
+    replacement_rendered = (
+        f"`{replacement}`"
+        if attribute in {"goal_doc", "first_guide", "parent_cycle"}
+        else replacement
+    )
+    row = re.compile(
+        rf"^((?:-\s+)?\*\*{re.escape(label)}:\*\*\s+)"
+        rf"{re.escape(previous_rendered)}\s*$",
+        re.MULTILINE,
+    )
+    rewritten, count = row.subn(
+        lambda match: f"{match.group(1)}{replacement_rendered}", markdown, count=1
+    )
+    if count != 1:
+        raise AssertionError(
+            f"could not mutate one {label} row on {surface}: {previous!r}"
+        )
+    return rewritten
+
+
+def _second_generation_artifacts(
+    identity: GoalPackageIdentity, *, generation: str
+) -> dict[str, str]:
+    return {
+        surface: _render_goal_package_identity(
+            identity, surface=surface, generation=generation
+        )
+        for surface in SECOND_GENERATION_SURFACES
+    }
+
+
+def _resolve_goal_package_surfaces(
+    artifacts: Mapping[str, str], *, surfaces: tuple[str, ...]
+) -> GoalPackageIdentity:
+    missing_surfaces = set(surfaces) - set(artifacts)
+    if missing_surfaces:
+        raise GoalPackageResolutionBlocked(
+            "BLOCKED: incomplete Goal package surfaces: "
+            + ", ".join(sorted(missing_surfaces))
+        )
+    parsed = {
+        surface: _read_goal_package_identity(artifacts[surface], surface=surface)
+        for surface in surfaces
+    }
+    for attribute in GOAL_PACKAGE_ATTRIBUTES:
+        values = {getattr(identity, attribute) for identity in parsed.values()}
+        if len(values) != 1:
+            label = GOAL_PACKAGE_LABELS[attribute]
+            raise GoalPackageResolutionBlocked(
+                f"BLOCKED: Goal package {label} values disagree"
+            )
+    return parsed[surfaces[0]]
+
+
+def _resolve_second_generation_goal_package(
+    artifacts: Mapping[str, str],
+) -> GoalPackageIdentity:
+    return _resolve_goal_package_surfaces(
+        artifacts, surfaces=SECOND_GENERATION_SURFACES
+    )
+
+
+def _render_template_goal_package(
+    markdown: str, *, surface: str, identity: GoalPackageIdentity
+) -> str:
+    """Materialize one instruction template and reject a semantic placeholder drift."""
+    template_values = GOAL_PACKAGE_TEMPLATE_VALUES[surface]
+    labels = _goal_package_labels(surface)
+    rendered = markdown
+    for attribute in GOAL_PACKAGE_ATTRIBUTES:
+        label = labels[attribute]
+        placeholder = template_values[attribute]
+        marker = f"**{label}:** {placeholder}"
+        if rendered.count(marker) != 1:
+            raise GoalPackageResolutionBlocked(
+                "BLOCKED: "
+                f"{surface} template must carry exactly one {GOAL_PACKAGE_LABELS[attribute]} "
+                "placeholder"
+            )
+        rendered = rendered.replace(
+            marker,
+            f"**{label}:** {getattr(identity, attribute)}",
+            1,
+        )
+    return rendered
+
+
+def _guide_template_as_emission(markdown: str) -> str:
+    """Turn Step 6's documented literal rows into the guide they prescribe."""
+    emitted_lines: list[str] = []
+    for line in markdown.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("- `**") and stripped.endswith("`"):
+            stripped = stripped[3:-1]
+        emitted_lines.append(stripped)
+    return "\n".join(emitted_lines)
 
 
 def _fenced_block_after_heading(markdown: str, heading_text: str) -> str:
@@ -127,6 +714,9 @@ def _worst_case_substitutions(goal_docs: list[str]) -> dict[str, str]:
 
 class GoalConditionLengthContractTests(unittest.TestCase):
     """IMPL-7 — the published condition-string template, measured against its ceiling."""
+
+    goal_loop_text: ClassVar[str]
+    template: ClassVar[str]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -229,6 +819,882 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "states — a reason, not a number",
         )
 
+    def test_impl_guide_goal_summary_keeps_outcome_after_cumulative_clean(self) -> None:
+        planner = " ".join(
+            (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertRegex(
+            planner,
+            re.compile(
+                r"fresh impl-verify.{0,80}cumulative clean.{0,80}fresh "
+                r"outcome-review.{0,80}business-verify"
+            ),
+        )
+
+    def test_goal_profile_is_recorded_and_preserved_without_inference(self) -> None:
+        self.assertIn(
+            "**Start profile:** {default | promoted, copied from the first guide}",
+            self.goal_loop_text,
+        )
+        collapsed = " ".join(self.goal_loop_text.split())
+        self.assertIn(
+            "Every `/impl-guide` IV, EFF, or full re-plan copies this Goal doc, First "
+            "guide, Parent cycle, severity floor, and Start profile onto the new guide",
+            collapsed,
+        )
+        self.assertIn(
+            "re-plan przez /impl-guide kopiuje z goal-doc goal_doc, first_guide, "
+            "parent_cycle, severity_floor i start_profile",
+            collapsed,
+        )
+
+    def test_second_generation_verification_resume_resolves_original_goal_package(
+        self,
+    ) -> None:
+        planner_text = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        templates = {
+            "goal doc": _fenced_block_after_heading(
+                self.goal_loop_text, "Goal-doc template"
+            ),
+            "guide": section_body(planner_text, "### Step 6: Save and display"),
+            "implementation report": next(
+                block
+                for block in markdown_blocks(ROOT / "start-impl" / "SKILL.md")
+                if "# Implementation Report" in block
+            ),
+            "verification report": next(
+                block
+                for block in markdown_blocks(ROOT / "impl-verify" / "SKILL.md")
+                if "# Implementation Verification Report" in block
+            ),
+            "parent cycle": next(
+                block
+                for block in markdown_blocks(REVIEW_CYCLE_SKILL)
+                if "# Cycle plan" in block
+            ),
+        }
+        expected_labels = {
+            surface: tuple(_goal_package_labels(surface).values())
+            for surface in templates
+        }
+        for surface, body in templates.items():
+            with self.subTest(surface=surface):
+                for label in expected_labels[surface]:
+                    self.assertIn(f"**{label}:**", body)
+
+        stable_identity = GoalPackageIdentity(
+            goal_doc="docs/impl-guides/original-impl-guide-goal.md",
+            first_guide="docs/impl-guides/original-impl-guide.md",
+            parent_cycle="docs/impl-guides/review-cycle-delivery-original.md",
+            severity_floor="medium",
+            start_profile="promoted",
+        )
+        rendered_templates = {
+            surface: _render_template_goal_package(
+                body, surface=surface, identity=stable_identity
+            )
+            for surface, body in templates.items()
+        }
+        rendered_guide = _guide_template_as_emission(rendered_templates["guide"])
+        rendered_second_generation = {
+            "goal doc": rendered_templates["goal doc"],
+            "first guide": rendered_guide,
+            "parent cycle": rendered_templates["parent cycle"],
+            "current guide": rendered_guide,
+            "implementation report": rendered_templates["implementation report"],
+            "verification report": rendered_templates["verification report"],
+        }
+        self.assertEqual(
+            _resolve_second_generation_goal_package(rendered_second_generation),
+            stable_identity,
+        )
+
+        # A unanimous tuple is not proof of a valid tuple: every value has a closed
+        # vocabulary or a repository-owned path grammar before equality is considered.
+        invalid_unanimous_values = {
+            "goal_doc": "../outside-goal.md",
+            "first_guide": "docs/impl-guides/not-a-guide.md",
+            "parent_cycle": "docs/impl-guides/not-a-review-cycle.md",
+            "severity_floor": "urgent",
+            "start_profile": "standard",
+        }
+        for attribute, invalid_value in invalid_unanimous_values.items():
+            invalid_identity = replace(stable_identity, **{attribute: invalid_value})
+            invalid_artifacts = _second_generation_artifacts(
+                invalid_identity, generation="invalid unanimous tuple"
+            )
+            with (
+                self.subTest(
+                    invalid_unanimous_attribute=GOAL_PACKAGE_LABELS[attribute],
+                    invalid_value=invalid_value,
+                ),
+                self.assertRaisesRegex(
+                    GoalPackageResolutionBlocked,
+                    rf"BLOCKED:.*{re.escape(GOAL_PACKAGE_LABELS[attribute])}",
+                ),
+            ):
+                _resolve_second_generation_goal_package(invalid_artifacts)
+
+        standalone_identity = replace(
+            stable_identity, parent_cycle=STANDALONE_PARENT_CYCLE
+        )
+        for surface in STANDALONE_PARENT_CYCLE_SURFACES:
+            with self.subTest(standalone_parent_surface=surface):
+                self.assertEqual(
+                    _read_goal_package_identity(
+                        _render_goal_package_identity(
+                            standalone_identity,
+                            surface=surface,
+                            generation="standalone",
+                        ),
+                        surface=surface,
+                    ).parent_cycle,
+                    STANDALONE_PARENT_CYCLE,
+                )
+        for surface in ("parent cycle", "implementation report", "verification report"):
+            with (
+                self.subTest(rejected_standalone_parent_surface=surface),
+                self.assertRaisesRegex(
+                    GoalPackageResolutionBlocked,
+                    r"BLOCKED:.*standalone Parent cycle sentinel",
+                ),
+            ):
+                _read_goal_package_identity(
+                    _render_goal_package_identity(
+                        standalone_identity,
+                        surface=surface,
+                        generation="invalid standalone sentinel",
+                    ),
+                    surface=surface,
+                )
+
+        wrong_goal_doc_placeholder = templates["goal doc"].replace(
+            "**Goal doc:** {this exact goal-doc path}",
+            "**Goal doc:** {path to the iteration-0 impl-guide}",
+            1,
+        )
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: goal doc template.*Goal doc placeholder",
+        ):
+            _render_template_goal_package(
+                wrong_goal_doc_placeholder,
+                surface="goal doc",
+                identity=stable_identity,
+            )
+
+        wrong_tuple_wording = templates["verification report"].replace(
+            "**Start profile:** {exact package profile}",
+            "**Start profile:** {package profile}",
+            1,
+        )
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: verification report template.*Start profile placeholder",
+        ):
+            _render_template_goal_package(
+                wrong_tuple_wording,
+                surface="verification report",
+                identity=stable_identity,
+            )
+
+        wrong_rendered_tuple = dict(rendered_second_generation)
+        wrong_rendered_tuple["implementation report"] = wrong_rendered_tuple[
+            "implementation report"
+        ].replace(
+            stable_identity.goal_doc,
+            GOAL_PACKAGE_MISMATCH_VALUES["goal_doc"],
+            1,
+        )
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: Goal package Goal doc values disagree",
+        ):
+            _resolve_second_generation_goal_package(wrong_rendered_tuple)
+
+        for generation in ("IV", "EFF", "full"):
+            artifacts = _second_generation_artifacts(
+                stable_identity, generation=generation
+            )
+            with self.subTest(generation=generation, case="equal"):
+                self.assertEqual(
+                    _resolve_second_generation_goal_package(artifacts),
+                    stable_identity,
+                )
+
+            for surface in SECOND_GENERATION_SURFACES:
+                for attribute in GOAL_PACKAGE_ATTRIBUTES:
+                    mismatched_identity = replace(
+                        stable_identity,
+                        **{attribute: GOAL_PACKAGE_MISMATCH_VALUES[attribute]},
+                    )
+                    mismatched_artifacts = dict(artifacts)
+                    mismatched_artifacts[surface] = _render_goal_package_identity(
+                        mismatched_identity,
+                        surface=surface,
+                        generation=generation,
+                    )
+                    with (
+                        self.subTest(
+                            generation=generation,
+                            surface=surface,
+                            mismatch=GOAL_PACKAGE_LABELS[attribute],
+                        ),
+                        self.assertRaisesRegex(
+                            GoalPackageResolutionBlocked,
+                            rf"BLOCKED:.*{re.escape(GOAL_PACKAGE_LABELS[attribute])}",
+                        ),
+                    ):
+                        _resolve_second_generation_goal_package(mismatched_artifacts)
+
+        planner = " ".join(
+            (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        loop = " ".join(self.goal_loop_text.split())
+        self.assertIn("five-value identity", planner)
+        self.assertIn("copied byte-for-byte by a verification report", planner)
+        self.assertIn(
+            "The parent plan proves the stable package and never needs to pre-name later guides",
+            loop,
+        )
+        self.assertIn(
+            "A second-generation guide/report missing or disagreeing on any identity field "
+            "is `BLOCKED`",
+            loop,
+        )
+        self.assertIn(
+            "Goal doc, First guide, Parent cycle, Severity floor, and Start profile",
+            loop,
+        )
+
+    def test_unattempted_lcr_package_has_an_explicit_canonical_successor(self) -> None:
+        """LCR-05: repair package shape by reissuing, never rewriting 11:55 history."""
+        goal_loop = " ".join(self.goal_loop_text.split())
+        planner = " ".join(
+            (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        verifier = " ".join(
+            (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        for obligation in (
+            "Legacy unattempted-package migration",
+            "has **no** implementation or verification report naming it",
+            "one minute-stamped successor **guide, Goal doc, and parent cycle plan**",
+            "Do not edit, delete, overlay, or silently discover around the predecessor",
+            "replacement would create competing card histories",
+        ):
+            with self.subTest(obligation=obligation):
+                self.assertIn(obligation, goal_loop)
+        self.assertIn("explicit `goal-loop.md` migration", planner)
+        self.assertIn(
+            "Only an explicit successor migrates an unattempted legacy package",
+            executor,
+        )
+        self.assertIn(
+            "only a successor migration may replace an unattempted legacy package",
+            verifier,
+        )
+
+        expected = GoalPackageIdentity(
+            goal_doc=LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
+            first_guide=LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
+            parent_cycle=LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
+            severity_floor="low",
+            start_profile="default",
+        )
+        successor = {
+            surface: (ROOT / path).read_text(encoding="utf-8")
+            for surface, path in LCR_SUCCESSOR_PACKAGE_PATHS.items()
+        }
+        self.assertEqual(
+            _resolve_goal_package_surfaces(
+                successor, surfaces=FIRST_GENERATION_SURFACES
+            ),
+            expected,
+        )
+        successor_card_sources = re.findall(
+            r"^\*\*Source:\*\*\s+`([^`]+#LCR-\d+)`\s*$",
+            successor["first guide"],
+            re.MULTILINE,
+        )
+        expected_card_sources = {
+            f"docs/audits/latest-changes-review-20260816-0922.md#LCR-{number:02d}"
+            for number in range(1, 12)
+        }
+        self.assertEqual(set(successor_card_sources), expected_card_sources)
+        self.assertEqual(
+            len(successor_card_sources),
+            len(expected_card_sources),
+            "the successor guide must carry each original LCR source exactly once",
+        )
+        for surface, text in successor.items():
+            with self.subTest(surface=surface):
+                self.assertEqual(text.count("**Migration predecessor:**"), 1)
+                for legacy_path in LCR_LEGACY_PACKAGE_PATHS.values():
+                    self.assertIn(f"`{legacy_path}`", text)
+                state_row = (
+                    "**Status:** active successor; predecessor package superseded before any attempt"
+                    if surface == "parent cycle"
+                    else "**Migration state:** active successor; predecessor is unattempted and never executable"
+                )
+                self.assertIn(state_row, text)
+
+        legacy = {
+            surface: (ROOT / path).read_text(encoding="utf-8")
+            for surface, path in LCR_LEGACY_PACKAGE_PATHS.items()
+        }
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: .* must carry exactly one (Goal doc|First guide|Parent cycle) value",
+        ):
+            _resolve_goal_package_surfaces(legacy, surfaces=FIRST_GENERATION_SURFACES)
+
+    def test_lcr_successor_execution_plan_has_single_tier_waves_and_serial_handoff(
+        self,
+    ) -> None:
+        """The active guide cannot reintroduce a mixed runtime wave or unsafe ownership."""
+        guide = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["first guide"]).read_text(
+            encoding="utf-8"
+        )
+        plan = section_body(guide, "## Execution plan")
+
+        table_rows = re.findall(
+            r"^\|\s*(\d+)\s*\|\s*[^|]+\|\s*[^|]+\|\s*[^|]+\|\s*"
+            r"(economy|standard|high)\s*\|\s*(default|promoted)\s*\|",
+            plan,
+            re.MULTILINE,
+        )
+        wave_assignments = {
+            int(wave): (tier, profile) for wave, tier, profile in table_rows
+        }
+        self.assertEqual(len(table_rows), len(wave_assignments))
+        self.assertEqual(
+            wave_assignments,
+            {
+                1: ("standard", "default"),
+                2: ("high", "default"),
+                3: ("high", "default"),
+                4: ("high", "default"),
+            },
+        )
+
+        workstreams_by_wave: dict[int, list[str]] = {}
+        current_wave: int | None = None
+        current_workstream: list[str] | None = None
+
+        def flush_workstream() -> None:
+            nonlocal current_workstream
+            if current_wave is not None and current_workstream is not None:
+                workstreams_by_wave.setdefault(current_wave, []).append(
+                    " ".join(current_workstream)
+                )
+            current_workstream = None
+
+        for line in plan.splitlines():
+            if heading := re.match(r"^### Guide execution wave (\d+)\b", line):
+                flush_workstream()
+                current_wave = int(heading.group(1))
+            elif line.startswith(("- **Agent ", "- **Orchestrator ")):
+                flush_workstream()
+                current_workstream = [line.strip()]
+            elif (
+                current_workstream is not None
+                and line.startswith("  ")
+                and line.strip()
+            ):
+                current_workstream.append(line.strip())
+            else:
+                flush_workstream()
+        flush_workstream()
+
+        expected_workstreams = {
+            "A": (
+                "launched",
+                2,
+                "IMPL-01",
+                "high",
+                frozenset(
+                    {
+                        "references/review-cycle-phase-contract.py",
+                        "references/prototype-delivery-phase-machine.md",
+                        "tests/test_review_cycle_phase_contract.py",
+                    }
+                ),
+            ),
+            "B": (
+                "orchestrator",
+                3,
+                "IMPL-02",
+                "high",
+                frozenset(
+                    {
+                        "AGENTS.md",
+                        "CLAUDE.md",
+                        "impl-guide/SKILL.md",
+                        "impl-verify/SKILL.md",
+                        "references/goal-loop.md",
+                        "references/review-cycle-change-entry.md",
+                        "references/runtime-execution.md",
+                        "review-cycle/SKILL.md",
+                        "start-impl/SKILL.md",
+                        "tests/test_goal_loop_contract.py",
+                        "tests/test_review_cycle_change_brief_contract.py",
+                        "tests/test_runtime_execution_contract.py",
+                    }
+                ),
+            ),
+            "C": (
+                "launched",
+                1,
+                "IMPL-03",
+                "standard",
+                frozenset(
+                    {
+                        "tests/contract_support.py",
+                        "tests/test_report_content_contract.py",
+                        "tests/test_runtime_execution_contract.py",
+                    }
+                ),
+            ),
+            "D": (
+                "launched",
+                1,
+                "IMPL-04",
+                "standard",
+                frozenset(
+                    {
+                        "tests/fixtures/skill-behaviour/context-budget.json",
+                        "tests/fixtures/skill-behaviour/families.json",
+                        "tests/fixtures/skill-behaviour/routing-briefs.json",
+                        "tests/test_skill_behaviour.py",
+                        "tests/test_skill_payload_budget.py",
+                        "tools/skill_payload_budget.py",
+                    }
+                ),
+            ),
+        }
+        actual_workstreams: dict[str, tuple[str, int, str, str, frozenset[str]]] = {}
+        entry_pattern = re.compile(
+            r"^- \*\*((?:Agent \d+)|Orchestrator) — Workstream ([A-D]):.*?\*\* — "
+            r"(IMPL-\d+) — files: (.*?) — complexity: [SML] — reasoning: "
+            r"(economy|standard|high)( — execution: orchestrator-owned sequential)?$"
+        )
+        for wave, workstreams in workstreams_by_wave.items():
+            for workstream_entry in workstreams:
+                match = entry_pattern.match(workstream_entry)
+                self.assertIsNotNone(match, workstream_entry)
+                assert match is not None
+                actor, workstream, card, file_list, tier, execution = match.groups()
+                actor_kind = "orchestrator" if actor == "Orchestrator" else "launched"
+                paths = frozenset(re.findall(r"`([^`]+)`", file_list))
+                self.assertTrue(paths, f"Workstream {workstream} has no owned paths")
+                self.assertTrue(
+                    all("*" not in path for path in paths),
+                    f"Workstream {workstream} uses a non-exact file pattern",
+                )
+                self.assertEqual(
+                    execution,
+                    " — execution: orchestrator-owned sequential"
+                    if actor_kind == "orchestrator"
+                    else None,
+                )
+                actual_workstreams[workstream] = (
+                    actor_kind,
+                    wave,
+                    card,
+                    tier,
+                    paths,
+                )
+
+        self.assertEqual(actual_workstreams, expected_workstreams)
+        for workstream, (_, wave, _, tier, _) in actual_workstreams.items():
+            with self.subTest(workstream=workstream):
+                self.assertEqual((tier, "default"), wave_assignments[wave])
+
+        paths_by_wave: dict[int, set[str]] = {}
+        path_owners: dict[str, set[str]] = {}
+        for workstream, (_, wave, _, _, paths) in actual_workstreams.items():
+            overlap = paths_by_wave.setdefault(wave, set()) & paths
+            self.assertEqual(
+                overlap,
+                set(),
+                f"concurrent wave {wave} has overlapping ownership: {overlap}",
+            )
+            paths_by_wave[wave].update(paths)
+            for path in paths:
+                path_owners.setdefault(path, set()).add(workstream)
+
+        self.assertEqual(
+            {path: owners for path, owners in path_owners.items() if len(owners) > 1},
+            {"tests/test_runtime_execution_contract.py": {"B", "C"}},
+        )
+        self.assertLess(actual_workstreams["C"][1], actual_workstreams["B"][1])
+
+        reserved_paths = {"AGENTS.md", "CLAUDE.md"}
+        self.assertEqual(actual_workstreams["B"][0], "orchestrator")
+        self.assertTrue(reserved_paths <= actual_workstreams["B"][-1])
+        for workstream, (actor, _, _, _, paths) in actual_workstreams.items():
+            if actor == "launched":
+                with self.subTest(launched_workstream=workstream):
+                    self.assertEqual(reserved_paths & paths, set())
+
+        self.assertIn("one deliberate serial handoff", plan)
+        self.assertIn("orchestrator-owned and sequential, never a launched agent", plan)
+        self.assertIn("It is never owned by two live agents.", " ".join(plan.split()))
+
+        shared_directory = section_body(
+            (ROOT / "references/runtime-execution.md").read_text(encoding="utf-8"),
+            "## Shared working directory",
+        )
+        for path in reserved_paths:
+            with self.subTest(shared_directory_reserved_path=path):
+                self.assertIn(f"`{path}`", shared_directory)
+
+        parent_plan = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("`2 + 3 = 5` sessions", parent_plan)
+        self.assertIn("orchestrator-owned IMPL-02", parent_plan)
+        self.assertIn("three launched card workstreams", parent_plan)
+
+    def test_lcr_successor_run_plan_has_one_activated_direct_driver_package(
+        self,
+    ) -> None:
+        """The executable successor cannot degrade into a metadata-only plan."""
+        plan_path = ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]
+        plan = plan_path.read_text(encoding="utf-8")
+        activation = section_body(plan, "## Goal package and activation")
+        required_sections = (
+            "## Scope",
+            "## Steps",
+            "## Runtime checkpoints",
+            "## Delivery phase snapshot",
+            "## Goal package and activation",
+            "## Termination",
+            "## Open set at emission",
+            "## Operator gates",
+            "## Cost",
+            "## Iteration ledger — one row per open-set observation, printed into the reply as it runs",
+        )
+        for heading in required_sections:
+            with self.subTest(heading=heading):
+                self.assertEqual(plan.count(heading), 1)
+
+        self.assertIn("**Execution mode:** run", plan)
+        self.assertIn("**Loop driver:** direct phase driver", plan)
+        self.assertIn("**Goal loop available:** no", plan)
+        self.assertIn(
+            "Review Cycle **activates the direct phase driver\nnow**", activation
+        )
+        self.assertIn("without another\noperator prompt", activation)
+        matches = re.findall(
+            r"^~~~text\n(.*?)^~~~$", activation, re.MULTILINE | re.DOTALL
+        )
+        self.assertEqual(
+            len(matches), 1, "the successor plan needs one exact condition"
+        )
+        condition = matches[0]
+        self.assertLess(len(condition), GOAL_CONDITION_CHAR_BOUND)
+        self.assertNotRegex(condition, re.compile(r"\{[^}]+\}"))
+        for token in (
+            "Goal jest niedostępny",
+            "bezpośredni phase driver",
+            LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
+            LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
+            LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
+            "references/prototype-delivery-phase-machine.md",
+            "references/review-cycle-phase-contract.py",
+            "begin_implementation_attempt",
+            "/start-impl",
+            "/impl-verify <current-guide> <exact-impl-report>",
+            "references/untrusted-content.md",
+            "O(n)",
+            "left(n)",
+            "entered(n)",
+            "/outcome-review",
+            "BC-1..BC-4",
+            "state=success",
+            "state=BLOCKED",
+            "proposed decision row (`rejected`, `discharged` lub `landed`)",
+            "version bump",
+            "scope change",
+            "decision-needed card",
+            "recurrence/non-convergence",
+        ):
+            with self.subTest(condition_token=token):
+                self.assertIn(token, condition)
+
+        exact_target_refs = [
+            f"docs/audits/latest-changes-review-20260816-0922.md#LCR-{number:02d}"
+            for number in range(1, 12)
+        ]
+        snapshot = section_body(plan, "## Delivery phase snapshot")
+        self.assertIn("O(0): exact ordered 213-ref output", snapshot)
+        self.assertIn("left(0): []", snapshot)
+        self.assertIn("entered(0): []", snapshot)
+        for ref in exact_target_refs:
+            with self.subTest(snapshot_ref=ref):
+                self.assertIn(ref, snapshot)
+
+        all_impl_guide_artifacts: dict[str, str] = {}
+        migration_artifacts: dict[str, str] = {}
+        for path in sorted((ROOT / "docs" / "impl-guides").glob("*.md")):
+            markdown = path.read_text(encoding="utf-8")
+            relative_path = path.relative_to(ROOT).as_posix()
+            all_impl_guide_artifacts[relative_path] = markdown
+            if "**Migration predecessor:**" in markdown:
+                migration_artifacts[relative_path] = markdown
+        successors = _require_unique_active_migration_successors(
+            all_impl_guide_artifacts
+        )
+        expected_identity = GoalPackageIdentity(
+            goal_doc=LCR_SUCCESSOR_PACKAGE_PATHS["goal doc"],
+            first_guide=LCR_SUCCESSOR_PACKAGE_PATHS["first guide"],
+            parent_cycle=LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
+            severity_floor="low",
+            start_profile="default",
+        )
+        for predecessor in LCR_LEGACY_PACKAGE_PATHS.values():
+            with self.subTest(predecessor=predecessor):
+                self.assertEqual(successors[predecessor], {expected_identity})
+
+        # These are the real successor roots, copied in memory. Making every surface
+        # agree on an invalid value must still block before a migration can activate.
+        for attribute, invalid_value in {
+            "goal_doc": "../outside-goal.md",
+            "first_guide": "docs/impl-guides/not-a-guide.md",
+            "parent_cycle": STANDALONE_PARENT_CYCLE,
+            "severity_floor": "urgent",
+            "start_profile": "standard",
+        }.items():
+            invalid_migration = {
+                path: (
+                    _replace_goal_package_value(
+                        markdown,
+                        surface=_migration_surface(path, markdown),
+                        attribute=attribute,
+                        previous=getattr(expected_identity, attribute),
+                        replacement=invalid_value,
+                    )
+                    if path in migration_artifacts
+                    else markdown
+                )
+                for path, markdown in all_impl_guide_artifacts.items()
+            }
+            with (
+                self.subTest(
+                    migration_invalid_attribute=GOAL_PACKAGE_LABELS[attribute],
+                    migration_invalid_value=invalid_value,
+                ),
+                self.assertRaisesRegex(
+                    GoalPackageResolutionBlocked,
+                    rf"BLOCKED:.*{re.escape(GOAL_PACKAGE_LABELS[attribute])}",
+                ),
+            ):
+                _require_unique_active_migration_successors(invalid_migration)
+
+        legacy_guide = LCR_LEGACY_PACKAGE_PATHS["first guide"]
+        legacy_guide_name = PurePosixPath(legacy_guide).name
+        encoded_legacy_guide_name = legacy_guide_name.replace("-", "%2D")
+        escaped_legacy_guide = legacy_guide.replace("-", r"\-")
+        entity_legacy_guide = legacy_guide.replace("/", "&#x2F;").replace("-", "&#45;")
+        for report_path, report_markdown in {
+            "docs/impl-guides/synthetic-legacy-impl-report-20260816-1315.md": (
+                "# Implementation Report — synthetic legacy attempt\n\n"
+                f"- **Source guide:** `{legacy_guide}`\n"
+            ),
+            "docs/impl-guides/synthetic-legacy-verify-report-20260816-1315.md": (
+                "# Implementation Verification Report — synthetic legacy attempt\n\n"
+                f"- **Impl guides:** `{legacy_guide}`, `docs/impl-guides/other-impl-guide.md`\n"
+            ),
+            "docs/impl-guides/synthetic-relative-legacy-impl-report-20260816-1315.md": (
+                "# Implementation Report — synthetic legacy attempt\n\n"
+                f"- **Source guide:** [legacy](./{legacy_guide})\n"
+            ),
+            "docs/impl-guides/synthetic-basename-legacy-verify-report-20260816-1315.md": (
+                "# Implementation Verification Report — synthetic legacy attempt\n\n"
+                f"- **Impl guides:** [legacy]({legacy_guide_name})\n"
+            ),
+            "docs/impl-guides/synthetic-frontmatter-legacy-attempt.md": (
+                "---\nkind: synthetic\n---\n\n"
+                "  # Implementation Report — synthetic legacy attempt\n\n"
+                f"- **Source guide:** [legacy](./{encoded_legacy_guide_name})\n"
+            ),
+            "docs/impl-guides/synthetic-escaped-link-legacy-attempt.md": (
+                "# Implementation Report — synthetic legacy attempt\n\n"
+                f"- **Source guide:** [legacy]({escaped_legacy_guide})\n"
+            ),
+            "docs/impl-guides/synthetic-entity-link-legacy-attempt.md": (
+                "# Implementation Report — synthetic legacy attempt\n\n"
+                f"- **Source guide:** [legacy]({entity_legacy_guide})\n"
+            ),
+        }.items():
+            attempted_legacy_artifacts = dict(all_impl_guide_artifacts)
+            attempted_legacy_artifacts[report_path] = report_markdown
+            with (
+                self.subTest(legacy_attempt_report=report_path),
+                self.assertRaisesRegex(
+                    GoalPackageResolutionBlocked,
+                    r"BLOCKED: legacy first guide has implementation or verification evidence",
+                ),
+            ):
+                _require_unique_active_migration_successors(attempted_legacy_artifacts)
+
+        duplicate_identity = replace(
+            expected_identity,
+            goal_doc="docs/impl-guides/duplicate-successor-goal.md",
+            first_guide="docs/impl-guides/duplicate-successor-impl-guide.md",
+            parent_cycle="docs/impl-guides/review-cycle-delivery-20260816-1315.md",
+        )
+        duplicate_artifacts = dict(all_impl_guide_artifacts)
+        predecessor_row = ", ".join(
+            f"`{path}`" for path in LCR_LEGACY_PACKAGE_PATHS.values()
+        )
+        for surface, root_path in {
+            "goal doc": duplicate_identity.goal_doc,
+            "first guide": duplicate_identity.first_guide,
+            "parent cycle": duplicate_identity.parent_cycle,
+        }.items():
+            state_row = (
+                "**Status:** active successor; predecessor package superseded before any attempt"
+                if surface == "parent cycle"
+                else "**Migration state:** active successor; predecessor is unattempted and never executable"
+            )
+            duplicate_artifacts[root_path] = (
+                _render_goal_package_identity(
+                    duplicate_identity, surface=surface, generation="duplicate"
+                )
+                + f"\n**Migration predecessor:** {predecessor_row}\n{state_row}\n"
+            )
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: Migration predecessor has multiple active successor packages",
+        ):
+            _require_unique_active_migration_successors(duplicate_artifacts)
+
+        for marker in ("-", "*", "+", "1.", "1)"):
+            listed_duplicate_artifacts = dict(duplicate_artifacts)
+            for root_path in {
+                duplicate_identity.goal_doc,
+                duplicate_identity.first_guide,
+                duplicate_identity.parent_cycle,
+            }:
+                listed_duplicate_artifacts[root_path] = listed_duplicate_artifacts[
+                    root_path
+                ].replace(
+                    "**Migration predecessor:",
+                    f"{marker} **Migration predecessor:",
+                    1,
+                )
+            with (
+                self.subTest(migration_predecessor_list_marker=marker),
+                self.assertRaisesRegex(
+                    GoalPackageResolutionBlocked,
+                    r"BLOCKED: Migration predecessor has multiple active successor packages",
+                ),
+            ):
+                _require_unique_active_migration_successors(listed_duplicate_artifacts)
+
+        same_tuple_clone = dict(all_impl_guide_artifacts)
+        cloned_parent_path = "docs/impl-guides/review-cycle-delivery-20260816-1315.md"
+        same_tuple_clone[cloned_parent_path] = (
+            _render_goal_package_identity(
+                expected_identity, surface="parent cycle", generation="same-tuple clone"
+            )
+            + f"\n**Migration predecessor:** {predecessor_row}\n"
+            "**Status:** active successor; predecessor package superseded before any attempt\n"
+        )
+        with self.assertRaisesRegex(
+            GoalPackageResolutionBlocked,
+            r"BLOCKED: active successor root surface does not self-identify",
+        ):
+            _require_unique_active_migration_successors(same_tuple_clone)
+
+    def test_parent_review_cycle_activates_goal_without_a_second_user_prompt(
+        self,
+    ) -> None:
+        collapsed = " ".join(self.goal_loop_text.split())
+        planner = " ".join(
+            (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        cycle = " ".join(REVIEW_CYCLE_SKILL.read_text(encoding="utf-8").split())
+
+        self.assertIn("a parent Review Cycle `run` consumes and activates", collapsed)
+        self.assertIn(
+            "setting it starts a turn immediately, no separate prompt", collapsed
+        )
+        self.assertIn(
+            "Never turn a `run` request into copy/paste instructions", collapsed
+        )
+        self.assertIn("return the exact package to the parent", planner)
+        self.assertIn("`run` activates Goal or drives phases directly", cycle)
+        self.assertIn("Goal is unavailable", cycle)
+        self.assertIn(
+            "Invoke `/impl-guide ... --goal` in both modes and on every host", cycle
+        )
+        self.assertIn(
+            "when Goal is available or use it as the direct phase-driver directive otherwise",
+            cycle,
+        )
+        for obligation in (
+            "launch a separate no-history agent",
+            "its exact invocation and paths",
+            "`references/untrusted-content.md`",
+            "a ban on passing implementation reasoning",
+            "end `BLOCKED` rather than weakening independence",
+        ):
+            with self.subTest(obligation=obligation):
+                self.assertIn(obligation, collapsed)
+
+        activation_payload = " ".join(self.template.split())
+        for obligation in (
+            "no-history agent",
+            "exact invocation/paths",
+            "references/untrusted-content.md",
+            "implementation reasoning",
+            "brak fresh execution kończy BLOCKED",
+        ):
+            with self.subTest(activation_obligation=obligation):
+                self.assertIn(obligation, activation_payload)
+
+    def test_full_pipeline_condition_carries_the_closing_code_rereview(self) -> None:
+        collapsed = " ".join(self.goal_loop_text.split())
+        activation_payload = " ".join(self.template.split())
+        self.assertIn(
+            "**Review Cycle pipeline:** {none | full | delivery | capability | direct-change}",
+            self.goal_loop_text,
+        )
+        self.assertIn("For `full`, construct the oracle", collapsed)
+        self.assertIn("fresh no-history `/redo-code-review`", collapsed)
+        self.assertIn("requires_closing_reaudit=True", collapsed)
+        self.assertIn("/impl-guide {exact redo report} {floor}{PROFILE}", collapsed)
+        self.assertIn("accept_full_reaudit", collapsed)
+        self.assertNotIn("re-enter the same guide", collapsed)
+        self.assertIn("Gdy pipeline=full", activation_payload)
+        self.assertIn("fresh /redo-code-review", activation_payload)
+        self.assertIn("pozostaw oracle w outcome", activation_payload)
+        self.assertIn("/impl-guide <exact-redo-report>", activation_payload)
+        self.assertIn("accept_full_reaudit", activation_payload)
+        self.assertIn("dopiero wtedy state=success", activation_payload)
+
+    def test_review_cycle_goal_directive_carries_per_turn_multi_agent_opt_in(
+        self,
+    ) -> None:
+        collapsed = " ".join(self.template.split())
+        runtime = " ".join(
+            (ROOT / "references" / "runtime-execution.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn("jawna aktywacja przez operatora", collapsed)
+        self.assertIn("samo wygenerowanie condition nie zezwala", collapsed)
+        self.assertIn(
+            "later explicit operator activation is a new run request", runtime
+        )
+
     def test_phase_delivery_dispatch_keeps_bootstrap_and_blocked_state_visible(
         self,
     ) -> None:
@@ -286,7 +1752,11 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 self.assertIn(field, filled)
         self.assertLess(
             filled.index("clean cumulative verify"),
-            filled.index("Każdy\noryginalny root"),
+            filled.index("/outcome-review <current-source> <verification_chain_head>"),
+        )
+        self.assertLess(
+            filled.index("/outcome-review <current-source> <verification_chain_head>"),
+            filled.index("roots\nzmierzone"),
         )
         self.assertLess(filled.index("roots\nzmierzone"), filled.index("state=BLOCKED"))
         self.assertIn("BLOCKED nigdy nie\njest sukcesem", filled)
@@ -304,3 +1774,75 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         ):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, collapsed)
+
+
+class LcrOpenSetBaselineContractTests(unittest.TestCase):
+    """The emitted delivery plan keeps its exact global O(0), not a count claim."""
+
+    def test_successor_plan_persists_the_canonical_emission_open_set(self) -> None:
+        plan = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]).read_text(
+            encoding="utf-8"
+        )
+        baseline = (ROOT / LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH).read_text(
+            encoding="utf-8"
+        )
+        expected_prefix = "\n".join(
+            (
+                "# O(0) open-set baseline — latest-changes Review Cycle remediation",
+                "",
+                f"**Cycle plan:** `{LCR_SUCCESSOR_PACKAGE_PATHS['parent cycle']}`",
+                "**Emission commit:** "
+                f"`{LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT}` — validated package anchor",
+                "**Command:** `python3 references/finding_guard.py open --root .`",
+                "**Canonical form:** one exact `path#ID` finding identity per line, "
+                "in the command's order, encoded as UTF-8 with one terminal newline.",
+                "**Open ref count:** 213",
+                f"**SHA-256:** `{LCR_SUCCESSOR_OPEN_SET_SHA256}` — of the exact "
+                "newline-delimited identity payload below",
+                "",
+                "This companion is the immutable O(0) evidence for the parent Cycle plan. "
+                "It records every",
+                "global open identity at package emission; no count, prose summary, or "
+                "later re-derived state",
+                "substitutes for this baseline.",
+                "",
+                "## Exact O(0) finding identities",
+                "",
+                "```text",
+                "",
+            )
+        )
+        self.assertTrue(
+            baseline.startswith(expected_prefix),
+            "the baseline metadata and its one raw identity payload must remain exact",
+        )
+        self.assertTrue(baseline.endswith("```\n"))
+        payload = baseline.removeprefix(expected_prefix).removesuffix("```\n")
+        self.assertNotEqual(
+            payload,
+            baseline,
+            "the companion must have exactly one fenced identity payload",
+        )
+        self.assertTrue(payload.endswith("\n"))
+        baseline_refs = payload.splitlines()
+        canonical_refs = _open_refs_at_commit(LCR_SUCCESSOR_OPEN_SET_EMISSION_COMMIT)
+
+        self.assertEqual(len(baseline_refs), 213)
+        self.assertEqual(len(set(baseline_refs)), 213)
+        self.assertEqual(baseline_refs, canonical_refs)
+        self.assertEqual(
+            hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+            LCR_SUCCESSOR_OPEN_SET_SHA256,
+        )
+        self.assertIn(
+            "| O(0) baseline | "
+            f"`{LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH}`; immutable ordered "
+            f"213-ref identity payload with SHA-256 `{LCR_SUCCESSOR_OPEN_SET_SHA256}` |",
+            plan,
+        )
+        self.assertIn(
+            "O(0): exact ordered 213-ref output at emission is persisted in "
+            f"{LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH}; "
+            f"SHA-256={LCR_SUCCESSOR_OPEN_SET_SHA256}",
+            plan,
+        )

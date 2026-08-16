@@ -15,7 +15,7 @@ The current snapshot carries:
   a root or effect source;
 - the current guide, latest implementation report, and verification-chain head;
 - the immutable closure guide, exact repair cards, invocation-interface cards, outcome pending list,
-  effect queue, current effect source, and target-open refs;
+  effect queue, current effect source, target-open refs, and the stored full-cycle severity floor;
 - exact target source findings and guide cards;
 - implementation evidence with a caller-resolved Git order and the attempted-card set;
 - verification evidence naming that exact implementation report and previous chain head;
@@ -54,6 +54,7 @@ left(n): [{all exact globally departed refs}]
 entered(n): [{all exact globally entering refs}]
 target_subset: [{exact open refs in this cycle's fixed lineage}]
 entering_ref_accounting: [{ref, subject, prior_cycle_count, current_cycle_cost}]
+severity_floor: {critical | medium | low | none outside `full`}
 delivery_round: {n}/5
 ```
 
@@ -61,7 +62,19 @@ delivery_round: {n}/5
 be narrow; the global sets, regression, quality gates, and consistency audit may not. Account for
 every entering ref separately even when two refs share a subject. Legacy refs remain visible in the
 global sets but never become target cards without an operator-confirmed scope change, which ends the
-current run as blocked before a new run may adopt them.
+current run as blocked. A later snapshot may add a freshly evidenced target, but it must retain every
+still-open target from the preceding projection and every IV emitted by the current dirty verification;
+it may not erase an active OP/IV/EFF by shrinking `target_subset`. Every supplied snapshot is an exact
+`IterationSnapshot`; each public ledger
+boundary validates and copies its integer and frozen-set fields before any repeated read, gate, counter,
+or pointer mutation. Attribute-compatible or stateful objects therefore cannot change `O(n)` after its
+delta was checked. The canonical copy is checked against the oracle's stored preceding `O(n-1)`: caller-
+supplied `left(n)` and `entered(n)` must equal the two set differences below. The only pre-declared scope
+exception is `full`'s exact fresh code re-audit: its `CR-nn` rows enter through `accept_full_reaudit`,
+never through ordinary repair or `record_iteration`.
+
+The machine constructor likewise accepts only an exact `PhasePointers` value and rebuilds it before
+storing open-set or severity evidence, so a caller cannot alter those fields after admission.
 
 ## Delivery-round boundary
 
@@ -87,11 +100,56 @@ implementation report exist.
 | `verify clean` | every target card cumulatively verified, no target IV open, global checks complete | `outcome` |
 | `outcome` | every ordered root measurement and then every emitted effect batch | `success` or `effect plan` |
 | `effect plan` | a guide rooted only in the first queued branch head; admission resets the branch chain, then its `/start-impl` starts the next round | `implement` |
+| drained `outcome` in `full` | fresh `/redo-code-review`; exact report ledger, and a new guide when target CRs remain | `success` or `implement` through `accept_full_reaudit` |
 | any nonterminal phase | bound, stall, recurrence, scope, or operator gate | `blocked` |
 
 `VERIFY_DIRTY -> OUTCOME` is always illegal. Re-running verification without a newer exact
 implementation report is always illegal. A report for another guide, a stale order, a missing
 previous chain head, or a non-target card fails closed.
+
+### Full-pipeline closing re-audit
+
+Construct the initial oracle with `requires_closing_reaudit=True`. When outcomes drain, leave it in
+`outcome`; `declare_success` must fail until the fresh closing re-audit is accepted. Run
+`/redo-code-review` in a no-history agent and record every exact `CR-nn` from its report in the next
+global ledger observation. The report must be the next immutable `code-review-report-vN` after the
+opening/previous accepted audit. The initial full oracle stores one exact `SeverityFloor` from the
+cycle package. For every fresh `CR-nn`, pass one exact typed `FreshCRSeverity` row with its
+normalised `critical`, `medium`, or `low` classification. The rows must cover the report's CR refs
+exactly once; the oracle, never the caller, derives the target subset as all rows at or above that
+stored floor. The supplied snapshot must name that derived set exactly.
+
+- With no target CR, call `accept_full_reaudit` without a guide. It records the exact closing report
+  and transitions to `success`; that branch still requires an explicit classified row for every
+  below-floor CR, which remains visible as global legacy.
+- With target CRs, first run `/impl-guide {exact fresh code-review report} {floor}{PROFILE}`.
+  For this invocation, `{PROFILE}` is the empty suffix when Start profile is `default` and exactly
+  ` --runtime-profile promoted` when Start profile is `promoted`; resolve it before the planner
+  runs. The placeholder never reaches the planner, whose input stays runtime- and vendor-neutral.
+  Its Handoff source set must be exactly that fresh report. Pass its exact cards and complete
+  card-source mapping to `accept_full_reaudit`. Also pass one `PriorOpenRefAccounting` subject row for
+  every CR in the oracle's stored preceding `O(n-1)`, including unrelated prior CRs. The oracle joins
+  those typed rows to the fresh entering-ref accounting and derives every required same-subject pair;
+  `PriorOpenRecurrenceLink` must cover that derived pair set exactly. Subject identity is NFC-normalized
+  with all Unicode whitespace collapsed, so presentation-only spacing cannot evade a pair. Every public
+  boundary requires exact typed row values and rebuilds their canonical copies; attribute-compatible
+  objects are rejected before pointers or ledger state can mutate. Each pair must occur together in at
+  least one card-source row, every card must retain a fresh target, and no other legacy ref may enter.
+  Omitted, extra, duplicate, non-open, subject-mismatched, or legacy-only recurrence evidence fails
+  before the observation is consumed. A validated same-subject pair is itself a recurrence terminator:
+  its snapshot is committed and the run blocks rather than starting another guide/implementation
+  attempt. Otherwise, the oracle validates all non-terminal guide evidence atomically before consuming
+  the ledger observation, then replaces the root/current/closure guide and returns to `implement` while
+  preserving the cycle-wide `delivery_round`, ledger iteration, stall streak, and recurrence accounting.
+  After that delivery's outcomes drain, another fresh re-audit checkpoint is required.
+
+Only exact CR refs belonging to that one fresh report receive this declared scope exception. A
+simultaneous outside ref still stops at the scope gate; a missing report row, partially planned target
+set, missing/duplicate/malformed severity evidence, reused old guide, skipped immutable report version,
+or nested five-round counter fails closed.
+Legal recurrence and stall observations are committed before their immutable blocked handovers are
+frozen; rejected non-terminal evidence leaves the report, snapshot, counters, and pointers reusable
+for one corrected atomic retry.
 
 When a dirty verification emits a target `IV-nn`, first print a fresh `O(n)` observation with that
 IV's exact entering-ref accounting. Its `/impl-guide` is rooted only in that exact verification
@@ -192,6 +250,13 @@ that branch in its original queue position and is processed before the next sibl
 replace a root or sibling branch. An achieved measurement removes that branch without emitting
 anything. No later batch can restore an already achieved effect. Every emitted EFF supplies its own
 subject, prior-cycle count, and current-cycle cost before it enters the snapshot.
+
+EFF-plan admission receives one immutable guide/source/card map: every target card belongs to the
+proposed guide, maps only to the first queued outcome report's EFF rows, and the target-card union
+covers that exact batch. Invocation-interface cards remain a separately verified signature gate; they
+do not expand the EFF plan's target lineage. The proposed IV/EFF guide is a new canonical path, never
+the current or an earlier guide; evidence, card maps, checks, snapshots, and target-card sets are
+rebuilt at each public phase boundary before state changes.
 An effect branch may enter its own outcome when its target refs are closed even while later sibling
 branches remain queued; only terminal success requires the whole target-open set to be empty.
 

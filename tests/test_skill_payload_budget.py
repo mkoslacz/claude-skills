@@ -94,6 +94,23 @@ class TargetExemptionTests(unittest.TestCase):
             plain = self.probe(scratch, "unlisted-skill", TARGET_BYTES + 1)
             self.assertEqual("over-target", measure(plain).status)
 
+    def test_main_fails_when_an_unlisted_skill_exceeds_the_target(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            self.probe(scratch, "unlisted-skill", TARGET_BYTES + 1)
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                mock.patch.dict(TARGET_EXEMPTIONS, {}, clear=True),
+                mock.patch(
+                    "sys.argv",
+                    ["skill_payload_budget.py", "--root", scratch, "--json"],
+                ),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                exit_code = main()
+            self.assertEqual(1, exit_code)
+            self.assertIn("target breach: unlisted-skill", err.getvalue())
+
     def test_a_shrunk_or_absent_exempted_skill_is_stale(self) -> None:
         design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
         vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])

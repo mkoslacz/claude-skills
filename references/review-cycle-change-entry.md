@@ -1,9 +1,8 @@
 # Review Cycle change entries
 
 Load this reference only after `review-cycle/SKILL.md` has selected `capability` or
-`direct-change`. The skill owns dispatch, the no-auto-invoke boundary, untrusted-content
-handling, scope gates, and termination. This file owns only the source-report authoring
-detail for the selected route.
+`direct-change`. The skill owns dispatch, execution mode, untrusted-content handling, scope gates,
+and termination. This file owns only source-report authoring for the selected route.
 
 ## Route-specific inputs
 
@@ -11,9 +10,9 @@ detail for the selected route.
   specification, and one or more independently checkable requested outcomes. When only
   the reference is missing, ask only for that reference evidence and stop; never silently
   downgrade to `direct-change` or import backlog.
-- `direct-change` requires one exact target and one or more independently checkable
-  requested outcomes without reference evidence. A supplied reference does not select
-  `capability` by proximity: the operator selects the route explicitly.
+- `direct-change` requires one exact target and independently checkable outcomes without reference
+  evidence defining them. Select `capability` automatically when the request binds
+  an outcome to a supplied reference; mere nearby or integrity evidence does not select it.
 - An explicitly named existing report or guide selects `delivery`, never either change
   entry. Both change entries write the same canonical operator-findings report and make
   it the first `/impl-guide` source; they do not create separate executors or lifecycles.
@@ -70,7 +69,11 @@ The report is an ordinary source artifact governed by
 - `## Handoff` has all five fields. `Source` names the operator request and supplied
   references, `Scope` lists every new `OP-nn`, `State` is `reviewed`, `Evidence`
   names the reachable baseline commit plus the strongest reading, and `Next` is
-  `/impl-guide {exact report path} {severity floor}`.
+  `/impl-guide {exact report path} {severity floor}{PROFILE} --goal`. The main skill resolves
+  `{PROFILE}` from the cycle plan's Start profile before writing this artifact; the placeholder
+  never persists. The parent has already reserved its exact cycle-plan path and passes it to
+  impl-guide, so the first guide and goal-doc record one Parent-cycle identity even when the guide
+  contains no standard card.
 - `## Execution preview` precedes Handoff and contains one row per `OP-nn` in the
   shared contract's shape. After the lifecycle check, print `What will be done`
   with one matching item per preview row and the exact report path.

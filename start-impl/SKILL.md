@@ -23,8 +23,6 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
-Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.
-
 **Delivery-round boundary.** Each implementation wave is inside one `/start-impl` attempt. Before
 launching agents, call `begin_implementation_attempt` with the exact guide and selected cards; it
 checks phase and bound, records the pending attempt. The admitted attempt starts a Review Cycle
@@ -111,7 +109,9 @@ argument, which a validator reads instead of a caller asserting.
 
 ## BEFORE YOU START
 
-1. Read the guide **in full**: every card, dependency, workstream, and guide execution wave.
+1. Read the guide **in full**: cards, dependencies, workstreams, and waves. Require its `Start
+   profile`. The `goal-loop.md` five-value tuple must match guide, goal doc, and parent plan or be
+   `BLOCKED`. Only an explicit successor migrates an unattempted legacy package; never execute it.
 2. Read its source report for the finding's cause and context, then `CLAUDE.md` for project rules.
 3. Follow "How to Read Memory" in `references/memory-schema.md`; prioritize `feedback`.
 4. Run the existing tests; record count and pre-existing failures.
@@ -137,7 +137,7 @@ protocol, the shared-directory ownership rules, the mandatory HEAD precondition,
 implementation report must record about all three. Never tell an agent it is isolated when the
 runtime does not isolate. When the session offers more than one launch call, choose it per
 `references/runtime-execution.md` Step 2 — the finer call's user opt-in is per turn, so ask for it
-before launching when the plan needs it rather than collapsing a coordinate silently.
+before launch when needed. An active Review Cycle `run` supplies the bounded opt-in defined there.
 
 **State your own resolved model and effort before launching**, beside the runtime and the workspace
 mode, and run the pre-launch session-wide-effort check per `references/runtime-execution.md` Step 2.
@@ -153,13 +153,11 @@ For each guide execution wave in the execution plan:
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
    their card IDs. A wave can run for tens of minutes behind one agent; without this the operator
    cannot tell a working wave from a stuck one, and asks.
-2. **Launch one agent per workstream**, at the tier the plan states for that workstream and in the
-   resolved workspace mode. One agent line resolves to one tier; a card with no tier defaults to
-   `high`. A bare tier range is a plan defect (`impl-guide/SKILL.md` Step 4) — resolve it with the
-   planner rather than reading it as an instruction. A mixed bundle the plan knowingly kept resolves
-   per `references/runtime-execution.md` Step 2, and the `Reasoning tier applied` field must then
-   name the uplifted cards and the guide-execution-wave boundary the split would have cost: the uplift is recorded,
-   never free. Each agent gets:
+2. **Launch one agent per workstream** at its tier/profile in the resolved mode. Missing tier means
+   `high`; `standard` uses the mandatory guide profile, while high/economy retain that global
+   identity. A disagreeing projection, tier range, or mixed profile is a plan defect. Resolve a
+   deliberate mixed bundle via `references/runtime-execution.md` Step 2 and record uplifted cards
+   plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Each agent gets:
    - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
    - The exact list of files it owns, and the instruction to create or modify nothing else
@@ -308,7 +306,7 @@ If fixing the root cause means rewriting an entire layer (error handling across 
 - Card conflicts with code → trust the code. The card was written before implementation. Note the deviation.
 - Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on. An
   impossible card is not a hard card and never escalates.
-- Card failed at its tier but is not impossible → re-attempt it one step up, once, per
+- Card failed at its rung but is not impossible → re-attempt it at the next calibrated rung, once, per
   `references/runtime-execution.md` Step 2; if it fails there too, mark ❌ and report both attempts.
 
 ### What NOT to do
@@ -378,6 +376,11 @@ collide and fail closed on the immutability guard; write the second in the next 
 ## Summary
 - **Source guide:** {path}
 - **Source report:** {path}
+- **Goal doc:** {exact Goal doc | none}
+- **First guide:** {exact First guide | none}
+- **Parent cycle:** {exact Parent cycle | none}
+- **Severity floor:** {exact package floor}
+- **Start profile:** {exact package profile}
 - **Invocation mode:** {initial/full | repair}
 - **Verification feedback:** {exact verification-report path | `none — initial/full attempt`}
 - **Previous verification-chain head:** {exact verification-report path | `none`}
@@ -386,7 +389,9 @@ collide and fail closed on the immutability guard; write the second in the next 
 - **Result commit:** {SHA, or `uncommitted` with reason}
 - **Toolkit version:** {version from version.txt}
 - **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
-- **Reasoning tier applied:** {per workstream: the tier, the model and effort it resolved to — both named, never the word "inherited" on its own — and whether that effort was per-agent or came from the orchestrating session; plus any tier that degraded and to what, any cards uplifted by a knowingly-kept mixed bundle, and any card that resolved off-table}
+- **Reasoning tier applied:** {per workstream: tier/profile/rung; the model and effort it resolved
+  to — both named; whether that effort was per-agent or came from the orchestrating session;
+  degradations, mixed-bundle uplifts, off-table cards; never the word "inherited" on its own}
 - **Agent bases:** {the HEAD each agent reported, and how any mismatch was resolved}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})
@@ -415,6 +420,8 @@ For a repair, `Verification feedback` must equal the admitted verification-chain
 `none`,
 `Newest prior implementation evidence` must equal the implementation report that feedback names,
 and `Attempted card subset`, Card results, and Handoff Scope must be the same exact admitted set.
+In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a
+report never reconstructs identity.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
