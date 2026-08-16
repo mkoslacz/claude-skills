@@ -8,6 +8,17 @@ those copies agree, and it did not — only the semver was covered. That gap is 
 class this repository keeps paying for, so the guard below is derived from the invariant
 (every documented copy is the same block, and CI runs those same commands) rather than from
 the copies that happen to match today.
+
+A third instance of the same "fact its own tooling contradicts" class (`IV-01`): `CLAUDE.md`
+named `test_quality_gate_blocks_agree` as the guard requiring the three gate blocks
+byte-identical, but no test of that name exists anywhere in the repository — the real guard
+is `test_every_documented_gate_block_copy_is_identical`, just above. `CLAUDE.md` is injected
+as the binding instruction file for every session, so a stale name here is not a doc nit; an
+agent told to reason about the guard greps, finds nothing, and may conclude it is absent. The
+guard below generalises the fix into a check derived from the files themselves — every
+`test_*` identifier named in a code span in `CLAUDE.md`, `AGENTS.md` and `README.md` must
+resolve to a test actually defined under `tests/` — so the next drift is a red suite instead
+of a wrong instruction.
 """
 
 from __future__ import annotations
@@ -31,6 +42,40 @@ TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
+
+# Instruction files injected as binding context every session; a `test_*` name they name
+# in a code span but that resolves to nothing is a wrong instruction, not a doc nit (IV-01).
+INSTRUCTION_DOCS = ("CLAUDE.md", "AGENTS.md", "README.md")
+CODE_SPAN_TEST_NAME = re.compile(r"`(test_[a-z0-9_]+)`")
+DEFINED_TEST_NAME = re.compile(r"^\s*def (test_[a-z0-9_]+)", re.MULTILINE)
+
+
+def read_documented_test_names(root: Path) -> set[str]:
+    """Every `test_*` identifier named in a code span across the three instruction files.
+
+    Code-span-only by construction, matching `IV-01`'s own read-how command: a prose
+    mention outside backticks names nothing and is deliberately not a subject here.
+    """
+    names: set[str] = set()
+    for name in INSTRUCTION_DOCS:
+        text = (root / name).read_text(encoding="utf-8")
+        names.update(CODE_SPAN_TEST_NAME.findall(text))
+    return names
+
+
+def read_defined_test_names(root: Path) -> set[str]:
+    """Every `test_*` function defined under `tests/` — the Python suite this module
+    lives in.
+
+    A name that instead lives under `design-prototype/tools/test/` (the Node suite) is
+    scoped out by construction, not by omission: the three instruction files document the
+    Python gate commands alongside this suite, so `tests/` is the resolution scope this
+    guard makes explicit rather than the Node-side test tree.
+    """
+    names: set[str] = set()
+    for path in sorted((root / "tests").rglob("*.py")):
+        names.update(DEFINED_TEST_NAME.findall(path.read_text(encoding="utf-8")))
+    return names
 
 
 def read_gate_blocks(root: Path) -> dict[str, str]:
@@ -279,6 +324,59 @@ class VersionConsistencyTests(unittest.TestCase):
             )
             sources = read_version_sources(root)
             self.assertEqual(len(set(sources.values())), 1)
+
+    def test_every_documented_test_name_resolves_to_a_defined_test(self) -> None:
+        # IV-01: a `test_*` name in a binding instruction file that resolves to nothing
+        # is a wrong instruction, not a doc nit. Both sides are derived from the live
+        # tree — nothing here is a hardcoded name or a literal count.
+        named = read_documented_test_names(ROOT)
+        defined = read_defined_test_names(ROOT)
+        unresolved = named - defined
+        self.assertEqual(
+            unresolved,
+            set(),
+            "instruction files name a test that resolves to nothing under tests/: "
+            + ", ".join(sorted(unresolved)),
+        )
+
+    def test_a_documented_test_name_that_resolves_to_nothing_is_detected(self) -> None:
+        # Non-vacuity probe, derived from the rule rather than from today's matching
+        # names: each instruction file in turn is given one name that exists nowhere
+        # under a fixture `tests/`, and the guard must catch it.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_example.py").write_text(
+                "def test_real_thing() -> None:\n    pass\n", encoding="utf-8"
+            )
+            for divergent in INSTRUCTION_DOCS:
+                with self.subTest(divergent=divergent):
+                    for name in INSTRUCTION_DOCS:
+                        text = "# doc\n\nSee `test_real_thing`.\n"
+                        if name == divergent:
+                            text += "Also see `test_this_does_not_exist`.\n"
+                        (root / name).write_text(text, encoding="utf-8")
+                    unresolved = read_documented_test_names(
+                        root
+                    ) - read_defined_test_names(root)
+                    self.assertEqual(unresolved, {"test_this_does_not_exist"})
+
+    def test_documented_test_names_all_resolve_in_a_matching_fixture(self) -> None:
+        # Non-vacuity in the other direction: the check must not always fail.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_example.py").write_text(
+                "def test_real_thing() -> None:\n    pass\n", encoding="utf-8"
+            )
+            for name in INSTRUCTION_DOCS:
+                (root / name).write_text(
+                    "# doc\n\nSee `test_real_thing`.\n", encoding="utf-8"
+                )
+            unresolved = read_documented_test_names(root) - read_defined_test_names(
+                root
+            )
+            self.assertEqual(unresolved, set())
 
 
 if __name__ == "__main__":

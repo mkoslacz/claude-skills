@@ -480,9 +480,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   the runner could not validate it. Both `design-prototype` cards in the v11 round were measured
   that way and matched.
 - The quality-gate block is mirrored in **three** files — `CLAUDE.md`, `AGENTS.md` and `README.md` —
-  and `test_quality_gate_blocks_agree` requires them byte-identical. Changing a coverage floor in
-  one is a red suite, not a doc nit; `.github/workflows/tests.yml` is the fourth copy and
-  `test_ci_runs_the_coverage_commands_the_docs_publish` ties it to the other three.
+  and `test_every_documented_gate_block_copy_is_identical` requires them byte-identical. Changing a
+  coverage floor in one is a red suite, not a doc nit; `.github/workflows/tests.yml` is the fourth
+  copy and `test_ci_runs_the_coverage_commands_the_docs_publish` ties it to the other three.
 - A CLI exercised **only through a real subprocess is invisible to coverage**, so it scores as dead
   code while being fully tested. `tools/probe_runner.py` grew a CLI and kept only the subprocess
   harness, and `main()`/`report()` read as uncovered — which is what pushed `tools/*` from 83% to
