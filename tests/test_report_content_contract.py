@@ -1593,6 +1593,291 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
             globals()["ABSOLUTE_LINE_RANGE"] = original
 
 
+# --- the chain-head cell in implementation reports ------------------------------------
+#
+# IMPL-08 (`…-1751.md#IV-01`): an implementation report's `Previous verification-chain
+# head` is required by `start-impl/SKILL.md` and `impl-verify/SKILL.md` to read `none`
+# on a first pass, or to name a previous committed verification report **of the same
+# guide**. Measured now: of 62 tracked implementation reports, 26 carry the field and 5
+# violate the rule — in four of the five the named report is the one whose `IV` produced
+# the guide, so authors are recording cycle provenance in a cell the contract reserves
+# for chain position. Nothing detected it: `finding_guard.py` does not read the cell, and
+# the only tests that mention the field (`test_lightweight_contract.py`,
+# `test_skill_behaviour.py`) assert `SKILL.md` template text, never report content.
+# Mirrors `NamedModelInReportsTests` and `AbsoluteLineRangeInExpectedEffectsTests` above
+# on purpose, with the same four-vector defense:
+#
+#   subject set  Derived from `tracked_markdown_records()`, narrowed by the
+#                `-impl-report-\d{8}-\d{4}\.md$` role-name shape and the
+#                `docs/impl-guides/` prefix — never a literal list of report paths. A
+#                report carrying no chain-head bullet at all is skipped, not failed: its
+#                absence is a different rule this card does not own.
+#   boundary     `CHAIN_HEAD_RULE_COMMIT` is tighter than the two boundaries above it.
+#                Verified directly (not merely asserted): it is an ancestor of HEAD and
+#                leaves zero post-boundary tracked implementation reports today, while its
+#                own parent commit already carries one of the five violators (the report
+#                measured below), so one commit earlier would strand an immutable
+#                violator post-boundary with no legal repair.
+#   exception    Deliberately absent, not merely empty — the same stance recorded above
+#                `LINE_RANGE_RULE_COMMIT`. The post-rule set is empty today, so a waiver
+#                dict would have nothing real to except.
+#   remedy       A new violation is fixed before the report is committed; once committed
+#                the report is immutable and only a finding can carry it forward.
+#
+# The contract decision this card makes, stated in code rather than only in prose: the
+# field means same-guide chain position **only**. Cycle provenance already has homes
+# (`Source report`, the guide's own `Source:`); it does not belong in this cell.
+#
+# `chain_head_violates` reads the same-guide relation as a **filename-prefix proxy**,
+# not the costlier alternative of opening the head-named verification report and reading
+# its own `- **Impl guide:**` bullet. Every report in the corpus today has a guide whose
+# own filename is a strict prefix of every report and verify-report minted from it, so
+# the proxy agrees with that authoritative read everywhere it is checked — including the
+# four-of-five parent-report shape, which fails here for the right reason: the parent
+# verify report's name is a prefix of *this report's own guide*, not the other way
+# round, so it never matches `{this guide's own stem}-verify-report-`. A chain re-rooted
+# under a shortened name (CLAUDE.md's own component-length gotcha) would defeat this
+# proxy silently; the escape route is a finding against the affected report, never an
+# edit to a committed one.
+CHAIN_HEAD_RULE_COMMIT = "d3109e3"
+CHAIN_HEAD_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+CHAIN_HEAD_FIELD = re.compile(
+    r"^(\s*)-\s+\*\*Previous verification-chain head:?\*\*\s*(.*)$", re.IGNORECASE
+)
+SOURCE_GUIDE_FIELD = re.compile(
+    r"^(\s*)-\s+\*\*Source guide:?\*\*\s*(.*)$", re.IGNORECASE
+)
+CHAIN_HEAD_NONE = re.compile(r"^none\b", re.IGNORECASE)
+_BACKTICK_TOKEN = re.compile(r"`([^`]*)`")
+
+# Measured at `0c9b2e4` with the functions below: 26 of the 62 tracked implementation
+# reports carry the chain-head bullet — 17 read `none`, 9 name a path, and 5 of those 9
+# violate the rule. Floor, not equality, for the reason `PRE_RULE_REPORT_FLOOR` and
+# `PRE_RULE_LINE_RANGE_REPORT_FLOOR` record above: the pre-rule set is frozen (a commit
+# made today can never be an ancestor of `CHAIN_HEAD_RULE_COMMIT`), so what a floor still
+# catches is a parser that quietly stops matching.
+PRE_RULE_CHAIN_HEAD_REPORT_FLOOR = 26
+PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR = 5
+CHAIN_HEAD_MEASURED_REPORT = (
+    "docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-and-coverage-"
+    "impl-guide-20260817-0932-verify-report-20260817-1247-impl-guide-20260817-1522-"
+    "impl-report-20260817-1627.md"
+)
+
+
+def _bare_path(value: str) -> str:
+    """Strip one layer of Markdown code-span wrapping from a field value.
+
+    Takes only the first backtick-quoted span, never the whole line: measured, one
+    committed report's `Source guide` cell continues past its closing backtick
+    (", committed at `<sha>`."). A value carrying no code span at all is returned
+    with any stray backtick/asterisk/space trimmed from either end instead.
+    """
+    stripped = value.strip()
+    match = _BACKTICK_TOKEN.match(stripped)
+    if match:
+        return match.group(1).strip()
+    return stripped.strip("`* ").strip()
+
+
+def _first_field_value(text: str, pattern: re.Pattern[str]) -> str | None:
+    """The trailing content of the first line in `text` matching `pattern`.
+
+    None when no line matches — the caller's signal to skip a report that carries
+    no such bullet at all, rather than to treat it as a violation.
+    """
+    for line in text.splitlines():
+        match = pattern.match(line)
+        if match:
+            return match.group(2).strip()
+    return None
+
+
+def chain_head_violates(guide: str, head: str) -> bool:
+    """Whether a report's `Previous verification-chain head` value breaks the
+    same-guide chain-head contract, given that same report's own `Source guide`
+    value.
+
+    `none` — with or without a trailing reason — never violates. Otherwise `head`
+    must name a verification-report path sharing `guide`'s own filename stem: the
+    filename-prefix proxy the module comment above `CHAIN_HEAD_RULE_COMMIT`
+    explains and bounds. A `guide` value that is empty or does not end `.md`
+    cannot be resolved to a stem, so any path-naming `head` against it is a
+    violation rather than a silent pass.
+    """
+    head_path = _bare_path(head)
+    if CHAIN_HEAD_NONE.match(head_path):
+        return False
+    guide_path = _bare_path(guide)
+    if not guide_path.endswith(".md"):
+        return True
+    stem = guide_path[: -len(".md")]
+    return not head_path.startswith(f"{stem}-verify-report-")
+
+
+class ChainHeadInImplementationReportsTests(unittest.TestCase):
+    """IMPL-08 (`…-1751.md#IV-01`): no tracked post-rule implementation report's
+    `Previous verification-chain head` may name anything but `none` or a
+    verification report of that report's own guide. See the module-level comment
+    above `CHAIN_HEAD_RULE_COMMIT` for the subject set, the boundary, the
+    (deliberately absent) exception mechanism, and the filename-prefix proxy
+    `chain_head_violates` uses.
+    """
+
+    def reports(
+        self,
+    ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+        """Post-rule and pre-rule reports, each as `(path, head value, guide
+        value)`, for every tracked implementation report carrying a chain-head
+        bullet. A report with no such bullet is skipped, never failed.
+        """
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(CHAIN_HEAD_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {CHAIN_HEAD_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, str, str]] = []
+        pre: list[tuple[str, str, str]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not CHAIN_HEAD_REPORT_ROLE.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            head_value = _first_field_value(text, CHAIN_HEAD_FIELD)
+            if head_value is None:
+                continue  # no chain-head bullet at all: a different rule owns this
+            guide_value = _first_field_value(text, SOURCE_GUIDE_FIELD) or ""
+            entry = (record, head_value, guide_value)
+            (pre if record in before else post).append(entry)
+        return post, pre
+
+    def test_no_post_rule_report_violates_the_chain_head_rule(self) -> None:
+        # Vacuous on the tree committed today — the post-rule set is empty, so all
+        # non-vacuity comes from the frozen pre-rule corpus below plus the mutation
+        # probe. The first real post-rule subject is this round's own
+        # implementation report, the moment it is staged: `paths_added_before` sees
+        # only committed adds while `tracked_markdown_records()` reads
+        # `git ls-files`. That is the intended first bite, not an accident.
+        post, _ = self.reports()
+        for record, head, guide in post:
+            with self.subTest(report=record):
+                self.assertFalse(
+                    chain_head_violates(guide, head),
+                    f"{record}: `Previous verification-chain head` names "
+                    f"something that is not `none` and not a verification "
+                    f"report of this report's own guide ({head[:180]!r})",
+                )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_CHAIN_HEAD_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) carrying a chain-head "
+            f"bullet, below the {PRE_RULE_CHAIN_HEAD_REPORT_FLOOR} measured — "
+            "that set cannot shrink legally",
+        )
+        violating = {
+            record: (head, guide)
+            for record, head, guide in pre
+            if chain_head_violates(guide, head)
+        }
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the chain-head "
+            f"rule, below the {PRE_RULE_CHAIN_HEAD_VIOLATION_FLOOR} measured — "
+            "neither the predicate nor its boundary gate is doing anything "
+            "measurable",
+        )
+        # The report `IV-01` names directly, pinned exactly so a rename or a move
+        # that coincidentally left the counts unchanged still reddens here.
+        self.assertIn(CHAIN_HEAD_MEASURED_REPORT, violating)
+        measured_head, measured_guide = violating[CHAIN_HEAD_MEASURED_REPORT]
+        self.assertEqual(
+            measured_head,
+            "`docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-"
+            "and-coverage-impl-guide-20260817-0932-verify-report-20260817-1413.md`",
+        )
+        self.assertEqual(
+            measured_guide,
+            "`docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-"
+            "and-coverage-impl-guide-20260817-0932-verify-report-20260817-1247-"
+            "impl-guide-20260817-1522.md`",
+        )
+        # None of this leaked into the post-rule set the prospective guard above
+        # actually enforces. The subject is the *violating* dict, never the
+        # post-rule set itself: that set grows by every report a later round
+        # writes, so asserting it empty forbids the artifacts this contract exists
+        # to keep honest.
+        leaked = {
+            record: (head, guide)
+            for record, head, guide in post
+            if chain_head_violates(guide, head)
+        }
+        self.assertEqual(
+            leaked,
+            {},
+            "a post-rule report breaks the same-guide chain-head rule",
+        )
+
+    def test_the_predicate_reads_none_and_the_two_measured_shapes(self) -> None:
+        # Both directions, constructed rather than read from the live corpus, so
+        # the predicate's correctness does not depend on which real reports
+        # currently exist — the same non-vacuity shape the sibling classes above
+        # use for their own predicates.
+        guide = "docs/impl-guides/example-impl-guide-20260101-0000.md"
+        same_guide_verify = (
+            "docs/impl-guides/example-impl-guide-20260101-0000-verify-report-"
+            "20260101-0100.md"
+        )
+        other_guide_verify = (
+            "docs/impl-guides/other-report-impl-guide-20260101-0000-verify-report-"
+            "20260101-0100.md"
+        )
+        # The measured four-of-five shape: the guide's own *parent* verify report
+        # — the report whose `IV` produced `guide` in the first place — is a
+        # strict prefix of `guide`'s own name, never the other way round, so it
+        # never matches `guide`'s stem and fails here exactly as it does live.
+        parent_verify = "docs/impl-guides/example-verify-report-20260101-0000.md"
+
+        self.assertFalse(chain_head_violates(guide, "none"))
+        self.assertFalse(chain_head_violates(guide, "`none`"))
+        self.assertFalse(chain_head_violates(guide, f"`{same_guide_verify}`"))
+        self.assertTrue(chain_head_violates(guide, f"`{other_guide_verify}`"))
+        self.assertTrue(chain_head_violates(guide, f"`{parent_verify}`"))
+
+    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
+        self,
+    ) -> None:
+        # Proves the pre-rule sweep genuinely depends on the predicate, the same
+        # mutation-visibility shape used above: neutering the predicate so it
+        # never flags a violation must redden the test that claims the rule is
+        # load-bearing.
+        original = chain_head_violates
+        globals()["chain_head_violates"] = lambda guide, head: False
+        try:
+            result = unittest.TestResult()
+            ChainHeadInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "neutering chain_head_violates left the pre-rule regression "
+                "proof green",
+            )
+        finally:
+            globals()["chain_head_violates"] = original
+
+
 class ReviewCycleTerminationContractTests(unittest.TestCase):
     """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, execution/pause
     boundary, and operator-gate list are the round's headline deliverable and shipped

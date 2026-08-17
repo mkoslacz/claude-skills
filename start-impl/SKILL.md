@@ -384,7 +384,7 @@ collide and fail closed on the immutability guard; write the second in the next 
 - **Start profile:** {exact package profile}
 - **Invocation mode:** {initial/full | repair}
 - **Verification feedback:** {exact verification-report path | `none — initial/full attempt`}
-- **Previous verification-chain head:** {exact verification-report path | `none`}
+- **Previous verification-chain head:** {exact verification-report path of this guide | `none`}
 - **Newest prior implementation evidence:** {exact implementation-report path named by the feedback | `none — initial/full attempt`}
 - **Attempted card subset:** {every exact guide path#IMPL-ID attempted by this report}
 - **Result commit:** {SHA, or `uncommitted` with reason}
