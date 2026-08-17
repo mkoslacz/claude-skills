@@ -1882,6 +1882,303 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertIn("sparse checkout enabled=False", estimate.method)
         self.assertEqual(estimate.neutralized_filters, ())
 
+    @staticmethod
+    def _delegating_run_git(
+        adds: list[tuple[str, ...]],
+        listing: Callable[[bytes], bytes] | None = None,
+    ) -> Callable[..., object]:
+        """Delegate every Git call and rewrite only the estimator's own tree listing.
+
+        Synthesising Git's *output* is what a malformed-listing case needs; synthesising
+        the caller is not, so the estimator still runs from `prepare()` down the real
+        chain.  The substitution is specific to one invocation: the estimator's listing is
+        the only `ls-tree` carrying `-l`, and only its first call is answered differently,
+        so a later query of the same shape would still see real Git.
+        """
+        original_run_git = scratch_workspace._run_git
+        substituted: list[tuple[str, ...]] = []
+
+        def run_git(*args: object, **kwargs: object) -> object:
+            command = args[1]
+            words = (
+                tuple(os.fspath(part) for part in command)
+                if isinstance(command, (list, tuple))
+                else ()
+            )
+            if "worktree" in words and "add" in words:
+                adds.append(words)
+            completed = original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+            if (
+                listing is None
+                or substituted
+                or words[:5] != ("ls-tree", "-r", "-z", "-l", "--full-tree")
+            ):
+                return completed
+            substituted.append(words)
+            stdout = completed.stdout
+            assert isinstance(stdout, bytes)
+            rewritten: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(
+                args=completed.args,
+                returncode=completed.returncode,
+                stdout=listing(stdout),
+                stderr=completed.stderr,
+            )
+            return rewritten
+
+        return run_git
+
+    @staticmethod
+    def _delegating_run_git_input(
+        attributes: Callable[[bytes], bytes] | None = None,
+    ) -> Callable[..., object]:
+        """Delegate the plumbing query and rewrite only the estimator's `check-attr`."""
+        original_run_git_input = scratch_workspace._run_git_input
+
+        def run_git_input(*args: object, **kwargs: object) -> object:
+            completed = original_run_git_input(*args, **kwargs)  # type: ignore[arg-type]
+            command = args[1]
+            words = (
+                tuple(os.fspath(part) for part in command)
+                if isinstance(command, (list, tuple))
+                else ()
+            )
+            if attributes is None or "check-attr" not in words:
+                return completed
+            rewritten: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(
+                args=completed.args,
+                returncode=completed.returncode,
+                stdout=attributes(completed.stdout),
+                stderr=completed.stderr,
+            )
+            return rewritten
+
+        return run_git_input
+
+    @staticmethod
+    def _first_tree_entry_rewrite(
+        replace: Callable[[bytes, bytes, bytes, bytes, bytes], bytes],
+    ) -> Callable[[bytes], bytes]:
+        """Rebuild a real `ls-tree -r -z -l` listing with its first record replaced."""
+
+        def rewrite(listing: bytes) -> bytes:
+            records = [record for record in listing.split(b"\0") if record]
+            metadata, _separator, raw_path = records[0].partition(b"\t")
+            mode, object_type, object_sha, size = metadata.split()
+            records[0] = replace(mode, object_type, object_sha, size, raw_path)
+            return b"\0".join(records) + b"\0"
+
+        return rewrite
+
+    @staticmethod
+    def _attribute_field_rewrite(
+        replace: Callable[[list[bytes]], list[bytes]],
+    ) -> Callable[[bytes], bytes]:
+        """Rebuild a real `check-attr -z` answer from its own NUL-separated fields."""
+
+        def rewrite(attributes: bytes) -> bytes:
+            fields = attributes.split(b"\0")
+            if fields and fields[-1] == b"":
+                fields.pop()
+            return b"\0".join(replace(fields)) + b"\0"
+
+        return rewrite
+
+    def _assert_prepare_refuses_unmeasurable_git_output(
+        self,
+        name: str,
+        expected: str,
+        *,
+        listing: Callable[[bytes], bytes] | None = None,
+        attributes: Callable[[bytes], bytes] | None = None,
+    ) -> None:
+        """One disposable repository whose estimator sees output it cannot measure."""
+        repository, base = self._fixture_repository(f"estimator-{name}")
+        identity = resolve_repository(repository)
+        workspace = ScratchWorkspace(
+            repository,
+            f"worker:{name}",
+            ref=base,
+            temporary_root=self.platform_temp,
+        )
+        adds: list[tuple[str, ...]] = []
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                side_effect=self._delegating_run_git(adds, listing),
+            ),
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git_input",
+                side_effect=self._delegating_run_git_input(attributes),
+            ),
+            workspace,
+            self.assertRaises(scratch_workspace.CapacityAdmissionError) as raised,
+        ):
+            workspace.prepare()
+        reason = raised.exception.evidence.refusal_reason or ""
+        self.assertTrue(reason.startswith("estimate-unavailable:"), reason)
+        self.assertIn(expected, reason)
+        self.assertEqual(adds, [])
+        self.assertIsNone(workspace.path)
+        self.assertFalse(managed_root_for(identity, self.platform_temp).exists())
+
+    def test_unmeasurable_tree_listings_refuse_before_any_worktree_add(self) -> None:
+        """IV-03: every listing shape the estimator cannot parse refuses through `prepare()`.
+
+        Real Git emits none of these, which is why each case substitutes the estimator's
+        own `ls-tree` answer and nothing else.  The estimator is the sole gate before
+        allocation, so an arm that quietly stopped refusing would allocate a repository
+        against a number nobody could derive.
+        """
+        cases: tuple[
+            tuple[str, Callable[[bytes, bytes, bytes, bytes, bytes], bytes], str], ...
+        ] = (
+            (
+                "truncated-record",
+                lambda mode, kind, sha, _size, path: (
+                    b" ".join((mode, kind, sha)) + b"\t" + path
+                ),
+                "Git tree listing could not be measured conservatively",
+            ),
+            (
+                "record-without-a-path-separator",
+                lambda mode, kind, sha, size, path: b" ".join(
+                    (mode, kind, sha, size, path)
+                ),
+                "Git tree listing could not be measured conservatively",
+            ),
+            (
+                "undecodable-object-id",
+                lambda mode, kind, _sha, size, path: (
+                    b" ".join((mode, kind, b"3f" + b"\xff" * 38, size)) + b"\t" + path
+                ),
+                "Git tree entry has unsupported metadata",
+            ),
+            (
+                "non-blob-entry",
+                lambda _mode, _kind, sha, _size, path: (
+                    b" ".join((b"040000", b"tree", sha, b"-")) + b"\t" + path
+                ),
+                "non-blob checkout entries cannot be estimated safely",
+            ),
+            (
+                "unparseable-size-column",
+                lambda mode, kind, sha, _size, path: (
+                    b" ".join((mode, kind, sha, b"-")) + b"\t" + path
+                ),
+                "Git tree entry has unsupported size metadata",
+            ),
+            (
+                "unsupported-mode",
+                lambda _mode, kind, sha, size, path: (
+                    b" ".join((b"100664", kind, sha, size)) + b"\t" + path
+                ),
+                "unsupported checkout entry mode: 100664",
+            ),
+            (
+                "negative-size",
+                lambda mode, kind, sha, _size, path: (
+                    b" ".join((mode, kind, sha, b"-1")) + b"\t" + path
+                ),
+                "unsupported checkout entry mode: 100644",
+            ),
+        )
+        for name, replace, expected in cases:
+            with self.subTest(case=name):
+                self._assert_prepare_refuses_unmeasurable_git_output(
+                    name,
+                    expected,
+                    listing=self._first_tree_entry_rewrite(replace),
+                )
+
+    def test_unmeasurable_checkout_attributes_refuse_before_any_worktree_add(
+        self,
+    ) -> None:
+        """IV-03: a `check-attr` answer that does not describe this tree refuses too.
+
+        The count case drops one whole record; the ambiguity cases each keep the record
+        count Git owes and break one property the estimator relies on — the path belongs
+        to the listed tree, the attribute is one that was asked for, and no key is
+        answered twice.
+        """
+        cases: tuple[tuple[str, Callable[[list[bytes]], list[bytes]], str], ...] = (
+            (
+                "missing-attribute-record",
+                lambda fields: fields[:-3],
+                "Git checkout attributes could not be measured conservatively",
+            ),
+            (
+                "unlisted-attribute-path",
+                lambda fields: [b"absent-from-the-pinned-tree.txt", *fields[1:]],
+                "Git checkout materialization attributes were ambiguous",
+            ),
+            (
+                "unrequested-attribute-name",
+                lambda fields: [fields[0], b"diff", *fields[2:]],
+                "Git checkout materialization attributes were ambiguous",
+            ),
+            (
+                "duplicated-attribute-record",
+                lambda fields: [*fields[:3], *fields[:3], *fields[6:]],
+                "Git checkout materialization attributes were ambiguous",
+            ),
+        )
+        for name, replace, expected in cases:
+            with self.subTest(case=name):
+                self._assert_prepare_refuses_unmeasurable_git_output(
+                    name,
+                    expected,
+                    attributes=self._attribute_field_rewrite(replace),
+                )
+
+    def test_pass_through_git_spies_leave_an_ordinary_allocation_admitted(self) -> None:
+        """The spies are honest: with nothing substituted, allocation still succeeds.
+
+        Without this control a spy that swallowed calls, returned a stale answer, or
+        refused on its own would make every refusal case above pass for the wrong reason.
+        """
+        repository, base = self._fixture_repository("estimator-pass-through")
+        identity = resolve_repository(repository)
+        workspace = ScratchWorkspace(
+            repository,
+            "worker:estimator-pass-through",
+            ref=base,
+            temporary_root=self.platform_temp,
+        )
+        adds: list[tuple[str, ...]] = []
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                side_effect=self._delegating_run_git(adds),
+            ),
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git_input",
+                side_effect=self._delegating_run_git_input(),
+            ),
+            workspace,
+        ):
+            path = workspace.prepare()
+            self.assertEqual((path / "tracked.txt").read_bytes(), b"line\n" * 1_000)
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            self.assertIsNone(evidence.refusal_reason)
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn("git ls-tree blob sizes", estimate.method)
+            self.assertTrue(adds, "the spy never observed the real worktree add")
+        self.assertFalse(managed_root_for(identity, self.platform_temp).exists())
+        self.assertTrue(
+            audit_workspace(repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
     def test_declared_checkout_filters_are_neutralized_instead_of_refused(self) -> None:
         """OP-01: every declared driver is removed per command and never executes.
 
