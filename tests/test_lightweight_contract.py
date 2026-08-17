@@ -19,6 +19,7 @@ remembering to update a list here.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
@@ -39,6 +40,7 @@ from tests.contract_support import (
 from tests.support import load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
 from tests.test_skill_behaviour import findings_emitters, skill_texts
+from tests.test_version_consistency import read_gate_blocks
 
 GUARD = load_guard("finding_guard_contract")
 WORKFLOW_SKILLS = {
@@ -653,6 +655,37 @@ def documented_allowlist_entries() -> list[str]:
     return BASELINE_ALLOWLIST_ENTRY.findall(text)
 
 
+COVERAGE_INCLUDE_PATTERN = re.compile(r"--include='([^']+)'")
+
+
+def coverage_include_patterns(gate_block: str) -> set[str]:
+    """Every `--include='<pattern>'` argument in one copy of the quality-gate block."""
+    return set(COVERAGE_INCLUDE_PATTERN.findall(gate_block))
+
+
+def coverage_source_inventory(root: Path) -> set[str]:
+    """Every `.py` module on disk under `[tool.coverage.run] source`, expanded with a
+    recursive glob — the module set the four `--include=` floors are meant to cover,
+    read from the artifact rather than assumed.
+    """
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    source = config.get("tool", {}).get("coverage", {}).get("run", {}).get("source", [])
+    return {
+        module_path.relative_to(root).as_posix()
+        for directory in source
+        for module_path in (root / directory).rglob("*.py")
+    }
+
+
+def coverage_inventory_unmatched(inventory: set[str], patterns: set[str]) -> set[str]:
+    """Modules the given pattern set matches with no `--include=` pattern at all."""
+    return {
+        module
+        for module in inventory
+        if not any(fnmatch.fnmatch(module, pattern) for pattern in patterns)
+    }
+
+
 class LightweightContractTests(unittest.TestCase):
     def skill_files(self) -> list[Path]:
         return sorted(ROOT.glob("*/SKILL.md"))
@@ -981,6 +1014,95 @@ class LightweightContractTests(unittest.TestCase):
             "references/review-cycle-phase-contract.py should exist to verify "
             "the directory form can reach hyphenated names",
         )
+
+    def test_coverage_floor_inventory_is_derived_not_published(self) -> None:
+        """CR-08: v13's CR-03 closed the floor *enforcement* half — four
+        `--include=` patterns, byte-identical across CLAUDE.md/AGENTS.md/README.md,
+        matched in the workflow, all exiting 0, `--fail-under` correctly failing
+        on a real regression. Its stated *cause* stayed open: the floored set was
+        a hand-written literal that no test derived from the measured module
+        inventory. `test_coverage_source_pins_tools_and_references` above only
+        pins `pyproject.toml`'s `source` list; nothing anywhere reconciled the
+        gate block's `--include=` patterns against what `tools/` and
+        `references/` actually hold on disk. Nothing was unfloored when this
+        landed, so the gap was latent — but it is the exact mechanism CR-03
+        exploited, and the next module dropped under either directory would
+        have inherited the same silence.
+
+        Both sides are read structurally, never grepped for a fixed answer: the
+        pattern set comes from `read_gate_blocks` (`tests/test_version_consistency.py`,
+        already the shared parser other tests use), the module set from
+        `[tool.coverage.run] source` expanded with a recursive glob on disk.
+        """
+        patterns = coverage_include_patterns(read_gate_blocks(ROOT)["CLAUDE.md"])
+        inventory = coverage_source_inventory(ROOT)
+
+        self.assertTrue(
+            inventory,
+            "the derived module inventory is empty — the source dirs or the "
+            "glob moved, and this check is now measuring nothing",
+        )
+
+        unmatched = coverage_inventory_unmatched(inventory, patterns)
+        self.assertFalse(
+            unmatched,
+            "modules on disk matched by no published coverage --include= "
+            f"pattern: {sorted(unmatched)}",
+        )
+
+        unused = {
+            pattern
+            for pattern in patterns
+            if not any(fnmatch.fnmatch(module, pattern) for module in inventory)
+        }
+        self.assertFalse(
+            unused,
+            f"published coverage --include= patterns matching nothing on disk: {sorted(unused)}",
+        )
+
+    def test_coverage_floor_inventory_check_is_not_vacuous(self) -> None:
+        """Companion to the check above: proves the unmatched-set assertion would
+        actually catch an unfloored module, without touching the filesystem —
+        the same shape as the Node side's `INVENTORY_UNFLOORED` self-test. If the
+        pattern regex or the source-dir lookup silently returned an empty set,
+        the check above would pass while measuring nothing; these two subTests
+        show the live pattern set genuinely discriminates.
+        """
+        patterns = coverage_include_patterns(read_gate_blocks(ROOT)["CLAUDE.md"])
+        inventory = coverage_source_inventory(ROOT)
+
+        with self.subTest("an unfloored module is caught"):
+            synthetic = "references/never_floored_by_any_published_pattern.py"
+            self.assertFalse(
+                any(fnmatch.fnmatch(synthetic, pattern) for pattern in patterns),
+                "the synthetic module name must not already match a real "
+                "pattern, or this proof measures nothing",
+            )
+            extended = inventory | {synthetic}
+            self.assertEqual(
+                coverage_inventory_unmatched(extended, patterns), {synthetic}
+            )
+
+        per_file_patterns = [
+            pattern for pattern in patterns if not any(c in pattern for c in "*?[")
+        ]
+        self.assertTrue(
+            per_file_patterns,
+            "need at least one non-wildcard --include= pattern to remove",
+        )
+        for removed in per_file_patterns:
+            with self.subTest(pattern=removed):
+                remaining = patterns - {removed}
+                floored_only_by_removed = {
+                    module
+                    for module in inventory
+                    if fnmatch.fnmatch(module, removed)
+                    and not any(fnmatch.fnmatch(module, kept) for kept in remaining)
+                }
+                self.assertEqual(
+                    coverage_inventory_unmatched(inventory, remaining),
+                    floored_only_by_removed,
+                )
 
 
 class DocumentedTemplateTests(unittest.TestCase):
