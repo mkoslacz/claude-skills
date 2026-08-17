@@ -41,7 +41,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 
@@ -84,6 +84,7 @@ _READ_ONLY_GIT_COMMANDS = frozenset(
         "whatchanged",
     }
 )
+_UNSAFE_FILTER_NAME = re.compile(r"[\x00-\x1f\x7f=]")
 _SHELLS = frozenset({"bash", "cmd", "dash", "fish", "ksh", "pwsh", "sh", "zsh"})
 _GIT_ADMINISTRATION_WORDS = frozenset(
     {
@@ -446,6 +447,14 @@ class CheckoutEstimate:
     logical_bytes: int
     lfs_bytes: int
     method: str
+    neutralized_filters: tuple[str, ...] = ()
+    """Declared checkout-filter driver names every materializing call must neutralize.
+
+    The estimate is what proves the checkout's size, and it only holds for a checkout
+    that materializes raw blobs.  Carrying the names here rather than re-reading the
+    attributes at each materialization point keeps the number and the overrides that make
+    it true derived from the same single attribute read.
+    """
 
     def __post_init__(self) -> None:
         if min(self.allocated_bytes, self.logical_bytes, self.lfs_bytes) < 0:
@@ -458,7 +467,10 @@ class CheckoutEstimate:
             )
 
     def as_dict(self) -> dict[str, Any]:
-        return dataclasses.asdict(self)
+        return {
+            **dataclasses.asdict(self),
+            "neutralized_filters": list(self.neutralized_filters),
+        }
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2367,6 +2379,7 @@ def _combined_checkout_estimate(
         logical_bytes=pinned.logical_bytes + live.logical_bytes,
         lfs_bytes=pinned.lfs_bytes,
         method=f"{pinned.method}; {live.method}",
+        neutralized_filters=pinned.neutralized_filters,
     )
 
 
@@ -2562,37 +2575,54 @@ def _virtual_probe_files(
     return files
 
 
-def _lfs_materialized_size(identity: RepositoryIdentity, object_sha: str) -> int:
-    size_text = _run_git(identity.source_root, ["cat-file", "-s", object_sha]).stdout
-    assert isinstance(size_text, str)
+def _declared_filter_name(value: bytes) -> str:
+    """Decode one declared `filter=` attribute value into a neutralizable driver name.
+
+    The name becomes a `-c filter.<name>.…=` key, so a value carrying `=` or a control
+    byte cannot be expressed as one override and would silently leave the project's own
+    smudge program in charge of the checkout.  That is exactly the execution this module
+    refuses, so an inexpressible name fails closed by name instead.
+    """
     try:
-        pointer_blob_size = int(size_text.strip())
-    except ValueError as error:
+        name = value.decode("utf-8")
+    except UnicodeDecodeError as error:
         raise ScratchWorkspaceSafetyError(
-            "Git LFS pointer blob size is not an integer"
+            "declared checkout filter name is not decodable text"
         ) from error
-    if pointer_blob_size <= 0 or pointer_blob_size > 4096:
+    if not name or len(name) > 128 or _UNSAFE_FILTER_NAME.search(name):
         raise ScratchWorkspaceSafetyError(
-            "Git LFS filter path does not have a provable small pointer blob"
+            f"declared checkout filter cannot be neutralized per command: {name!r}"
         )
-    pointer = _run_git(
-        identity.source_root, ["cat-file", "blob", object_sha], text=False
-    ).stdout
-    assert isinstance(pointer, bytes)
-    match = re.fullmatch(
-        rb"version https://git-lfs\.github\.com/spec/v1\r?\n"
-        rb"oid sha256:[0-9a-f]{64}\r?\n"
-        rb"size ([0-9]+)\r?\n?",
-        pointer,
-    )
-    if match is None:
-        raise ScratchWorkspaceSafetyError(
-            "Git LFS path is missing an exact declared object size"
+    return name
+
+
+def _filter_neutralization_config(names: Sequence[str]) -> tuple[str, ...]:
+    """Build the per-command `-c` overrides that disable one declared filter each.
+
+    Git resolves a filter driver as `process`, else `clean`/`smudge`; an empty value for
+    all three leaves the driver undefined for this call only, and `required=false` is what
+    makes an undefined driver pass the raw blob through instead of failing the checkout.
+    Measured on a repository whose smudge program expands an 18-byte blob: the ambient
+    checkout wrote 40 bytes and ran the program, the neutralized checkout wrote exactly 18
+    and ran nothing.  These are argv words for one call, never shared Git configuration —
+    the lifecycle contract forbids a probe writing anything shared, and a repository-level
+    override would also leak into the operator's own work.
+    """
+    arguments: list[str] = []
+    for name in names:
+        arguments.extend(
+            (
+                "-c",
+                f"filter.{name}.process=",
+                "-c",
+                f"filter.{name}.clean=",
+                "-c",
+                f"filter.{name}.smudge=",
+                "-c",
+                f"filter.{name}.required=false",
+            )
         )
-    size = int(match.group(1))
-    if size < 0:
-        raise ScratchWorkspaceSafetyError("Git LFS object size must not be negative")
-    return size
+    return tuple(arguments)
 
 
 def _checkout_config_values(
@@ -2636,6 +2666,19 @@ def _ident_worst_case(size: int) -> int:
     return size + (size // 5) * 41
 
 
+def _encoding_worst_case(size: int) -> int:
+    """Bound a materialized blob re-encoded to a declared `working-tree-encoding`.
+
+    Git re-encodes through iconv, and every encoding iconv can target spends at most four
+    bytes per Unicode code point — UTF-32 is exactly four, and four is also UTF-8's own
+    maximum — while the pinned blob Git re-encodes *from* is UTF-8 and spends at least one
+    byte per code point.  The blob therefore carries at most `size` code points and the
+    working-tree file at most `size * 4` bytes, plus a byte-order mark of at most four
+    bytes for the widest encoding that emits one.
+    """
+    return size * 4 + 4
+
+
 def _estimate_checkout_capacity(
     identity: RepositoryIdentity, base_sha: str, allocation_root: Path
 ) -> CheckoutEstimate:
@@ -2644,9 +2687,12 @@ def _estimate_checkout_capacity(
     A transform that changes materialized *size* is bounded rather than refused: the
     estimator only owes a number that is never smaller than what lands on disk, and
     `* text=auto` — the single most common `.gitattributes` line there is — used to refuse
-    the mandated probe route outright on an enormous share of real repositories.  Only
-    transforms whose output size cannot be bounded from Git metadata alone still refuse:
-    a custom filter, an LFS smudge, and `working-tree-encoding`.
+    the mandated probe route outright on an enormous share of real repositories.  A
+    declared checkout filter is not bounded but *removed*: the returned estimate names the
+    drivers every materializing call must neutralize, and the raw blob it then measures is
+    exact rather than a bound.  What still refuses is a shape Git metadata cannot describe
+    at all — an unreadable attribute state, an unsupported tree entry, an unmeasurable
+    listing, and a filter name that cannot be expressed as one `-c` override.
     """
     # `input` keeps LF in the working tree; only `true`/`crlf`-style values expand.  An
     # unrecognised value is treated as expanding, which is the conservative direction.
@@ -2658,25 +2704,22 @@ def _estimate_checkout_capacity(
         for value in _checkout_config_values(identity, "core.eol")
     )
     # `git worktree add` copies `info/sparse-checkout` into the new worktree, so an enabled
-    # cone materializes a subset this full-tree walk cannot see.  That would leave the
-    # recorded estimate describing a tree that never exists; refuse by name instead, so the
-    # operator can disable sparse checkout for the probe rather than read a wrong number.
-    if any(
+    # cone materializes a *subset* of this full-tree walk.  A subset never costs more, so
+    # the number stays a truthful upper bound — the only property this estimate owes — and
+    # `method` says so rather than letting a reader take it for a measured checkout.  The
+    # risk sparse checkout really carries is a probe input that never lands on disk, and
+    # `_assert_required_paths_materialized` is what names that after allocation.
+    sparse_checkout = any(
         value.strip().lower() not in {b"false", b"0", b"no", b"off"}
         for value in _checkout_config_values(identity, "core.sparseCheckout")
-    ):
-        raise ScratchWorkspaceSafetyError(
-            "core.sparseCheckout materializes only part of the pinned tree, so this "
-            "full-tree estimate would not describe the checkout; disable sparse checkout "
-            "for this repository before running a managed probe"
-        )
+    )
     listing = _run_git(
         identity.source_root,
         ["ls-tree", "-r", "-z", "-l", "--full-tree", base_sha],
         text=False,
     ).stdout
     assert isinstance(listing, bytes)
-    entries: list[tuple[str, str, int, bytes]] = []
+    entries: list[tuple[str, int, bytes]] = []
     paths: list[bytes] = []
     submodule_paths: list[bytes] = []
     for raw_entry in listing.split(b"\0"):
@@ -2691,7 +2734,7 @@ def _estimate_checkout_capacity(
         mode_bytes, object_type, object_sha_bytes, size_bytes = fields
         try:
             mode = mode_bytes.decode("ascii")
-            object_sha = object_sha_bytes.decode("ascii")
+            object_sha_bytes.decode("ascii")
         except UnicodeDecodeError as error:
             raise ScratchWorkspaceSafetyError(
                 "Git tree entry has unsupported metadata"
@@ -2715,7 +2758,7 @@ def _estimate_checkout_capacity(
             raise ScratchWorkspaceSafetyError(
                 f"unsupported checkout entry mode: {mode}"
             )
-        entries.append((mode, object_sha, size, raw_path))
+        entries.append((mode, size, raw_path))
         paths.append(raw_path)
 
     checkout_attributes = (
@@ -2763,11 +2806,12 @@ def _estimate_checkout_capacity(
     unit = _allocation_unit(allocation_root)
     logical_bytes = 0
     allocated_bytes = 0
-    lfs_bytes = 0
     line_ending_bounded = 0
     ident_bounded = 0
+    encoding_bounded = 0
+    neutralized_filters: set[str] = set()
     directories: set[bytes] = {b""}
-    for mode, object_sha, blob_size, raw_path in entries:
+    for mode, blob_size, raw_path in entries:
         values = {
             attribute: attribute_values.get((raw_path, attribute))
             for attribute in checkout_attributes
@@ -2776,29 +2820,20 @@ def _estimate_checkout_capacity(
             raise ScratchWorkspaceSafetyError(
                 "Git checkout materialization attribute state was incomplete"
             )
-        encoding_value = values[b"working-tree-encoding"]
-        if encoding_value not in {b"unspecified", b"unset"}:
-            # Unlike a line-ending or keyword rewrite, a re-encode's output size depends on
-            # the blob's own code points, which Git metadata alone cannot bound.
-            raise ScratchWorkspaceSafetyError(
-                "Git working-tree-encoding checkout transform cannot be estimated safely"
-            )
         filter_value = values[b"filter"]
         assert isinstance(filter_value, bytes)
         materialized_size = blob_size
-        if filter_value == b"lfs":
-            materialized_size = _lfs_materialized_size(identity, object_sha)
-            lfs_bytes += materialized_size
-            raise ScratchWorkspaceSafetyError(
-                "Git LFS materialization is disabled because worktree smudge can mutate "
-                f"shared Git administration (declared object size {materialized_size} bytes)"
-            )
-        elif filter_value not in {b"unspecified", b"unset"}:
-            raise ScratchWorkspaceSafetyError(
-                "custom checkout filters cannot be estimated safely"
-            )
+        if filter_value not in {b"unspecified", b"unset"}:
+            # Every declared driver — `lfs` included — is neutralized per materializing
+            # command, so the blob lands raw at exactly the size `ls-tree` already reported
+            # and no project-controlled program runs.  An LFS path therefore materializes as
+            # its pointer file, which is the whole reason this size is exact.
+            neutralized_filters.add(_declared_filter_name(filter_value))
         # A symlink's blob is its target path and Git rewrites nothing inside it.
         if mode != "120000":
+            # Git checks a blob out in this order — `ident`, then line endings, then
+            # `working-tree-encoding` — so the bounds compose in that order and each one
+            # sees the bytes the previous one already expanded.
             if values[b"ident"] not in {b"unspecified", b"unset"}:
                 materialized_size = _ident_worst_case(materialized_size)
                 ident_bounded += 1
@@ -2819,6 +2854,9 @@ def _estimate_checkout_capacity(
             ):
                 materialized_size = _line_ending_worst_case(materialized_size)
                 line_ending_bounded += 1
+            if values[b"working-tree-encoding"] not in {b"unspecified", b"unset"}:
+                materialized_size = _encoding_worst_case(materialized_size)
+                encoding_bounded += 1
         logical_bytes += materialized_size
         allocated_bytes += _round_allocation(materialized_size, unit)
         components = raw_path.split(b"/")[:-1]
@@ -2837,18 +2875,32 @@ def _estimate_checkout_capacity(
     # Count every materialized directory plus the linked-worktree `.git` control file.
     allocated_bytes += (len(directories) + 1) * unit
     logical_bytes += len(directories) + 1
+    ordered_filters = tuple(sorted(neutralized_filters))
     return CheckoutEstimate(
         allocated_bytes=allocated_bytes,
         logical_bytes=logical_bytes,
-        lfs_bytes=lfs_bytes,
+        lfs_bytes=0,
         method=(
             "git ls-tree blob sizes rounded to filesystem allocation unit "
-            f"{unit}, plus directory/.git overhead and declared Git LFS object sizes; "
+            f"{unit}, plus directory/.git overhead; "
             f"repository line-ending config expands={config_line_endings_expand}; "
             f"CRLF worst case (every LF doubled) applied to {line_ending_bounded} paths; "
             f"$Id$ keyword worst case applied to {ident_bounded} paths; "
-            f"{len(submodule_paths)} submodule entries counted as empty directories"
+            "working-tree-encoding worst case (four bytes per code point plus a byte-order "
+            f"mark) applied to {encoding_bounded} paths; "
+            f"{len(ordered_filters)} declared checkout filters neutralized per command "
+            f"({', '.join(ordered_filters) or 'none'}), so every filtered path — a Git LFS "
+            "pointer file included — materializes as its raw blob at exactly this size; "
+            f"sparse checkout enabled={sparse_checkout}"
+            + (
+                ", so this full-tree figure is an upper bound on a checkout that "
+                "materializes only part of the tree, not a measurement of it"
+                if sparse_checkout
+                else ""
+            )
+            + f"; {len(submodule_paths)} submodule entries counted as empty directories"
         ),
+        neutralized_filters=ordered_filters,
     )
 
 
@@ -3003,6 +3055,8 @@ class ScratchWorkspace:
         self._overlay_snapshots: dict[Path, _OverlaySnapshot] = {}
         self._pinned_attribute_snapshots: tuple[_PinnedAttributeSnapshot, ...] = ()
         self._pinned_directories: frozenset[Path] = frozenset()
+        self._filter_config: tuple[str, ...] = ()
+        self._required_checkout_paths: frozenset[Path] = frozenset()
         self._path: Path | None = None
         self._allocation_attempted = False
         self._allocation_created: bool | None = False
@@ -3120,6 +3174,7 @@ class ScratchWorkspace:
                 )
                 self._admission_evidence = evidence
                 raise CapacityAdmissionError(evidence) from error
+            safe_targets: tuple[Path, ...] = ()
             try:
                 pinned_estimate = self._capacity_estimator(
                     self.identity, self.base_sha, allocation_root
@@ -3183,6 +3238,15 @@ class ScratchWorkspace:
                                 + "; ".join(errors)
                             )
                 estimate = _combined_checkout_estimate(pinned_estimate, live_estimate)
+                # Only a path the pinned tree itself carries as a regular blob is owed to
+                # the checkout.  A declared input that is legitimately absent at this SHA
+                # is an allowed shape, and a target the spec creates has nothing to check.
+                required_checkout_paths = frozenset(
+                    path
+                    for path in (*self._allowed_paths, *safe_targets)
+                    if (pinned := entries.get(path)) is not None
+                    and pinned.kind == "regular"
+                )
             except (OSError, ScratchWorkspaceError) as error:
                 evidence = AdmissionEvidence(
                     admitted=False,
@@ -3270,6 +3334,10 @@ class ScratchWorkspace:
             }
             self._pinned_attribute_snapshots = pinned_attribute_snapshots
             self._pinned_directories = directories
+            self._filter_config = _filter_neutralization_config(
+                estimate.neutralized_filters
+            )
+            self._required_checkout_paths = required_checkout_paths
             try:
                 self.managed_root.mkdir(mode=0o700, parents=True, exist_ok=True)
                 root_info = os.lstat(self.managed_root)
@@ -3285,6 +3353,7 @@ class ScratchWorkspace:
                     self.identity.source_root,
                     [
                         *_TRUSTED_MUTATION_CONFIG,
+                        *self._filter_config,
                         "-c",
                         "core.symlinks=true",
                         "worktree",
@@ -3351,6 +3420,8 @@ class ScratchWorkspace:
                     self._overlay_snapshots.clear()
                     self._pinned_attribute_snapshots = ()
                     self._pinned_directories = frozenset()
+                    self._filter_config = ()
+                    self._required_checkout_paths = frozenset()
                     raise CapacityAdmissionError(evidence)
             except BaseException:
                 if (
@@ -3378,6 +3449,8 @@ class ScratchWorkspace:
                 self._overlay_snapshots.clear()
                 self._pinned_attribute_snapshots = ()
                 self._pinned_directories = frozenset()
+                self._filter_config = ()
+                self._required_checkout_paths = frozenset()
                 raise
         return path
 
@@ -3404,6 +3477,7 @@ class ScratchWorkspace:
                 path,
                 [
                     *_TRUSTED_MUTATION_CONFIG,
+                    *self._filter_config,
                     "-c",
                     "core.symlinks=true",
                     "reset",
@@ -3412,6 +3486,7 @@ class ScratchWorkspace:
                 ],
             )
             _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+        required = set(self._required_checkout_paths)
         for relative in overlays:
             snapshot = self._overlay_snapshots.get(relative)
             if snapshot is None:
@@ -3420,6 +3495,34 @@ class ScratchWorkspace:
                 )
             target = _ensure_non_symlink_parents(path, relative)
             _copy_overlay_snapshot(snapshot, target)
+            # An overlay decides this path, not the pinned tree: a regular leaf must land,
+            # and a declared deletion legitimately removes one the pinned tree carried.
+            if snapshot.kind == "regular":
+                required.add(relative)
+            else:
+                required.discard(relative)
+        self._assert_required_paths_materialized(path, required)
+
+    def _assert_required_paths_materialized(
+        self, path: Path, required: Iterable[Path]
+    ) -> None:
+        """Refuse by name when a required regular input is absent from the checkout.
+
+        Spec validation reads targets with `cat-file blob`, so a path the pinned tree
+        carries passes admission whether or not the checkout materializes it.  Sparse
+        checkout is the shape that makes those differ — `git worktree add` copies
+        `info/sparse-checkout`, so a target outside the cone is admitted and then simply
+        absent — but nothing here is conditioned on that config: a probe input missing from
+        the tree it is about to mutate is wrong however it went missing.
+        """
+        for relative in sorted(required, key=os.fspath):
+            target = path / relative
+            info = _lstat(target)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                raise ScratchWorkspaceSafetyError(
+                    "required checkout input did not materialize as a regular file: "
+                    f"{relative.as_posix()}"
+                )
 
     def _validate_overlay(
         self, overlay: Sequence[str | os.PathLike[str]]
@@ -3647,6 +3750,8 @@ class ScratchWorkspace:
         self._overlay_snapshots.clear()
         self._pinned_attribute_snapshots = ()
         self._pinned_directories = frozenset()
+        self._filter_config = ()
+        self._required_checkout_paths = frozenset()
         if path is None:
             return
         with _registry_transaction(self.identity):

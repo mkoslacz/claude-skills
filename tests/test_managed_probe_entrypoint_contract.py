@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -250,6 +252,29 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             env=(None if environment is None else {**os.environ, **environment}),
         )
 
+    def _run_main_in_process(self, *args: str) -> tuple[int, str, str]:
+        """Drive `scratch_workspace.main()` in this process and return (code, stdout, stderr).
+
+        Every other case in this suite spawns a real `sys.executable` subprocess against
+        the shipped script, so `main()`'s whole body reads as uncovered while being well
+        tested. The shipped entry point calls `main()` with no arguments, so argparse reads
+        `sys.argv[1:]` — patching `sys.argv` here exercises that exact path rather than only
+        `main(argv)`'s optional parameter. `sys.argv` and both streams are restored by the
+        context managers, so no patched state leaks into the next test. The subprocess cases
+        stay unchanged: they prove the shipped entry point runs; this harness proves what
+        `main()` itself returns and prints.
+        """
+        argv = ["scratch_workspace.py", *args]
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", argv),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = scratch_workspace.main()
+        return code, stdout.getvalue(), stderr.getvalue()
+
     def _add_fixture_worktree(self, path: Path, reason: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._git(
@@ -353,6 +378,86 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         }
         self.assertEqual(after, before)
         self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_run_probes_branch_runs_in_process_and_returns_json_evidence(self) -> None:
+        """`main()`'s run-probes branch, driven without a child interpreter."""
+        status_before = self._git(
+            "-C", self.repository, "status", "--porcelain=v1", "-z"
+        ).stdout
+        worktrees_before = self._git(
+            "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+        ).stdout
+
+        code, stdout, stderr = self._run_main_in_process(
+            "run-probes",
+            "--repo",
+            os.fspath(self.repository),
+            "--ref",
+            self.base_sha,
+            "--owner",
+            "worker:in-process-run-probes",
+            "--spec",
+            "probe.json",
+            "--max-live-owners",
+            "2",
+            "--max-managed-bytes",
+            str(1 << 30),
+            "--min-free-bytes",
+            "1",
+            "--json",
+        )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        evidence = json.loads(stdout)
+        self.assertTrue(evidence["success"], evidence)
+        self.assertEqual(evidence["base_sha"], self.base_sha)
+        self.assertEqual(evidence["specs"], ["probe.json"])
+        self.assertTrue(evidence["admission"]["admitted"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+        self.assertEqual([result["returncode"] for result in evidence["results"]], [0])
+        self.assertEqual(
+            self._git("-C", self.repository, "status", "--porcelain=v1", "-z").stdout,
+            status_before,
+        )
+        self.assertEqual(
+            self._git(
+                "-C", self.repository, "worktree", "list", "--porcelain", "-z"
+            ).stdout,
+            worktrees_before,
+        )
+        self.assertTrue(audit_workspace(self.repository).is_ok(assert_clean=True))
+
+    def test_audit_branch_runs_in_process_for_json_human_and_error_paths(
+        self,
+    ) -> None:
+        """`main()`'s audit branch covers its JSON, human-readable, and error arms."""
+        identity = resolve_repository(self.repository)
+        self.assertFalse(managed_root_for(identity).exists())
+
+        code, stdout, stderr = self._run_main_in_process(
+            "audit", "--repo", os.fspath(self.repository), "--json"
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        report = json.loads(stdout)
+        self.assertEqual(report["repository"], identity.value)
+        self.assertEqual(report["managed_registered_count"], 0)
+
+        code, stdout, stderr = self._run_main_in_process(
+            "audit", "--repo", os.fspath(self.repository), "--assert-clean"
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("managed probe worktree audit: clean", stdout)
+        self.assertFalse(stdout.lstrip().startswith("{"))
+
+        code, stdout, stderr = self._run_main_in_process(
+            "audit", "--repo", os.fspath(self.root / "not-a-repository")
+        )
+        self.assertEqual(code, 2, stderr)
+        self.assertEqual(stdout, "")
+        self.assertIn("managed probe worktree audit: error:", stderr)
 
     def test_foreign_git_hooks_cannot_escape_helper_materialization(self) -> None:
         """Per-command hook suppression prevents target hooks from writing anywhere."""
@@ -1701,12 +1806,14 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             status_before,
         )
 
-    def test_real_estimator_refuses_custom_filter_before_allocation(self) -> None:
+    def test_real_estimator_neutralizes_custom_filter_before_allocation(self) -> None:
         (self.repository / ".gitattributes").write_text(
             "target.py filter=custom\n", encoding="utf-8"
         )
         self._commit_fixture_change("custom checkout filter")
-        self._assert_real_estimator_refuses("custom checkout filters")
+        self._assert_real_estimator_admits(
+            "1 declared checkout filters neutralized per command (custom)"
+        )
 
     def test_real_estimator_bounds_crlf_transform_before_allocation(self) -> None:
         expanded = self.repository / "expanded.txt"
@@ -1721,9 +1828,15 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self._git("-C", self.repository, "config", "core.autocrlf", "true")
         self._assert_real_estimator_admits("CRLF worst case")
 
-    def test_real_estimator_refuses_missing_lfs_declaration_before_allocation(
+    def test_real_estimator_neutralizes_a_non_pointer_lfs_declaration(
         self,
     ) -> None:
+        """A blob declared `filter=lfs` that is not a pointer is still just a blob.
+
+        Its size used to be unknowable because the estimator parsed the pointer to learn
+        what the smudge would fetch.  With the driver neutralized nothing is fetched, so
+        a malformed pointer stops being a reason to refuse the whole repository.
+        """
         (self.repository / ".gitattributes").write_text(
             "target.py filter=lfs\n", encoding="utf-8"
         )
@@ -1732,11 +1845,18 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
         self.base_sha = self._git(
             "-C", self.repository, "rev-parse", "HEAD"
         ).stdout.strip()
-        self._assert_real_estimator_refuses("Git LFS")
+        self._assert_real_estimator_admits(
+            "1 declared checkout filters neutralized per command (lfs)"
+        )
 
-    def test_real_estimator_refuses_valid_lfs_without_shared_admin_writes(
+    def test_real_estimator_admits_valid_lfs_without_shared_admin_writes(
         self,
     ) -> None:
+        """The reason LFS used to refuse was the shared write, so that is what is asserted.
+
+        Admission is the change; `.git/lfs` staying byte-identical is the property the old
+        refusal existed to protect, and it must survive the shape being admitted.
+        """
         asset = self.repository / "asset.bin"
         asset.write_text(
             "version https://git-lfs.github.com/spec/v1\n"
@@ -1772,7 +1892,9 @@ class ManagedProbeEntrypointContractTests(unittest.TestCase):
             return tuple(rows)
 
         before = lfs_snapshot()
-        self._assert_real_estimator_refuses("declared object size 12345 bytes")
+        self._assert_real_estimator_admits(
+            "1 declared checkout filters neutralized per command (lfs)"
+        )
         self.assertEqual(lfs_snapshot(), before)
 
     def test_real_estimator_bounds_submodule_before_allocation(self) -> None:

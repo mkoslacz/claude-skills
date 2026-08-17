@@ -345,8 +345,10 @@ def git_output(*args: str) -> str | None:
     return None if done.returncode else done.stdout
 
 
-def paths_added_before(boundary: str) -> set[str] | None:
-    """Paths under `docs/impl-guides/` whose adding commit is `boundary` or an ancestor.
+def paths_added_before(
+    boundary: str, subtree: str = "docs/impl-guides"
+) -> set[str] | None:
+    """Paths under `subtree` whose adding commit is `boundary` or an ancestor.
 
     Two Git calls, not one per path: `git log --diff-filter=A -- <path>` costs ~120 ms
     here and the corpus grows every round, so a per-path loop would put seconds into the
@@ -357,6 +359,10 @@ def paths_added_before(boundary: str) -> set[str] | None:
     answer. A tracked report with no adding commit at all — written and staged but not
     yet committed — is not in the returned set and is therefore in scope, which is the
     one moment the defect is still cheap to fix.
+
+    `subtree` defaults to `docs/impl-guides` for the two existing callers below.
+    `AbsoluteLineRangeInExpectedEffectsTests` passes `docs` instead, because its
+    subject — an `## Expected effects` table — lives in `docs/audits/` reports too.
     """
     ancestors = git_output("rev-list", boundary)
     log = git_output(
@@ -366,7 +372,7 @@ def paths_added_before(boundary: str) -> set[str] | None:
         "--name-only",
         "-z",
         "--",
-        "docs/impl-guides",
+        subtree,
     )
     if ancestors is None or log is None:
         return None
@@ -1269,6 +1275,305 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             has_checkable_evidence(prose_scopes[0]),
             "an unrelated paragraph's quote leaked into this paragraph's scope",
         )
+
+
+# --- absolute line ranges in `## Expected effects` readers ---------------------------
+#
+# IMPL-06 (`…-0932.md`): `EFF-02` in
+# `outcome-review-latest-changes-review-20260816-2146-20260817-0122.md` found three
+# `Read how` cells — `LCR-05`, `LCR-08`, `LCR-09` of
+# `docs/audits/latest-changes-review-20260816-2146.md` — pinning an absolute line range
+# into `references/scratch_workspace.py` (`sed -n 1100,1140p`, `sed -n 2865,2900p`, a
+# literal `2890<=n<=2915` comparison). The same round's own edits moved every subject out
+# of its window: one reader produced no output at all, and two returned values
+# byte-identical to `Value at emission` while watching unrelated code — a false negative,
+# the worse of the two shapes. Neither row can be repaired by re-running it; the report
+# is committed and immutable. Mirrors `NamedModelInReportsTests` above on purpose — read
+# that class first — with the same four-vector defense:
+#
+#   subject set  Every tracked `docs/` report carrying an `## Expected effects` table,
+#                derived from `tracked_markdown_records()` and
+#                `expected_effects_read_how_cells` (which locates the `Read how` column
+#                by its own header rather than by a hardcoded index) — never a literal
+#                list of report paths.
+#   boundary     A report whose adding commit is `LINE_RANGE_RULE_COMMIT` — this round's
+#                own base, the guide's own commit — or an ancestor is pre-rule and
+#                excluded, the same convention `NamedModelInReportsTests` documents above
+#                and for the same reason: those reports are immutable, and an ungated
+#                sweep would deadlock against a corpus with no legal repair.
+#   exception    Deliberately absent, not merely empty — the same stance
+#                `ConfirmationEvidenceInReportsTests` records above. No post-rule report
+#                currently violates the rule, so a waiver dict would have nothing real to
+#                except; manufacturing one would be exactly the "fixture merely shaped
+#                like the failure" CLAUDE.md already records as a defanging pattern. A
+#                genuine future case is added with the exact non-blank, exactly-one-
+#                match, self-invalidating shape `TIER_ROW_EXCEPTIONS` establishes above,
+#                not a second design invented from scratch.
+#   remedy       A new defective row is fixed before the report is committed; once
+#                committed the report is immutable and only a finding, plus (if ever
+#                needed) an exception entry, can carry it forward.
+#
+# What the rule catches, and what it deliberately lets through: `sed -n N,Mp <file>` and
+# a literal `N<=var<=M` line-index comparison both pin two integer literals as an
+# inclusive bound into a named file — the two shapes `EFF-02` measured. A symbol-anchored
+# reader that locates its subject by name first (`LCR-07`/`LCR-10`'s `i=[n for n,l in
+# enumerate(s) if l.startswith('def ...')][0]`, then a window relative to `i`) resolves
+# no literal bound and stays admissible — it is what the corrected readings in this
+# card's implementation report use. A bare single-line citation
+# (`references/x.py:1312`) names a location, not a reading, and matches neither shape —
+# the guide's own named edge case.
+LINE_RANGE_RULE_COMMIT = "96e6ce5"  # this round's own base — the guide's own commit
+EXPECTED_EFFECTS_HEADING = "## Expected effects"
+ABSOLUTE_LINE_RANGE = re.compile(
+    r"sed\s+-n\s+['\"]?\d{2,}\s*,\s*\d{2,}p"
+    r"|\b\d{2,}\s*<=\s*\w+\s*<=\s*\d{2,}\b",
+    re.IGNORECASE,
+)
+# Narrowed to a repository file, per the card's own wording ("into a repository file") —
+# the top-level directories CLAUDE.md's own `## Structure` section names, plus a bare
+# `docs/...` report path. Reduces false-positive risk on a comparison chain that happens
+# to name no file at all, at essentially no cost against the measured corpus: every real
+# hit already names one of these directories somewhere in the same cell.
+REPOSITORY_PATH_TOKEN = re.compile(
+    r"\b(?:references|tests|tools|design-prototype|docs|brain-memory)/[\w./-]*\w"
+)
+
+# Measured at `96e6ce5` (this round's own base) with the functions below: 77 tracked
+# reports carry an `## Expected effects` table, and 8 of them would fail the rule above —
+# entirely pre-existing `sed -n N,Mp` (and, once, the `N<=n<=M` comparison) readers this
+# rule now forbids going forward. Floors, not equalities: the pre-rule set is frozen (a
+# commit made today can never be an ancestor of `LINE_RANGE_RULE_COMMIT`), the same
+# reasoning `PRE_RULE_REPORT_FLOOR` and `PRE_RULE_CONFIRMATION_FLOOR` record above.
+PRE_RULE_LINE_RANGE_REPORT_FLOOR = 77
+PRE_RULE_LINE_RANGE_VIOLATION_FLOOR = 8
+LINE_RANGE_MEASURED_REPORT = "docs/audits/latest-changes-review-20260816-2146.md"
+
+
+def table_row_cells(line: str) -> list[str]:
+    """Split one Markdown table row into cells, respecting `\\|`-escaped pipes.
+
+    A naive `line.split("|")` cuts a `Read how` cell in half wherever it carries a
+    literal shell pipe written the CommonMark-escaped way — exactly what `LCR-05`'s own
+    committed cell does (`grep -n 'clean\\|worktree", "unlock'`).
+    """
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return []
+    body = stripped[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", body)]
+
+
+def expected_effects_read_how_cells(text: str) -> list[str]:
+    """The `Read how` cell of every data row in a report's `## Expected effects` table.
+
+    `[]` when the report carries the heading with no table (a round that emitted no
+    findings — "None emitted this round …" is the live shape, measured across 16 reports
+    while designing this) or no heading at all. The column is located by its own header
+    cell rather than a hardcoded index, so a table that ever reorders its columns is read
+    correctly rather than silently misread.
+    """
+    lines = text.splitlines()
+    if EXPECTED_EFFECTS_HEADING not in lines:
+        return []
+    body = section_body(text, EXPECTED_EFFECTS_HEADING)
+    table_lines = [line for line in body.splitlines() if line.strip().startswith("|")]
+    if not table_lines:
+        return []
+    header = table_row_cells(table_lines[0])
+    if "Read how" not in header:
+        return []
+    read_how_index = header.index("Read how")
+    cells: list[str] = []
+    for line in table_lines[1:]:
+        row = table_row_cells(line)
+        if not row or set(row[0]) <= set("-: "):
+            continue  # the `|---|---|---|---|` header/body separator row
+        if read_how_index < len(row):
+            cells.append(row[read_how_index])
+    return cells
+
+
+def pins_absolute_line_range(read_how: str) -> bool:
+    """Whether a `Read how` cell pins an absolute line range into a repository file."""
+    return bool(
+        ABSOLUTE_LINE_RANGE.search(read_how) and REPOSITORY_PATH_TOKEN.search(read_how)
+    )
+
+
+class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
+    """IMPL-06 (`…-0932.md`): no `## Expected effects` `Read how` cell in a tracked
+    post-rule report may pin an absolute line range into a repository file. See the
+    module-level comment above `LINE_RANGE_RULE_COMMIT` for the subject set, the
+    boundary, the (deliberately absent) exception mechanism, and the two idioms
+    `pins_absolute_line_range` catches.
+    """
+
+    def reports(
+        self,
+    ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+        """Post-rule and pre-rule reports, each as `(path, [Read how cell, ...])`."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(LINE_RANGE_RULE_COMMIT, subtree="docs")
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {LINE_RANGE_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, list[str]]] = []
+        pre: list[tuple[str, list[str]]] = []
+        for record in records:
+            if not record.startswith("docs/"):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            cells = expected_effects_read_how_cells(path.read_text(encoding="utf-8"))
+            if not cells:
+                continue
+            (pre if record in before else post).append((record, cells))
+        return post, pre
+
+    def test_no_post_rule_read_how_cell_pins_an_absolute_line_range(self) -> None:
+        post, _ = self.reports()
+        for record, cells in post:
+            for index, cell in enumerate(cells):
+                with self.subTest(report=record, row=index):
+                    self.assertFalse(
+                        pins_absolute_line_range(cell),
+                        f"{record}: an `## Expected effects` `Read how` cell pins an "
+                        f"absolute line range into a repository file ({cell[:180]!r})",
+                    )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        # Non-vacuity and the boundary gate in one measurement, taken from real
+        # artifacts: this card adds no file under `docs/`, so the pre-rule set is a
+        # stable control, frozen the same way `PRE_RULE_REPORT_FLOOR` is above — a
+        # commit made today can never be an ancestor of `LINE_RANGE_RULE_COMMIT`.
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_LINE_RANGE_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) carrying an `## Expected "
+            f"effects` table, below the {PRE_RULE_LINE_RANGE_REPORT_FLOOR} measured — "
+            "that set cannot shrink legally",
+        )
+        violating = {
+            record: [cell for cell in cells if pins_absolute_line_range(cell)]
+            for record, cells in pre
+        }
+        violating = {record: rows for record, rows in violating.items() if rows}
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_LINE_RANGE_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the "
+            f"absolute-line-range rule, below the "
+            f"{PRE_RULE_LINE_RANGE_VIOLATION_FLOOR} measured — neither the predicate "
+            "nor its boundary gate is doing anything measurable",
+        )
+        # The report `EFF-02` was written about, named exactly so a rename or a move
+        # that coincidentally left the counts unchanged still reddens here.
+        self.assertIn(LINE_RANGE_MEASURED_REPORT, violating)
+        measured = violating[LINE_RANGE_MEASURED_REPORT]
+        self.assertEqual(
+            len(measured),
+            3,
+            f"{LINE_RANGE_MEASURED_REPORT}: expected the three `EFF-02` rows "
+            f"(`LCR-05`, `LCR-08`, `LCR-09`), found {len(measured)}",
+        )
+        self.assertTrue(any("1100,1140" in cell for cell in measured))
+        self.assertTrue(any("2865,2900" in cell for cell in measured))
+        self.assertTrue(any("2890<=n<=2915" in cell for cell in measured))
+        # And none of this leaked into the post-rule set the prospective guard above
+        # actually enforces.
+        self.assertEqual(post, [])
+
+    def test_the_predicate_reads_the_two_measured_shapes_and_spares_a_location(
+        self,
+    ) -> None:
+        # Both directions, constructed rather than read from the live corpus, so the
+        # predicate's correctness does not depend on which real reports currently
+        # exist — the same non-vacuity shape `test_the_field_parser_reads_resolution_
+        # row_by_row` and `test_the_evidence_predicate_reads_shape_not_keyword` use
+        # above for their own predicates.
+        self.assertTrue(
+            pins_absolute_line_range(
+                "`sed -n 1100,1140p references/scratch_workspace.py`"
+            )
+        )
+        self.assertTrue(
+            pins_absolute_line_range("`sed -n '95,99p' tools/skill_payload_budget.py`")
+        )
+        self.assertTrue(
+            pins_absolute_line_range(
+                "`python3 -c \"...s=pathlib.Path('references/scratch_workspace.py')"
+                ".read_text().splitlines();print(sum(1 for n,l in enumerate(s) if "
+                "2890<=n<=2915 and 'x' in l))\"`"
+            )
+        )
+        # A symbol-anchored reader — locate the `def` by name, then read within its own
+        # body — resolves no literal absolute bound and stays admissible.
+        self.assertFalse(
+            pins_absolute_line_range(
+                "the source row's `python3 -c` reader over "
+                "`references/scratch_workspace.py` locating `def _path_metadata` by "
+                "name, then counting within its own body"
+            )
+        )
+        # The guide's own named edge case: a single line number in prose names a
+        # location, not a reading.
+        self.assertFalse(
+            pins_absolute_line_range(
+                "corroborating reading at `references/finding_guard.py:1312`"
+            )
+        )
+        # A range with no repository file named at all stays out of scope of "into a
+        # repository file".
+        self.assertFalse(pins_absolute_line_range("retry between 10<=attempt<=20"))
+
+    def test_the_cell_splitter_respects_escaped_pipes_in_a_reader_cell(self) -> None:
+        # `LCR-05`'s own committed cell, reconstructed: a literal `\|` inside the
+        # `Read how` cell must not be read as a fourth column boundary.
+        row = (
+            r"""| `x#LCR-05` | ordering | `sed -n 1100,1140p """
+            r"""references/scratch_workspace.py \| grep -n 'clean\|worktree", """
+            r""""unlock'` | clean at 8, unlock at 24 |"""
+        )
+        text = (
+            "## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n" + row + "\n"
+        )
+        cells = expected_effects_read_how_cells(text)
+        self.assertEqual(len(cells), 1, cells)
+        self.assertIn("sed -n 1100,1140p", cells[0])
+        self.assertIn("grep -n", cells[0])
+        self.assertTrue(pins_absolute_line_range(cells[0]))
+
+    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
+        self,
+    ) -> None:
+        # Proves the pre-rule sweep genuinely depends on the predicate, the same
+        # mutation-visibility shape `test_structured_workstream_resolution_is_narrow_
+        # and_mutation_visible` uses above: emptying the pattern must redden the test
+        # that claims the rule is load-bearing.
+        original = ABSOLUTE_LINE_RANGE
+        globals()["ABSOLUTE_LINE_RANGE"] = re.compile(r"$^")
+        try:
+            result = unittest.TestResult()
+            AbsoluteLineRangeInExpectedEffectsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "emptying the absolute-line-range pattern left the pre-rule "
+                "regression proof green",
+            )
+        finally:
+            globals()["ABSOLUTE_LINE_RANGE"] = original
 
 
 class ReviewCycleTerminationContractTests(unittest.TestCase):

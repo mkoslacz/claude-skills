@@ -250,6 +250,38 @@ with ScratchWorkspace(
             errors="replace",
         )
 
+    def _attribute_fixture(self, name: str) -> tuple[Path, str]:
+        """A disposable repository carrying pinned attribute leaves in two directories."""
+        repository = self.temp_root / name
+        self._git("init", "-q", repository)
+        self._git("-C", repository, "config", "user.email", "tests@example.invalid")
+        self._git("-C", repository, "config", "user.name", "Scratch Workspace Tests")
+        (repository / ".gitattributes").write_text("* -text\n", encoding="utf-8")
+        (repository / "sub").mkdir()
+        (repository / "sub" / ".gitattributes").write_text(
+            "leaf.txt -text\n", encoding="utf-8"
+        )
+        (repository / "sub" / "leaf.txt").write_text("leaf\n", encoding="utf-8")
+        self._git("-C", repository, "add", ".")
+        self._git("-C", repository, "commit", "-qm", "attribute fixture")
+        return repository, self._git(
+            "-C", repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+    def _relocated_stale_lease(self) -> tuple[Path, Path]:
+        """Crash one owner, then move the repository, leaving a prior-digest stale lease."""
+        owner = "worker:relocated-refusals"
+        crashed = self._crash_owner(owner)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        old_identity = resolve_repository(self.repository)
+        old_root = managed_root_for(old_identity, self.platform_temp)
+        stale_path = old_root / scratch_workspace._owner_path_name(owner)
+        self.assertTrue(stale_path.is_dir())
+        moved = self.temp_root / "moved source repo"
+        self.repository.rename(moved)
+        self.repository = moved
+        return stale_path, old_identity.common_dir
+
     def _add_fixture_worktree(self, name: str, reason: str | None) -> Path:
         identity = resolve_repository(self.repository)
         root = managed_root_for(identity, self.platform_temp)
@@ -1797,26 +1829,26 @@ print("nested-config-stable", config_path.read_bytes() == before)
         """A size a Git query cannot bound is named, never silently estimated wrong."""
         cases = (
             (
-                "working-tree-encoding",
+                "inexpressible-filter-name",
                 lambda repository: (repository / ".gitattributes").write_text(
-                    "tracked.txt working-tree-encoding=UTF-16\n", encoding="utf-8"
+                    "tracked.txt filter=drive=r\n", encoding="utf-8"
                 ),
                 None,
-                "working-tree-encoding checkout transform",
+                "cannot be neutralized per command",
             ),
             (
-                "custom-filter",
-                lambda repository: (repository / ".gitattributes").write_text(
-                    "tracked.txt filter=custom\n", encoding="utf-8"
+                "undecodable-filter-name",
+                lambda repository: (repository / ".gitattributes").write_bytes(
+                    b"tracked.txt filter=dr\xffiver\n"
                 ),
                 None,
-                "custom checkout filters",
+                "declared checkout filter name is not decodable text",
             ),
             (
-                "sparse-checkout",
+                "ambiguous-line-ending-config",
                 None,
-                ("core.sparseCheckout", "true"),
-                "core.sparseCheckout materializes only part",
+                ("core.autocrlf", ""),
+                "checkout configuration core.autocrlf was ambiguous",
             ),
         )
         for name, write_attributes, config, expected in cases:
@@ -1847,6 +1879,631 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertIn(
             "CRLF worst case (every LF doubled) applied to 1 paths", estimate.method
         )
+        self.assertIn("sparse checkout enabled=False", estimate.method)
+        self.assertEqual(estimate.neutralized_filters, ())
+
+    def test_declared_checkout_filters_are_neutralized_instead_of_refused(self) -> None:
+        """OP-01: every declared driver is removed per command and never executes.
+
+        The two drivers are configured exactly the way a real repository configures them —
+        `filter.lfs.*` is what `git lfs install` writes — and the program behind both writes
+        a marker plus a byte into the source repository's shared `.git/lfs`.  Both are read
+        back afterwards, so "the project's checkout program did not run" is measured rather
+        than argued from the argv.
+        """
+        marker = self.temp_root / "project-smudge-ran"
+        identity = resolve_repository(self.repository)
+        lfs_root = identity.common_dir / "lfs"
+        repository_config = identity.common_dir / "config"
+        program = self.temp_root / "expanding-smudge.sh"
+        program.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' invoked >> {shlex.quote(os.fspath(marker))}\n"
+            f"mkdir -p {shlex.quote(os.fspath(lfs_root))}\n"
+            "printf '%s\\n' smudged >> "
+            f"{shlex.quote(os.fspath(lfs_root / 'objects'))}\n"
+            "sed 's/$/ expanded by the project filter/'\n",
+            encoding="utf-8",
+        )
+        program.chmod(0o755)
+        pointer = (
+            "version https://git-lfs.github.com/spec/v1\n"
+            f"oid sha256:{'1' * 64}\n"
+            "size 12345\n"
+        )
+        (self.repository / ".gitattributes").write_text(
+            "filtered.txt filter=expando\nasset.bin filter=lfs -text\n",
+            encoding="utf-8",
+        )
+        (self.repository / "filtered.txt").write_bytes(b"line\n" * 200)
+        (self.repository / "asset.bin").write_text(pointer, encoding="utf-8")
+        self._git(
+            "-C", self.repository, "add", ".gitattributes", "filtered.txt", "asset.bin"
+        )
+        self._git("-C", self.repository, "commit", "-qm", "declared checkout filters")
+        base = self._git("-C", self.repository, "rev-parse", "HEAD").stdout.strip()
+        for driver in ("expando", "lfs"):
+            self._git(
+                "-C",
+                self.repository,
+                "config",
+                f"filter.{driver}.smudge",
+                os.fspath(program),
+            )
+            self._git(
+                "-C", self.repository, "config", f"filter.{driver}.required", "true"
+            )
+        blob_size = int(
+            self._git(
+                "-C", self.repository, "cat-file", "-s", f"{base}:filtered.txt"
+            ).stdout
+        )
+        lfs_before = self._tree_snapshot(lfs_root)
+        config_before = repository_config.read_bytes()
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:declared-filters",
+            ref=base,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertEqual(estimate.neutralized_filters, ("expando", "lfs"))
+            self.assertIn(
+                "2 declared checkout filters neutralized per command (expando, lfs)",
+                estimate.method,
+            )
+            self.assertIn("materializes as its raw blob", estimate.method)
+            # Neutralized, the filtered blob lands at exactly its known size and the LFS
+            # path holds its pointer file — which is what makes the number exact.
+            self.assertEqual((path / "filtered.txt").stat().st_size, blob_size)
+            self.assertEqual((path / "asset.bin").read_text(encoding="utf-8"), pointer)
+            # `reset --hard` smudges too, so a second materialization is its own proof.
+            workspace.prepare()
+            self.assertEqual((path / "filtered.txt").stat().st_size, blob_size)
+            _logical, allocated, failed = scratch_workspace._path_metadata(path)
+            self.assertFalse(failed)
+            self.assertIsNotNone(allocated)
+            assert allocated is not None
+            self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+
+        self.assertFalse(
+            marker.exists(),
+            "a repository-configured checkout filter executed during materialization",
+        )
+        self.assertEqual(self._tree_snapshot(lfs_root), lfs_before)
+        self.assertEqual(repository_config.read_bytes(), config_before)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_sparse_checkout_admits_and_names_an_input_outside_the_cone(self) -> None:
+        """OP-02: the full-tree figure stays an upper bound; a missing input is named."""
+        self._git("-C", self.repository, "config", "core.sparseCheckout", "true")
+        sparse = resolve_repository(self.repository).common_dir / "info"
+        sparse.mkdir(parents=True, exist_ok=True)
+        (sparse / "sparse-checkout").write_text("/*\n!/owned.txt\n", encoding="utf-8")
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:sparse-inside-cone",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn(
+                "sparse checkout enabled=True, so this full-tree figure is an upper bound",
+                estimate.method,
+            )
+            # The cone drops `owned.txt`, so the full-tree number over-counts — which is the
+            # only direction an estimate is allowed to be wrong in.
+            _logical, allocated, failed = scratch_workspace._path_metadata(path)
+            self.assertFalse(failed)
+            self.assertIsNotNone(allocated)
+            assert allocated is not None
+            self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+            self.assertFalse((path / "owned.txt").exists())
+            self.assertTrue((path / "tracked.txt").is_file())
+
+        outside = ScratchWorkspace(
+            self.repository,
+            "worker:sparse-outside-cone",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            owned_paths=("owned.txt",),
+        )
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "owned.txt"), outside:
+            outside.prepare()
+        self.assertIsNone(outside.path)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_required_checkout_inputs_are_checked_without_sparse_checkout(self) -> None:
+        """OP-02: the existence check is unconditional, not a sparse-checkout branch."""
+        observed: list[tuple[str, ...]] = []
+        original = _ScratchWorkspace._assert_required_paths_materialized
+
+        def recording(
+            workspace: _ScratchWorkspace, path: Path, required: object
+        ) -> None:
+            ordered = tuple(sorted(required, key=os.fspath))  # type: ignore[call-overload]
+            observed.append(tuple(item.as_posix() for item in ordered))
+            original(workspace, path, ordered)
+
+        with (
+            mock.patch.object(
+                _ScratchWorkspace, "_assert_required_paths_materialized", recording
+            ),
+            ScratchWorkspace(
+                self.repository,
+                "worker:unconditional-input-check",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+                owned_paths=("owned.txt", "deleted.txt"),
+            ) as workspace,
+        ):
+            path = workspace.prepare(("owned.txt",))
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn("sparse checkout enabled=False", estimate.method)
+            self.assertTrue((path / "owned.txt").is_file())
+            self.assertTrue((path / "deleted.txt").is_file())
+
+        self.assertEqual(observed, [("deleted.txt", "owned.txt")])
+
+    def test_working_tree_encoding_is_bounded_instead_of_refused(self) -> None:
+        """OP-03: a re-encode is a worst case like CRLF, and the bounds compose in order."""
+        payload = ("line\n" * 200).encode("utf-16")
+        (self.repository / "encoded.txt").write_bytes(payload)
+        (self.repository / "encoded-and-text.txt").write_bytes(payload)
+        (self.repository / ".gitattributes").write_text(
+            "encoded.txt working-tree-encoding=UTF-16 -text\n"
+            "encoded-and-text.txt working-tree-encoding=UTF-16 text eol=crlf\n",
+            encoding="utf-8",
+        )
+        self._git(
+            "-C",
+            self.repository,
+            "add",
+            ".gitattributes",
+            "encoded.txt",
+            "encoded-and-text.txt",
+        )
+        self._git("-C", self.repository, "commit", "-qm", "declared checkout encoding")
+        base = self._git("-C", self.repository, "rev-parse", "HEAD").stdout.strip()
+        blob_sizes = {
+            name: int(
+                self._git(
+                    "-C", self.repository, "cat-file", "-s", f"{base}:{name}"
+                ).stdout
+            )
+            for name in ("encoded.txt", "encoded-and-text.txt")
+        }
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:declared-encoding",
+            ref=base,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn(
+                "working-tree-encoding worst case (four bytes per code point plus a "
+                "byte-order mark) applied to 2 paths",
+                estimate.method,
+            )
+            self.assertIn(
+                "CRLF worst case (every LF doubled) applied to 1 paths", estimate.method
+            )
+            # Git checks a blob out as ident, then line endings, then encoding, so the
+            # composed bound for the doubly declared path applies encoding last.
+            self.assertGreaterEqual(
+                scratch_workspace._encoding_worst_case(blob_sizes["encoded.txt"]),
+                (path / "encoded.txt").stat().st_size,
+            )
+            self.assertGreaterEqual(
+                scratch_workspace._encoding_worst_case(
+                    scratch_workspace._line_ending_worst_case(
+                        blob_sizes["encoded-and-text.txt"]
+                    )
+                ),
+                (path / "encoded-and-text.txt").stat().st_size,
+            )
+            _logical, allocated, failed = scratch_workspace._path_metadata(path)
+            self.assertFalse(failed)
+            self.assertIsNotNone(allocated)
+            assert allocated is not None
+            self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_relocated_pointer_repair_refuses_every_ambiguous_pointer(self) -> None:
+        """A moved checkout is repaired only from an exact pointer, never guessed at.
+
+        Every case below drives the real `recover_stale_workspaces` entry point against one
+        genuinely relocated stale lease, so what is measured is that the destructive pair —
+        `git clean -ffdx` and `worktree remove --force` — stays unreached: the lease is
+        preserved and its bytes survive.  The last case repairs the pointer and proves the
+        same entry point still reclaims the shape it is meant to.
+        """
+        stale_path, old_common = self._relocated_stale_lease()
+        pointer = stale_path / ".git"
+        original = pointer.read_bytes()
+        control = stale_path / "control.txt"
+        control.write_bytes(b"exact relocated bytes")
+        new_common = resolve_repository(self.repository).common_dir
+        (new_common / "worktrees" / "decoy-file").write_bytes(b"not an admin row\n")
+        decoy_admin = new_common / "worktrees" / "decoy-admin"
+        decoy_admin.mkdir()
+        (decoy_admin / "gitdir").write_bytes(
+            os.fsencode(self.temp_root / "nowhere" / ".git") + b"\n"
+        )
+        symlinked_admin = self.temp_root / "symlinked-admin"
+        symlinked_admin.mkdir()
+        (symlinked_admin / "gitdir").write_bytes(
+            os.fsencode(self.temp_root / "elsewhere" / ".git") + b"\n"
+        )
+        (new_common / "worktrees" / "decoy-link").symlink_to(symlinked_admin)
+        pointer_target = self.temp_root / "relocated-pointer-target"
+        pointer_target.write_bytes(original)
+
+        def gitdir(admin: Path) -> bytes:
+            return b"gitdir: " + os.fsencode(admin) + b"\n"
+
+        cases: tuple[tuple[str, Callable[[], None]], ...] = (
+            # Each case starts from a removed pointer, so "missing" writes nothing back.
+            ("missing-pointer", lambda: None),
+            ("symlinked-pointer", lambda: pointer.symlink_to(pointer_target)),
+            (
+                "unsupported-contents",
+                lambda: pointer.write_bytes(b"not a gitdir line\n"),
+            ),
+            (
+                "relative-admin",
+                lambda: pointer.write_bytes(b"gitdir: relative/worktrees/admin\n"),
+            ),
+            (
+                "foreign-admin-family",
+                lambda: pointer.write_bytes(gitdir(self.temp_root / "elsewhere" / "x")),
+            ),
+            (
+                "missing-current-admin",
+                lambda: pointer.write_bytes(
+                    gitdir(old_common / "worktrees" / "absent-admin")
+                ),
+            ),
+            (
+                "non-directory-current-admin",
+                lambda: pointer.write_bytes(
+                    gitdir(old_common / "worktrees" / "decoy-file")
+                ),
+            ),
+            (
+                "symlinked-current-admin",
+                lambda: pointer.write_bytes(
+                    gitdir(old_common / "worktrees" / "decoy-link")
+                ),
+            ),
+            (
+                "mismatched-current-admin",
+                lambda: pointer.write_bytes(
+                    gitdir(old_common / "worktrees" / "decoy-admin")
+                ),
+            ),
+        )
+        for name, tamper in cases:
+            with self.subTest(case=name):
+                if pointer.is_symlink() or pointer.exists():
+                    pointer.unlink()
+                tamper()
+                report = recover_stale_workspaces(
+                    self.repository, temporary_root=self.platform_temp
+                )
+                self.assertEqual(report.reclaimed, ())
+                self.assertIn(stale_path, report.preserved)
+                self.assertEqual(control.read_bytes(), b"exact relocated bytes")
+
+        pointer.unlink()
+        pointer.write_bytes(original)
+        repaired = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(repaired.reclaimed, (stale_path,))
+        self.assertFalse(stale_path.exists())
+
+    def test_attribute_sanitation_refuses_every_ambiguous_checkout_shape(self) -> None:
+        """Reset restores pinned attributes only from an unambiguous checkout topology.
+
+        A probe owns its checkout and may leave any of these shapes behind, so each case
+        allocates for real, tampers the way a probe could, and then drives `prepare()` —
+        the entry point a second serial operation actually uses.
+        """
+
+        def restore_mode(target: Path, mode: int) -> Callable[[], None]:
+            # Teardown may already have released the checkout: `close()` restores owner
+            # directory access and removes the lease, so the tampered path can be gone.
+            def undo() -> None:
+                with contextlib.suppress(FileNotFoundError):
+                    target.chmod(mode)
+
+            return undo
+
+        def replaced_root(path: Path) -> Callable[[], None]:
+            shutil.rmtree(path)
+            path.symlink_to(self.temp_root)
+
+            def undo() -> None:
+                with contextlib.suppress(FileNotFoundError):
+                    path.unlink()
+
+            return undo
+
+        def unreadable_directory(path: Path) -> Callable[[], None]:
+            (path / "sub").chmod(0o000)
+            return restore_mode(path / "sub", 0o700)
+
+        def attribute_directory(path: Path) -> Callable[[], None]:
+            (path / "sub" / ".gitattributes").unlink()
+            (path / "sub" / ".gitattributes").mkdir()
+            return lambda: None
+
+        def unremovable_attribute(path: Path) -> Callable[[], None]:
+            (path / "sub").chmod(0o500)
+            return restore_mode(path / "sub", 0o700)
+
+        def replaced_pinned_directory(path: Path) -> Callable[[], None]:
+            shutil.rmtree(path / "sub")
+            (path / "sub").write_text("no longer a directory\n", encoding="utf-8")
+            return lambda: None
+
+        def unwritable_restore(path: Path) -> Callable[[], None]:
+            (path / ".gitattributes").unlink()
+            (path / "sub" / ".gitattributes").unlink()
+            path.chmod(0o500)
+            return restore_mode(path, 0o700)
+
+        cases: tuple[tuple[str, Callable[[Path], Callable[[], None]], str], ...] = (
+            (
+                "replaced-root",
+                replaced_root,
+                "managed checkout root changed before attribute sanitation",
+            ),
+            (
+                "unreadable-directory",
+                unreadable_directory,
+                "cannot scan managed checkout attributes under",
+            ),
+            (
+                "attribute-directory",
+                attribute_directory,
+                "managed .gitattributes has ambiguous non-regular type",
+            ),
+            (
+                "unremovable-attribute",
+                unremovable_attribute,
+                "cannot remove managed .gitattributes",
+            ),
+            (
+                "replaced-pinned-directory",
+                replaced_pinned_directory,
+                "pinned directory became a non-directory before reset",
+            ),
+            (
+                "unwritable-restore",
+                unwritable_restore,
+                "cannot restore pinned .gitattributes",
+            ),
+        )
+        for name, tamper, expected in cases:
+            with self.subTest(case=name):
+                repository, base = self._attribute_fixture(f"sanitize-{name}")
+                temporary_root = self.temp_root / f"sanitize-temp-{name}"
+                temporary_root.mkdir()
+                workspace = ScratchWorkspace(
+                    repository,
+                    "worker:attribute-sanitation",
+                    ref=base,
+                    temporary_root=temporary_root,
+                )
+                with workspace:
+                    path = workspace.prepare()
+                    undo = tamper(path)
+                    try:
+                        with self.assertRaisesRegex(
+                            ScratchWorkspaceSafetyError, expected
+                        ):
+                            workspace.prepare()
+                    finally:
+                        undo()
+
+    def test_declared_overlay_snapshot_refuses_every_unmeasurable_source(self) -> None:
+        """Every declared live input is proven measurable before anything is allocated."""
+
+        def symlinked_parent(repository: Path) -> None:
+            (repository / "real").mkdir()
+            (repository / "real" / "leaf.txt").write_text("leaf\n", encoding="utf-8")
+            os.symlink("real", repository / "link")
+
+        def symlinked_spec(repository: Path) -> None:
+            (repository / "spec-source.json").write_text("{}\n", encoding="utf-8")
+            os.symlink("spec-source.json", repository / "probe.json")
+
+        def unreadable_overlay(repository: Path) -> None:
+            (repository / "secret.txt").write_text("secret\n", encoding="utf-8")
+            (repository / "secret.txt").chmod(0o000)
+
+        def sparse_spec(repository: Path) -> None:
+            with open(repository / "probe.json", "wb") as stream:
+                stream.truncate(1 << 20)
+
+        cases: tuple[
+            tuple[str, Callable[[Path], None], tuple[str, ...], tuple[str, ...], str],
+            ...,
+        ] = (
+            (
+                "symlinked-parent",
+                symlinked_parent,
+                ("link/leaf.txt",),
+                (),
+                "overlay source crosses a symlink component",
+            ),
+            (
+                "missing-spec",
+                lambda repository: None,
+                ("probe.json",),
+                ("probe.json",),
+                "probe spec must exist as a regular source file",
+            ),
+            (
+                "symlinked-spec",
+                symlinked_spec,
+                ("probe.json",),
+                ("probe.json",),
+                "probe spec must not be a symlink",
+            ),
+            (
+                "unreadable-overlay",
+                unreadable_overlay,
+                ("secret.txt",),
+                (),
+                "cannot open overlay source without following symlinks",
+            ),
+            (
+                "sparse-spec",
+                sparse_spec,
+                ("probe.json",),
+                ("probe.json",),
+                "probe spec must not be sparse",
+            ),
+        )
+        for name, prepare_source, owned, required, expected in cases:
+            with self.subTest(case=name):
+                repository, base = self._fixture_repository(f"overlay-{name}")
+                prepare_source(repository)
+                temporary_root = self.temp_root / f"overlay-temp-{name}"
+                temporary_root.mkdir()
+                workspace = ScratchWorkspace(
+                    repository,
+                    "worker:overlay-snapshot",
+                    ref=base,
+                    temporary_root=temporary_root,
+                    owned_paths=owned,
+                    required_regular_paths=required,
+                )
+                try:
+                    with (
+                        self.assertRaises(
+                            scratch_workspace.CapacityAdmissionError
+                        ) as raised,
+                        workspace,
+                    ):
+                        workspace.prepare()
+                finally:
+                    if name == "unreadable-overlay":
+                        (repository / "secret.txt").chmod(0o600)
+                self.assertIn(expected, raised.exception.evidence.refusal_reason or "")
+                self.assertIsNone(workspace.path)
+                self.assertFalse(workspace.allocation_attempted)
+
+    def test_overlay_application_refuses_ambiguous_declarations_and_leaves(
+        self,
+    ) -> None:
+        """A second serial operation refuses a duplicate, a symlink, and a directory leaf."""
+        duplicate = ScratchWorkspace(
+            self.repository,
+            "worker:overlay-duplicate",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            owned_paths=("owned.txt",),
+        )
+        with duplicate:
+            duplicate.prepare()
+            with self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "may be declared only once"
+            ):
+                duplicate.prepare(("owned.txt", "owned.txt"))
+
+        leaf = ScratchWorkspace(
+            self.repository,
+            "worker:overlay-directory-leaf",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            owned_paths=("owned.txt",),
+        )
+        with leaf:
+            path = leaf.prepare(("owned.txt",))
+            (path / "owned.txt").unlink()
+            (path / "owned.txt").mkdir()
+            with self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "recursively replace an overlay directory"
+            ):
+                leaf.prepare(("owned.txt",))
+
+        traversal = ScratchWorkspace(
+            self.repository,
+            "worker:overlay-symlinked-parent",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            owned_paths=("targets/value.txt",),
+        )
+        with traversal:
+            path = traversal.prepare()
+            shutil.rmtree(path / "targets")
+            (path / "targets").symlink_to(self.temp_root)
+            with self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError,
+                "traverse a symlink or non-directory parent",
+            ):
+                traversal.prepare(("targets/value.txt",))
+
+        source_symlink = ScratchWorkspace(
+            self.repository,
+            "worker:overlay-symlinked-source",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+            owned_paths=("targets/value.txt",),
+        )
+        with source_symlink:
+            source_symlink.prepare()
+            shutil.rmtree(self.repository / "targets")
+            os.symlink(self.temp_root, self.repository / "targets")
+            with self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError,
+                "overlay source crosses a symlink component",
+            ):
+                source_symlink.prepare(("targets/value.txt",))
 
     def test_post_allocation_capacity_refusal_still_uses_root_wide_totals(self) -> None:
         """max-managed-bytes and min-free-bytes remain genuinely global post-checks."""
