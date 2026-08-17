@@ -261,7 +261,22 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `8.1.1`.
+- Version: `8.2.0`.
+- The checkout estimator **bounds** what only changes materialized size and refuses only what Git
+  metadata cannot bound. `* text=auto` and submodules now allocate; custom filters, LFS smudge and
+  `working-tree-encoding` still refuse by name. `core.sparseCheckout` refuses by name too — it used
+  to be unread, so the estimate described a tree that never materialized. That is the one upgrade
+  path where an operator must change something to keep a previously-"working" probe going.
+- The managed probe child prepends a child-local directory holding **only** a `git` symlink, never
+  the whole developer `bin`. Prepending that directory shadowed the operator's `python3` with
+  Xcode's 3.9 and turned every documented `python3 -m unittest …` probe into
+  `refused / baseline-uncollected` — an error naming the probe author rather than the host. If a
+  probe refuses for a reason that sounds like the author's fault, check what the child's `PATH`
+  resolves first.
+- The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
+  `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
+  that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
+  than failing eight assertions for the wrong reason.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact

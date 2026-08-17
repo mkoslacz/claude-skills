@@ -5,6 +5,84 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.2.0] - 2026-08-17
+
+### Added
+
+- Coverage floors for `references/scratch_workspace.py` (78%) and
+  `references/review-cycle-phase-contract.py` (85%) in all four published copies of the quality-gate
+  block. Before this, 3,276 of 4,522 measured statements carried no floor at all, and the least
+  covered of them was the module that runs `git clean -ffdx` and `worktree remove --force` against
+  the operator's repository.
+- The strict `mypy` gate now opens every module under `references/` as well as `tools/` — 4 source
+  files became 6. Both newly covered modules passed `--strict` unchanged, so the gate had been
+  declined at zero cost.
+- `tests/test_version_consistency.py` derives every code-span `test_*` identifier named in
+  `CLAUDE.md`, `AGENTS.md` and `README.md` and asserts each resolves to a test defined under
+  `tests/`. A stale test name in the binding instruction file is now a red suite rather than an
+  instruction that sends an agent looking for something that does not exist.
+- `run-probes --timeout` reaches the sandboxed child, and every subprocess in the managed-probe
+  module carries an explicit bound with a written rationale.
+- `tools/probe_runner.py` records the baseline's collected-test count beside the probed one and
+  prints `ran=<probed>/<baseline>`. A mutation that shrinks the collected set without erroring is
+  refused instead of reported `green-control`.
+
+### Changed
+
+- The checkout estimator bounds what only changes materialized size instead of refusing it. A
+  repository whose `.gitattributes` begins `* text=auto` — the most common line there is — now
+  allocates and probes, with a CRLF worst case in the recorded `method`; submodule entries are
+  counted as empty directories. Only transforms Git metadata cannot bound still refuse by name:
+  custom filters, LFS smudge, and `working-tree-encoding`.
+- **Behaviour change worth reading before upgrading:** a repository with `core.sparseCheckout`
+  enabled is now refused by name. Previously it was not read at all, so the estimate silently
+  described a tree that never materialized. A probe that appeared to work on a sparse checkout will
+  now stop; disable sparse checkout for the probe, or the recorded estimate is wrong by however much
+  the cone excludes. This is the one path where an operator must change something to keep going, and
+  it is a fail-closed correction rather than a lost capability.
+- The managed probe child gets a child-local directory holding only a `git` symlink on its `PATH`
+  instead of the whole developer `bin`. On a stock Xcode host that directory also carried a
+  `python3`, which shadowed the operator's interpreter and made every documented
+  `python3 -m unittest …` probe crash at import and report `refused / baseline-uncollected` — an
+  error that named the probe author rather than the environment.
+- `references/review-lifecycle.md`, `start-impl` and `impl-verify` now state that the managed child
+  boundary is macOS-only and that the route refuses before allocation on any other host. The
+  entrypoint contract suite carries the platform guard its sibling already had.
+- `CLAUDE.md` and `README.md` no longer restate skill-payload exemption counts or byte figures; they
+  name `tools/skill_payload_budget.py`, which fails when its own recorded figure drifts.
+
+### Fixed
+
+- `finding_guard.py` ran `git` with the target repository's configuration live, so a
+  target-controlled `core.fsmonitor` program executed while the guard printed `ok` and exited 0.
+  This is the command every lifecycle skill runs *inside* the audited project. The same mitigation
+  had landed in the managed-probe module one day earlier and was never carried across; it now shares
+  the `core.fsmonitor=false` constant, and `tests/test_foreign_repo_gate.py` carries the
+  hostile-configuration case it previously lacked.
+- A `## Handoff` written with `*` or `+` — two of CommonMark's three bullet markers — parsed to zero
+  fields, so the whole report left the lifecycle graph and `check` still exited 0. Silent, total
+  loss in the component whose stated job is preventing loss.
+- `finish_outcome` was the only public phase transition with no terminal guard, so a run already
+  `BLOCKED` by stall resumed through `EFFECT_PLAN` and reached `success` with its terminator still
+  recorded. `declare_success` now also refuses whenever a terminal reason is set.
+- The direct-origin target-IV replan arm reset `target_open_refs` to two refs without the
+  precondition both sibling arms enforce, silently dropping a still-open planned finding from the
+  target subset before the run declared success.
+- A stale lease whose checkout directory no longer existed was preserved forever and then refused
+  every future allocation for that repository, with no repair inside the toolkit's own rules. So did
+  a teardown whose `git clean -ffdx` failed on a directory a probe child left unwritable — reachable
+  with no external actor at all. Both now recover.
+- Capacity admission walked live peer worktrees and escalated any transient `lstat` miss to a hard
+  refusal, so one owner's ordinary activity refused an unrelated peer; and the post-allocation guard
+  compared a root-wide byte delta against a single owner's estimate, tearing down a valid checkout
+  under a refusal that asserted something untrue.
+- `SIGINT` during allocation escaped the cleanup path and leaked the checkout, contradicting the
+  documented release-on-interrupt contract.
+- An unresolvable `git` binary escaped `_git`'s documented error channel as a raw traceback.
+- `_read_markdown` ran full CommonMark inline tokenization whose output it never read. A second
+  parser instance with that rule disabled now serves it, pinned by a corpus-equivalence test over
+  every tracked artifact; the library-preset pinning of the original instance is untouched.
+
 ## [8.1.1] - 2026-08-15
 
 ### Added
