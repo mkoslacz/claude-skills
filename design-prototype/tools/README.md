@@ -138,3 +138,62 @@ this prose is exactly how a maintainer ends up defending a floor the gate no
 longer enforces; read the JSON directly instead. The local Node 25 reading
 above is not evidence of a Node 22 CI run — keep the first Node 22 coverage
 receipt as CI evidence before raising the baseline.
+
+### Nested full-suite run: what `npm run test` waits on
+
+Diagnosis for `docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-02`.
+One `npm run test` invocation runs the entire Node suite **three times** in a single process
+tree — once directly (`node --test`), and twice more nested inside the coverage-package test in
+`test/quality/executable-quality.test.js`, whose `runCoveragePackageCommand` helper calls
+`npm --prefix … run test:coverage` (`node quality/run-node-coverage.js`, which itself launches
+`node --experimental-test-coverage --test`) once for an explicit evidence file and once for the
+default path, both inside that one test.
+
+**Both nested hops run through a synchronous `spawnSync`.** That call blocks the calling
+process's own JS event loop for the whole nested run's duration, which is why a `node:test`
+timeout declared on the *outer* coverage-package test cannot fire against it — `node:test`'s own
+timeout is enforced via a timer on that same event loop, and a loop a synchronous call is
+blocking cannot run that timer. Every browser-backed test in
+`test/comments/panel-controls.test.js`, by contrast, drives Puppeteer with `await` and never
+blocks the loop, so a `node:test` test-level `timeout` genuinely fires there — see the next
+paragraph.
+
+**The innermost long pole is `test/comments/panel-controls.test.js`.** Before this diagnosis it
+carried only `puppeteer.launch`'s own launch/protocol bound (`BROWSER_LAUNCH_TIMEOUT_MS`, 60 s)
+and no test-level `timeout` at all, so a wait no CDP bound can see — a stuck `after` hook,
+`server.close`, or a child that never exits — ended in silence rather than a named failure. Each
+browser-backed test in that file now declares an explicit `{ timeout: BROWSER_TEST_TIMEOUT_MS }`
+(300 s, `BROWSER_TEST_TIMEOUT_MS`). This is a **diagnostic ceiling, not a performance budget**: it
+is sized with wide headroom above the measured worst case for that file (78,912 ms observed) and
+above a full gate run measured at 400 s under load, specifically so ordinary contention never
+trips it — its only job is to turn an unbounded wait into a named failure instead of silence.
+
+Three hypotheses for what the wait is were measured and refuted during planning, against a
+process tree captured at 332 s of a slow run: `npm run test` → `node --test` →
+`npm run test:coverage` → `node quality/run-node-coverage.js` →
+`node --experimental-test-coverage --test`, plus the row the operator's original capture omitted
+— `node test/comments/panel-controls.test.js`, the inner runner's sole live child. Every process
+in that tree sat at 0.0% CPU, and both nested hops were parked in
+`SyncProcessRunner::TryInitializeAndRunLoop → uv_run → uv__io_poll → kevent`.
+
+- **stdio/`maxBuffer` deadlock — refuted.** The real transcript is 84,326 B against the
+  1,048,576 B default `maxBuffer`, and an actual overflow does not hang: a probe reproducing it
+  returned in 492 ms with `{"signal":"SIGTERM","error":"ENOBUFS"}`.
+- **`COVERAGE_INSTRUMENTED` recursion — refuted.** Under `--experimental-test-coverage --test`
+  every runner child has `NODE_V8_COVERAGE` set in its environment (its own `execArgv` is `[]`),
+  so nesting stops at exactly one level regardless of the guard. Worth recording on its own: the
+  `process.execArgv.includes(...)` half of that guard is dead for runner children — the whole
+  guard rests on the environment-variable half alone.
+- **Shared lock/port/temp-path contention — refuted.** The coverage evidence file is a fresh
+  `mkdtemp` plus an exclusive open; the Firebase emulator ports are PID-derived and are never
+  reached by `node --test`; and `panel-controls.test.js` binds its own local server to an
+  ephemeral port.
+
+**Determination:** *"the only unbounded waits in the measured spine, with the CPU-idle and stack
+signatures matching the capture"* are the two nested `spawnSync` hops (bounded separately, at the
+`runCoveragePackageCommand` call site) and this file's browser-backed tests, which previously
+declared no bound of their own. This is explicitly **not** offered as the proven cause of the
+original 57-minute instance — the hang is intermittent and was not reproduced on demand: five
+consecutive `timeout 900 npm run test` runs on this tree returned `rc=0` at 400 s, 160 s, 141 s,
+120 s and 111 s, with no repeat of the stall. That negative result is itself part of the record,
+not evidence that the wait cannot recur.

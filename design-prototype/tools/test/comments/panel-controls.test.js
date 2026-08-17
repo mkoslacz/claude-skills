@@ -28,6 +28,15 @@ const BOUNDED_POPOVER_FALLBACK =
 // Chrome can need longer than Puppeteer's default 30 seconds to publish its WebSocket
 // endpoint even though the lifecycle assertion itself remains bounded by the test runner.
 const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
+// A node:test test-level timeout is a diagnostic ceiling, not a performance budget: it exists so
+// a wait no CDP bound can see -- a stuck `after` hook, `server.close`, or a child that never
+// exits -- ends in a named failure instead of silence (see the nested-run diagnosis under
+// "## Node coverage evidence" in README.md). Chosen with wide headroom above the measured worst
+// case for this file (78,912 ms observed) and above a full gate run measured at 400 s under load.
+// Unlike a synchronous spawnSync, every test below is async and never blocks the event loop this
+// bound's own timer runs on, so the bound genuinely fires. Never set this tighter than 300000 ms
+// -- see test/quality/nested-gate-contract.test.js.
+const BROWSER_TEST_TIMEOUT_MS = 300_000;
 
 function chromeExecutable() {
   const candidates = [
@@ -394,222 +403,230 @@ test('native lifecycle and bounded-placement seams execute without lowering cove
   assert.equal(layer.positionPopoverWithinFreeSpace(300, 280, controls, 390, 320, 12, 18), false);
 });
 
-test('held stale initialization cannot acquire resources or return a live layer', async t => {
-  const executablePath = chromeExecutable();
-  if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template lifecycle proof.');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox'],
-    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
-  });
-  t.after(() => browser.close());
+test(
+  'held stale initialization cannot acquire resources or return a live layer',
+  { timeout: BROWSER_TEST_TIMEOUT_MS },
+  async t => {
+    const executablePath = chromeExecutable();
+    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template lifecycle proof.');
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox'],
+      timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+    });
+    t.after(() => browser.close());
 
-  assertRaceSafe(await observeInitializationRace(await localPage(t, browser)));
+    assertRaceSafe(await observeInitializationRace(await localPage(t, browser)));
 
-  const mutations = [
-    ['post-await start guard', mutateOnce(COMMENTS_SOURCE, POST_AWAIT_START_GUARD)],
-    ['stale init result guard', mutateOnce(COMMENTS_SOURCE, STALE_INIT_RESULT_GUARD)],
-  ];
-  for (const [name, source] of mutations) {
-    const observed = await observeInitializationRace(await localPage(t, browser, '', source));
-    assert.throws(() => assertRaceSafe(observed), undefined, `${name} mutation must redden the race invariant`);
-  }
-});
-
-test('real templates keep all screen controls in one panel and clear mobile overlay geometry', async t => {
-  const executablePath = chromeExecutable();
-  if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template geometry proof.');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox'],
-    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
-  });
-  t.after(() => browser.close());
-  const page = await localPage(t, browser);
-
-  await page.evaluate(
-    async (commentsConfig, schema) => {
-      const switches = Array.from({ length: 7 }, (_, index) => ({
-        default: 'a',
-        key: `axis${index}`,
-        label: `Axis ${index}`,
-        options: [
-          ['a', 'First'],
-          ['b', 'Second'],
-        ],
-      }));
-      window.protoTools.init({ comments: true, noActions: true, switches });
-      window.signInCalls = 0;
-      window.commentStore = {
-        add: async () => 'new-thread',
-        list: async () => [],
-        reply: async () => {},
-        resolve: async () => {},
-        subscribe: () => () => {},
-      };
-      window.commentLayer = await window.protoComments.init({
-        config: commentsConfig,
-        schema,
-        signIn: async () => {
-          window.signInCalls += 1;
-        },
-        store: window.commentStore,
-        user: null,
-      });
-    },
-    config(),
-    SCHEMA
-  );
-
-  assert.deepEqual(
-    await page.evaluate(() => ({
-      addInPanel: Boolean(document.querySelector('.proto-tools .pt-comments-controls .pc-add')),
-      capabilityKeys: Object.keys(window.commentLayer.controlMount).sort(),
-      controlRoots: document.querySelectorAll('.pt-comments-controls').length,
-      controlPosition: getComputedStyle(document.querySelector('.pt-comments-controls')).position,
-      panels: document.querySelectorAll('.proto-tools').length,
-      standalone: document.querySelectorAll('.proto-comments-tools').length,
-    })),
-    {
-      addInPanel: true,
-      capabilityKeys: ['bounds', 'destroy', 'setLoadOlderVisible', 'setSignedIn'],
-      controlRoots: 1,
-      controlPosition: 'static',
-      panels: 1,
-      standalone: 0,
+    const mutations = [
+      ['post-await start guard', mutateOnce(COMMENTS_SOURCE, POST_AWAIT_START_GUARD)],
+      ['stale init result guard', mutateOnce(COMMENTS_SOURCE, STALE_INIT_RESULT_GUARD)],
+    ];
+    for (const [name, source] of mutations) {
+      const observed = await observeInitializationRace(await localPage(t, browser, '', source));
+      assert.throws(() => assertRaceSafe(observed), undefined, `${name} mutation must redden the race invariant`);
     }
-  );
-  assert.equal(
+  }
+);
+
+test(
+  'real templates keep all screen controls in one panel and clear mobile overlay geometry',
+  { timeout: BROWSER_TEST_TIMEOUT_MS },
+  async t => {
+    const executablePath = chromeExecutable();
+    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template geometry proof.');
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox'],
+      timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+    });
+    t.after(() => browser.close());
+    const page = await localPage(t, browser);
+
     await page.evaluate(
-      () => 'root' in window.commentLayer.controlMount || 'controls' in window.commentLayer.controlMount
-    ),
-    false,
-    'the extension capability leaks no panel host or DOM control'
-  );
-  assert.equal(
-    await page.evaluate(() => {
-      try {
-        window.protoTools.mountReviewerControls('arbitrary', {
-          add() {},
-          loadOlder() {},
-          showResolved() {},
-          signIn() {},
+      async (commentsConfig, schema) => {
+        const switches = Array.from({ length: 7 }, (_, index) => ({
+          default: 'a',
+          key: `axis${index}`,
+          label: `Axis ${index}`,
+          options: [
+            ['a', 'First'],
+            ['b', 'Second'],
+          ],
+        }));
+        window.protoTools.init({ comments: true, noActions: true, switches });
+        window.signInCalls = 0;
+        window.commentStore = {
+          add: async () => 'new-thread',
+          list: async () => [],
+          reply: async () => {},
+          resolve: async () => {},
+          subscribe: () => () => {},
+        };
+        window.commentLayer = await window.protoComments.init({
+          config: commentsConfig,
+          schema,
+          signIn: async () => {
+            window.signInCalls += 1;
+          },
+          store: window.commentStore,
+          user: null,
         });
-        return 'accepted';
-      } catch (error) {
-        return error.code;
+      },
+      config(),
+      SCHEMA
+    );
+
+    assert.deepEqual(
+      await page.evaluate(() => ({
+        addInPanel: Boolean(document.querySelector('.proto-tools .pt-comments-controls .pc-add')),
+        capabilityKeys: Object.keys(window.commentLayer.controlMount).sort(),
+        controlRoots: document.querySelectorAll('.pt-comments-controls').length,
+        controlPosition: getComputedStyle(document.querySelector('.pt-comments-controls')).position,
+        panels: document.querySelectorAll('.proto-tools').length,
+        standalone: document.querySelectorAll('.proto-comments-tools').length,
+      })),
+      {
+        addInPanel: true,
+        capabilityKeys: ['bounds', 'destroy', 'setLoadOlderVisible', 'setSignedIn'],
+        controlRoots: 1,
+        controlPosition: 'static',
+        panels: 1,
+        standalone: 0,
       }
-    }),
-    'REVIEWER_CONTROLS_UNKNOWN'
-  );
+    );
+    assert.equal(
+      await page.evaluate(
+        () => 'root' in window.commentLayer.controlMount || 'controls' in window.commentLayer.controlMount
+      ),
+      false,
+      'the extension capability leaks no panel host or DOM control'
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        try {
+          window.protoTools.mountReviewerControls('arbitrary', {
+            add() {},
+            loadOlder() {},
+            showResolved() {},
+            signIn() {},
+          });
+          return 'accepted';
+        } catch (error) {
+          return error.code;
+        }
+      }),
+      'REVIEWER_CONTROLS_UNKNOWN'
+    );
 
-  await page.click('.pc-signin');
-  assert.equal(await page.evaluate(() => window.signInCalls), 1);
-  await page.evaluate(() => {
-    window.commentLayer.setUser({ email: 'person@acme.example', emailVerified: true, uid: 'reviewer-uid' });
-  });
-  assert.equal(await page.$eval('.pc-add', node => node.disabled), false);
+    await page.click('.pc-signin');
+    assert.equal(await page.evaluate(() => window.signInCalls), 1);
+    await page.evaluate(() => {
+      window.commentLayer.setUser({ email: 'person@acme.example', emailVerified: true, uid: 'reviewer-uid' });
+    });
+    assert.equal(await page.$eval('.pc-add', node => node.disabled), false);
 
-  await page.click('.pc-add');
-  await page.click('.pt-comments-controls');
-  assert.deepEqual(
-    await page.evaluate(() => ({
-      commenting: document.body.dataset.commenting,
-      popoverHidden: document.querySelector('.proto-comments-popover').hidden,
-    })),
-    { commenting: '1', popoverHidden: true },
-    'selection ignores the entire panel'
-  );
-  await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => document.body.dataset.commenting), undefined);
+    await page.click('.pc-add');
+    await page.click('.pt-comments-controls');
+    assert.deepEqual(
+      await page.evaluate(() => ({
+        commenting: document.body.dataset.commenting,
+        popoverHidden: document.querySelector('.proto-comments-popover').hidden,
+      })),
+      { commenting: '1', popoverHidden: true },
+      'selection ignores the entire panel'
+    );
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.body.dataset.commenting), undefined);
 
-  await page.evaluate(() => {
-    window.olderLoads = 0;
-    window.commentLayer.loadOlderThreads = async () => {
-      window.olderLoads += 1;
-    };
-    window.commentLayer.hasNextPage = true;
-    window.commentLayer.updateLoadMoreControl();
-  });
-  await page.click('.pc-more');
-  assert.equal(await page.evaluate(() => window.olderLoads), 1);
-  await page.click('.pc-filter input');
-  assert.equal(await page.evaluate(() => window.commentLayer.showResolved), true);
-
-  await page.setViewport({ height: 844, width: 390 });
-  await page.evaluate(
-    (attached, detached) => {
-      const target = document.getElementById('target');
-      Object.assign(target.style, {
-        bottom: '18px',
-        height: '80px',
-        position: 'fixed',
-        right: '14px',
-        width: '130px',
-      });
-      window.attachedThread = attached;
-      window.commentLayer.setThreads([attached, detached]);
-      window.commentLayer.showComposer(attached);
-      const panel = document.querySelector('.proto-tools');
-      panel.scrollTop = panel.scrollHeight;
-      window.commentLayer.positionPins();
-    },
-    thread('attached', '#target'),
-    thread('detached', '#missing')
-  );
-
-  const geometry = await page.evaluate(() => {
-    const rect = selector => {
-      const value = document.querySelector(selector).getBoundingClientRect();
-      return { bottom: value.bottom, left: value.left, right: value.right, top: value.top };
-    };
-    const panel = document.querySelector('.proto-tools');
-    return {
-      controls: rect('.pt-comments-controls'),
-      panel: rect('.proto-tools'),
-      panelClientHeight: panel.clientHeight,
-      panelOverflow: getComputedStyle(panel).overflowY,
-      panelScrollHeight: panel.scrollHeight,
-      pin: rect('.proto-comment-pin'),
-      popover: rect('.proto-comments-popover'),
-      tray: rect('.proto-comments-tray'),
-    };
-  });
-  assert.equal(overlap(geometry.controls, geometry.pin), false, 'pin clears active controls');
-  assert.equal(overlap(geometry.controls, geometry.popover), false, 'popover clears active controls');
-  assert.equal(overlap(geometry.controls, geometry.tray), false, 'detached tray clears active controls');
-  assert.equal(geometry.panelOverflow, 'auto');
-  assert.ok(geometry.panelScrollHeight >= geometry.panelClientHeight, 'the mobile panel remains scrollable');
-  assert.ok(geometry.panel.top >= 0 && geometry.panel.bottom <= 844, 'the panel remains inside the viewport');
-
-  await page.evaluate(() => window.commentLayer.showError('Recoverable error'));
-  assert.equal(await page.$eval('.pc-error', node => node.textContent), 'Recoverable error');
-  await page.click('.proto-comments-popover .pc-close');
-  assert.equal(await page.$eval('.proto-comments-popover', node => node.hidden), true);
-
-  const afterReinit = await page.evaluate(
-    async (commentsConfig, schema) => {
-      window.commentLayer.destroy();
-      window.commentLayer = await window.protoComments.init({
-        config: commentsConfig,
-        schema,
-        store: window.commentStore,
-        user: null,
-      });
-      return {
-        controls: document.querySelectorAll('.pt-comments-controls').length,
-        pins: document.querySelectorAll('.proto-comment-pin').length,
-        popovers: document.querySelectorAll('.proto-comments-popover').length,
-        trays: document.querySelectorAll('.proto-comments-tray').length,
+    await page.evaluate(() => {
+      window.olderLoads = 0;
+      window.commentLayer.loadOlderThreads = async () => {
+        window.olderLoads += 1;
       };
-    },
-    config(),
-    SCHEMA
-  );
-  assert.deepEqual(afterReinit, { controls: 1, pins: 0, popovers: 1, trays: 1 });
-});
+      window.commentLayer.hasNextPage = true;
+      window.commentLayer.updateLoadMoreControl();
+    });
+    await page.click('.pc-more');
+    assert.equal(await page.evaluate(() => window.olderLoads), 1);
+    await page.click('.pc-filter input');
+    assert.equal(await page.evaluate(() => window.commentLayer.showResolved), true);
+
+    await page.setViewport({ height: 844, width: 390 });
+    await page.evaluate(
+      (attached, detached) => {
+        const target = document.getElementById('target');
+        Object.assign(target.style, {
+          bottom: '18px',
+          height: '80px',
+          position: 'fixed',
+          right: '14px',
+          width: '130px',
+        });
+        window.attachedThread = attached;
+        window.commentLayer.setThreads([attached, detached]);
+        window.commentLayer.showComposer(attached);
+        const panel = document.querySelector('.proto-tools');
+        panel.scrollTop = panel.scrollHeight;
+        window.commentLayer.positionPins();
+      },
+      thread('attached', '#target'),
+      thread('detached', '#missing')
+    );
+
+    const geometry = await page.evaluate(() => {
+      const rect = selector => {
+        const value = document.querySelector(selector).getBoundingClientRect();
+        return { bottom: value.bottom, left: value.left, right: value.right, top: value.top };
+      };
+      const panel = document.querySelector('.proto-tools');
+      return {
+        controls: rect('.pt-comments-controls'),
+        panel: rect('.proto-tools'),
+        panelClientHeight: panel.clientHeight,
+        panelOverflow: getComputedStyle(panel).overflowY,
+        panelScrollHeight: panel.scrollHeight,
+        pin: rect('.proto-comment-pin'),
+        popover: rect('.proto-comments-popover'),
+        tray: rect('.proto-comments-tray'),
+      };
+    });
+    assert.equal(overlap(geometry.controls, geometry.pin), false, 'pin clears active controls');
+    assert.equal(overlap(geometry.controls, geometry.popover), false, 'popover clears active controls');
+    assert.equal(overlap(geometry.controls, geometry.tray), false, 'detached tray clears active controls');
+    assert.equal(geometry.panelOverflow, 'auto');
+    assert.ok(geometry.panelScrollHeight >= geometry.panelClientHeight, 'the mobile panel remains scrollable');
+    assert.ok(geometry.panel.top >= 0 && geometry.panel.bottom <= 844, 'the panel remains inside the viewport');
+
+    await page.evaluate(() => window.commentLayer.showError('Recoverable error'));
+    assert.equal(await page.$eval('.pc-error', node => node.textContent), 'Recoverable error');
+    await page.click('.proto-comments-popover .pc-close');
+    assert.equal(await page.$eval('.proto-comments-popover', node => node.hidden), true);
+
+    const afterReinit = await page.evaluate(
+      async (commentsConfig, schema) => {
+        window.commentLayer.destroy();
+        window.commentLayer = await window.protoComments.init({
+          config: commentsConfig,
+          schema,
+          store: window.commentStore,
+          user: null,
+        });
+        return {
+          controls: document.querySelectorAll('.pt-comments-controls').length,
+          pins: document.querySelectorAll('.proto-comment-pin').length,
+          popovers: document.querySelectorAll('.proto-comments-popover').length,
+          trays: document.querySelectorAll('.proto-comments-tray').length,
+        };
+      },
+      config(),
+      SCHEMA
+    );
+    assert.deepEqual(afterReinit, { controls: 1, pins: 0, popovers: 1, trays: 1 });
+  }
+);
 
 async function observeShortMobileGeometry(page) {
   await page.setViewport({ height: 320, width: 390 });
@@ -710,27 +727,31 @@ function assertShortMobileSafe(geometry) {
   assert.equal(geometry.controlActionWorked, true, 'the panel comment control remains actionable');
 }
 
-test('390x320 uses a bounded scrollable popover without masking panel controls', async t => {
-  const executablePath = chromeExecutable();
-  if (!executablePath) return t.skip('Chrome/Chromium is required for the short-mobile geometry proof.');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox'],
-    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
-  });
-  t.after(() => browser.close());
+test(
+  '390x320 uses a bounded scrollable popover without masking panel controls',
+  { timeout: BROWSER_TEST_TIMEOUT_MS },
+  async t => {
+    const executablePath = chromeExecutable();
+    if (!executablePath) return t.skip('Chrome/Chromium is required for the short-mobile geometry proof.');
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox'],
+      timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+    });
+    t.after(() => browser.close());
 
-  assertShortMobileSafe(await observeShortMobileGeometry(await localPage(t, browser)));
+    assertShortMobileSafe(await observeShortMobileGeometry(await localPage(t, browser)));
 
-  const mutation = mutateOnce(COMMENTS_SOURCE, BOUNDED_POPOVER_FALLBACK, '        else if (false) {');
-  const observed = await observeShortMobileGeometry(await localPage(t, browser, '', mutation));
-  assert.throws(
-    () => assertShortMobileSafe(observed),
-    undefined,
-    'removing the bounded fallback must redden the real-template short-mobile invariant'
-  );
-});
+    const mutation = mutateOnce(COMMENTS_SOURCE, BOUNDED_POPOVER_FALLBACK, '        else if (false) {');
+    const observed = await observeShortMobileGeometry(await localPage(t, browser, '', mutation));
+    assert.throws(
+      () => assertShortMobileSafe(observed),
+      undefined,
+      'removing the bounded fallback must redden the real-template short-mobile invariant'
+    );
+  }
+);
 
 test('source mutations cannot restore a body toolbar, fixed control rule, panel fetch, or panel sheet', () => {
   assert.ok(!COMMENTS_SOURCE.includes('proto-comments-tools'), 'no body toolbar construction path remains');
@@ -749,68 +770,72 @@ test('source mutations cannot restore a body toolbar, fixed control rule, panel 
   assert.ok(!TOOLS_SOURCE.includes('pt-sheet'), 'the panel builds no review sheet markup');
 });
 
-test('export, missing configuration, overview, and pre-panel init create no fallback comment chrome', async t => {
-  const executablePath = chromeExecutable();
-  if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template integration proof.');
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ['--no-sandbox'],
-    timeout: BROWSER_LAUNCH_TIMEOUT_MS,
-  });
-  t.after(() => browser.close());
+test(
+  'export, missing configuration, overview, and pre-panel init create no fallback comment chrome',
+  { timeout: BROWSER_TEST_TIMEOUT_MS },
+  async t => {
+    const executablePath = chromeExecutable();
+    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template integration proof.');
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox'],
+      timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+    });
+    t.after(() => browser.close());
 
-  const exportPage = await localPage(t, browser, '?nopanel=1');
-  const exportResult = await exportPage.evaluate(
-    async (commentsConfig, schema) => {
-      window.protoTools.init({ comments: true, noActions: true });
-      const layer = await window.protoComments.init({ config: commentsConfig, schema, store: {} });
-      return {
-        chrome: document.querySelectorAll(
-          '.proto-tools, .pt-comments-controls, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin'
-        ).length,
-        layer: Boolean(layer),
-      };
-    },
-    config(),
-    SCHEMA
-  );
-  assert.deepEqual(exportResult, { chrome: 0, layer: false });
+    const exportPage = await localPage(t, browser, '?nopanel=1');
+    const exportResult = await exportPage.evaluate(
+      async (commentsConfig, schema) => {
+        window.protoTools.init({ comments: true, noActions: true });
+        const layer = await window.protoComments.init({ config: commentsConfig, schema, store: {} });
+        return {
+          chrome: document.querySelectorAll(
+            '.proto-tools, .pt-comments-controls, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin'
+          ).length,
+          layer: Boolean(layer),
+        };
+      },
+      config(),
+      SCHEMA
+    );
+    assert.deepEqual(exportResult, { chrome: 0, layer: false });
 
-  const page = await localPage(t, browser);
-  const quietPaths = await page.evaluate(
-    async (commentsConfig, schema) => {
-      const beforePanel = await window.protoComments.init({
-        config: commentsConfig,
-        schema,
-        store: {},
-      });
-      window.protoTools.init({ comments: true, noActions: true });
-      const missing = await window.protoComments.init({
-        fetchConfig: async () => ({ ok: false, status: 404 }),
-      });
-      const overview = await window.protoComments.init({
-        config: commentsConfig,
-        overview: true,
-        schema,
-        store: {},
-      });
-      return {
-        beforePanel: Boolean(beforePanel),
-        commentControls: document.querySelectorAll('.pt-comments-controls').length,
-        missing: Boolean(missing),
-        overview: Boolean(overview),
-        standalone: document.querySelectorAll('.proto-comments-tools').length,
-      };
-    },
-    config(),
-    SCHEMA
-  );
-  assert.deepEqual(quietPaths, {
-    beforePanel: false,
-    commentControls: 0,
-    missing: false,
-    overview: true,
-    standalone: 0,
-  });
-});
+    const page = await localPage(t, browser);
+    const quietPaths = await page.evaluate(
+      async (commentsConfig, schema) => {
+        const beforePanel = await window.protoComments.init({
+          config: commentsConfig,
+          schema,
+          store: {},
+        });
+        window.protoTools.init({ comments: true, noActions: true });
+        const missing = await window.protoComments.init({
+          fetchConfig: async () => ({ ok: false, status: 404 }),
+        });
+        const overview = await window.protoComments.init({
+          config: commentsConfig,
+          overview: true,
+          schema,
+          store: {},
+        });
+        return {
+          beforePanel: Boolean(beforePanel),
+          commentControls: document.querySelectorAll('.pt-comments-controls').length,
+          missing: Boolean(missing),
+          overview: Boolean(overview),
+          standalone: document.querySelectorAll('.proto-comments-tools').length,
+        };
+      },
+      config(),
+      SCHEMA
+    );
+    assert.deepEqual(quietPaths, {
+      beforePanel: false,
+      commentControls: 0,
+      missing: false,
+      overview: true,
+      standalone: 0,
+    });
+  }
+);
