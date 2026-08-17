@@ -218,6 +218,31 @@ hold the managed checkout, its lease, and the operator's session forever.
 `run-probes --timeout` raises or lowers it explicitly per invocation.
 """
 
+CHILD_TERMINATION_GRACE_SECONDS = 5.0
+"""Seconds the timed-out child's process group may take to die after `SIGTERM`.
+
+`SIGTERM` before `SIGKILL` is a correctness limit of this kill, not a courtesy.
+The child is `tools/probe_runner.py`, which starts each probe command with its
+own ``start_new_session=True``: those commands sit in a *different* process
+group, so the ``os.killpg`` here never reaches them directly.  They are reached
+only through the runner's own `SIGTERM` handling, which restores every mutated
+target before it exits.  A bare `SIGKILL` would therefore leave a mutated target
+on disk and the command still running.  `SIGKILL` still follows this grace,
+because a child that ignores `SIGTERM` must not become the unbounded wait the
+bound exists to prevent.
+"""
+
+CHILD_GROUP_REAP_SECONDS = 2.0
+"""Seconds each bounded reap and drain of a killed child's group may take.
+
+`os.killpg` returns before the group has actually died, so every signal is
+followed by a bounded reap.  The reap comes *before* the pipes are drained:
+measured, a grandchild that inherited the capture pipes held them open after the
+direct child had already exited, and a naive post-kill drain then blocked for
+the entire outer bound.  Both waits are bounded because a process wedged
+uninterruptibly must not stop the checkout teardown from happening at all.
+"""
+
 
 class ScratchWorkspaceError(RuntimeError):
     """The requested probe operation cannot safely use a managed worktree."""
@@ -3694,6 +3719,57 @@ class ScratchWorkspace:
                 "child Git commands are limited to explicit read-only subcommands"
             )
 
+    @staticmethod
+    def _kill_child_group(process: subprocess.Popen[str]) -> None:
+        """Kill a timed-out child's whole process group, reaping before draining.
+
+        Signal order is load-bearing.  `SIGTERM` first because
+        `tools/probe_runner.py` — the child this module exists to run — starts each
+        probe command with its own ``start_new_session=True``, so those commands sit
+        in a *different* process group that ``os.killpg`` here cannot reach; they are
+        reached only through the runner's own `SIGTERM` handling, which restores every
+        mutated target before exiting.  Shortening this to a bare `SIGKILL` would leave
+        a mutated target on disk and the command it started alive.  `SIGKILL` still
+        follows, because a child that ignores `SIGTERM` must not become the unbounded
+        wait the bound exists to prevent.
+
+        ``os.killpg`` returns before the group has actually died, so each signal is
+        followed by a bounded reap, and the reap happens *before* the pipes are
+        drained: a grandchild that inherited the capture pipes keeps them open after
+        the direct child is gone, and a naive post-kill drain then blocks for the whole
+        outer bound with nothing left to read.
+        """
+        # `start_new_session=True` made the child a session leader, so its group id is
+        # its own pid; it is also unreaped at this point — at worst a zombie — so that
+        # pid cannot have been recycled onto some other group.
+        try:
+            group = os.getpgid(process.pid)
+        except OSError:
+            group = process.pid
+        for number, grace in (
+            (signal.SIGTERM, CHILD_TERMINATION_GRACE_SECONDS),
+            (signal.SIGKILL, CHILD_GROUP_REAP_SECONDS),
+        ):
+            try:
+                os.killpg(group, number)
+            except OSError:
+                # The group is already gone; there is nothing left to escalate against.
+                break
+            try:
+                process.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                continue
+            break
+        try:
+            process.communicate(timeout=CHILD_GROUP_REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            # Something in the group still holds the capture pipes open.  Close this
+            # end rather than letting a drain outlive the bound it is enforcing.
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+
     def run(
         self,
         command: Sequence[str | os.PathLike[str]],
@@ -3719,29 +3795,57 @@ class ScratchWorkspace:
         # for the registry lock, so the default is a bound rather than `None`.
         child_timeout = CHILD_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
         try:
-            completed = subprocess.run(
-                _sandboxed_child_command(sandbox_executable, path, argv),
+            child_command = _sandboxed_child_command(sandbox_executable, path, argv)
+            # The child gets its own session so the bound below can reach everything it
+            # started rather than only the direct pid.  `subprocess.run(..., timeout=)`
+            # kills that one pid, and the child here is `tools/probe_runner.py`, which
+            # starts commands of its own: measured, a grandchild outlived the bound and
+            # then raced the checkout removal.
+            process = subprocess.Popen(
+                child_command,
                 cwd=path,
                 env=self._child_environment(path, env, git_executable),
-                check=False,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=child_timeout,
                 close_fds=True,
+                start_new_session=True,
             )
-        except subprocess.TimeoutExpired as error:
-            with contextlib.suppress(Exception):
-                self.close()
-            raise ScratchWorkspaceError(
-                f"probe child exceeded its {child_timeout:g}s bound and was killed: "
-                f"{' '.join(argv)}"
-            ) from error
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
             raise
+        try:
+            stdout, stderr = process.communicate(timeout=child_timeout)
+        except subprocess.TimeoutExpired as error:
+            self._kill_child_group(process)
+            enforced = (
+                f"probe child exceeded its {child_timeout:g}s bound and was killed: "
+                f"{' '.join(argv)}"
+            )
+            try:
+                self.close()
+            except Exception as teardown:
+                # `close()` latches `_closed` before the registry transaction, so a
+                # suppressed failure here strands this owner's lease permanently while
+                # the operator reads the bound as cleanly enforced.  Name the teardown
+                # in the message the caller actually sees, and keep the expired bound as
+                # the chained cause.
+                raise ScratchWorkspaceError(
+                    f"{enforced}\nits managed checkout was not released: "
+                    f"{type(teardown).__name__}: {teardown}"
+                ) from error
+            raise ScratchWorkspaceError(enforced) from error
+        except BaseException:
+            self._kill_child_group(process)
+            with contextlib.suppress(Exception):
+                self.close()
+            raise
+        completed = subprocess.CompletedProcess(
+            child_command, process.returncode, stdout, stderr
+        )
         if completed.returncode:
             self.close()
             if check:

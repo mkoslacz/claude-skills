@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import shutil
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -46,6 +47,72 @@ _TEST_CAPACITY = CapacityLimits(
     max_managed_bytes=1 << 40,
     min_free_bytes=1,
 )
+
+
+def _module_subprocess_calls(tree: ast.AST, attribute: str) -> list[ast.Call]:
+    """Every `subprocess.<attribute>(...)` call in one parsed module."""
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+        and node.func.attr == attribute
+    ]
+
+
+def _bounded_wait_targets(scope: ast.AST) -> set[str]:
+    """Names waited on by a bounded `communicate(timeout=…)` inside one scope."""
+    return {
+        node.func.value.id
+        for node in ast.walk(scope)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "communicate"
+        and isinstance(node.func.value, ast.Name)
+        and any(keyword.arg == "timeout" for keyword in node.keywords)
+    }
+
+
+def _unbounded_popen_lines(tree: ast.Module) -> list[int]:
+    """Line numbers of `subprocess.Popen` calls that no bounded wait covers.
+
+    `Popen` accepts no `timeout` keyword, so its deadline lives on the wait
+    instead of on the call.  A call counts as bounded only when it is assigned to
+    a plain name and that same name is waited on by a `communicate(timeout=…)`
+    inside the innermost function the call sits in.  A `Popen` whose result is
+    never assigned, one whose object is never waited on, and a `communicate()`
+    carrying no `timeout` therefore all remain unbounded — the invariant is
+    widened to a second shape, not relaxed, and no call site is exempted by line
+    number.
+    """
+    assigned_names: dict[int, str] = {
+        id(node.value): node.targets[0].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Call)
+    }
+    scopes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    unbounded: list[int] = []
+    for call in _module_subprocess_calls(tree, "Popen"):
+        holder = assigned_names.get(id(call))
+        enclosing = [
+            scope for scope in scopes if any(node is call for node in ast.walk(scope))
+        ]
+        if holder is None or not enclosing:
+            unbounded.append(call.lineno)
+            continue
+        innermost = max(enclosing, key=lambda scope: scope.lineno)
+        if holder not in _bounded_wait_targets(innermost):
+            unbounded.append(call.lineno)
+    return sorted(unbounded)
 
 
 class ScratchWorkspace(_ScratchWorkspace):
@@ -1615,19 +1682,39 @@ print("nested-config-stable", config_path.read_bytes() == before)
         )
 
     def test_every_module_subprocess_carries_an_explicit_bound(self) -> None:
-        """No call in this module may wait on a child or on Git without a deadline."""
+        """No call in this module may wait on a child or on Git without a deadline.
+
+        The module launches its probe child with `Popen` so the bound can reach the
+        child's whole process group, and `Popen` takes no `timeout` keyword.  The
+        deadline moves onto the wait, so the guard reads both shapes: a
+        `subprocess.run` still needs its own `timeout=`, and a `subprocess.Popen`
+        needs a `communicate(timeout=…)` on the very object it was assigned to,
+        inside the function that launched it.
+        """
         source = Path(scratch_workspace.__file__).resolve().read_text(encoding="utf-8")
-        unbounded = [
+        tree = ast.parse(source)
+        unbounded = sorted(
             node.lineno
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "subprocess"
-            and node.func.attr in {"run", "Popen"}
-            and not any(keyword.arg == "timeout" for keyword in node.keywords)
-        ]
-        self.assertEqual(unbounded, [], f"unbounded subprocess calls at {unbounded}")
+            for node in _module_subprocess_calls(tree, "run")
+            if not any(keyword.arg == "timeout" for keyword in node.keywords)
+        )
+        self.assertEqual(
+            unbounded, [], f"unbounded subprocess.run calls at {unbounded}"
+        )
+        # A floor, not a count: the widened half must keep having a subject, or a
+        # module that stopped launching its child through `Popen` — and so lost the
+        # group the bound is aimed at — would pass this guard vacuously.
+        self.assertTrue(
+            _module_subprocess_calls(tree, "Popen"),
+            "the module no longer launches its child through subprocess.Popen, "
+            "so the widened half of this guard has no subject",
+        )
+        unbounded_popens = _unbounded_popen_lines(tree)
+        self.assertEqual(
+            unbounded_popens,
+            [],
+            f"unbounded subprocess.Popen calls at {unbounded_popens}",
+        )
         # The bound is chosen by what the command materializes, not by its call site.
         self.assertEqual(
             scratch_workspace._git_timeout_seconds(["rev-parse", "--show-toplevel"]),
@@ -1650,6 +1737,363 @@ print("nested-config-stable", config_path.read_bytes() == before)
                     scratch_workspace._git_timeout_seconds(materializing),
                     scratch_workspace.GIT_CHECKOUT_TIMEOUT_SECONDS,
                 )
+
+    @staticmethod
+    def _wait_for_the_group_to_die(group: int, bound: float = 5.0) -> bool:
+        """Whether a process group stops answering signal 0 within `bound`.
+
+        Signal 0 is the existence probe, and a zombie still answers it, so this
+        polls instead of asserting once: `run()` reaps the group leader itself and
+        a grandchild reparented to init is reaped a moment later.  What it must
+        never report is a group still answering after `bound` — that is a kill
+        that never landed.
+        """
+        deadline = time.monotonic() + bound
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(group, 0)
+            except OSError:
+                return True
+            time.sleep(0.02)
+        return False
+
+    # Started without a session of its own, so the grandchild shares the child's
+    # process group and only a group-wide signal reaches it.  The two markers are
+    # separate on purpose: the reader waits for the second and then reads the
+    # first, so it can never observe a half-written pid.
+    _GRANDCHILD_PROBE_CHILD = (
+        "import os, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        "Path('grandchild-pid').write_text(\n"
+        "    f'{child.pid} {os.getpgid(0)}', encoding='utf-8'\n"
+        ")\n"
+        "Path('grandchild-ready').write_text('ready', encoding='utf-8')\n"
+        "time.sleep(120)\n"
+    )
+
+    _SIGTERM_DEAF_PROBE_CHILD = (
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "time.sleep(120)\n"
+    )
+
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
+    def test_a_grandchild_cannot_outlive_the_probe_child_bound(self) -> None:
+        """The bound reaches the group the child started, not only its direct pid.
+
+        `prepare()` runs before the clock the test polls against, because a window
+        smaller than materializing a checkout plus starting an interpreter produces
+        a green-looking run in which no grandchild was ever created.  So the
+        grandchild is asserted alive while the bound is still running, and its whole
+        process group asserted gone afterwards — the second assertion means nothing
+        without the first.
+        """
+        bound = 4.0
+        signals: list[int] = []
+        original_killpg = os.killpg
+
+        def record(group: int, number: int) -> None:
+            signals.append(number)
+            original_killpg(group, number)
+
+        group: int | None = None
+        try:
+            with ScratchWorkspace(
+                self.repository,
+                "worker:grandchild-bound",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ) as workspace:
+                checkout = workspace.prepare()
+                failures: list[BaseException] = []
+
+                def bounded_child() -> None:
+                    try:
+                        workspace.run(
+                            (sys.executable, "-c", self._GRANDCHILD_PROBE_CHILD),
+                            timeout=bound,
+                        )
+                    except BaseException as error:
+                        failures.append(error)
+
+                worker = threading.Thread(target=bounded_child)
+                grandchild: int | None = None
+                with mock.patch.object(os, "killpg", record):
+                    worker.start()
+                    try:
+                        ready = checkout / "grandchild-ready"
+                        deadline = time.monotonic() + bound
+                        while time.monotonic() < deadline and not ready.exists():
+                            time.sleep(0.02)
+                        if ready.exists():
+                            grandchild, group = (
+                                int(part)
+                                for part in (checkout / "grandchild-pid")
+                                .read_text(encoding="utf-8")
+                                .split()
+                            )
+                    finally:
+                        worker.join(timeout=bound + 60)
+                self.assertFalse(worker.is_alive(), "the bounded child never returned")
+                self.assertIsNotNone(
+                    grandchild,
+                    "the child never reached its grandchild before the bound",
+                )
+                self.assertEqual(len(failures), 1, failures)
+                refusal = failures[0]
+                self.assertIsInstance(refusal, ScratchWorkspaceError)
+                self.assertIn(f"exceeded its {bound:g}s bound", str(refusal))
+                self.assertIsInstance(refusal.__cause__, subprocess.TimeoutExpired)
+                # `SIGTERM` was enough for this group: the escalation below it exists
+                # for a child that ignores the signal, which this one does not.
+                self.assertEqual(signals, [signal.SIGTERM])
+                assert group is not None
+                self.assertTrue(
+                    self._wait_for_the_group_to_die(group),
+                    "the child's process group outlived the bound it was killed by",
+                )
+        finally:
+            if group is not None:
+                with contextlib.suppress(OSError):
+                    os.killpg(group, signal.SIGKILL)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(sys.platform == "darwin", "the managed child is macOS-only")
+    def test_a_child_deaf_to_sigterm_is_escalated_to_sigkill(self) -> None:
+        """The grace is bounded, so ignoring `SIGTERM` cannot outlast the bound.
+
+        The escalation is its own proof: the loop only reaches `SIGKILL` when the
+        bounded reap after `SIGTERM` expired, which only happens when the child was
+        still alive.  A child that had died politely would leave `SIGTERM` alone in
+        the recorded sequence.
+        """
+        bound = 4.0
+        signals: list[int] = []
+        original_killpg = os.killpg
+
+        def record(group: int, number: int) -> None:
+            signals.append(number)
+            original_killpg(group, number)
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:sigterm-deaf-bound",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            workspace.prepare()
+            with (
+                mock.patch.object(
+                    scratch_workspace, "CHILD_TERMINATION_GRACE_SECONDS", 0.3
+                ),
+                mock.patch.object(os, "killpg", record),
+                self.assertRaises(ScratchWorkspaceError) as raised,
+            ):
+                workspace.run(
+                    (sys.executable, "-c", self._SIGTERM_DEAF_PROBE_CHILD),
+                    timeout=bound,
+                )
+            self.assertIn(f"exceeded its {bound:g}s bound", str(raised.exception))
+            self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_a_teardown_failure_on_the_bound_path_is_never_reported_as_clean(
+        self,
+    ) -> None:
+        """A swallowed `close()` failure is a stranded lease behind a clean report.
+
+        `close()` latches `_closed` before the registry transaction, so once it
+        fails no later call will retry the release — and the handler used to eat
+        exactly that failure inside `contextlib.suppress(Exception)`, leaving the
+        operator an error saying the bound had been cleanly enforced.  The order is
+        asserted with it: the group is killed before the checkout is torn down, not
+        after.
+        """
+        order: list[str] = []
+
+        class _WedgedChild:
+            """A child that never answers, without spending a real bound on it."""
+
+            pid = -1
+            returncode = None
+            stdout = None
+            stderr = None
+
+            def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                raise subprocess.TimeoutExpired(cmd=["stub"], timeout=timeout or 0.0)
+
+        def refuse(*_args: object, **_kwargs: object) -> None:
+            order.append("close")
+            raise ScratchWorkspaceError("registry release refused")
+
+        real_popen = subprocess.Popen
+
+        def launch(*args: object, **kwargs: object) -> object:
+            # `subprocess.run` builds a `Popen` of its own, so only the managed child
+            # is stubbed here: it is the one launch that asks for its own session,
+            # and the sandbox capability probe must still reach the real thing.
+            if kwargs.get("start_new_session"):
+                return _WedgedChild()
+            return real_popen(*args, **kwargs)  # type: ignore[arg-type]
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:bound-teardown-failure",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            workspace.prepare()
+            with (
+                mock.patch.object(scratch_workspace.subprocess, "Popen", launch),
+                mock.patch.object(
+                    _ScratchWorkspace,
+                    "_kill_child_group",
+                    side_effect=lambda _process: order.append("kill"),
+                ),
+                mock.patch.object(scratch_workspace, "_remove_registered_path", refuse),
+                self.assertRaises(ScratchWorkspaceError) as raised,
+            ):
+                workspace.run((sys.executable, "-c", "pass"), timeout=0.5)
+            self.assertEqual(order, ["kill", "close"])
+            message = str(raised.exception)
+            self.assertIn("exceeded its 0.5s bound", message)
+            self.assertIn("its managed checkout was not released", message)
+            self.assertIn("registry release refused", message)
+            self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+            # The lease really is stranded, which is what the message now says: the
+            # latch is set and the registration is still live.
+            self.assertTrue(workspace._closed)
+            stranded = audit_workspace(
+                self.repository, temporary_root=self.platform_temp
+            )
+            self.assertEqual(stranded.managed_registered_count, 1)
+            # Un-latch and release for real, so this case leaves nothing behind.
+            workspace._closed = False
+            workspace.close()
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_the_group_kill_gives_up_when_the_group_is_gone_or_the_drain_wedges(
+        self,
+    ) -> None:
+        """Both fallbacks inside the group kill are bounded, not best-effort waits.
+
+        In production they sit behind a real expired bound, so they are driven
+        directly here: a group that died before the signal landed must not escalate
+        against a pid that is no longer a group, and a drain that never reaches EOF
+        — the measured shape, a grandchild still holding the capture pipes open —
+        must close this end instead of outliving the bound it is enforcing.
+        """
+        closed: list[str] = []
+
+        class _Stream:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def close(self) -> None:
+                closed.append(self.name)
+
+        class _WedgedDrain:
+            """A reaped child whose pipes some survivor is still holding open."""
+
+            pid = 4242
+            stdout = _Stream("stdout")
+            stderr = _Stream("stderr")
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+            def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                raise subprocess.TimeoutExpired(cmd=["stub"], timeout=timeout or 0.0)
+
+        def no_such_group(*_args: object) -> int:
+            raise ProcessLookupError(3, "No such process")
+
+        with (
+            mock.patch.object(os, "getpgid", no_such_group),
+            mock.patch.object(os, "killpg", no_such_group),
+        ):
+            _ScratchWorkspace._kill_child_group(_WedgedDrain())
+        self.assertEqual(closed, ["stdout", "stderr"])
+
+    def test_a_child_that_cannot_start_or_is_interrupted_still_releases_its_checkout(
+        self,
+    ) -> None:
+        """The two non-bound failure paths keep the obligations the bound path has.
+
+        Neither a child that never launched nor one interrupted mid-wait may leave
+        the checkout registered, and the interrupted one has its group killed before
+        the teardown — the exception the caller sees is its own, never a report that
+        the checkout was released cleanly when it was not.
+        """
+        real_popen = subprocess.Popen
+        killed: list[str] = []
+
+        class _InterruptedChild:
+            pid = -1
+            returncode = None
+            stdout = None
+            stderr = None
+
+            def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                raise KeyboardInterrupt
+
+        # Only the managed child asks for its own session; `subprocess.run` builds a
+        # `Popen` of its own that must keep reaching the real thing.
+        def refuse_to_launch(*args: object, **kwargs: object) -> object:
+            if kwargs.get("start_new_session"):
+                raise OSError(12, "Cannot allocate memory")
+            return real_popen(*args, **kwargs)  # type: ignore[arg-type]
+
+        def interrupt_the_wait(*args: object, **kwargs: object) -> object:
+            if kwargs.get("start_new_session"):
+                return _InterruptedChild()
+            return real_popen(*args, **kwargs)  # type: ignore[arg-type]
+
+        for owner, launcher, expected in (
+            ("worker:child-launch-refused", refuse_to_launch, OSError),
+            ("worker:child-interrupted", interrupt_the_wait, KeyboardInterrupt),
+        ):
+            with self.subTest(owner=owner):
+                with ScratchWorkspace(
+                    self.repository,
+                    owner,
+                    ref=self.base_sha,
+                    temporary_root=self.platform_temp,
+                ) as workspace:
+                    workspace.prepare()
+                    with (
+                        mock.patch.object(
+                            scratch_workspace.subprocess, "Popen", launcher
+                        ),
+                        mock.patch.object(
+                            _ScratchWorkspace,
+                            "_kill_child_group",
+                            side_effect=lambda _process: killed.append("kill"),
+                        ),
+                        self.assertRaises(expected),
+                    ):
+                        workspace.run((sys.executable, "-c", "pass"))
+                    self.assertTrue(workspace._closed)
+                self.assertTrue(
+                    audit_workspace(
+                        self.repository, temporary_root=self.platform_temp
+                    ).is_ok(assert_clean=True)
+                )
+        # A child that never started has no group to kill; the interrupted one does.
+        self.assertEqual(killed, ["kill"])
 
     def test_a_stuck_git_and_a_held_registry_lock_both_refuse_by_name(self) -> None:
         """One wedged peer must not hang every other owner of the repository forever."""
