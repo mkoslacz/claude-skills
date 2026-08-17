@@ -65,7 +65,9 @@
       "Bash(mypy*)",
       "Bash(gh run list*)",
       "Bash(gh run view*)",
-      "Bash(cmp *)"
+      "Bash(cmp *)",
+      "Bash(python3 references/scratch_workspace.py*)",
+      "Bash(shellcheck*)"
     ]
   }
 }

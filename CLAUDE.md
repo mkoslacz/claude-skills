@@ -371,6 +371,15 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   locally, which is how `run-node-coverage.js` silently narrowed the sweep back to `tools/`
   after IMPL-19 widened it.
 - Ruff's root docs exclusion is `./docs`, not `/docs`.
+- **An expected-effect observable must never be pinned to an absolute line range in a file the fix
+  will edit.** Measured as `EFF-02` of the 2146 review: three rows used `sed -n <start>,<end>p` into
+  `references/scratch_workspace.py`, the round's own edits moved the code, and two of the three then
+  returned a value *byte-identical to the one recorded at emission* — while watching unrelated lines.
+  That is a false negative indistinguishable from "the fix never landed", and `outcome-review` is
+  where it surfaces, one round too late. Anchor on a symbol, a derived count, or an executable
+  behaviour. The same round produced three other inadmissible shapes worth recognising: an observable
+  reading a host property no repository change can move, one pinning a single spelling of a call
+  rather than the behaviour, and one reading the very object its own recommendation forbids changing.
 - A rule about what a **report says** needs an assertion that opens a report.
   `NamedModelInReportsTests` in `tests/test_report_content_contract.py` is the shape to copy: derive
   the subject set from `tracked_markdown_records()` (narrowed by report-role name shape *and* by
