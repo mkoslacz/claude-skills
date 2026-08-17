@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import io
 import json
 import os
@@ -111,6 +111,15 @@ class ScratchWorkspaceContractTests(unittest.TestCase):
             encoding="utf-8",
             errors="replace",
         )
+
+    @staticmethod
+    def _dash_c_keys(command: Sequence[str]) -> set[str]:
+        """Return every config key passed as a `-c key=value` pair in one Git argv."""
+        keys: set[str] = set()
+        for index, token in enumerate(command):
+            if token == "-c" and index + 1 < len(command):
+                keys.add(command[index + 1].split("=", 1)[0])
+        return keys
 
     @staticmethod
     def _tree_snapshot(root: Path) -> tuple[tuple[str, str, bytes | str], ...]:
@@ -373,20 +382,24 @@ with ScratchWorkspace(
                     "-c",
                     f"core.attributesFile={os.devnull}",
                     "-c",
+                    "submodule.recurse=false",
+                    "-c",
                     "core.symlinks=true",
                     "worktree",
                     "add",
                 ),
-                [command[:8] for command in materializations],
+                [command[:10] for command in materializations],
             )
             self.assertGreaterEqual(
                 sum(
-                    command[:8]
+                    command[:10]
                     == (
                         "-c",
                         f"core.hooksPath={os.devnull}",
                         "-c",
                         f"core.attributesFile={os.devnull}",
+                        "-c",
+                        "submodule.recurse=false",
                         "-c",
                         "core.symlinks=true",
                         "reset",
@@ -396,6 +409,28 @@ with ScratchWorkspace(
                 ),
                 2,
             )
+            # CR-05: `submodule.recurse` must be a `-c` key on every materialising command
+            # this workspace runs, derived from the recorded argv rather than pinned to a
+            # literal length — a repository-local `submodule.recurse=true` target otherwise
+            # fails `reset --hard` only after the checkout already exists on disk.
+            materializing_commands = [
+                command
+                for command in materializations
+                if ("worktree" in command and "add" in command)
+                or ("reset" in command and "--hard" in command)
+                or ("clean" in command and "-ffdx" in command)
+            ]
+            self.assertTrue(
+                materializing_commands,
+                "no materialising command was captured; the derived-key assertion below "
+                "would be vacuous",
+            )
+            for command in materializing_commands:
+                self.assertIn(
+                    "submodule.recurse",
+                    self._dash_c_keys(command),
+                    f"submodule.recurse missing from a materialising command: {command}",
+                )
             with self.assertRaises(ScratchWorkspaceSafetyError):
                 workspace.prepare(("tracked.txt",))
 
@@ -763,6 +798,8 @@ with ScratchWorkspace(
                     f"core.hooksPath={os.devnull}",
                     "-c",
                     f"core.attributesFile={os.devnull}",
+                    "-c",
+                    "submodule.recurse=false",
                     "clean",
                     "-ffdx",
                 )
@@ -2440,6 +2477,79 @@ print("nested-config-stable", config_path.read_bytes() == before)
             self.assertIsNotNone(allocated)
             assert allocated is not None
             self.assertGreaterEqual(estimate.allocated_bytes, allocated)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    def test_ident_keyword_expansion_is_bounded_instead_of_underestimated(self) -> None:
+        """CR-02: `$Id$` is four bytes and expands to `$Id: <40 hex> $`, not five/forty-one.
+
+        Measured against a real checkout: a keyword-dense blob made of nothing but
+        back-to-back `$Id$` markers grows from 4,000 to 47,000 bytes.  The old constant
+        (`size + (size // 5) * 41`) bounds that at 36,800 — 22% under what lands on disk —
+        and the aggregate `estimate.allocated_bytes >= allocated` assertion passes even for
+        that falsified constant because of 4,096-byte allocation rounding, so the
+        load-bearing proof here is per path against the real checked-out size.
+        """
+        dense_size = 1000
+        (self.repository / "ident-dense.txt").write_bytes(b"$Id$" * dense_size)
+        composed_lines = 500
+        (self.repository / "ident-crlf.txt").write_bytes(b"$Id$\n" * composed_lines)
+        (self.repository / ".gitattributes").write_text(
+            "ident-dense.txt ident\nident-crlf.txt ident text eol=crlf\n",
+            encoding="utf-8",
+        )
+        self._git(
+            "-C",
+            self.repository,
+            "add",
+            ".gitattributes",
+            "ident-dense.txt",
+            "ident-crlf.txt",
+        )
+        self._git("-C", self.repository, "commit", "-qm", "declared ident keywords")
+        base = self._git("-C", self.repository, "rev-parse", "HEAD").stdout.strip()
+        blob_sizes = {
+            name: int(
+                self._git(
+                    "-C", self.repository, "cat-file", "-s", f"{base}:{name}"
+                ).stdout
+            )
+            for name in ("ident-dense.txt", "ident-crlf.txt")
+        }
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:declared-ident",
+            ref=base,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            evidence = workspace.admission_evidence
+            self.assertIsNotNone(evidence)
+            assert evidence is not None
+            self.assertTrue(evidence.admitted, evidence.as_dict())
+            estimate = evidence.estimate
+            self.assertIsNotNone(estimate)
+            assert estimate is not None
+            self.assertIn("$Id$ keyword worst case applied to 2 paths", estimate.method)
+            # Per path, not aggregate — see the docstring above for why the aggregate
+            # assertion is inert here.
+            self.assertGreaterEqual(
+                scratch_workspace._ident_worst_case(blob_sizes["ident-dense.txt"]),
+                (path / "ident-dense.txt").stat().st_size,
+            )
+            # Git checks a blob out as ident, then line endings, so the composed bound for
+            # the doubly declared path applies the CRLF worst case to the already-expanded
+            # ident bytes, matching production's declared composition order.
+            self.assertGreaterEqual(
+                scratch_workspace._line_ending_worst_case(
+                    scratch_workspace._ident_worst_case(blob_sizes["ident-crlf.txt"])
+                ),
+                (path / "ident-crlf.txt").stat().st_size,
+            )
         self.assertTrue(
             audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
                 assert_clean=True

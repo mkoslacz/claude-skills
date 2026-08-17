@@ -141,6 +141,12 @@ _TRUSTED_MUTATION_CONFIG = (
     "-c",
     f"core.hooksPath={os.devnull}",
     *_NEUTRAL_ATTRIBUTES_CONFIG,
+    # A target repository's repo-local `submodule.recurse=true` makes the materialising
+    # `reset --hard` below fail with `fatal: could not reset submodule index`, exit 128 —
+    # measured, and only *after* the checkout is already on disk (CR-05).  The override
+    # makes that reset succeed instead of refusing a repository that now works.
+    "-c",
+    "submodule.recurse=false",
 )
 _CHILD_SANDBOX_PROFILE = "\n".join(
     (
@@ -2663,10 +2669,11 @@ def _line_ending_worst_case(size: int) -> int:
 def _ident_worst_case(size: int) -> int:
     """Bound a materialized blob whose `$Id$` keywords are all expanded.
 
-    `$Id$` is five bytes and checks out as `$Id: <40 hex>$`, forty-one bytes longer, so a
-    blob made of nothing but keywords is the worst case.
+    `$Id$` is four bytes and checks out as `$Id: <40 hex> $` — note the space before the
+    closing `$` — forty-three bytes longer, so a blob made of nothing but keywords is the
+    worst case.
     """
-    return size + (size // 5) * 41
+    return size + (size // 4) * 43
 
 
 def _encoding_worst_case(size: int) -> int:
