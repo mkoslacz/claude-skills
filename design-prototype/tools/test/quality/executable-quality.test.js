@@ -27,6 +27,29 @@ const COVERAGE_INSTRUMENTED =
   process.execArgv.includes('--experimental-test-coverage') || process.env.NODE_V8_COVERAGE !== undefined;
 const NODE_COVERAGE_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[0]) === 22;
 
+// IMPL-05 (docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-01).
+// The nested `npm run test:coverage` that runCoveragePackageCommand launches carries no bound of
+// its own, and a `node:test` test-level `timeout` cannot supply one: the runner enforces its
+// timeout with a timer on the very event loop a synchronous spawn blocks. Measured on Node
+// v22.22.3 — two tests under an identical { timeout: 500 }, the one whose body is a synchronous
+// spawn passed at 5,082 ms with the bound never firing, while the one that awaited a timer failed
+// at 503 ms with testTimeoutFailure. So the bound has to be the spawn's own, and it is this.
+//
+// Sized for headroom, not for speed. The only unloaded measurement available is 119 s for the
+// whole outer suite including two nested invocations; under contention a nested run was directly
+// observed still going at 3 m 36 s. Five minutes per spawn therefore sits well clear of the loaded
+// worst case, so ordinary contention never trips it. Its only job is to turn an unbounded wait
+// (measured once at 57 minutes, with no output and no diagnostic) into a named failure. The
+// coverage-package test makes two bounded calls, so its own worst case is twice this value, which
+// still lands inside the `timeout 900 npm run test` wrapper the documented gate block publishes.
+const COVERAGE_PACKAGE_BUDGET_MS = 300000;
+
+// `detached: true` puts the spawned child in its own process group so the whole tree can be
+// signalled by pgid. Process groups are POSIX; Windows has none to signal, so there the bound
+// degrades to spawnSync's own kill of the direct child, and a surviving grandchild is a stated
+// limit rather than a silent one.
+const GROUP_SIGNALS_SUPPORTED = process.platform !== 'win32';
+
 function baseline() {
   return {
     schema: 'design-prototype/executable-quality-baseline/v1',
@@ -285,18 +308,69 @@ function finalReceipt(stdout) {
   return JSON.parse(receiptLine);
 }
 
-function runCoveragePackageCommand(args = []) {
-  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const commandArgs = ['--prefix', TOOLS_ROOT, 'run', 'test:coverage'];
+function processIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means a process we may not signal — still very much alive.
+    return error.code !== 'ESRCH';
+  }
+}
+
+// spawnSync's `timeout` kills the DIRECT CHILD ONLY. Measured on Node v22.22.3: it returns rather
+// than throws (error.code 'ETIMEDOUT', status null, signal 'SIGTERM'), and against the real chain
+// it left `node --experimental-test-coverage --test` alive with PPID 1 — the exact process found
+// idle in the 57-minute tree. A bare timeout converts a hang into a leak, so the group kill below
+// is what actually reaps the tree. spawnSync's own SIGTERM arriving first is load-bearing rather
+// than politeness: it gives the direct child a chance to take its own children down before the
+// group is killed outright.
+//
+// This runs on EVERY exit path, not only on expiry: `detached: true` removes the child from the
+// terminal's process group, so a Ctrl-C during the suite would otherwise orphan it. After a clean
+// exit the group is already gone and the kill throws exactly ESRCH, which is swallowed; anything
+// else is a real failure and propagates. Returns whether the group was actually signalled.
+function killCoverageProcessGroup(pid) {
+  if (!GROUP_SIGNALS_SUPPORTED) return false;
+  // A pid of 0 — or this process's own — would signal the test runner's own group.
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+  return true;
+}
+
+// `overrides` follows quality/run-node-coverage.js::run — an injection seam so the bound itself is
+// testable without paying for the real two-minute nested suite. The two production call sites keep
+// their existing signature.
+function runCoveragePackageCommand(args = [], overrides = {}) {
+  const command = overrides.command ?? (process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  const commandArgs = [...(overrides.args ?? ['--prefix', TOOLS_ROOT, 'run', 'test:coverage'])];
+  const budget = overrides.timeout ?? COVERAGE_PACKAGE_BUDGET_MS;
   const environment = { ...process.env };
   // A package command needs a new test process, not the outer test worker context.
   delete environment.NODE_TEST_CONTEXT;
   if (args.length > 0) commandArgs.push('--', ...args);
   const result = spawnSync(command, commandArgs, {
     cwd: REPOSITORY_ROOT,
+    detached: true,
     encoding: 'utf8',
     env: environment,
+    timeout: budget,
   });
+  const groupKilled = killCoverageProcessGroup(result.pid);
+  if (result.error && result.error.code === 'ETIMEDOUT') {
+    assert.fail(
+      `the nested coverage command exceeded its ${budget} ms budget and was stopped. ` +
+        (groupKilled
+          ? `spawnSync's SIGTERM reaches only the direct child, so its process group (${result.pid}) was killed outright.`
+          : 'No process group signal is available on this platform, so a grandchild may have survived.') +
+        ' The design-prototype-node-coverage-* temporary directory that run created is NOT cleaned' +
+        ' up on this path and is left on disk for inspection.'
+    );
+  }
   assert.equal(result.error, undefined, result.error && result.error.message);
   assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
   return result;
@@ -527,9 +601,14 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
   assert.ok(Buffer.byteLength(diagnostic) <= 2300, Buffer.byteLength(diagnostic));
 });
 
+// This options object deliberately carries no test-level `timeout` any more. It used to declare
+// { timeout: 120000 }, which the runtime could never enforce: the body is a synchronous spawn and
+// node:test schedules its timeout on the event loop that spawn blocks. A declared bound the
+// runtime cannot enforce is worse than none, because it reads as a bound in review.
+// COVERAGE_PACKAGE_BUDGET_MS, applied by runCoveragePackageCommand to each spawn, is the real one.
 test(
   'the local coverage package command emits independently verifiable explicit and default receipts',
-  { skip: COVERAGE_INSTRUMENTED || !NODE_COVERAGE_RUNTIME_SUPPORTED, timeout: 120000 },
+  { skip: COVERAGE_INSTRUMENTED || !NODE_COVERAGE_RUNTIME_SUPPORTED },
   t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-package-test-'));
     t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
@@ -543,5 +622,56 @@ test(
     const defaultDirectory = path.dirname(defaultReceipt.evidence_path);
     assert.match(path.basename(defaultDirectory), /^design-prototype-node-coverage-/);
     t.after(() => fs.rmSync(defaultDirectory, { force: true, recursive: true }));
+  }
+);
+
+// The bound above is only worth having if it reaches the whole tree, so drive the same helper
+// through its injection seam with a cheap sleeping command and a sub-second budget rather than the
+// real two-minute nested suite. The grandchild's pid is captured with `$!` — the background job's
+// pid, expanded in the parent shell. `$$` inside `( … )` expands to that same parent shell, whose
+// pid spawnSync's own SIGTERM already kills, so a `$$` here would make the survivor assertion pass
+// with no group kill happening at all.
+test(
+  'the nested coverage bound fails by name and takes the whole process group with it',
+  { skip: !GROUP_SIGNALS_SUPPORTED },
+  async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-budget-test-'));
+    t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+    const pidFile = path.join(directory, 'grandchild.pid');
+    const startedFile = path.join(directory, 'grandchild.started');
+    // Two deliberate shell details, both so the direct child has exactly ONE descendant that the
+    // cleanup hook below can reach by pid: `exec` replaces the subshell with `sleep`, so `$!` names
+    // the long-lived process itself rather than a parent that forks it; and `wait` is a builtin, so
+    // the outer shell adds no foreground child of its own. Either omission leaves a survivor that
+    // no assertion names and no hook kills — the very leak this test exists to catch.
+    const script = `( echo up > ${startedFile}; exec sleep 30 ) & echo $! > ${pidFile}; wait`;
+
+    assert.throws(
+      () => runCoveragePackageCommand([], { command: 'sh', args: ['-c', script], timeout: 500 }),
+      error =>
+        error instanceof assert.AssertionError &&
+        error.message.includes('500 ms budget') &&
+        error.message.includes('process group'),
+      'expiry must fail with a named budget and a named group kill, never a bare spawnSync ETIMEDOUT'
+    );
+
+    const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    assert.ok(Number.isInteger(grandchild) && grandchild > 0, `no grandchild pid was recorded: ${grandchild}`);
+    // Without this the survivor assertion is vacuous: a grandchild that never ran is also ESRCH.
+    assert.equal(fs.existsSync(startedFile), true, 'the grandchild must actually have run');
+    t.after(() => {
+      if (processIsAlive(grandchild)) process.kill(grandchild, 'SIGKILL');
+    });
+
+    // SIGKILL delivery and the reparented reap are asynchronous, so poll instead of assuming.
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && processIsAlive(grandchild)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.throws(
+      () => process.kill(grandchild, 0),
+      error => error.code === 'ESRCH',
+      `grandchild ${grandchild} outlived the bound: spawnSync's timeout kills only the direct child`
+    );
   }
 );
