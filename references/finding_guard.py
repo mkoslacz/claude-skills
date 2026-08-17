@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,6 +48,16 @@ PARTIAL_REACH_CAUSES = (
     "a filename Git stores in a different Unicode normalisation",
     "an artifact tree Git partially ignores",
 )
+# `ls-files --stage` prints `<mode> <object> <stage>\t<path>`; `160000` is the
+# gitlink mode, and the only way a nested repository is visible without asking
+# the filesystem.
+GITLINK_MODE = "160000"
+# A filter driver name is neutralised as `-c filter.<name>.clean=`, and `-c`
+# splits on the FIRST `=`. A name carrying `=`, a control byte, or a newline
+# therefore cannot be expressed as one override at all, so it is refused by
+# name instead of silently left in charge. `references/scratch_workspace.py`
+# refuses the identical shape for the identical reason.
+_UNSAFE_FILTER_NAME = re.compile(r"[=\s\x00-\x1f\x7f]")
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
 DECISION_ROOT = "docs/audits/"
@@ -1317,28 +1328,65 @@ def analyze(root: Path) -> Analysis:
     return Analysis(artifacts, errors)
 
 
-# `git status`/`diff`/`ls-files` all honour the target repository's own
-# `core.fsmonitor`, which names an executable program the repository's
-# author controls — and this guard's mandated flow runs *inside* the
-# audited project. Without this, opening a tampered checkout and running
-# the toolkit's own mandated gate executes that repository's chosen
-# program as the operator, silently, with exit 0 (CR-01).
-# `references/scratch_workspace.py` defines the identical `-c
-# core.fsmonitor=false` for exactly this reason; `_git` gets the same
-# insulation rather than a locally invented one.
+# Every one of this module's Git calls runs *inside the audited project*, whose
+# configuration and attributes the target's author controls. Git turns several
+# of those into program execution during operations this module performs purely
+# to read: `core.fsmonitor` on any index refresh, `core.hooksPath` and the
+# default `.git/hooks/` on `post-index-change`, a `filter.<driver>.clean`
+# whenever a stat-dirty path is re-hashed, and — in a partial-clone repository —
+# `core.sshCommand` / `remote.<name>.uploadpack` when a missing blob is fetched
+# lazily. All five were measured executing during `check` on this machine
+# (CR-01, third cycle: v13 closed the `core.fsmonitor` instance alone).
+#
+# **This is deny-by-default, not a list of the keys that are known to matter.**
+# The list is the design that already failed twice: each Git release may add a
+# surface, and the previous comment here reasoned that "the executable hook is
+# the one thing worth closing" while four other mechanisms were live. So the
+# two entries below are *class* closures — `core.hooksPath` covers every hook
+# name at once, including the ones a future Git adds, and it reaches a
+# submodule's hooks too because `-c` propagates through `GIT_CONFIG_PARAMETERS`
+# — and `GIT_NO_LAZY_FETCH` in `_HOST_GIT_ENVIRONMENT` closes the whole
+# lazy-fetch transport class without naming a single transport key. What cannot
+# be closed by configuration is *refused* instead, in `guard_changes`: a guarded
+# path carrying a `filter` attribute, a driver name `-c` cannot express, and a
+# nested repository under a guarded tree each end the run by name.
+#
+# `os.devnull` is the portable spelling (`/dev/null`, `nul` on Windows) and this
+# module is not platform-gated. What the override needs is only that the value
+# is not a directory holding hook scripts, which is true of the null device on
+# both platforms; a platform where it somehow were a real directory would fall
+# back to the ambient `core.hooksPath`, which is why the refusals above are
+# independent of this line rather than layered on it.
 #
 # Nothing broader is stripped here. Blanket-discarding `GIT_*` or disabling
 # global configuration — as the managed-probe module does, for its own,
 # narrower purpose — would also drop `safe.directory`, which legitimately
 # lives in global config and is what lets an operator run this guard
-# against a checkout owned by another user. This module only ever reads a
-# repository, so the executable hook is the one thing worth closing.
-_HOST_GIT_CONFIG = ("-c", "core.fsmonitor=false")
+# against a checkout owned by another user.
+_HOST_GIT_CONFIG = (
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+)
+_HOST_GIT_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
+def _git(
+    root: Path,
+    *args: str,
+    config: Sequence[str] = (),
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str] | str:
     """Run a git subcommand with a 60-second timeout, insulated from the
-    target repository's `core.fsmonitor`.
+    target repository's executable configuration.
+
+    `config` carries per-call `-c` overrides that follow `_HOST_GIT_CONFIG`;
+    today only the filter neutralisation `guard_changes` computes uses it, and
+    it is argv for this one call, never anything written to the target's own
+    configuration. `stdin` feeds the process's standard input, which
+    `check-attr --stdin` needs because the guarded path list is unbounded and
+    argv is not.
 
     Returns a CompletedProcess on success, a timeout error string on
     TimeoutExpired, or an OSError message string (e.g., when git is not found),
@@ -1362,6 +1410,9 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
     - `_active_at_ref`: `show --end-of-options <base>:<path>`.
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
+    - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
+    - `_declared_filter_drivers`: `config --null --get-regexp <filter key regex>`.
+    - `_filter_attributed_paths`: `check-attr -z --stdin filter`.
 
     Each site binds its result to one name and isinstance-checks that name
     against `str` before doing anything else with it. That shape is not just
@@ -1372,11 +1423,13 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
     """
     try:
         return subprocess.run(
-            ["git", *_HOST_GIT_CONFIG, "-C", str(root), *args],
+            ["git", *_HOST_GIT_CONFIG, *config, "-C", str(root), *args],
             check=False,
             capture_output=True,
             text=True,
             timeout=60,
+            input=stdin,
+            env={**os.environ, **_HOST_GIT_ENVIRONMENT},
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} timed out (60s)"
@@ -1548,8 +1601,17 @@ def _under_root(paths: set[str], prefix: str) -> set[str]:
     return {path[len(prefix) :] for path in paths if path.startswith(prefix)}
 
 
-def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
+def _changed_paths(
+    root: Path, base: str, config: Sequence[str] = ()
+) -> tuple[set[str], list[str]]:
     """Enumerate every artifact path touched since `base`, both rename ends.
+
+    `config` carries the filter neutralisation `_declared_filter_drivers`
+    computed. These are the only two calls in this module that hash working-tree
+    content, so they are the only two that can run a `clean` driver, and the
+    overrides ride on them rather than on `_HOST_GIT_CONFIG` — a global override
+    would also reach `show`, where a neutralised driver would change what the
+    immutability guard reads rather than only what it executes.
 
     `--no-renames` keeps a committed `git mv` visible as one addition plus one
     deletion: with rename detection active the diff prints only the
@@ -1594,6 +1656,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "--",
         "docs/audits",
         "docs/impl-guides",
+        config=config,
     )
     if isinstance(changed, str):
         return set(), [changed]
@@ -1609,6 +1672,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "--",
         "docs/audits",
         "docs/impl-guides",
+        config=config,
     )
     if isinstance(status, str):
         errors.append(status)
@@ -1779,15 +1843,213 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     ]
 
 
+def _nested_repositories(root: Path) -> tuple[list[str], list[str]]:
+    """Gitlinks Git tracks under the guarded trees, `--root`-relative.
+
+    A submodule under `docs/audits/` or `docs/impl-guides/` carries its own
+    configuration, and `_HOST_GIT_CONFIG`'s `-c` overrides only reach it
+    because Git republishes them through `GIT_CONFIG_PARAMETERS` — a
+    propagation rule this module does not own and cannot pin. Measured: a
+    submodule-declared `filter.<driver>.clean` executed during the parent's
+    own `status` while the guard printed `ok` and exited 0. So the guarded
+    trees refuse a nested repository by name rather than recursing into a
+    second configuration domain whose surfaces this module would then have to
+    enumerate — which is the design this whole file rejects.
+
+    Nothing else changes: a submodule anywhere *else* in the target is not
+    the guard's business and is never listed here, because the pathspec is
+    the same two directories every other call site uses.
+    """
+    listed = _git(
+        root, "ls-files", "-z", "--stage", "--", "docs/audits", "docs/impl-guides"
+    )
+    if isinstance(listed, str):
+        return [], [listed]
+    if listed.returncode:
+        return [], [f"cannot list tracked artifacts: {listed.stderr.strip()}"]
+    nested: list[str] = []
+    for record in listed.stdout.split("\0"):
+        if not record:
+            continue
+        meta, _, path = record.partition("\t")
+        if meta.split(" ", 1)[0] == GITLINK_MODE and path:
+            nested.append(path)
+    return sorted(nested), []
+
+
+def _declared_filter_drivers(root: Path) -> tuple[tuple[str, ...], list[str]]:
+    """Per-call `-c` overrides that disable every checkout filter the target declares.
+
+    Measured, with the marker cleared *after* fixture setup so the fixture's own
+    `git add` cannot forge the result: a driver attached only to **non-guarded**
+    paths still executes during this module's `status`, whenever a guarded path
+    is stat-dirty at the same time (`src/* filter=pwn` with both `src/…` and
+    `docs/audits/…` touched — the ordinary state of every lifecycle round, since
+    the round writes its own report). Touching either side alone does not
+    reproduce it. That is why the path-attribute refusal in `guard_changes` is
+    not sufficient on its own and this neutralisation exists beside it.
+
+    Why it is sound rather than the correctness trap neutralisation usually is:
+    disabling a driver makes Git hash the working tree *raw*, so a path whose
+    committed blob was produced by that driver reads as modified. For guarded
+    paths that would be a fabricated immutability verdict — which is exactly
+    why `guard_changes` **refuses** a guarded path carrying a `filter` attribute
+    before this config is ever used. By the time a run proceeds, no guarded path
+    has a driver, so this changes nothing the guard reads; the only paths it can
+    misjudge are ones outside the `docs/audits`/`docs/impl-guides` pathspec,
+    whose modified-ness the guard never looks at. It writes nothing: these are
+    argv words for one call.
+
+    An empty result is the common case and the `returncode == 1` one: `git
+    config --get-regexp` exits 1 when nothing matches, which is "none declared",
+    not a failure. The read follows `include.path` like any config read, so a
+    target pointing it at a FIFO wedges this call — but every other `_git` call
+    in this module already parses the same configuration, so the bound is the
+    helper's existing 60-second timeout and the exposure is not new.
+    """
+    listed = _git(
+        root,
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^filter\..*\.(clean|smudge|process)$",
+    )
+    if isinstance(listed, str):
+        return (), [listed]
+    if listed.returncode == 1:
+        return (), []
+    if listed.returncode:
+        return (), [f"cannot read the target's filter drivers: {listed.stderr.strip()}"]
+    names: list[str] = []
+    errors: list[str] = []
+    for record in listed.stdout.split("\0"):
+        if not record:
+            continue
+        key = record.split("\n", 1)[0]
+        name = key[len("filter.") :].rsplit(".", 1)[0]
+        if not name or len(name) > 128 or _UNSAFE_FILTER_NAME.search(name):
+            # `-c` splits on the first `=`, so `filter.pwn=x.clean=` sets the key
+            # `filter.pwn` and leaves the real driver live. A name Git accepts but
+            # `-c` cannot express is refused by name rather than passed through as
+            # a neutralisation that silently did nothing.
+            errors.append(
+                f"the target declares a checkout filter this guard cannot "
+                f"neutralize per command: {name!r} (from {key!r})"
+            )
+            continue
+        if name not in names:
+            names.append(name)
+    arguments: list[str] = []
+    for name in names:
+        arguments.extend(
+            (
+                "-c",
+                f"filter.{name}.process=",
+                "-c",
+                f"filter.{name}.clean=",
+                "-c",
+                f"filter.{name}.smudge=",
+                "-c",
+                f"filter.{name}.required=false",
+            )
+        )
+    return tuple(arguments), errors
+
+
+def _filter_attributed_paths(
+    root: Path, paths: Sequence[str]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Guarded paths whose `filter` attribute makes this guard's reading unsound.
+
+    `git check-attr` resolves attributes and executes nothing — measured, which
+    is what lets it run before the first `diff`/`status` rather than after the
+    damage. Paths are fed NUL-delimited on standard input and are
+    `--root`-relative, the namespace `_tracked_artifacts` and `_discover` both
+    already produce; `git -C <root>` resolves them against `--root`.
+
+    **A `filter` attribute on a guarded path is refused, not neutralised, and
+    the refusal is the point of this function.** A clean filter rewrites what
+    Git stores, so the committed blob is no longer the artifact — measured with
+    a constant-output driver on `docs/audits/*`: `_active_at_ref`'s
+    `git show <base>:<path>` read that constant, parsed it as an artifact with
+    no Handoff, concluded the path "was not active at base", and skipped the
+    immutability guard entirely. A rewritten committed report then printed
+    `finding guard: ok` and exited 0, against a control that exits 1 — the exact
+    scenario `test_rewriting_a_committed_report_is_refused` exists to catch. The
+    information is not recoverable by any reading: the clean side is lossy and
+    `git show` can only hand back what was stored. Refusing is therefore the
+    only correct answer, and neutralising the driver here would instead
+    manufacture a *false* immutability error on every filtered path.
+
+    Scoped to attributes, not to configuration, so an ordinary git-lfs machine
+    is untouched: a global `filter.lfs.*` declaration attaches to nothing under
+    `docs/audits/**` unless the target's own `.gitattributes` says so, and a
+    config-scoped refusal would have failed that machine for no reason.
+
+    The residual this cannot see, stated rather than implied: attributes are
+    read from the working tree, so a target that committed a filtered blob and
+    then deleted the attribute leaves a base blob no attribute names. Git has no
+    way to ask "what were this path's attributes at `<base>`" that does not read
+    a tree the same target authored, so that case is out of reach of attribute
+    inspection altogether rather than being an omission here.
+    """
+    if not paths:
+        return [], []
+    resolved = _git(
+        root, "check-attr", "-z", "--stdin", "filter", stdin="\0".join(paths)
+    )
+    if isinstance(resolved, str):
+        return [], [resolved]
+    if resolved.returncode:
+        return [], [f"cannot resolve path attributes: {resolved.stderr.strip()}"]
+    records = [record for record in resolved.stdout.split("\0") if record != ""]
+    attributed: list[tuple[str, str]] = []
+    for index in range(0, len(records) - 2, 3):
+        path, _attribute, value = records[index : index + 3]
+        if value not in ("unspecified", "unset"):
+            attributed.append((path, value))
+    return attributed, []
+
+
 def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     prefix, errors = _worktree_prefix(root)
-    raw_changed, changed_errors = _changed_paths(root, base)
-    errors.extend(changed_errors)
+    current = {artifact.path: artifact for artifact in analysis.artifacts}
+    # Everything up to the first `diff`/`status` is chosen to execute nothing in
+    # the target: `rev-parse`, `ls-files`, `config` and `check-attr` all read.
+    # `diff` and `status` are the calls that hash working-tree content, so the
+    # refusals below have to be settled first or they arrive after the program
+    # they exist to prevent has already run.
     tracked, tracked_errors = _tracked_artifacts(root)
     errors.extend(tracked_errors)
+    nested, nested_errors = _nested_repositories(root)
+    errors.extend(nested_errors)
+    errors.extend(
+        f"{path}: a nested Git repository under a guarded tree brings "
+        "configuration this guard cannot reach; move it outside "
+        "docs/audits/ and docs/impl-guides/"
+        for path in nested
+    )
+    filter_config, filter_errors = _declared_filter_drivers(root)
+    errors.extend(filter_errors)
+    attributed, attribute_errors = _filter_attributed_paths(
+        root, sorted(set(tracked) | set(current))
+    )
+    errors.extend(attribute_errors)
+    errors.extend(
+        f"{path}: guarded path declares the checkout filter {driver!r}, so what "
+        "Git stores is not the artifact and this guard's own reading of it "
+        "would be filter-dependent; remove the attribute for this path"
+        for path, driver in attributed
+    )
+    if errors:
+        # Fail closed *before* hashing anything. Continuing would run the very
+        # driver the refusal names, and would report an immutability verdict
+        # derived from a blob the driver rewrote.
+        return errors
+    raw_changed, changed_errors = _changed_paths(root, base, config=filter_config)
+    errors.extend(changed_errors)
     # Only `raw_changed` is repo-root-relative; `tracked` already is not.
     changed = _under_root(raw_changed, prefix)
-    current = {artifact.path: artifact for artifact in analysis.artifacts}
     reachable = set(current) & (changed | tracked)
     analysis.compared = (len(reachable), len(current))
     errors.extend(_reach_error(reachable, set(current)))

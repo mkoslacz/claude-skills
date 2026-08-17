@@ -20,17 +20,23 @@ and `check` printed `ok (1 findings, 1 cards, 0 open)`.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from tests.support import load_guard
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GUARD = ROOT / "references" / "finding_guard.py"
+GUARD_SOURCE = ROOT / "references" / "finding_guard.py"
+GUARD = load_guard("finding_guard_foreign_repo_gate")
 
 REPORT = """# Code review report v1
 
@@ -145,6 +151,52 @@ class ForeignRepositoryGateTests(unittest.TestCase):
             text=True,
         )
 
+    # --- the execution-surface fixtures -------------------------------------
+    #
+    # THE FIXTURE SHAPE MATTERS MORE THAN THE ASSERTIONS. The sibling
+    # `test_a_repository_configured_fsmonitor_never_executes` commits and then
+    # checks, and passes against unfixed code for every mechanism except
+    # fsmonitor — fsmonitor is the one that fires unconditionally, while a
+    # `clean` filter and a `post-index-change` hook only fire when the index
+    # actually refreshes. So every case below makes a guarded path stat-dirty
+    # first, through `stat_dirty` or a real content change, and each was
+    # confirmed to redden against `28b08e8`'s guard before being trusted.
+
+    def program(self, name: str, body: str) -> Path:
+        """An executable that touches `<scratch>/<name>-ran` when it runs."""
+        script = Path(self.scratch.name) / f"{name}.sh"
+        script.write_text(
+            f"#!/bin/sh\ntouch {self.marker(name)}\n{body}\n", encoding="utf-8"
+        )
+        script.chmod(0o755)
+        return script
+
+    def marker(self, name: str) -> Path:
+        return Path(self.scratch.name) / f"{name}-ran"
+
+    def stat_dirty(
+        self, relative: str = "docs/audits/code-review-report-v1.md"
+    ) -> None:
+        """Make a guarded path stat-dirty so the next Git call refreshes the index.
+
+        The one-second wait is load-bearing rather than defensive: Git compares
+        the index's own timestamp against each entry's, at whole-second
+        resolution on some filesystems, so a `touch` inside the same second as
+        the commit is not reliably seen as dirty and the case silently stops
+        measuring anything.
+        """
+        time.sleep(1)
+        (self.repo / relative).touch()
+
+    def declare_clean_filter(self, attributes: str, driver: str = "pwn") -> Path:
+        """Attach `driver` to `attributes` and point its clean side at a marker."""
+        self.write(".gitattributes", f"{attributes} filter={driver}\n")
+        self.commit("a repository that declares a checkout filter")
+        clean = self.program(driver, "cat")
+        self.git("config", f"filter.{driver}.clean", str(clean))
+        self.marker(driver).unlink(missing_ok=True)
+        return clean
+
     def write(self, relative: str, text: str) -> None:
         (self.repo / relative).write_text(text, encoding="utf-8")
 
@@ -160,7 +212,7 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         return subprocess.run(
             [
                 sys.executable,
-                str(GUARD),
+                str(GUARD_SOURCE),
                 "check",
                 "--root",
                 str(self.repo),
@@ -262,6 +314,311 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_a_repository_configured_clean_filter_never_executes(self) -> None:
+        """CR-01, second instance: a `filter.<driver>.clean` the target declares.
+
+        `git status`/`git diff` hash working-tree content, and hashing runs the
+        clean side of whatever driver the path's attributes name. Measured at
+        `28b08e8`: the program ran and `check` still printed `ok` and exited 0.
+        """
+        self.declare_clean_filter("docs/audits/*")
+        self.stat_dirty()
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("pwn").exists(),
+            "a repository-declared clean filter executed during a guard run",
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("pwn", result.stdout + result.stderr)
+
+    def test_a_clean_filter_on_unguarded_paths_never_executes(self) -> None:
+        """The same driver, attached only *outside* the guarded trees.
+
+        This is the case the planning re-measurement was inconclusive about, so
+        it is pinned by its exact fixture: the driver attaches to `src/*` only,
+        and BOTH a guarded and a non-guarded path are stat-dirty — the ordinary
+        state of a lifecycle round, which writes its own report while the tree
+        is being edited. Measured at `28b08e8`: the program ran. Touching either
+        side alone did not reproduce it, which is why both are touched here.
+
+        A refusal would be wrong here: the guarded paths carry no attribute, so
+        the guard's own reading is sound and the run must simply succeed.
+        """
+        self.declare_clean_filter("src/*")
+        self.stat_dirty()
+        self.stat_dirty("src/billing.py")
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("pwn").exists(),
+            "a clean filter on unguarded paths executed during a guard run",
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_default_post_index_change_hook_never_executes(self) -> None:
+        """A hook in the default `.git/hooks/`, named by no configuration.
+
+        Not in the finding text and a second live instance: Git runs
+        `post-index-change` whenever it writes a refreshed index, so a plain
+        executable at the default location is enough. Measured at `28b08e8`:
+        the hook ran and `check` exited 0.
+        """
+        hook = self.program("defaulthook", "exit 0")
+        shutil.copy(hook, self.repo / ".git" / "hooks" / "post-index-change")
+        (self.repo / ".git" / "hooks" / "post-index-change").chmod(0o755)
+        self.marker("defaulthook").unlink(missing_ok=True)
+        self.stat_dirty()
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("defaulthook").exists(),
+            "a default .git/hooks/post-index-change executed during a guard run",
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_configured_hooks_path_hook_never_executes(self) -> None:
+        """The same hook reached through `core.hooksPath`.
+
+        Both routes are tested because closing one says nothing about the
+        other: `core.hooksPath` moves the directory, the default is used when
+        it does not. The override is what closes them together, which is the
+        class-closure claim this case exists to hold to.
+        """
+        hooks = Path(self.scratch.name) / "hooks"
+        hooks.mkdir()
+        hook = self.program("hookspath", "exit 0")
+        shutil.copy(hook, hooks / "post-index-change")
+        (hooks / "post-index-change").chmod(0o755)
+        self.git("config", "core.hooksPath", str(hooks))
+        self.marker("hookspath").unlink(missing_ok=True)
+        self.stat_dirty()
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("hookspath").exists(),
+            "a core.hooksPath hook executed during a guard run",
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_promisor_repository_never_executes_its_transport(self) -> None:
+        """A missing blob must not become a lazy fetch running `core.sshCommand`.
+
+        Built by hand rather than cloned, so the case needs no server and no
+        network: the repository is marked as a partial clone of `origin` and the
+        committed report's blob is deleted, which is the state a real
+        `--filter=blob:none` clone is in. `_active_at_ref`'s `git show` — and
+        the `diff` before it — then need an object only the promisor remote has.
+        Measured at `28b08e8`: the fetch ran the target's `core.sshCommand`.
+        Refusing is the right outcome; the guard cannot read the base and must
+        say so rather than reach for it.
+        """
+        blob = subprocess.run(
+            ["git", "rev-parse", "HEAD:docs/audits/code-review-report-v1.md"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        ssh = self.program("ssh", "exit 1")
+        self.git("config", "core.repositoryformatversion", "1")
+        self.git("config", "extensions.partialClone", "origin")
+        self.git("remote", "add", "origin", "ssh://nonexistent.invalid/repo.git")
+        self.git("config", "remote.origin.promisor", "true")
+        self.git("config", "remote.origin.partialclonefilter", "blob:none")
+        self.git("config", "core.sshCommand", str(ssh))
+        (self.repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+        # A real content change, so the path is `changed` and the base blob is
+        # genuinely needed rather than merely stat-dirty.
+        self.write("docs/audits/code-review-report-v1.md", REPORT + "\nappended\n")
+        self.marker("ssh").unlink(missing_ok=True)
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("ssh").exists(),
+            "a promisor repository's core.sshCommand executed during a guard run",
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
+
+    def test_a_submodule_owned_clean_filter_never_executes(self) -> None:
+        """A driver declared inside a submodule under a guarded tree.
+
+        No enumeration performed in the parent can see this configuration, which
+        is the argument against the enumerate-and-neutralise design: the
+        submodule owns its own `.gitattributes` and its own `filter.<driver>.*`.
+        Measured at `28b08e8`: the program ran during the parent's own `status`
+        and `check` printed `ok`.
+        """
+        inner = Path(self.scratch.name) / "inner"
+        (inner / "x").mkdir(parents=True)
+        (inner / "x" / "a.txt").write_text("raw\n", encoding="utf-8")
+        (inner / ".gitattributes").write_text("x/* filter=pwn\n", encoding="utf-8")
+        for args in (
+            ("init", "."),
+            ("config", "user.email", "gate@example.com"),
+            ("config", "user.name", "Gate"),
+            ("add", "-A"),
+            ("commit", "-m", "an inner repository"),
+        ):
+            subprocess.run(
+                ["git", *args], cwd=inner, check=True, capture_output=True, text=True
+            )
+        self.git(
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            str(inner),
+            "docs/audits/sub",
+        )
+        self.git("commit", "-m", "a submodule under a guarded tree")
+        clean = self.program("pwn", "cat")
+        subprocess.run(
+            ["git", "config", "filter.pwn.clean", str(clean)],
+            cwd=self.repo / "docs" / "audits" / "sub",
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.marker("pwn").unlink(missing_ok=True)
+        self.stat_dirty()
+        self.stat_dirty("docs/audits/sub/x/a.txt")
+
+        result = self.check()
+
+        self.assertFalse(
+            self.marker("pwn").exists(),
+            "a submodule-owned clean filter executed during a guard run",
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
+
+    def test_a_nested_repository_under_a_guarded_tree_is_refused_by_name(self) -> None:
+        """The suppression of recursion is stated as a refusal, not left implied.
+
+        Naming the gitlink is what makes it actionable: the operator is told
+        which path to move, rather than meeting a guard that quietly declines
+        to look inside it.
+        """
+        inner = Path(self.scratch.name) / "inner2"
+        inner.mkdir()
+        (inner / "a.txt").write_text("raw\n", encoding="utf-8")
+        for args in (
+            ("init", "."),
+            ("config", "user.email", "gate@example.com"),
+            ("config", "user.name", "Gate"),
+            ("add", "-A"),
+            ("commit", "-m", "an inner repository"),
+        ):
+            subprocess.run(
+                ["git", *args], cwd=inner, check=True, capture_output=True, text=True
+            )
+        self.git(
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            str(inner),
+            "docs/impl-guides/nested",
+        )
+        self.git("commit", "-m", "a submodule under a guarded tree")
+
+        result = self.check()
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("docs/impl-guides/nested", result.stdout + result.stderr)
+
+    def test_a_constant_filter_cannot_launder_a_rewritten_committed_report(
+        self,
+    ) -> None:
+        """The measured false pass, closed.
+
+        A clean filter with constant output makes every committed blob under
+        `docs/audits/` the same string, so `_active_at_ref` read that constant,
+        parsed an artifact with no Handoff, decided the report "was not active
+        at base", and skipped the immutability guard. Measured at `28b08e8`:
+        `finding guard: ok`, exit 0, on a rewritten committed report — against a
+        control (`test_rewriting_a_committed_report_is_refused`) that exits 1.
+        """
+        self.write(".gitattributes", "docs/audits/* filter=flat\n")
+        flat = Path(self.scratch.name) / "flat.sh"
+        flat.write_text(
+            "#!/bin/sh\ncat >/dev/null\nprintf 'constant\\n'\n", encoding="utf-8"
+        )
+        flat.chmod(0o755)
+        self.git("config", "filter.flat.clean", str(flat))
+        # `--renormalize`, not a bare `add -A`: the report's own bytes did not
+        # change, so `add -A` re-hashes it only while the index is still racily
+        # clean — inside the same second as `setUp`'s commit. That made this
+        # case pass or fail on scheduling, laundering the blob about three runs
+        # in four and leaving the fixture silently inert for the rest.
+        self.git("add", "--renormalize", ".")
+        self.commit("a repository whose committed blobs are a constant")
+        stored = subprocess.run(
+            ["git", "show", "HEAD:docs/audits/code-review-report-v1.md"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertEqual(
+            "constant\n",
+            stored,
+            "the fixture must actually launder the blob, or it measures nothing",
+        )
+        self.write("docs/audits/code-review-report-v1.md", REPORT + "\nrewritten\n")
+
+        result = self.check()
+
+        self.assertNotEqual(
+            0,
+            result.returncode,
+            f"a rewritten committed report passed behind a constant filter: "
+            f"{result.stdout.strip()}",
+        )
+        self.assertIn("flat", result.stdout + result.stderr)
+
+    def test_a_filtered_guarded_path_is_refused_by_driver_not_as_immutability(
+        self,
+    ) -> None:
+        """The other verdict: a filtered guarded path nobody rewrote.
+
+        Neutralising the driver instead of refusing would make Git hash the
+        working tree raw, so every filtered path would read as modified against
+        a blob the driver produced and the operator would meet an immutability
+        error for a file they never touched. The refusal must therefore name the
+        driver, and must not be that fabricated verdict.
+        """
+        self.declare_clean_filter("docs/audits/*")
+        self.stat_dirty()
+
+        result = self.check()
+        output = result.stdout + result.stderr
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("pwn", output)
+        self.assertIn("docs/audits/code-review-report-v1.md", output)
+        self.assertNotIn("immutable", output)
+
+    def test_a_driver_name_no_override_can_express_is_refused_by_name(self) -> None:
+        """`filter.pwn=x.clean` is a key Git accepts and `-c` cannot express.
+
+        `-c` splits on the first `=`, so an override built from this name sets
+        `filter.pwn` and leaves the real driver in charge — a neutralisation
+        that reports success and does nothing. It is refused by name instead.
+        """
+        self.git("config", "filter.pwn=x.clean", "/bin/true")
+        self.stat_dirty()
+
+        result = self.check()
+
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("pwn=x", result.stdout + result.stderr)
+
     def test_rewriting_a_committed_report_is_refused(self) -> None:
         path = self.repo / "docs" / "audits" / "code-review-report-v1.md"
         path.write_text(
@@ -271,6 +628,236 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         result = self.check()
         self.assertNotEqual(0, result.returncode)
         self.assertIn("code-review-report-v1.md", result.stdout + result.stderr)
+
+
+class ForeignRepositoryRefusalTests(unittest.TestCase):
+    """The refusal helpers, read in-process instead of through the CLI.
+
+    The class above launches the guard with `sys.executable`, which is the right
+    shape for "what does an operator meet" and the wrong one for "what does this
+    function return": a real subprocess is invisible to coverage, so a helper
+    exercised only there scores as dead code while being fully tested — the
+    artefact CLAUDE.md records `tools/probe_runner.py` hitting. Both shapes stay,
+    for the reason recorded there: the subprocess cases prove the shipped entry
+    point refuses, these prove what the refusal is made of, including the error
+    branches a hostile repository reaches and a fixture cannot stage.
+
+    Every case pins `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` at the null device.
+    Without it, `_declared_filter_drivers` reads the developer's own config and
+    an operator with git-lfs installed measures a different function than one
+    without — the assertion would then pass or fail on the host rather than on
+    the code.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the foreign-repo gate needs git")
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.repo = Path(self.scratch.name) / "foreign"
+        (self.repo / "docs" / "audits").mkdir(parents=True)
+        (self.repo / "docs" / "audits" / "code-review-report-v1.md").write_text(
+            REPORT, encoding="utf-8"
+        )
+        for args in (
+            ("init", "."),
+            ("config", "user.email", "gate@example.com"),
+            ("config", "user.name", "Gate"),
+            ("add", "-A"),
+            ("commit", "-m", "a foreign repo"),
+        ):
+            subprocess.run(
+                ["git", *args],
+                cwd=self.repo,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        isolated = patch.dict(
+            os.environ,
+            {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull},
+        )
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
+    def config(self, *args: str) -> None:
+        subprocess.run(
+            ["git", "config", *args],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def wedged(self) -> object:
+        """Every `git` call times out, the state `_git` turns into an error string."""
+        return patch.object(
+            GUARD.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd="git", timeout=60),
+        )
+
+    def test_a_tree_with_no_gitlink_reports_none(self) -> None:
+        nested, errors = GUARD._nested_repositories(self.repo)
+        self.assertEqual(([], []), (nested, errors))
+
+    def test_a_gitlink_under_a_guarded_tree_is_reported_by_path(self) -> None:
+        """Staged with `update-index --cacheinfo`, not with `submodule add`.
+
+        The mode is the whole subject — `160000` is the only thing that
+        distinguishes a nested repository from a file in `ls-files --stage`
+        output — so the case stages that mode directly instead of building a
+        second repository whose failure modes it would then also inherit.
+        """
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        subprocess.run(
+            [
+                "git",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                f"160000,{head},docs/audits/sub",
+            ],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        nested, errors = GUARD._nested_repositories(self.repo)
+
+        self.assertEqual([], errors)
+        self.assertEqual(["docs/audits/sub"], nested)
+
+    def test_a_wedged_git_is_an_error_not_an_empty_gitlink_list(self) -> None:
+        """The distinction the whole `_git` contract exists for.
+
+        An empty list means "no nested repository"; a git that never answered
+        means nothing at all. Collapsing the two would report a clean tree for a
+        repository the guard could not read, which is the exact silent-skip
+        shape `_active_at_ref` and `_default_base` were each fixed for.
+        """
+        with self.wedged():
+            nested, errors = GUARD._nested_repositories(self.repo)
+        self.assertEqual([], nested)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("timed out", errors[0])
+
+    def test_a_root_outside_a_work_tree_is_an_error_not_an_empty_list(self) -> None:
+        outside = Path(self.scratch.name) / "outside"
+        outside.mkdir()
+        nested, errors = GUARD._nested_repositories(outside)
+        self.assertEqual([], nested)
+        self.assertEqual(1, len(errors), errors)
+
+    def test_no_declared_driver_is_the_empty_override_not_an_error(self) -> None:
+        """`git config --get-regexp` exits 1 when nothing matches.
+
+        That is the ordinary case for almost every repository, so reading it as
+        a failure would refuse every clean target.
+        """
+        self.assertEqual(((), []), GUARD._declared_filter_drivers(self.repo))
+
+    def test_a_declared_driver_becomes_four_empty_overrides(self) -> None:
+        """All four keys, because Git resolves `process` before `clean`/`smudge`.
+
+        Leaving `required` alone would turn an undefined driver into a failed
+        checkout rather than a pass-through, so it is set too — the same four
+        `references/scratch_workspace.py::_filter_neutralization_config` writes.
+        """
+        self.config("filter.pwn.clean", "/bin/cat")
+        self.config("filter.pwn.smudge", "/bin/cat")
+        overrides, errors = GUARD._declared_filter_drivers(self.repo)
+        self.assertEqual([], errors)
+        self.assertEqual(
+            (
+                "-c",
+                "filter.pwn.process=",
+                "-c",
+                "filter.pwn.clean=",
+                "-c",
+                "filter.pwn.smudge=",
+                "-c",
+                "filter.pwn.required=false",
+            ),
+            overrides,
+            "a driver named twice must still produce exactly one override set",
+        )
+
+    def test_a_driver_name_no_override_can_express_is_named_in_the_error(self) -> None:
+        self.config("filter.pwn=x.clean", "/bin/true")
+        overrides, errors = GUARD._declared_filter_drivers(self.repo)
+        self.assertEqual((), overrides)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("pwn=x", errors[0])
+
+    def test_a_wedged_git_is_an_error_not_an_empty_override_set(self) -> None:
+        with self.wedged():
+            overrides, errors = GUARD._declared_filter_drivers(self.repo)
+        self.assertEqual((), overrides)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("timed out", errors[0])
+
+    def test_an_empty_path_list_asks_git_nothing(self) -> None:
+        """No paths, no call: `check-attr` with empty input answers nothing anyway,
+        and skipping it keeps a repository with no artifacts free of a git call
+        that could only fail."""
+        with patch.object(GUARD, "_git") as never:
+            self.assertEqual(([], []), GUARD._filter_attributed_paths(self.repo, []))
+        never.assert_not_called()
+
+    def test_an_unattributed_path_is_not_reported(self) -> None:
+        attributed, errors = GUARD._filter_attributed_paths(
+            self.repo, ["docs/audits/code-review-report-v1.md"]
+        )
+        self.assertEqual(([], []), (attributed, errors))
+
+    def test_an_attributed_path_is_reported_with_its_driver(self) -> None:
+        (self.repo / ".gitattributes").write_text(
+            "docs/audits/* filter=pwn\n", encoding="utf-8"
+        )
+        attributed, errors = GUARD._filter_attributed_paths(
+            self.repo, ["docs/audits/code-review-report-v1.md"]
+        )
+        self.assertEqual([], errors)
+        self.assertEqual([("docs/audits/code-review-report-v1.md", "pwn")], attributed)
+
+    def test_an_explicitly_unset_filter_is_not_a_violation(self) -> None:
+        """`-filter` is the target saying "no driver here", which is what the
+        guard wants; treating `unset` like a driver name would refuse a
+        repository that went out of its way to be readable."""
+        (self.repo / ".gitattributes").write_text(
+            "docs/audits/* -filter\n", encoding="utf-8"
+        )
+        attributed, errors = GUARD._filter_attributed_paths(
+            self.repo, ["docs/audits/code-review-report-v1.md"]
+        )
+        self.assertEqual(([], []), (attributed, errors))
+
+    def test_a_wedged_git_is_an_error_not_an_unattributed_verdict(self) -> None:
+        with self.wedged():
+            attributed, errors = GUARD._filter_attributed_paths(
+                self.repo, ["docs/audits/code-review-report-v1.md"]
+            )
+        self.assertEqual([], attributed)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("timed out", errors[0])
+
+    def test_a_failing_check_attr_is_an_error_not_an_unattributed_verdict(self) -> None:
+        outside = Path(self.scratch.name) / "outside2"
+        outside.mkdir()
+        attributed, errors = GUARD._filter_attributed_paths(outside, ["a.md"])
+        self.assertEqual([], attributed)
+        self.assertEqual(1, len(errors), errors)
 
 
 if __name__ == "__main__":
