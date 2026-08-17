@@ -1325,8 +1325,13 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
 LINE_RANGE_RULE_COMMIT = "96e6ce5"  # this round's own base — the guide's own commit
 EXPECTED_EFFECTS_HEADING = "## Expected effects"
 ABSOLUTE_LINE_RANGE = re.compile(
-    r"sed\s+-n\s+['\"]?\d{2,}\s*,\s*\d{2,}p"
-    r"|\b\d{2,}\s*<=\s*\w+\s*<=\s*\d{2,}\b",
+    # One digit is enough on either bound.  Requiring two on both let
+    # `sed -n 5,40p references/scratch_workspace.py` through — a range that drifts for
+    # exactly the same reason a four-digit one does, and one a reader is *more* likely to
+    # write about the head of a file.  The digit count was never the property; pointing at
+    # a line number instead of a symbol is.
+    r"sed\s+-n\s+['\"]?\d+\s*,\s*\d+p"
+    r"|\b\d+\s*<=\s*\w+\s*<=\s*\d+\b",
     re.IGNORECASE,
 )
 # Narrowed to a repository file, per the card's own wording ("into a repository file") —
@@ -1488,8 +1493,20 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
         self.assertTrue(any("2865,2900" in cell for cell in measured))
         self.assertTrue(any("2890<=n<=2915" in cell for cell in measured))
         # And none of this leaked into the post-rule set the prospective guard above
-        # actually enforces.
-        self.assertEqual(post, [])
+        # actually enforces.  The subject is the *violating* rows, never the post-rule
+        # set itself: that set grows by every report a later round writes, so asserting
+        # it empty forbids the artifacts this contract exists to keep honest.  Measured
+        # — the first verification report written after this guard landed reddened here
+        # while breaking no rule at all.
+        leaked = {
+            record: [cell for cell in cells if pins_absolute_line_range(cell)]
+            for record, cells in post
+        }
+        self.assertEqual(
+            {record: rows for record, rows in leaked.items() if rows},
+            {},
+            "a post-rule report pins an absolute line range in a `Read how` cell",
+        )
 
     def test_the_predicate_reads_the_two_measured_shapes_and_spares_a_location(
         self,

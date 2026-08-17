@@ -2602,9 +2602,12 @@ def _filter_neutralization_config(names: Sequence[str]) -> tuple[str, ...]:
     Git resolves a filter driver as `process`, else `clean`/`smudge`; an empty value for
     all three leaves the driver undefined for this call only, and `required=false` is what
     makes an undefined driver pass the raw blob through instead of failing the checkout.
-    Measured on a repository whose smudge program expands an 18-byte blob: the ambient
-    checkout wrote 40 bytes and ran the program, the neutralized checkout wrote exactly 18
-    and ran nothing.  These are argv words for one call, never shared Git configuration —
+    Measured on a repository whose `.gitattributes` declares `a.txt filter=expando` and
+    whose smudge program is `sed s/RAW/SMUDGED-XXXXXXXXXXXXXXXXXXXX/`, against an 18-byte
+    blob: the ambient checkout wrote 43 bytes and ran the program, the neutralized checkout
+    wrote exactly 18 and ran nothing.  The fixture is named because the byte figures mean
+    nothing without it — an earlier draft of this docstring carried 40, from a fixture it
+    did not state.  These are argv words for one call, never shared Git configuration —
     the lifecycle contract forbids a probe writing anything shared, and a repository-level
     override would also leak into the operator's own work.
     """
