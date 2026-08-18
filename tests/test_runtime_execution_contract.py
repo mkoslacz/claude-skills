@@ -1764,7 +1764,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     def test_start_impl_stages_its_own_report_before_re_running_gates(self) -> None:
-        # IV-06: the previous round ran its gate block, then wrote and committed its
+        # IV-06, amended by IMPL-07: the previous round ran its gate block, then wrote
+        # and committed its
         # report, and nothing re-ran — `tracked_markdown_records()` reads
         # `git ls-files`, so an unstaged report is invisible to that content-level
         # gate and a defect inside the report itself ships uncaught. Two sentences —
@@ -1775,13 +1776,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Before this report is committed, stage it (`git add`) and re-run the "
-            "full test suite with it staged",
+            "Stage this report (`git add`) and run the full test suite once, with it "
+            "staged — the staged state is the measurement state",
             executor,
         )
         self.assertIn(
-            "Any gate whose input includes the implementation wave's own artifacts is measured "
-            "with those artifacts staged, never only before they exist on disk.",
+            "On a red staged run, unstage the report and re-run the suite to "
+            "separate a defect in the report from a defect in the tree",
             executor,
         )
 
@@ -1797,13 +1798,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Before this report is committed, stage it (`git add`) and re-run the "
-            "full test suite with it staged",
+            "Stage this report (`git add`) and run the full test suite once, with it "
+            "staged — the staged state is the measurement state",
             verifier,
         )
         self.assertIn(
-            "Any gate whose input includes the round's own artifacts is measured "
-            "with those artifacts staged, never only before they exist on disk.",
+            "On a red staged run, unstage the report and re-run the suite to "
+            "separate a defect in the report from a defect in the tree",
             verifier,
         )
 
