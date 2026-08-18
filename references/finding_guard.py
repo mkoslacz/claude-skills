@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import os
 import re
 import subprocess
@@ -100,6 +101,30 @@ PLAIN_REF = re.compile(
 )
 GROUPED_REF = re.compile(
     r"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#\{(?P<ids>[^}]+)\}`"
+)
+# The abbreviated form: a source ref that repeats only the ID, taking its path
+# from a full ref earlier on the same reader-visible line. It is deliberately
+# backticked with the `#` against the opening backtick, because the safety of
+# reading `#ID` as identity at all rests on backticks keeping prose out — the
+# corpus spells every unbackticked `#ID` in prose and none of them as a ref.
+# For the same reason the antecedent may only be a `GROUPED_REF` or a
+# `BACKTICK_REF`: admitting a bare `PLAIN_REF` as the path source would let
+# unbackticked text mint a ref after all, which is the accept-what-should-
+# refuse direction of the very argument this form relies on.
+CONTINUATION_REF = re.compile(rf"`#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`")
+# A physical line that opens a new block rather than continuing the previous
+# one. Antecedent scope is the *logical* line — every physical line a reader
+# sees as one — because a `**Source:**` line long enough to be worth
+# abbreviating is exactly the line long enough to soft-wrap, and four committed
+# guides already wrap theirs. Scoping to the physical line would refuse (or
+# worse, silently drop) the shape the abbreviation exists to serve.
+#
+# Fence and indented-code syntax is deliberately absent: the parser has already
+# decided which lines a reader sees as code and `_drop_quoted` has removed
+# them before any of this runs, so recognising a fence here would be a second
+# fence grammar in the one module that owns none.
+BLOCK_OPENER = re.compile(
+    r"^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|#{1,6}(?:[ \t]|$)|>|\|)"
 )
 # The only finding identity that may license reopening a `verified` card, and
 # the residue test that separates a cell naming a card from prose mentioning it.
@@ -523,25 +548,156 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
-def _extract_refs(text: str) -> list[str]:
-    refs: list[str] = []
-    masked = text
-    for match in GROUPED_REF.finditer(text):
-        ids = [item.strip() for item in match.group("ids").split(",")]
-        refs.extend(
-            f"{match.group('path')}#{item}"
-            for item in ids
-            if FINDING_ID.fullmatch(item) or CARD_ID.fullmatch(item)
-        )
-        masked = masked.replace(match.group(0), " ")
-    for match in BACKTICK_REF.finditer(masked):
-        refs.append(f"{match.group('path')}#{match.group('id')}")
-        masked = masked.replace(match.group(0), " ")
-    refs.extend(
-        f"{match.group('path')}#{match.group('id')}"
-        for match in PLAIN_REF.finditer(masked)
+@dataclass(frozen=True)
+class _Ref:
+    """One matched ref: where it sits, what it names, and its antecedent path.
+
+    `path` is `None` for a `PLAIN_REF`, which resolves nothing for an
+    abbreviated ref even though it is itself a ref.
+    """
+
+    start: int
+    end: int
+    refs: tuple[str, ...]
+    path: str | None
+
+
+@dataclass(frozen=True)
+class _RefScan:
+    refs: tuple[str, ...]
+    masked: str
+    problems: tuple[str, ...]
+
+
+def _logical_lines(text: str) -> tuple[list[int], list[int]]:
+    """Physical-line start offsets, and the logical line each one belongs to.
+
+    A soft-wrapped paragraph is one logical line, because that is what a
+    reader sees. `BLOCK_OPENER` and a blank line are the only two things that
+    start a new one, so a table row, a bullet, a heading and a quote each keep
+    their own scope while a wrapped `**Source:**` line stays whole.
+    """
+    starts: list[int] = []
+    logical: list[int] = []
+    offset = 0
+    index = -1
+    previous_blank = True
+    for line in text.split("\n"):
+        starts.append(offset)
+        if not line.strip():
+            index += 1
+            previous_blank = True
+        else:
+            if previous_blank or BLOCK_OPENER.match(line):
+                index += 1
+            previous_blank = False
+        logical.append(index)
+        offset += len(line) + 1
+    return starts, logical
+
+
+def _pattern_refs(text: str) -> list[_Ref]:
+    """Every full ref, most specific pattern first, without double-counting one.
+
+    Overlap is resolved by span rather than by rewriting the subject between
+    passes: a `PLAIN_REF` match sitting inside an already-accepted backticked
+    span is the same ref, not a second one.
+    """
+    found: list[_Ref] = []
+    taken: list[tuple[int, int]] = []
+    for pattern in (GROUPED_REF, BACKTICK_REF, PLAIN_REF):
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if any(start < other_end and other < end for other, other_end in taken):
+                continue
+            path = match.group("path")
+            if pattern is GROUPED_REF:
+                ids = [item.strip() for item in match.group("ids").split(",")]
+                refs = tuple(
+                    f"{path}#{item}"
+                    for item in ids
+                    if FINDING_ID.fullmatch(item) or CARD_ID.fullmatch(item)
+                )
+            else:
+                refs = (f"{path}#{match.group('id')}",)
+            found.append(_Ref(start, end, refs, None if pattern is PLAIN_REF else path))
+            taken.append((start, end))
+    return found
+
+
+def _blank_spans(text: str, spans: list[tuple[int, int]]) -> str:
+    """Blank exactly the matched characters, keeping every other offset put.
+
+    Masking used to run `str.replace`, which has no span: a resolvable
+    `` `#OP-02` `` on a `**Source:**` line erased a genuinely bare `#OP-02`
+    five lines below it too, and `_bare_ids` lost the second one silently.
+    Newlines survive so a caller reading lines still reads the same lines.
+    """
+    if not spans:
+        return text
+    characters = list(text)
+    for start, end in spans:
+        for index in range(start, end):
+            if characters[index] != "\n":
+                characters[index] = " "
+    return "".join(characters)
+
+
+def _scan_refs(text: str, *, continuations: bool = True) -> _RefScan:
+    """Resolve every ref in `text`, including abbreviated ones, with spans.
+
+    An abbreviated `` `#CR-02` `` takes the path of the full ref before it on
+    its own logical line. Zero antecedents resolves nothing and leaves the
+    token a bare ID, which every existing named refusal still catches; two
+    different paths is a refusal rather than a guess, reported through
+    `problems` so only `_parse_cards` and `_validate_scope` surface it and the
+    row parsers do not double-report the same cell.
+
+    `continuations=False` is the naming-cell reading. A card ID is unique only
+    within its guide, so `_silent_downgrades` refuses a bare ID in a report
+    whose downgrades span more than one guide; an abbreviation is that same
+    shorthand and inherits that refusal rather than quietly escaping it.
+    """
+    matches = _pattern_refs(text)
+    refs: list[str] = [ref for match in matches for ref in match.refs]
+    spans = [(match.start, match.end) for match in matches]
+    problems: list[str] = []
+    if continuations:
+        starts, logical = _logical_lines(text)
+        for match in CONTINUATION_REF.finditer(text):
+            start, end = match.span()
+            if any(start < other_end and other < end for other, other_end in spans):
+                continue
+            line = logical[bisect.bisect_right(starts, start) - 1]
+            paths = sorted(
+                {
+                    antecedent.path
+                    for antecedent in matches
+                    if antecedent.path is not None
+                    and antecedent.start < start
+                    and logical[bisect.bisect_right(starts, antecedent.start) - 1]
+                    == line
+                }
+            )
+            if len(paths) == 1:
+                refs.append(f"{paths[0]}#{match.group('id')}")
+                spans.append((start, end))
+            elif paths:
+                problems.append(
+                    f"`#{match.group('id')}` abbreviates a ref, but {len(paths)} "
+                    f"different report paths precede it on that line "
+                    f"({', '.join(paths)}); name the exact `path#ID` ref"
+                )
+    return _RefScan(
+        tuple(dict.fromkeys(refs)), _blank_spans(text, spans), tuple(problems)
     )
-    return list(dict.fromkeys(refs))
+
+
+def _extract_refs(text: str, problems: list[str] | None = None) -> list[str]:
+    scan = _scan_refs(text)
+    if problems is not None:
+        problems.extend(scan.problems)
+    return list(scan.refs)
 
 
 def _bare_ids(text: str) -> set[str]:
@@ -549,14 +705,7 @@ def _bare_ids(text: str) -> set[str]:
 
 
 def _masked_refs(text: str) -> str:
-    masked = text
-    for match in (
-        *GROUPED_REF.finditer(text),
-        *BACKTICK_REF.finditer(text),
-        *PLAIN_REF.finditer(text),
-    ):
-        masked = masked.replace(match.group(0), " ")
-    return masked
+    return _scan_refs(text).masked
 
 
 def _naming_mentions(cell: str) -> set[str]:
@@ -586,15 +735,22 @@ def _naming_mentions(cell: str) -> set[str]:
     word (see `references/review-lifecycle.md`'s naming-cell rule). `holistic
     / IMPL-4` is therefore prose, not a naming cell, by the same residue test;
     write the bare ref instead.
+
+    Abbreviated refs are deliberately *not* resolved here. An abbreviation
+    carries no path of its own, exactly like the bare ID it shortens, so it
+    reads as one — which keeps it under `_silent_downgrades`' existing refusal
+    when a report's downgrades span more than one guide, where a card ID names
+    nothing on its own.
     """
     _source, visible_lines, quoted = _reader_visible(cell)
     visible = "\n".join(_drop_quoted(visible_lines, quoted))
-    residue = _masked_refs(visible)
+    scan = _scan_refs(visible, continuations=False)
+    residue = scan.masked
     for bare in ANY_ID.findall(residue):
         residue = residue.replace(bare, " ")
     if WORD_CHARACTER.search(residue):
         return set()
-    return set(_extract_refs(visible)) | _bare_ids(visible)
+    return set(scan.refs) | set(ANY_ID.findall(scan.masked))
 
 
 def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
@@ -681,12 +837,15 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
             len(lines),
         )
         segment = "\n".join(lines[start:end])
+        problems: list[str] = []
         sources = tuple(
             ref
-            for ref in _extract_refs(segment)
+            for ref in _extract_refs(segment, problems)
             if FINDING_ID.fullmatch(ref.rsplit("#", 1)[1])
         )
         card_id = match.group(1)
+        for problem in problems:
+            artifact.errors.append(f"{card_id}: {problem}")
         if not sources:
             artifact.errors.append(f"{card_id} has no exact source finding reference")
         artifact.cards.append(Card(f"{artifact.path}#{card_id}", sources))
@@ -728,6 +887,17 @@ def _parse_outcomes(
                     f"the exact `docs/…/guide.md#{named[0]}` ref in row: "
                     f"{line.strip()}"
                 )
+            continue
+        if len(refs) > 1:
+            # One card per row, the rule `_parse_decisions` and `_parse_effects`
+            # already state. Only `refs[0]` records an outcome, so a first cell
+            # naming two cards leaves the second open against an immutable
+            # report with nothing said — the identical silent-loss channel the
+            # abbreviated ref opened, reopened by the fix for it.
+            artifact.errors.append(
+                f"{heading}: one card per row, each with its own outcome and "
+                f"evidence; row names {', '.join(refs)}"
+            )
             continue
         outcome = cells[1].strip("` ").lower()
         if outcome not in allowed:
@@ -1160,11 +1330,16 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     `_scope_ref_mismatch` replaces that with the set difference and the role
     that owns each half, so the message blames the actual unreadable cell
     instead of whichever side happened to be shorter.
+
+    Scope may abbreviate a ref the same way a card `**Source:**` line may, so
+    this is one of the two places an unresolvable abbreviation is surfaced —
+    the other being `_parse_cards`. Reporting it from every row parser too
+    would name the same cell several times.
     """
     scope = artifact.handoff.get("Scope", "")
-    exact_refs = set(_extract_refs(scope))
-    bare = _bare_ids(scope)
     errors: list[str] = []
+    exact_refs = set(_extract_refs(scope, errors))
+    bare = _bare_ids(scope)
     finding_ids = set(artifact.findings)
     card_sources = {source for card in artifact.cards for source in card.sources}
     roles: list[tuple[set[str], str, str]] = [

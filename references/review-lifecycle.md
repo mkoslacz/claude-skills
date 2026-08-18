@@ -33,8 +33,11 @@ or `EFF-nn`. Details may follow elsewhere, but only this table creates finding i
 Every implementation card starts with `### IMPL-nn:` and contains one or more exact sources:
 
 ```markdown
-**Source:** `docs/audits/report.md#CR-01`
+**Source:** `docs/audits/report.md#CR-01`, `#CR-02`
 ```
+
+`` `#CR-02` `` takes the path of the full ref before it on that line, soft-wrapped or not; with
+none there, or two different paths, it resolves to nothing.
 
 An implementation report contains one compact row per attempted card:
 
@@ -70,13 +73,12 @@ from the card and is not a downgrade.
 A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
 joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that
 rule; write the bare ref (`IMPL-4`) instead so the row licenses cleanly. This is a decision, not a
-gap: the rejection direction is fail-safe, and the alternative — naming the offending cell in a
-refusal error — was considered and declined, because the rule is simpler to state than to detect
-generically. Before that rule is applied, an HTML comment and a Markdown strikethrough span are
-each stripped, marker and content together: an ID a rendered reader cannot see (`<!-- IMPL-01 -->`)
-or one shown crossed out (`~~IMPL-01~~`) must not license reopening a `verified` card on the
-strength of characters no reader is shown. A cell naming a card outside the stripped span still
-licenses via that ref.
+gap: the rejection direction is fail-safe, and naming the offending cell in a refusal error was
+declined — the rule is simpler to state than to detect generically. Before that rule is applied, an
+HTML comment and a Markdown strikethrough span are each stripped, marker and content together: an ID
+a rendered reader cannot see (`<!-- IMPL-01 -->`) or one shown crossed out (`~~IMPL-01~~`) must not
+license reopening a `verified` card on the strength of characters no reader is shown. A cell naming
+a card outside the stripped span still licenses via that ref.
 
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
@@ -138,9 +140,8 @@ a finding rather than deleting it. The checker enforces the location, the ref sh
 no-override-of-a-planned-card rule — a row it refuses records no decision, so a refusal never
 doubles as the closure it refuses — the discharge preconditions above, the `landed` commit
 resolution, and the duplicate, dangling-ref, and Handoff rules every
-other lifecycle row already obeys. It never reads what a filled cell says: `Confirmed by` naming the
-operator, `Revisit when` naming a fact rather than a date, and the reason a discharged card cannot
-converge are all content, and all the author's.
+other lifecycle row already obeys. It never reads what a filled cell says; each such carve-out is
+stated at its own cell above.
 
 ## Managed mutation-probe worktrees
 

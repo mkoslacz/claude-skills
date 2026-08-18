@@ -341,6 +341,104 @@ MIXED_GUIDE_SINGLE_DOWNGRADE = """# Re-verification, only one guide regresses
 - Next: `/impl-guide docs/impl-guides/reverify.md`
 """
 
+# OP-01's own shape: one full ref, then the ID alone. The card plans both
+# findings, so Handoff Scope — written correctly — matches, and the guide is
+# valid. Before the parser learned the form, this document failed
+# `_validate_scope` and `open` printed nothing for the whole repository.
+ABBREVIATED_SOURCE_GUIDE = """# Guide with one abbreviated card source
+
+### IMPL-01: Both findings
+**Source:** `docs/audits/review.md#CR-01`, `#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`, `#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+# Two report paths precede the abbreviation, so nothing says which one it
+# repeats. The refusal is surfaced once, at the card, prefixed with its ID.
+AMBIGUOUS_SOURCE_GUIDE = """# Guide whose abbreviation follows two paths
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`, `docs/audits/other.md#CR-05`, `#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+# Guide A carries two cards so an abbreviation in a naming cell can resolve to
+# a *different* card of the same guide — the only shape where resolving and not
+# resolving differ at all. With one card each, `` `#IMPL-01` `` after a full
+# `guideA` ref just repeats it, and a probe reverting the rule reddens nothing.
+TWO_CARD_GUIDE_A = """# Guide A
+
+### IMPL-01: First card
+**Source:** `docs/audits/review.md#CR-01`
+
+### IMPL-02: Second card
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guideA.md`
+"""
+
+VERIFIED_THREE_CARDS = """# Verification across two guides
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | verified | test:a1 |
+| `docs/impl-guides/guideA.md#IMPL-02` | verified | test:a2 |
+| `docs/impl-guides/guideB.md#IMPL-01` | verified | test:b |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`
+- Scope: `docs/impl-guides/guideA.md#{IMPL-01,IMPL-02}`, `docs/impl-guides/guideB.md#IMPL-01`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+# `guideA.md#IMPL-02`'s regression is named only by an abbreviation, in a report
+# whose downgrades span two guides. A card ID is unique within its guide alone,
+# so the shorthand names nothing there — the refusal `_silent_downgrades`
+# already applies to a bare ID, which is what an abbreviation is without a path
+# of its own. Resolving it would license the reopening on a path the reader
+# never wrote beside that ID.
+CROSS_GUIDE_REVERIFIED_ABBREVIATED = """# Re-verification naming one card by abbreviation
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | verified | test:a1 |
+| `docs/impl-guides/guideA.md#IMPL-02` | failed | regression in test:a2 |
+| `docs/impl-guides/guideB.md#IMPL-01` | failed | regression in test:b |
+
+## Findings
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guideA.md#IMPL-01`, `#IMPL-02` | regressed |
+| IV-02 | critical | `docs/impl-guides/guideB.md#IMPL-01` | regressed |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guideA.md#{IMPL-01,IMPL-02}`, `docs/impl-guides/guideB.md#IMPL-01`, `IV-01`, `IV-02`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
 MERGE = """# Merged review
 
 ## Finding projection
@@ -5202,6 +5300,269 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         ):
             with self.subTest(cell=cell):
                 self.assertEqual(GUARD._naming_mentions(cell), set())
+
+    def test_an_abbreviated_ref_takes_the_path_before_it_on_its_line(self) -> None:
+        """OP-01's own line, and every neighbouring shape, one call at a time.
+
+        The reported card named four findings from one report and repeated the
+        path once; three of the four were planned by nothing. Both antecedent
+        forms resolve it — a full backticked ref and a grouped one — because
+        both already carry a path the reader can see.
+        """
+        report = "docs/audits/r.md"
+        self.assertEqual(
+            GUARD._extract_refs(
+                "`docs/audits/r.md#OP-07`, `#OP-09`, `#OP-12`, `#OP-13`"
+            ),
+            [
+                f"{report}#OP-07",
+                f"{report}#OP-09",
+                f"{report}#OP-12",
+                f"{report}#OP-13",
+            ],
+        )
+        self.assertEqual(
+            GUARD._extract_refs("`docs/audits/r.md#{OP-01,OP-02}`, `#OP-03`"),
+            [f"{report}#OP-01", f"{report}#OP-02", f"{report}#OP-03"],
+        )
+
+    def test_an_abbreviation_with_nothing_to_repeat_stays_a_bare_id(self) -> None:
+        """Zero antecedents resolves nothing, which is the load-bearing branch.
+
+        A `#ID` alone, and one written before any path on its line, each stay
+        exactly what they were before this form existed — a bare ID — so every
+        named refusal that already catches one still catches it. Resolving
+        either would invent a subject out of position rather than out of text.
+        """
+        for text in ("`#OP-09`", "`#OP-03`, `docs/audits/a.md#OP-01`"):
+            with self.subTest(text=text):
+                self.assertNotIn("docs/audits/a.md#OP-03", GUARD._extract_refs(text))
+        self.assertEqual(GUARD._extract_refs("`#OP-09`"), [])
+        self.assertEqual(GUARD._bare_ids("`#OP-09`"), {"OP-09"})
+        self.assertEqual(
+            GUARD._extract_refs("`#OP-03`, `docs/audits/a.md#OP-01`"),
+            ["docs/audits/a.md#OP-01"],
+        )
+        self.assertEqual(
+            GUARD._bare_ids("`#OP-03`, `docs/audits/a.md#OP-01`"), {"OP-03"}
+        )
+
+    def test_an_unbackticked_ref_cannot_be_an_antecedent(self) -> None:
+        """The safety argument is that backticks keep prose out; honour it.
+
+        A `PLAIN_REF` is still a ref, but admitting one as the path source
+        would let unbackticked text mint a second ref — accepting exactly what
+        the argument for reading `#ID` as identity says must be refused.
+        """
+        self.assertEqual(
+            GUARD._extract_refs("docs/audits/a.md#OP-01, `#OP-02`"),
+            ["docs/audits/a.md#OP-01"],
+        )
+        self.assertEqual(GUARD._bare_ids("docs/audits/a.md#OP-01, `#OP-02`"), {"OP-02"})
+
+    def test_an_abbreviation_after_two_paths_is_refused_by_name(self) -> None:
+        """Two antecedents is a refusal, never a guess at the nearer one.
+
+        The refusal surfaces once, at the card, prefixed with the card ID, and
+        the ref stays unresolved — so the row parsers do not double-report the
+        same cell and nothing is planned on the strength of a coin flip.
+        """
+        line = "`docs/audits/a.md#OP-01`, `docs/audits/b.md#OP-02`, `#OP-03`"
+        problems: list[str] = []
+
+        refs = GUARD._extract_refs(line, problems)
+
+        self.assertEqual(refs, ["docs/audits/a.md#OP-01", "docs/audits/b.md#OP-02"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("`#OP-03` abbreviates a ref", problems[0])
+        self.assertIn("docs/audits/a.md, docs/audits/b.md", problems[0])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", AMBIGUOUS_SOURCE_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/impl-guides/guide.md: IMPL-01: `#CR-02` abbreviates a ref, "
+                "but 2 different report paths precede it on that line "
+                "(docs/audits/other.md, docs/audits/review.md); name the exact "
+                "`path#ID` ref",
+                analysis.errors,
+            )
+
+    def test_an_abbreviation_resolves_across_the_wrap_a_guide_already_uses(
+        self,
+    ) -> None:
+        """The measured trap: the line worth abbreviating is the line that wraps.
+
+        `docs/impl-guides/latest-changes-review-20260815-1511-impl-guide-20260815-1538.md`
+        carries a committed two-full-ref `**Source:**` line broken across two
+        physical lines — the prime candidate for the abbreviation and the exact
+        shape a physical-line scope drops in silence. The fixture is that
+        committed line, read from the file, with its second ref abbreviated.
+        """
+        guide = (
+            ROOT
+            / "docs"
+            / "impl-guides"
+            / "latest-changes-review-20260815-1511-impl-guide-20260815-1538.md"
+        ).read_text(encoding="utf-8")
+        wrapped = next(
+            block
+            for block in guide.split("\n\n")
+            if block.startswith("**Source:**") and "#LCR-02`" in block
+        ).split("**Severity")[0]
+        report = "docs/audits/latest-changes-review-20260815-1511.md"
+
+        self.assertIn(f"#LCR-01`,\n`{report}#LCR-02`", wrapped)
+        self.assertEqual(
+            GUARD._extract_refs(wrapped), [f"{report}#LCR-01", f"{report}#LCR-02"]
+        )
+
+        abbreviated = wrapped.replace(f"`{report}#LCR-02`", "`#LCR-02`")
+
+        self.assertEqual(
+            GUARD._extract_refs(abbreviated), [f"{report}#LCR-01", f"{report}#LCR-02"]
+        )
+        self.assertEqual(GUARD._bare_ids(abbreviated), set())
+
+    def test_masking_one_abbreviation_leaves_the_same_token_bare_elsewhere(
+        self,
+    ) -> None:
+        """Span-indexed masking, against the global replace that preceded it.
+
+        `str.replace` has no span: masking the resolvable `` `#OP-02` `` on the
+        `**Source:**` line also erased a genuinely bare `` `#OP-02` `` further
+        down, and `_bare_ids` returned `{'IMPL-1'}` where the document holds
+        two bare IDs. The loss is silent, which is what makes it the defect.
+        """
+        text = (
+            "**Source:** `docs/audits/report.md#OP-01`, `#OP-02`\n"
+            "\n"
+            "Still open elsewhere: `#OP-02`, IMPL-1\n"
+        )
+
+        self.assertEqual(
+            GUARD._extract_refs(text),
+            ["docs/audits/report.md#OP-01", "docs/audits/report.md#OP-02"],
+        )
+        self.assertEqual(GUARD._bare_ids(text), {"OP-02", "IMPL-1"})
+
+    def test_an_abbreviated_card_source_plans_every_finding_it_names(self) -> None:
+        """OP-01 end to end: the guide the consuming repository could not repair.
+
+        One card, one full ref, one abbreviation. Both findings are planned,
+        Handoff Scope — written correctly, and abbreviated the same way —
+        matches, and the artifact carries no error. Before the parser learned
+        the form the guide failed `_validate_scope`, and because both CLI paths
+        fail closed, `open` printed no open set for the entire repository.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", ABBREVIATED_SOURCE_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            guide = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/guide.md"
+            )
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                list(guide.cards[0].sources),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+            )
+
+    def test_a_cross_guide_downgrade_named_by_an_abbreviation_is_refused(self) -> None:
+        """The abbreviation inherits the bare ID's refusal, never escapes it.
+
+        `_silent_downgrades` refuses a bare card ID once a report's downgrades
+        span more than one guide, because a card ID is unique only inside its
+        own guide. An abbreviation in a naming cell carries no path either, so
+        it reads as that same shorthand rather than resolving into an exact ref
+        that would license the regression it does not in fact name.
+
+        Guide A carries two cards deliberately. With one card per guide the two
+        readings cannot differ — the abbreviation would only ever repeat the
+        ref beside it — and a probe reverting the rule reddens nothing, which
+        is how the first version of this test passed while asserting nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guideA.md", TWO_CARD_GUIDE_A)
+            self.write(root, "docs/impl-guides/guideB.md", GUIDE_B)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED_THREE_CARDS)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "verified round across two guides")
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                CROSS_GUIDE_REVERIFIED_ABBREVIATED,
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guideA.md#IMPL-02; reopening a verified "
+                    "card requires an IV finding row naming it by exact ref — a "
+                    "bare ID collides across the guides this report downgrades"
+                ],
+            )
+
+    def test_an_outcome_row_naming_two_cards_records_neither(self) -> None:
+        """The loss channel the fix itself would otherwise open.
+
+        `_parse_decisions` and `_parse_effects` have always refused a row
+        naming more than one subject. `_parse_outcomes` kept `refs[0]` and
+        discarded the rest, which nobody could write before an abbreviation
+        made two refs in one cell easy — so the form that closes OP-01 would
+        have shipped a new way to lose a card's outcome silently.
+        """
+        for heading, document in (
+            ("## Card results", IMPLEMENTATION),
+            ("## Card verification", VERIFIED),
+        ):
+            with self.subTest(heading=heading), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                self.complete_fixture(root)
+                self.write(
+                    root,
+                    "docs/impl-guides/paired.md",
+                    document.replace(
+                        "| `docs/impl-guides/guide.md#IMPL-01` |",
+                        "| `docs/impl-guides/guide.md#IMPL-01`, `#IMPL-02` |",
+                        1,
+                    ),
+                )
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    f"docs/impl-guides/paired.md: {heading}: one card per row, "
+                    "each with its own outcome and evidence; row names "
+                    "docs/impl-guides/guide.md#IMPL-01, "
+                    "docs/impl-guides/guide.md#IMPL-02",
+                    analysis.errors,
+                )
+                paired = next(
+                    artifact
+                    for artifact in analysis.artifacts
+                    if artifact.path == "docs/impl-guides/paired.md"
+                )
+
+                self.assertNotIn(
+                    "docs/impl-guides/guide.md#IMPL-01",
+                    {**paired.results, **paired.verifications},
+                )
 
     def test_rejects_a_downgrade_named_only_outside_finding_rows(self) -> None:
         """Prose and malformed rows create no identity, so they carry nothing.
