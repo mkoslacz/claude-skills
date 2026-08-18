@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import unittest
 from pathlib import Path
+
+from tests.node_runtime import resolve_node_22
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -477,17 +478,19 @@ class PrototypeDeliveryHandoffContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, fixture_text)
 
     def test_node_readiness_suite_proves_build_validate_drift_and_safety(self) -> None:
-        env = os.environ.copy()
-        env["PATH"] = "/opt/homebrew/opt/node@22/bin:" + env.get("PATH", "")
+        # IMPL-10 (CR-07): resolve through the shared, skip-off-major helper instead of a
+        # hardcoded Homebrew `node@22` prefix prepended to `PATH` — that directory does not
+        # exist on this machine, so the prepend was a silent no-op and this test resolved
+        # whatever `node` was ambient on `PATH` regardless.
+        node = resolve_node_22()
         completed = subprocess.run(
             [
-                "node",
+                node,
                 "--test",
                 "--test-reporter=tap",
                 "test/implementation-package/implementation-package.test.js",
             ],
             cwd=TOOLS,
-            env=env,
             check=False,
             capture_output=True,
             text=True,

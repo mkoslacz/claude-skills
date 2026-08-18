@@ -125,17 +125,24 @@ class NpmAuditWorkflowContractTests(unittest.TestCase):
     def test_prototype_coverage_runs_on_exact_node_22_after_audit_retention(
         self,
     ) -> None:
-        setup_node = self.workflow.index("      - uses: actions/setup-node@v4")
-        node_22 = self.workflow.index("          node-version: '22'", setup_node)
-        upload = self.workflow.index("      - name: Upload npm audit evidence")
-        coverage = self.workflow.index(
-            "      - name: Node executable-quality coverage ratchet"
-        )
+        # IMPL-10 (CR-07): re-anchored inside the `prototype-tools` job slice. Indexing
+        # `actions/setup-node@v4` over the whole file used to take the *first* occurrence
+        # unconditionally; once `markdown-toolkit` gained its own `setup-node` step (this
+        # same card), that first occurrence became the wrong job's step, and every
+        # assertion below kept passing while silently anchoring on it instead of
+        # `prototype-tools`'s own pin. Slicing to the job by its own key first is what
+        # makes the anchor track the job it names.
+        job_start = self.workflow.index("\n  prototype-tools:\n") + 1
+        job = self.workflow[job_start:]
+        setup_node = job.index("      - uses: actions/setup-node@v4")
+        node_22 = job.index("          node-version: '22'", setup_node)
+        upload = job.index("      - name: Upload npm audit evidence")
+        coverage = job.index("      - name: Node executable-quality coverage ratchet")
         self.assertLess(setup_node, node_22)
         self.assertLess(node_22, upload)
         self.assertLess(upload, coverage)
         coverage_step = self.step(
-            self.workflow,
+            job,
             "Node executable-quality coverage ratchet",
             "Node formatter check",
         )

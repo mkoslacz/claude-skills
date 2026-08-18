@@ -82,6 +82,7 @@ node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
   --stderr "$NPM_AUDIT_STDERR" \
   --exit-status "$NPM_AUDIT_STATUS" \
   --normalized-output "$NPM_AUDIT_NORMALIZED"
+# On Node 22 this command spawns a nested full-suite coverage run bounded at 300000 ms; every other major skips it.
 npm run test
 # Node.js 22 must be selected on PATH for comparable native coverage.
 npm run test:coverage

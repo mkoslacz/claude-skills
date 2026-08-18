@@ -7,6 +7,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.node_runtime import resolve_node_22
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "design-prototype" / "tools"
@@ -23,9 +25,15 @@ BEHAVIOR_TEST = TOOLS / "test" / "behavior" / "action-behavior.test.js"
 
 
 class DesignPrototypeProductContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # IMPL-10 (CR-07): every Node shell-out in this module resolves through the shared,
+        # skip-off-major helper instead of an ambient bare `node` — see `tests/node_runtime.py`.
+        cls.node = resolve_node_22()
+
     def run_validator(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["node", str(VALIDATOR), *arguments],
+            [self.node, str(VALIDATOR), *arguments],
             cwd=ROOT,
             check=False,
             capture_output=True,
@@ -58,7 +66,7 @@ class DesignPrototypeProductContractTests(unittest.TestCase):
 
     def test_node_mutation_suite_is_green(self) -> None:
         result = subprocess.run(
-            ["node", "--test", "test/product-contract/product-contract.test.js"],
+            [self.node, "--test", "test/product-contract/product-contract.test.js"],
             cwd=TOOLS,
             check=False,
             capture_output=True,
@@ -69,7 +77,7 @@ class DesignPrototypeProductContractTests(unittest.TestCase):
 
     def test_browser_action_behavior_suite_is_green(self) -> None:
         result = subprocess.run(
-            ["node", "--test", "test/behavior/action-behavior.test.js"],
+            [self.node, "--test", "test/behavior/action-behavior.test.js"],
             cwd=TOOLS,
             check=False,
             capture_output=True,

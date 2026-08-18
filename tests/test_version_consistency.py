@@ -42,6 +42,16 @@ TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
+# IMPL-09 (`docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-03`):
+# the documented block never said `npm run test` on Node 22 spawns a second, nested
+# full-suite run through `runCoveragePackageCommand` — the exact configuration the docs
+# mandate is the one that can hang. Asserted the same way as
+# `NODE_22_COVERAGE_PRECONDITION` just above: presence in every block, an ordering index
+# assertion, and a removal mutation row.
+NESTED_COVERAGE_DISCLOSURE = (
+    "# On Node 22 this command spawns a nested full-suite coverage run bounded at "
+    "300000 ms; every other major skips it."
+)
 
 # Instruction files injected as binding context every session; a `test_*` name they name
 # in a code span but that resolves to nothing is a wrong instruction, not a doc nit (IV-01).
@@ -158,6 +168,7 @@ class VersionConsistencyTests(unittest.TestCase):
             '  --normalized-output "$NPM_AUDIT_NORMALIZED"',
             NODE_22_COVERAGE_PRECONDITION,
             "npm run test:coverage",
+            NESTED_COVERAGE_DISCLOSURE,
         ):
             self.assertIn(line, block)
 
@@ -171,6 +182,8 @@ class VersionConsistencyTests(unittest.TestCase):
         checker = block.index('node quality/check-npm-audit.js "$NPM_AUDIT_RAW"')
         disable_errexit = block.index("set +e")
         enable_errexit = block.index("set -e")
+        nested_disclosure = block.index(NESTED_COVERAGE_DISCLOSURE)
+        test_run = block.index("npm run test\n")
         node_precondition = block.index(NODE_22_COVERAGE_PRECONDITION)
         coverage = block.index("npm run test:coverage")
         self.assertLess(disable_errexit, capture)
@@ -178,6 +191,7 @@ class VersionConsistencyTests(unittest.TestCase):
         self.assertLess(status, enable_errexit)
         self.assertLess(enable_errexit, canonical_status)
         self.assertLess(canonical_status, checker)
+        self.assertLess(nested_disclosure, test_run)
         self.assertLess(node_precondition, coverage)
         self.assertNotIn("/opt/homebrew", block)
         self.assertNotIn("node@22/bin", block)
@@ -304,6 +318,11 @@ class VersionConsistencyTests(unittest.TestCase):
                 'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true\n',
             ),
             ("removed Node 22 precondition", f"{NODE_22_COVERAGE_PRECONDITION}\n", ""),
+            (
+                "removed nested coverage disclosure",
+                f"{NESTED_COVERAGE_DISCLOSURE}\n",
+                "",
+            ),
         )
         for label, old, new in mutations:
             with self.subTest(regression=label):

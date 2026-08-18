@@ -243,6 +243,7 @@ node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
   --stderr "$NPM_AUDIT_STDERR" \
   --exit-status "$NPM_AUDIT_STATUS" \
   --normalized-output "$NPM_AUDIT_NORMALIZED"
+# On Node 22 this command spawns a nested full-suite coverage run bounded at 300000 ms; every other major skips it.
 npm run test
 # Node.js 22 must be selected on PATH for comparable native coverage.
 npm run test:coverage
@@ -262,17 +263,52 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 ## Current state
 
 - Version: `8.2.0`.
-- The checkout estimator **bounds** what only changes materialized size and refuses only what Git
-  metadata cannot bound. `* text=auto` and submodules now allocate; custom filters, LFS smudge and
-  `working-tree-encoding` still refuse by name. `core.sparseCheckout` refuses by name too — it used
-  to be unread, so the estimate described a tree that never materialized. That is the one upgrade
-  path where an operator must change something to keep a previously-"working" probe going.
+- The checkout estimator **bounds** what changes materialized size instead of refusing it, for every
+  shape it currently reads — no shape is turned away by name any more. A declared checkout filter is not
+  bounded but **removed**: the estimate names the drivers every materializing command neutralizes,
+  and the raw blob it then measures is exact rather than a worst case. `core.sparseCheckout` is
+  **admitted**: the full-tree estimate stays a truthful upper bound even when the real checkout
+  materializes only a cone of it, and `ScratchWorkspace._assert_required_paths_materialized` is what
+  actually flags a sparse checkout's real risk — a probe input that never lands on disk — *after*
+  allocation, not the estimator refusing before it.
+
+### Checkout estimator dispositions
+
+One claim per shape production reads, derived by AST and floored at 8 by
+`tests/test_binding_behaviour_claim_contract.py`, which classifies each differentially against a
+control repository rather than trusting this list — never edit these words without re-running that
+guard.
+
+- `filter`: neutralized
+- `text`: bounded
+- `eol`: bounded
+- `working-tree-encoding`: bounded
+- `ident`: bounded
+- `core.autocrlf`: bounded
+- `core.eol`: bounded
+- `core.sparseCheckout`: admitted
+
+- `references/finding_guard.py`'s own Git calls now deny hooks and lazy fetch **structurally**
+  rather than naming one execution surface at a time: every call carries a `core.hooksPath`
+  override to the platform null device (reaching a submodule's hooks too, via
+  `GIT_CONFIG_PARAMETERS`) plus `GIT_NO_LAZY_FETCH=1`, closing the hook and lazy-fetch classes
+  regardless of which future Git version adds a new key to either. What configuration cannot close
+  ends the run by name instead: a guarded path (`docs/audits/**`, `docs/impl-guides/**`) that
+  carries a declared `filter` attribute, and a nested repository (a gitlink) under a guarded tree.
 - The managed probe child prepends a child-local directory holding **only** a `git` symlink, never
   the whole developer `bin`. Prepending that directory shadowed the operator's `python3` with
   Xcode's 3.9 and turned every documented `python3 -m unittest …` probe into
   `refused / baseline-uncollected` — an error naming the probe author rather than the host. If a
   probe refuses for a reason that sounds like the author's fault, check what the child's `PATH`
   resolves first.
+- `ScratchWorkspace.run()`'s bound now reaches the whole process group the probe child starts, not
+  only its direct pid: on expiry it signals the group SIGTERM, waits
+  `CHILD_TERMINATION_GRACE_SECONDS`, then SIGKILL, and reaps with a bounded drain before `close()`
+  runs. A `close()` failure on that path is chained into the raised error instead of being
+  swallowed, so a stranded lease is never reported as a cleanly enforced bound.
+- The nested `npm run test:coverage` that `npm run test` spawns on Node 22 now carries a named
+  `COVERAGE_PACKAGE_BUDGET_MS` (300000 ms) bound; on expiry its whole process group is killed and
+  the failure names the budget and the kill rather than a bare `spawnSync npm ETIMEDOUT`.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
