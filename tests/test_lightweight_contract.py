@@ -19,6 +19,7 @@ remembering to update a list here.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import re
@@ -37,7 +38,7 @@ from tests.contract_support import (
     markdown_blocks,
     tracked_markdown_records,
 )
-from tests.support import load_guard
+from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
 from tests.test_skill_behaviour import findings_emitters, skill_texts
 from tests.test_version_consistency import read_gate_blocks
@@ -94,6 +95,59 @@ def cited_reference_names(paths: list[Path]) -> set[str]:
     for path in paths:
         cited.update(REFERENCE_PATTERN.findall(path.read_text(encoding="utf-8")))
     return cited
+
+
+# --- guard-emission fidelity (IMPL-03 repair) -----------------------------------------
+#
+# `references/committed-artifact-repair.md` quotes messages it claims the guard itself
+# emits. Nothing checked that claim: `test_all_literal_markdown_references_exist` walks
+# only `*/SKILL.md`, so a reference cited from inside another reference (this one is
+# cited from `references/review-lifecycle.md`, not from any `SKILL.md`) was invisible to
+# it, and rewriting the quoted immutability message into unrelated prose left every test
+# green (a measured 248/248 `green_control`). The quoted set below is derived from the
+# reference file itself — never retyped by hand here, which would just be a second
+# hardcoded copy of the same message one level down — and each one is checked against
+# `references/finding_guard.py`'s own source or its own real execution, never against an
+# expected string this test writes out itself.
+TEXT_QUOTE_BLOCK = re.compile(r"^```text\n(.*?)^```", re.MULTILINE | re.DOTALL)
+# A sentinel unlikely to occur in any prose or source text; every `{placeholder}` group
+# in a quoted block, and every interpolated value in a guard f-string, collapses to this
+# one token so the two sides can be compared shape-for-shape without caring what the
+# interpolated variable happens to be named on either side.
+_MESSAGE_PLACEHOLDER_TOKEN = "\x00"
+_MESSAGE_PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+
+
+def _fstring_templates(source: str) -> set[str]:
+    """Every f-string literal in *source*, as a placeholder-normalized template.
+
+    Parses the guard's own source with `ast` rather than grepping for a hand-copied
+    string: each `JoinedStr` node's constant pieces are kept verbatim and each
+    interpolated `FormattedValue` collapses to `_MESSAGE_PLACEHOLDER_TOKEN`, so a
+    message built from a single self-contained f-string (no branching) reconstructs
+    exactly, independent of what its interpolated expression is named.
+    """
+    templates: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            pieces = []
+            for value in node.values:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    pieces.append(value.value)
+                else:
+                    pieces.append(_MESSAGE_PLACEHOLDER_TOKEN)
+            templates.add("".join(pieces))
+    return templates
+
+
+def _normalize_quoted_message(block: str) -> str:
+    """Placeholder-normalize one fenced ```text``` quote for template comparison.
+
+    Whitespace is collapsed to single spaces so a quote line-wrapped for markdown
+    readability compares equal to a guard message that is one unbroken line.
+    """
+    substituted = _MESSAGE_PLACEHOLDER.sub(_MESSAGE_PLACEHOLDER_TOKEN, block.strip())
+    return re.sub(r"\s+", " ", substituted)
 
 
 # --- CI guard-base step ---------------------------------------------------------------
@@ -842,6 +896,98 @@ class LightweightContractTests(unittest.TestCase):
                     "carries no REFERENCE_CITATION_EXEMPTIONS entry; cite it or "
                     "name the exemption",
                 )
+
+    def test_every_reference_citation_inside_a_reference_resolves(self) -> None:
+        """IMPL-03 repair: the forward direction, one hop further than
+        `test_all_literal_markdown_references_exist` above walks.
+
+        That test only sweeps `*/SKILL.md`, so a citation living inside another
+        `references/*.md` file — such as `references/review-lifecycle.md`'s pointer to
+        `references/committed-artifact-repair.md` — was never checked to resolve.
+        Measured: deleting `references/committed-artifact-repair.md` while its citation
+        stayed in place left this module green at 39/39, because no `SKILL.md` cites it
+        and the reverse sweep above only proves the pointer exists, never that its
+        target does. Sweep every reference file's own citations the same forward way.
+        """
+        for reference_file in sorted((ROOT / "references").glob("*.md")):
+            text = reference_file.read_text(encoding="utf-8")
+            for cited in REFERENCE_PATTERN.findall(text):
+                with self.subTest(reference=reference_file.name, cited=cited):
+                    self.assertTrue(
+                        (ROOT / "references" / cited).is_file(),
+                        f"references/{reference_file.name} cites "
+                        f"references/{cited}, which does not exist",
+                    )
+
+    def test_committed_artifact_repair_quotes_match_the_guard(self) -> None:
+        """IMPL-03 repair (`VPROBE-02`): a quote is only checkable if something reads
+        the guard to confirm it, not just the reference that repeats it.
+
+        Rewriting the reference's quoted immutability message into unrelated prose
+        (`{path}: this artifact is frozen; open a ticket with the release manager`)
+        previously reddened nothing across 248 tests — a declared `green_control`. Both
+        fenced ```text``` quotes in `references/committed-artifact-repair.md` are
+        derived here, never retyped, and each is checked against
+        `references/finding_guard.py` itself: the single-line immutability message
+        (one self-contained f-string, no branching) against an AST-derived template of
+        the guard's own source, and the multi-line Handoff-Scope-mismatch shape against
+        the real string `_validate_scope` returns for a synthetic Artifact/Card pair
+        built only from this test's own sentinel ref tokens.
+        """
+        reference_text = (
+            ROOT / "references" / "committed-artifact-repair.md"
+        ).read_text(encoding="utf-8")
+        blocks = TEXT_QUOTE_BLOCK.findall(reference_text)
+        self.assertGreaterEqual(
+            len(blocks), 2, "the reference dropped its quoted guard messages"
+        )
+
+        immutable_blocks = [block for block in blocks if "immutable" in block]
+        self.assertEqual(
+            len(immutable_blocks),
+            1,
+            "expected exactly one quoted immutability message",
+        )
+        guard_source = GUARD_SOURCE.read_text(encoding="utf-8")
+        guard_templates = _fstring_templates(guard_source)
+        self.assertIn(
+            _normalize_quoted_message(immutable_blocks[0]),
+            guard_templates,
+            "the quoted immutability message matches no f-string "
+            "references/finding_guard.py actually emits",
+        )
+
+        scope_blocks = [block for block in blocks if "Handoff Scope" in block]
+        self.assertEqual(
+            len(scope_blocks), 1, "expected exactly one quoted Handoff Scope shape"
+        )
+        artifact = GUARD.Artifact(
+            path="PATH-TOKEN",
+            handoff={"Scope": "`docs/audits/x.md#OP-01`"},
+            findings=[],
+            cards=[
+                GUARD.Card(
+                    key="docs/impl-guides/g.md#IMPL-9",
+                    sources=("docs/audits/x.md#OP-02",),
+                )
+            ],
+        )
+        errors = GUARD._validate_scope(artifact)
+        self.assertEqual(len(errors), 1, errors)
+        rendered = f"{artifact.path}: {errors[0]}"
+        for literal in (
+            "PATH-TOKEN",
+            "docs/audits/x.md#OP-01",
+            "docs/audits/x.md#OP-02",
+            "IMPL-9",
+        ):
+            rendered = rendered.replace(literal, _MESSAGE_PLACEHOLDER_TOKEN)
+        self.assertEqual(
+            _normalize_quoted_message(scope_blocks[0]),
+            rendered,
+            "the quoted Handoff Scope shape no longer matches what "
+            "_validate_scope actually returns",
+        )
 
     def test_ci_runs_the_lossless_guard(self) -> None:
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
