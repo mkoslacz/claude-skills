@@ -2,12 +2,64 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+import yaml
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "tests.yml"
+DEPENDABOT = REPOSITORY_ROOT / ".github" / "dependabot.yml"
+
+# CR-23: one `- package-ecosystem:` list item, greedily through to the next one (or
+# end of file) — used to sweep "drop any one entry" rather than a single hardcoded one.
+DEPENDABOT_UPDATE_ENTRY = re.compile(
+    r"^  - package-ecosystem:.*?(?=^  - package-ecosystem:|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def tracked_repository_paths() -> list[str]:
+    """Every Git-tracked path, NUL-safe (CLAUDE.md's documented reason: line-splitting
+    mangles a path with a space or a non-ASCII character), or `[]` outside a work tree.
+    """
+    listed = subprocess.run(
+        ["git", "-C", str(REPOSITORY_ROOT), "ls-files", "-z"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode:
+        return []
+    return [record for record in listed.stdout.split("\0") if record]
+
+
+def manifest_directory(path: str) -> str:
+    parent = PurePosixPath(path).parent
+    return "/" if str(parent) == "." else f"/{parent}"
+
+
+def derive_dependency_ecosystems(paths: list[str]) -> set[tuple[str, str]]:
+    """{(ecosystem, directory)} Dependabot must cover, derived from the tracked tree —
+    not a hand-written list (CR-23): `npm` for each directory holding a tracked
+    `package.json`, `pip` for each directory holding a tracked `pyproject.toml`, and
+    `github-actions` for the repository root every `.github/workflows` tree carries.
+    """
+    ecosystems = {
+        ("npm", manifest_directory(path))
+        for path in paths
+        if path.endswith("package.json")
+    }
+    ecosystems |= {
+        ("pip", manifest_directory(path))
+        for path in paths
+        if path.endswith("pyproject.toml")
+    }
+    ecosystems.add(("github-actions", "/"))
+    return ecosystems
 
 
 class NpmAuditWorkflowContractTests(unittest.TestCase):
@@ -197,6 +249,78 @@ class NpmAuditWorkflowContractTests(unittest.TestCase):
                 mutated = self.mutate_once(old, new)
                 with self.assertRaises(AssertionError):
                     assertion(mutated)
+
+
+class ScheduledUpdateContractTests(unittest.TestCase):
+    """CR-23: a weekly `schedule:` trigger, and a Dependabot manifest covering every
+    ecosystem the tracked tree actually has.
+
+    The npm-audit policy gate above only fires on `push`/`pull_request`/
+    `workflow_dispatch` — an advisory against unchanged, locked dependencies is silent
+    for as long as the repository stays quiet. This class pins both halves of the
+    remedy: the workflow now also runs on a schedule, and `.github/dependabot.yml`
+    exists and stays in step with the tree rather than being a fixed list someone
+    forgot to update.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workflow = WORKFLOW.read_text(encoding="utf-8")
+        cls.dependabot = DEPENDABOT.read_text(encoding="utf-8")
+
+    def assert_schedule_contract(self, workflow: str) -> None:
+        parsed = yaml.safe_load(workflow)
+        # PyYAML 1.1 parses a bare `on:` key as the boolean `True`.
+        triggers = parsed[True]
+        self.assertIsInstance(triggers, dict)
+        for trigger in ("push", "pull_request", "workflow_dispatch", "schedule"):
+            self.assertIn(trigger, triggers)
+
+    def assert_dependabot_contract(self, dependabot_text: str) -> None:
+        parsed = yaml.safe_load(dependabot_text)
+        self.assertEqual(parsed.get("version"), 2)
+        updates = parsed.get("updates") or []
+        covered = {
+            (update.get("package-ecosystem"), update.get("directory"))
+            for update in updates
+        }
+        required = derive_dependency_ecosystems(tracked_repository_paths())
+        self.assertTrue(
+            required, "no dependency ecosystem derived from the tracked tree"
+        )
+        missing = required - covered
+        self.assertEqual(
+            missing,
+            set(),
+            f".github/dependabot.yml does not cover: {sorted(missing)}",
+        )
+
+    def test_workflow_declares_a_schedule_trigger_alongside_the_existing_ones(
+        self,
+    ) -> None:
+        self.assert_schedule_contract(self.workflow)
+
+    def test_dependabot_covers_every_ecosystem_the_tracked_tree_has(self) -> None:
+        self.assert_dependabot_contract(self.dependabot)
+
+    def test_removing_the_schedule_trigger_reddens_the_contract(self) -> None:
+        old = "  schedule:\n    - cron: '0 6 * * 1'\n"
+        self.assertEqual(self.workflow.count(old), 1, f"mutation target: {old!r}")
+        mutated = self.workflow.replace(old, "", 1)
+        with self.assertRaises(AssertionError):
+            self.assert_schedule_contract(mutated)
+
+    def test_dropping_any_one_dependabot_entry_reddens_the_contract(self) -> None:
+        entries = DEPENDABOT_UPDATE_ENTRY.findall(self.dependabot)
+        self.assertTrue(entries, "no `- package-ecosystem:` entry found to sweep")
+        for entry in entries:
+            with self.subTest(entry=entry.splitlines()[0]):
+                self.assertEqual(
+                    self.dependabot.count(entry), 1, f"mutation target: {entry!r}"
+                )
+                mutated = self.dependabot.replace(entry, "", 1)
+                with self.assertRaises(AssertionError):
+                    self.assert_dependabot_contract(mutated)
 
 
 if __name__ == "__main__":  # pragma: no cover

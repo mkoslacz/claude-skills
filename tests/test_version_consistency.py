@@ -28,6 +28,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tests.contract_support import section_body
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"\b\d+\.\d+\.\d+\b")
@@ -58,6 +60,30 @@ NESTED_COVERAGE_DISCLOSURE = (
 INSTRUCTION_DOCS = ("CLAUDE.md", "AGENTS.md", "README.md")
 CODE_SPAN_TEST_NAME = re.compile(r"`(test_[a-z0-9_]+)`")
 DEFINED_TEST_NAME = re.compile(r"^\s*def (test_[a-z0-9_]+)", re.MULTILINE)
+
+# CR-37: each document's skill inventory lives under its own heading. Reading that
+# heading's own region (`section_body`, shared with the sibling contract-test family)
+# rather than the whole file is the fix for the false negative CR-37 measured: a
+# whole-file search for `review-cycle` in CLAUDE.md passed even when its `## Skill
+# map` table omitted it, because the substring also occurs in the gate block's
+# `review-cycle-phase-contract.py` coverage floor — a mention nowhere near the actual
+# inventory.
+SKILL_INVENTORY_REGIONS = {
+    "README.md": "## Skills",
+    "AGENTS.md": "## Skills",
+    "CLAUDE.md": "## Skill map",
+}
+
+
+def read_discovered_skills(root: Path) -> set[str]:
+    """Every skill directory name the repository actually has, derived rather than
+    hand-maintained: one entry per `*/SKILL.md`."""
+    return {p.parent.name for p in sorted(root.glob("*/SKILL.md"))}
+
+
+def read_skill_inventory_region(root: Path, document: str) -> str:
+    text = (root / document).read_text(encoding="utf-8")
+    return section_body(text, SKILL_INVENTORY_REGIONS[document])
 
 
 def read_documented_test_names(root: Path) -> set[str]:
@@ -250,6 +276,65 @@ class VersionConsistencyTests(unittest.TestCase):
         for name, block in read_gate_blocks(ROOT).items():
             with self.subTest(document=name):
                 self.assert_documented_gate_contract(block)
+
+    def test_every_discovered_skill_is_named_in_each_documents_inventory_region(
+        self,
+    ) -> None:
+        # CR-37: README.md's `## Skills` table omitted `review-cycle` while AGENTS.md
+        # and CLAUDE.md both carried it. The subject set is derived (never a literal
+        # count, per CLAUDE.md's own rule about a regression smell), so a 21st skill
+        # added later is covered here the moment it exists.
+        skills = read_discovered_skills(ROOT)
+        self.assertTrue(skills, "no skill discovered via */SKILL.md")
+        for document in SKILL_INVENTORY_REGIONS:
+            with self.subTest(document=document):
+                region = read_skill_inventory_region(ROOT, document)
+                missing = {name for name in skills if name not in region}
+                self.assertEqual(
+                    missing,
+                    set(),
+                    f"{document}: {sorted(missing)} missing from its skill-inventory "
+                    "region",
+                )
+
+    def test_a_name_only_outside_the_inventory_region_is_not_credited(self) -> None:
+        # The false negative CR-37 measured, reproduced directly: a name present
+        # only *outside* the heading's own region (mirroring
+        # `review-cycle-phase-contract.py` inside CLAUDE.md's gate block) must not
+        # satisfy the region reader, or the whole-file bug is still there under a
+        # narrower disguise.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            omitted = "review-cycle"
+            for document, heading in SKILL_INVENTORY_REGIONS.items():
+                (root / document).write_text(
+                    f"# doc\n\n{heading}\n\n`kickstart`, `impl-guide`\n\n"
+                    f"## Elsewhere\n\nsee `{omitted}-phase-contract.py`\n",
+                    encoding="utf-8",
+                )
+            for document in SKILL_INVENTORY_REGIONS:
+                with self.subTest(document=document):
+                    region = read_skill_inventory_region(root, document)
+                    self.assertNotIn(omitted, region)
+
+    def test_a_skill_missing_from_one_documents_region_is_detected(self) -> None:
+        # Paired non-vacuity: each document in turn drops one derived skill name from
+        # its own region, and the reader must report exactly that omission.
+        skills = read_discovered_skills(ROOT)
+        omitted = sorted(skills)[0]
+        for divergent in SKILL_INVENTORY_REGIONS:
+            with self.subTest(divergent=divergent), TemporaryDirectory() as directory:
+                root = Path(directory)
+                for document, heading in SKILL_INVENTORY_REGIONS.items():
+                    present = skills - ({omitted} if document == divergent else set())
+                    body = ", ".join(f"`{name}`" for name in sorted(present))
+                    (root / document).write_text(
+                        f"# doc\n\n{heading}\n\n{body}\n\n## Next\n\nmore\n",
+                        encoding="utf-8",
+                    )
+                region = read_skill_inventory_region(root, divergent)
+                missing = {name for name in skills if name not in region}
+                self.assertEqual(missing, {omitted})
 
     def test_tools_readme_separates_general_support_from_native_coverage(self) -> None:
         text = TOOLS_README.read_text(encoding="utf-8")

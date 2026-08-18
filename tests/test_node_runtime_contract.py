@@ -164,6 +164,49 @@ class WorkflowNodePinTests(unittest.TestCase):
         self.assertEqual(setup_steps[0]["with"]["node-version"], "22")
 
 
+class JobTimeoutBoundTests(unittest.TestCase):
+    """CR-49: every job carries `timeout-minutes` so a hung `npm ci`, a wedged `git`
+    inside the guard, or a spinning Node test cannot hold `ubuntu-latest`'s 6-hour
+    default. Read from the same parsed per-job map `WorkflowNodePinTests` uses, so a
+    job renamed or added there is covered here without a second parse.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.jobs: dict[str, object] = yaml.safe_load(
+            WORKFLOW.read_text(encoding="utf-8")
+        )["jobs"]
+
+    def _unbounded_jobs(self, jobs: dict[str, object]) -> list[str]:
+        return sorted(
+            name
+            for name, config in jobs.items()
+            if not isinstance(config, dict)
+            or not isinstance(config.get("timeout-minutes"), int)
+            or isinstance(config.get("timeout-minutes"), bool)
+            or config["timeout-minutes"] <= 0
+        )
+
+    def test_every_job_carries_a_positive_timeout_minutes(self) -> None:
+        unbounded = self._unbounded_jobs(self.jobs)
+        self.assertEqual(
+            unbounded, [], f"jobs without a positive timeout-minutes: {unbounded}"
+        )
+
+    def test_removing_a_jobs_timeout_minutes_reddens_the_contract(self) -> None:
+        for job_name in sorted(self.jobs):
+            with self.subTest(job=job_name):
+                mutated = {
+                    name: (
+                        {k: v for k, v in config.items() if k != "timeout-minutes"}
+                        if name == job_name
+                        else config
+                    )
+                    for name, config in self.jobs.items()
+                }
+                self.assertIn(job_name, self._unbounded_jobs(mutated))
+
+
 class RequiredMajorConstantTests(unittest.TestCase):
     def test_required_major_matches_the_documented_precondition(self) -> None:
         self.assertEqual(REQUIRED_NODE_MAJOR, 22)

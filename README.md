@@ -17,7 +17,7 @@ generated receipt is persisted.
 | Product review | `product-review`, `ux-review`, `conversion-review`, `legal-review`, `vault-review` |
 | Design | `design-prototype` |
 | Consolidation | `merge-reviews`, `open-threads` |
-| Delivery | `impl-guide`, `start-impl`, `impl-verify`, `outcome-review` |
+| Delivery | `impl-guide`, `start-impl`, `impl-verify`, `outcome-review`, `review-cycle` |
 | Context | `session-wrap-up`, `brain-memory` |
 
 `design-prototype` is a build skill with its own tested HTML ↔ editable `.fig` tooling. The
@@ -83,8 +83,10 @@ machine the documented instruction succeeds while the guard still will not start
 - `~/.claude/skills/`
 - `~/.codex/skills/`
 
-It updates only links already owned by this repository. `./uninstall.sh` removes only those
-owned links.
+It replaces its own links and any dangling link in the slot; it never touches a foreign link
+that still resolves. `./uninstall.sh` removes those same links, plus a dangling link whose dead
+target's basename still matches the skill name — one recorded under a different name is left
+untouched.
 
 ## Structure
 

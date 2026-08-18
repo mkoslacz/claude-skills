@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -15,6 +17,7 @@ concurrency:
 jobs:
   markdown-toolkit:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
       COVERAGE_FILE: ${{ runner.temp }}/.coverage
@@ -84,6 +87,7 @@ jobs:
 
   prototype-tools:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
