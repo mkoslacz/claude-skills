@@ -32,7 +32,7 @@
     "firebase-admin": "^14.2.0",
     "kiwi-schema": "^0.5.0",
     "pako": "^3.0.1",
-    "puppeteer-core": "^25.4.0"
+    "puppeteer-core": "^25.7.0"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.1",
