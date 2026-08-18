@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { ConverterPolicyError, describeUntrustedValue, resolveContainedPath } = require('./converter-policy.js');
 const {
   GENERATED_SCHEMA,
   ImplementationSpecError,
@@ -156,17 +157,25 @@ function validateMatrix(matrix, root) {
   return matrix;
 }
 
+// Containment is converter-policy.js's decision, not this tool's. The prefix
+// comparison that used to live here was the less strict variant that module's
+// docstring says a converter must not invent: no realpath, so a symlink inside the
+// prototype root that pointed outside it was accepted, and the accepted path then
+// reached page.goto() and page.screenshot() in captureEntries.
+//
+// Only the error contract stays local, because it is a caller contract rather than a
+// policy: validateMatrix accumulates one message per screen and reports them all, so
+// the boundary's throw is translated back into a push, never allowed to abort the
+// first time a matrix names a bad screen. The refused value is echoed through the
+// boundary's own untrusted-value formatter, since it reaches a terminal.
 function safeScreenPath(root, screen, label, errors) {
-  if (path.isAbsolute(screen)) {
-    errors.push(label + ' screen must be relative: "' + screen + '"');
+  try {
+    return resolveContainedPath(root, screen, label + ' screen', { fs, path });
+  } catch (error) {
+    if (!(error instanceof ConverterPolicyError)) throw error;
+    errors.push(error.message + ': ' + describeUntrustedValue(screen));
     return null;
   }
-  const resolved = path.resolve(root, screen);
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-    errors.push(label + ' screen escapes the prototype root: "' + screen + '"');
-    return null;
-  }
-  return resolved;
 }
 
 function queryForState(state, extra) {
@@ -380,9 +389,20 @@ async function captureEntries(entries, root, outFile, dependencies = {}) {
             captureTimeout,
             'capture ' + entry.id + ' ' + screen.screen
           );
-          await page.evaluate(() => document.fonts && document.fonts.ready);
-          const height = await page.evaluate(() =>
-            Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
+          // Both evaluations run in the page the goto and screenshot around them
+          // already bound. Unwrapped they fall back to puppeteer-core's default
+          // protocolTimeout of 180 s — twice this tool's own per-capture budget — so a
+          // page whose fonts never settle or whose layout never resolves hangs the
+          // whole capture instead of failing it.
+          await timeout(
+            page.evaluate(() => document.fonts && document.fonts.ready),
+            captureTimeout,
+            'capture ' + entry.id + ' ' + screen.screen
+          );
+          const height = await timeout(
+            page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)),
+            captureTimeout,
+            'capture ' + entry.id + ' ' + screen.screen
           );
           // This is the Puppeteer equivalent of an explicit --window-size=<width>,<height>.
           await page.setViewport({ width: screen.width, height: Math.max(1, Math.ceil(height)) });

@@ -8,6 +8,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { ConverterPolicyError, resolveContainedPath } = require('./converter-policy.js');
 const {
   ProductContractError,
   RECORD_COLLECTIONS,
@@ -68,19 +69,23 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Containment is converter-policy.js's decision. What stays here is only the error
+// class this tool's callers already catch: the boundary throws ConverterPolicyError,
+// and a caller matching on PATH_INVALID must not have to learn a second taxonomy to
+// keep working. The boundary's own reason — traversal, separator, escape, or a symlink
+// resolving outside the root — is what the operator reads, with the policy code
+// stripped because ImplementationSpecError adds its own. ConverterPolicyError builds
+// its message as `${code}: ${detail}`, which is what makes that offset exact.
+//
+// A failure that is not a policy refusal is a programming error here (a missing root,
+// say) and is rethrown untouched rather than relabelled as an invalid path.
 function contained(root, value, label) {
-  if (typeof value !== 'string' || value.trim() === '' || path.isAbsolute(value)) {
-    throw new ImplementationSpecError('PATH_INVALID', `${label} must be a non-empty relative path`);
+  try {
+    return resolveContainedPath(root, value, label, { fs, path });
+  } catch (error) {
+    if (!(error instanceof ConverterPolicyError)) throw error;
+    throw new ImplementationSpecError('PATH_INVALID', error.message.slice(error.code.length + 2));
   }
-  const normal = value.split(/[\\/]+/);
-  if (normal.some(part => part === '..')) {
-    throw new ImplementationSpecError('PATH_INVALID', `${label} must stay inside the prototype root`);
-  }
-  const resolved = path.resolve(root, value);
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-    throw new ImplementationSpecError('PATH_INVALID', `${label} escapes the prototype root`);
-  }
-  return resolved;
 }
 
 function loadManifest(root) {

@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { createCommentsStore, currentCommit } = require('../../comments.js');
-const { captureEntries } = require('../../build-usecases.js');
+const { ToolError, captureEntries } = require('../../build-usecases.js');
 
 function timestamp(value) {
   return { toDate: () => new Date(value) };
@@ -150,7 +150,7 @@ test('currentCommit delegates only to the injected Git seam', () => {
   ]);
 });
 
-test('captureEntries drives a fake browser without launching Chrome', async t => {
+function captureHarness(t, page) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'design-prototype-tools-test-'));
   t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
   const chrome = path.join(directory, 'fake-chrome');
@@ -159,8 +159,85 @@ test('captureEntries drives a fake browser without launching Chrome', async t =>
   fs.mkdirSync(root);
   const output = path.join(root, 'docs', 'usecases.md');
   const events = [];
+  const browser = {
+    close: async () => events.push('browser.close'),
+    newPage: async () => page(events),
+  };
+  return {
+    chrome,
+    events,
+    root,
+    run: () =>
+      captureEntries(
+        [
+          {
+            id: 'checkout',
+            screens: [{ screen: 'checkout.html', viewport: 'desktop', width: 1280 }],
+            state: { language: 'en' },
+          },
+        ],
+        root,
+        output,
+        {
+          captureTimeoutMs: 50,
+          chrome,
+          loadPuppeteer: () => ({
+            launch: async options => {
+              events.push(`browser.launch:${options.executablePath}`);
+              return browser;
+            },
+          }),
+        }
+      ),
+  };
+}
+
+// The font-readiness and scroll-height evaluations sit between two timeout-wrapped
+// neighbours. Unwrapped they inherit puppeteer's 180 s protocolTimeout instead of the
+// per-capture budget, so a page that never settles hangs the tool rather than failing
+// it. Each evaluation is stalled on its own, so wrapping only the first cannot pass.
+//
+// The 50 ms capture budget is what the assertion reads; the 5 s per-test bound is what
+// makes an unwrapped evaluation a RED run rather than a stalled one — a bare `await` on
+// a promise that never settles has nothing left to time it out, so without this the
+// regression this test exists to catch would hang `node --test` instead of failing it.
+for (const [order, description] of [
+  [1, 'the font-readiness evaluation'],
+  [2, 'the scroll-height evaluation'],
+]) {
+  test(`captureEntries bounds ${description} by the per-capture timeout`, { timeout: 5000 }, async t => {
+    let evaluateCount = 0;
+    // The stall outlives every bound in play and holds the event loop open while it
+    // does. A bare `new Promise(() => {})` would let the loop drain instead, and the
+    // runner would report the regression as three cancelled siblings rather than as
+    // this one test exceeding its own bound.
+    const pending = [];
+    t.after(() => pending.forEach(clearTimeout));
+    const stall = () => new Promise(resolve => pending.push(setTimeout(resolve, 60000)));
+    const harness = captureHarness(t, events => ({
+      close: async () => events.push('page.close'),
+      evaluate: async () => {
+        evaluateCount += 1;
+        if (evaluateCount === order) return stall();
+        return evaluateCount === 2 ? 420 : undefined;
+      },
+      goto: async url => events.push(`page.goto:${url}`),
+      screenshot: async options => fs.writeFileSync(options.path, 'fake-png'),
+      setViewport: async viewport => events.push(`page.viewport:${viewport.width}x${viewport.height}`),
+    }));
+
+    await assert.rejects(harness.run(), error => {
+      assert.ok(error instanceof ToolError, String(error));
+      assert.match(error.message, /^capture checkout checkout\.html timed out after 50 ms$/);
+      return true;
+    });
+    assert.equal(evaluateCount, order);
+  });
+}
+
+test('captureEntries drives a fake browser without launching Chrome', async t => {
   let evaluateCount = 0;
-  const page = {
+  const harness = captureHarness(t, events => ({
     close: async () => events.push('page.close'),
     evaluate: async () => {
       evaluateCount += 1;
@@ -169,33 +246,10 @@ test('captureEntries drives a fake browser without launching Chrome', async t =>
     goto: async url => events.push(`page.goto:${url}`),
     screenshot: async options => fs.writeFileSync(options.path, 'fake-png'),
     setViewport: async viewport => events.push(`page.viewport:${viewport.width}x${viewport.height}`),
-  };
-  const browser = {
-    close: async () => events.push('browser.close'),
-    newPage: async () => page,
-  };
+  }));
+  const { chrome, events, root } = harness;
 
-  const captures = await captureEntries(
-    [
-      {
-        id: 'checkout',
-        screens: [{ screen: 'checkout.html', viewport: 'desktop', width: 1280 }],
-        state: { language: 'en' },
-      },
-    ],
-    root,
-    output,
-    {
-      captureTimeoutMs: 50,
-      chrome,
-      loadPuppeteer: () => ({
-        launch: async options => {
-          events.push(`browser.launch:${options.executablePath}`);
-          return browser;
-        },
-      }),
-    }
-  );
+  const captures = await harness.run();
 
   const target = captures.get('checkout\0checkout.html');
   assert.ok(target);

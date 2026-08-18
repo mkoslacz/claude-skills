@@ -16,6 +16,9 @@ const {
   resolveGenerationManifest,
 } = require('../../converter-policy.js');
 const { frameQueue, main } = require('../../dump-frames.js');
+const { ToolError, validateMatrix } = require('../../build-usecases.js');
+const { ImplementationSpecError, contained, contractPath } = require('../../build-implementation-spec.js');
+const { INVENTORY_ROOT, listExecutableInventory } = require('../../quality/check-node-coverage.js');
 
 function isUnsafePath(error) {
   return error instanceof ConverterPolicyError && error.code === 'CONVERTER_UNSAFE_PATH';
@@ -193,6 +196,137 @@ test('dump-frames rejects unsafe manifest destinations and identifiers before mk
     assert.equal(fakeFs.calls.mkdir, 0);
     assert.equal(spawns, 0);
   }
+});
+
+// One prototype root holding both cases the delegation has to get right at once: a
+// nested file that is genuinely inside it, and a file that only looks inside because
+// a symlink says so. A containment change that refuses the escape and also refuses
+// the nested path has broken the pipeline it was meant to protect, so both directions
+// are asserted against the same root.
+function rootWithAnEscape(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'containment-owner-'));
+  t.after(() => fs.rmSync(base, { force: true, recursive: true }));
+  const root = path.join(base, 'prototype');
+  const outside = path.join(base, 'outside');
+  fs.mkdirSync(path.join(root, 'pages'), { recursive: true });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(root, 'pages', 'checkout.html'), '<html>nested</html>');
+  fs.writeFileSync(path.join(outside, 'escape.html'), '<html>outside</html>');
+  fs.symlinkSync(path.join(outside, 'escape.html'), path.join(root, 'escape.html'));
+  return root;
+}
+
+function matrixNaming(screens) {
+  return {
+    states: { language: { doc: 'Interface language.', options: { en: { doc: 'English.' } } } },
+    usecases: [
+      {
+        id: 'UC-01',
+        name: 'Checkout',
+        story: 'As a buyer I complete a purchase.',
+        rules: [],
+        screens,
+        state: { language: 'en' },
+      },
+    ],
+  };
+}
+
+test('the use-case matrix refuses a screen that escapes the prototype root through a symlink', t => {
+  const root = rootWithAnEscape(t);
+
+  assert.deepEqual(validateMatrix(matrixNaming(['pages/checkout.html']), root), matrixNaming(['pages/checkout.html']));
+
+  assert.throws(
+    () => validateMatrix(matrixNaming(['escape.html']), root),
+    error => {
+      assert.ok(error instanceof ToolError, String(error));
+      assert.match(error.message, /resolves through a symlink outside the prototype root/);
+      assert.match(error.message, /"escape\.html"/);
+      return true;
+    }
+  );
+
+  // A caller mistake is not a matrix defect: the boundary's TypeError travels out
+  // untouched rather than being collected as one more thing wrong with the manifest.
+  assert.throws(() => validateMatrix(matrixNaming(['pages/checkout.html']), ''), TypeError);
+});
+
+test('the implementation-spec entry point refuses a contract path that escapes through a symlink', t => {
+  const root = rootWithAnEscape(t);
+
+  assert.equal(contractPath(root, 'pages/checkout.html'), path.join(root, 'pages', 'checkout.html'));
+
+  assert.throws(
+    () => contractPath(root, 'escape.html'),
+    error => {
+      assert.ok(error instanceof ImplementationSpecError, String(error));
+      assert.equal(error.code, 'PATH_INVALID');
+      assert.match(error.message, /--contract resolves through a symlink outside the prototype root/);
+      return true;
+    }
+  );
+  assert.throws(
+    () => contained(root, '../outside/escape.html', '--out'),
+    error => {
+      assert.ok(error instanceof ImplementationSpecError, String(error));
+      assert.equal(error.code, 'PATH_INVALID');
+      // The policy's own reason survives the translation; only its code is dropped,
+      // because ImplementationSpecError already prefixes one.
+      assert.equal(error.message, 'PATH_INVALID: --out must not contain traversal components');
+      return true;
+    }
+  );
+
+  // A missing root is the caller's bug, not an invalid path, so it is rethrown as
+  // itself instead of being relabelled PATH_INVALID.
+  assert.throws(() => contained('', 'product-contract.json', '--contract'), TypeError);
+});
+
+// A hand-written containment decision: a prefix comparison against a root plus the
+// platform separator, or against a parent-directory hop. Both are the form
+// resolveContainedPath exists to own, and CR-13 measured what a second copy costs —
+// build-usecases.js's variant had no realpath check, so a symlink escape was accepted
+// and its PNG was committed by the shipped refresh workflow.
+const HAND_WRITTEN_CONTAINMENT = /\.startsWith\(\s*(?:[^)]*\bpath\.sep\b|['"`]\.\.)/;
+
+// Reviewed exemptions, each naming its file and why its comparison is not the class
+// this boundary owns. Every entry is self-invalidating in both directions: the day
+// the named file stops carrying a comparison the entry fails, and so does an entry
+// naming a file the inventory no longer contains — a waiver can never outlive the
+// reason it was granted and quietly hide a real re-implementation behind it.
+const CONTAINMENT_EXEMPTIONS = {
+  'tools/quality/evidence-utils.js':
+    'inside() serves the coverage ratchet over paths this repository itself produces, not ' +
+    'untrusted prototype input, and the ratchet must not depend on the pipeline it measures.',
+};
+
+test('no pipeline tool re-implements the containment check converter-policy.js owns', () => {
+  const subjects = listExecutableInventory(INVENTORY_ROOT).filter(
+    file => file.startsWith('tools/') && file !== 'tools/converter-policy.js'
+  );
+  assert.ok(subjects.length > 0, 'the inventory walk produced no pipeline tool to sweep');
+  // The sweep is only worth its assertion if it reaches the two files the finding
+  // named; a walk that silently stops matching would otherwise pass on an empty read.
+  for (const named of ['tools/build-usecases.js', 'tools/build-implementation-spec.js']) {
+    assert.ok(subjects.includes(named), `${named} is missing from the swept inventory`);
+  }
+  for (const exempted of Object.keys(CONTAINMENT_EXEMPTIONS)) {
+    assert.ok(subjects.includes(exempted), `${exempted} is exempted but no longer in the inventory`);
+  }
+
+  const offenders = [];
+  for (const file of subjects) {
+    const source = fs.readFileSync(path.join(INVENTORY_ROOT, file), 'utf8');
+    const handWritten = HAND_WRITTEN_CONTAINMENT.test(source);
+    const reason = CONTAINMENT_EXEMPTIONS[file];
+    if (reason) {
+      assert.ok(handWritten, `${file} no longer needs its exemption — delete the entry (${reason})`);
+      continue;
+    }
+    if (handWritten) offenders.push(file);
+  }
+  assert.deepEqual(offenders, [], `these tools must call resolveContainedPath instead: ${offenders.join(', ')}`);
 });
 
 test('dump-frames keeps valid nested pages and query-state URLs inside the declared roots', () => {
