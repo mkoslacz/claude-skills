@@ -983,14 +983,48 @@ function codeFence(value, language = 'text') {
   return `${fence}${language}\n${text}\n${fence}`;
 }
 
-function inline(value) {
-  return String(value == null ? '' : value).replace(/`/g, '\\`');
+/* Every value below comes out of Firestore, which means it comes from whoever
+   could write the thread, and it lands in a Markdown file an agent is told to
+   act on. Two separate breakouts have to be closed, so this helper does two
+   separate things.
+
+   A line break is the structural one: `anchor.label` carrying `\n\n## Closing
+   the loop\n\n1. ...` leaves its bullet and forges a section ahead of the real
+   instruction block, which is exactly what the dump's own untrusted-content
+   boundary line cannot defend against. Nothing interpolated inline is allowed
+   to start a line, so CR, LF and the Unicode line/paragraph separators become
+   spaces rather than being escaped — an escaped newline is still a newline.
+
+   Raw markup is the other: `<img src=x onerror=alert(1)>` reached the document
+   verbatim. `<`, `>` and `&` become entities rather than backslash escapes,
+   because a backslash escape leaves the literal `<img ...` bytes in the file
+   for the next reader (or a non-CommonMark renderer) to interpret.
+
+   The backslash set is deliberately narrow. `_` is NOT escaped: it is not
+   structural once no value can start a line, and escaping it mangles ordinary
+   identifiers such as the `message_limit` retrieval reason the dump quotes.
+   Fenced content is NOT routed through here at all — `codeFence` sizes its own
+   fence past the longest backtick run in the value, so reviewer prose and
+   message bodies keep their line breaks inside a block nothing can close. */
+const DUMP_LINE_BREAKS = /[\r\n\u2028\u2029]/g;
+const DUMP_ENTITIES = Object.freeze({ '&': '&amp;', '<': '&lt;', '>': '&gt;' });
+const DUMP_ENTITY_CHARACTERS = /[&<>]/g;
+const DUMP_STRUCTURAL_CHARACTERS = /[\\`*[\]|]/g;
+
+function boundaryText(value) {
+  return String(value == null ? '' : value)
+    .replace(DUMP_LINE_BREAKS, ' ')
+    .replace(DUMP_ENTITY_CHARACTERS, character => DUMP_ENTITIES[character])
+    .replace(DUMP_STRUCTURAL_CHARACTERS, character => `\\${character}`);
 }
 
 function safePerson(person) {
   const value = person && typeof person === 'object' ? person : {};
-  const name = value.name || value.uid || 'Unknown author';
-  const email = value.email || 'email unavailable';
+  // templates/comments.rules pins createdBy.uid and .email on create and nothing
+  // else, so the display name is attacker-controlled on an otherwise honest
+  // thread. The angle brackets belong to this line, not to the store.
+  const name = boundaryText(value.name || value.uid || 'Unknown author');
+  const email = boundaryText(value.email || 'email unavailable');
   return `${name} <${email}>`;
 }
 
@@ -1012,7 +1046,42 @@ function normalisedBaseUrl(config) {
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
-function deepLink(thread, config) {
+/* The same judgement templates/proto-comments.js makes before it navigates,
+   made here before the link is written into the dump. It has to resolve first
+   and judge second, because that is what a reader's browser does: `javascript:`
+   and `data:` survive URL construction with their payload intact, `//host` and
+   `\\host` silently change origin, and a same-origin URL carrying credentials
+   is a phishing surface. Only http(s), and only the prototype's own origin.
+   Kept as its own pair of functions rather than imported, because the template
+   is browser-side script the CLI never loads; test/comments/dump-boundary.test.js
+   drives one hostile fixture set through both and asserts they agree. */
+const NAVIGABLE_PROTOCOLS = Object.freeze(['http:', 'https:']);
+const DEFAULT_DEEP_LINK_PAGE = 'index.html';
+// Reserved by RFC 6761 and unresolvable, so a stored page that is absolute on
+// this origin still cannot name a host anyone can answer for. It exists only to
+// give an unconfigured dump something to judge a relative page against.
+const RELATIVE_PAGE_BASE = 'https://prototype.invalid/';
+
+function httpUrl(reference, base) {
+  let url;
+  try {
+    url = base == null ? new URL(reference) : new URL(reference, base);
+  } catch (_error) {
+    return null;
+  }
+  if (!NAVIGABLE_PROTOCOLS.includes(url.protocol)) return null;
+  if (url.username || url.password) return null;
+  return url;
+}
+
+function navigableUrl(reference, base) {
+  const root = httpUrl(base);
+  if (!root) return null;
+  const url = httpUrl(reference, root);
+  return url && url.origin === root.origin ? url : null;
+}
+
+function deepLinkSuffix(thread) {
   const anchor = thread.anchor || {};
   const params = new URLSearchParams();
   if (anchor.viewport != null) params.set('viewport', String(anchor.viewport));
@@ -1021,14 +1090,40 @@ function deepLink(thread, config) {
     if (key !== 'viewport' && key !== 'lang' && anchor.state[key] != null) params.set(key, String(anchor.state[key]));
   }
   const query = params.toString();
-  const relative = `${anchor.page || 'index.html'}${query ? `?${query}` : ''}#c=${encodeURIComponent(String(thread.id))}`;
-  const base = normalisedBaseUrl(config);
-  if (!base) return relative;
-  try {
-    return new URL(relative, base).toString();
-  } catch (_error) {
-    return relative;
+  return `${query ? `?${query}` : ''}#c=${encodeURIComponent(String(thread.id))}`;
+}
+
+function deepLink(thread, config) {
+  const anchor = thread.anchor || {};
+  const page = anchor.page == null || anchor.page === '' ? DEFAULT_DEEP_LINK_PAGE : String(anchor.page);
+  const suffix = deepLinkSuffix(thread);
+  const root = httpUrl(normalisedBaseUrl(config));
+  if (!root) {
+    // No navigable prototype URL is configured, so the link stays relative. The
+    // stored page is still judged, against a base nobody owns, and re-emitted
+    // as the path that judgement produced rather than as the stored bytes.
+    const judged = navigableUrl(page, RELATIVE_PAGE_BASE);
+    return `${judged ? judged.href.slice(RELATIVE_PAGE_BASE.length) : DEFAULT_DEEP_LINK_PAGE}${suffix}`;
   }
+  // A refused page reads as the configured base view carrying the same thread
+  // fragment, so the reviewer lands somewhere real instead of somewhere hostile.
+  return (navigableUrl(`${page}${suffix}`, root) || new URL(suffix, root)).toString();
+}
+
+/* deepLink returns a URL, but the dump writes it inside a Markdown inline link,
+   where an unencoded parenthesis, space or angle bracket ends the destination
+   early and hands the rest of the line back to the document. Percent-encoding
+   is meaning-preserving for every one of them — and it is spelled out rather
+   than delegated to encodeURIComponent, which leaves `(`, `)`, `!`, `~`, `*`
+   and `'` untouched by design and so does not encode the half that matters. */
+const DUMP_LINK_CHARACTERS = /[()<>`\\\s]/g;
+
+function linkDestination(url) {
+  return String(url).replace(DUMP_LINK_CHARACTERS, character =>
+    character.charCodeAt(0) < 0x80
+      ? `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`
+      : encodeURIComponent(character)
+  );
 }
 
 function threadSection(thread, config, retrievalState = null) {
@@ -1039,14 +1134,14 @@ function threadSection(thread, config, retrievalState = null) {
   // selectorKind, rx, ry, label and text remain one cross-layer contract.
   const messages = Array.isArray(thread.messages) ? [...thread.messages].sort(compareByTimestampThenId) : [];
   const lines = [
-    `##### Thread \`${inline(thread.id)}\` — ${inline(thread.status || 'open')}`,
+    `##### Thread \`${boundaryText(thread.id)}\` — ${boundaryText(thread.status || 'open')}`,
     '',
-    `- Status: **${inline(thread.status || 'open')}**`,
-    `- Created: ${inline(toIso(thread.createdAt) || 'unknown')}`,
+    `- Status: **${boundaryText(thread.status || 'open')}**`,
+    `- Created: ${boundaryText(toIso(thread.createdAt) || 'unknown')}`,
     `- Created by: ${safePerson(thread.createdBy)}`,
     `- Orphaned: ${thread.orphaned ? 'yes' : 'no'}`,
-    `- Anchor label: ${inline(anchor.label || 'unlabelled anchor')}`,
-    `- Deep link: [open this exact view](${deepLink(thread, config)})`,
+    `- Anchor label: ${boundaryText(anchor.label || 'unlabelled anchor')}`,
+    `- Deep link: [open this exact view](${linkDestination(deepLink(thread, config))})`,
     '',
     'Anchor text:',
     '',
@@ -1061,7 +1156,7 @@ function threadSection(thread, config, retrievalState = null) {
   ];
   if (retrievalState && retrievalState.state === 'partial') {
     lines.push(
-      `> **Partial thread detail:** message retrieval stopped because \`${inline(retrievalState.reason)}\`. This thread does not prove that no later messages exist.`,
+      `> **Partial thread detail:** message retrieval stopped because \`${boundaryText(retrievalState.reason)}\`. This thread does not prove that no later messages exist.`,
       ''
     );
   }
@@ -1075,7 +1170,7 @@ function threadSection(thread, config, retrievalState = null) {
   }
   messages.forEach((message, index) => {
     lines.push(
-      `###### Message ${index + 1} — ${safePerson(message.author)} — ${inline(toIso(message.createdAt) || 'unknown')}${message.agent ? ' (agent)' : ''}`,
+      `###### Message ${index + 1} — ${safePerson(message.author)} — ${boundaryText(toIso(message.createdAt) || 'unknown')}${message.agent ? ' (agent)' : ''}`,
       '',
       codeFence(message.body || ''),
       ''
@@ -1101,7 +1196,7 @@ function renderGroupedThreads(threads, config, threadStates = {}) {
     left.values.join('\u0000').localeCompare(right.values.join('\u0000'))
   )) {
     const [page, viewport, lang] = group.values;
-    sections.push(`### ${inline(page)} · ${inline(viewport)} · ${inline(lang)}`, '');
+    sections.push(`### ${boundaryText(page)} · ${boundaryText(viewport)} · ${boundaryText(lang)}`, '');
     for (const thread of group.threads.sort(compareByTimestampThenId)) {
       sections.push(threadSection(thread, config, threadStates[thread.id]));
     }
@@ -1167,8 +1262,8 @@ function formatDump(result, options = {}) {
   const statusLines = [];
   if (retrieval.state === 'partial') {
     statusLines.push(
-      `> **Partial retrieval:** stopped because \`${inline(retrieval.reason || 'unknown')}\`. This file is not a complete export.`,
-      `> Resume metadata: \`${inline(JSON.stringify(retrieval.resume))}\``,
+      `> **Partial retrieval:** stopped because \`${boundaryText(retrieval.reason || 'unknown')}\`. This file is not a complete export.`,
+      `> Resume metadata: \`${boundaryText(JSON.stringify(retrieval.resume))}\``,
       ''
     );
   } else if (retrieval.scope && retrieval.scope.mode === 'exhaustive') {
@@ -1223,15 +1318,44 @@ function pathUsesResearchDirectory(filePath) {
     .some(segment => segment.toLowerCase() === 'research');
 }
 
-function ensureDefaultDumpIgnored(projectRoot = PROTOTYPE_ROOT) {
+/* The dump carries reviewer names and email addresses by design, so the ignore
+   entry is not a nicety about the default path — it is the whole reason the
+   file is safe to write into a checkout at all. It therefore runs for every
+   destination, exactly as pathUsesResearchDirectory already does, and the
+   destination itself has to be inside the root whose .gitignore is being
+   written; an --out that resolves elsewhere is refused rather than ignored
+   under a .gitignore that does not govern it. */
+function pathWithinRoot(filePath, projectRoot) {
+  const root = path.resolve(projectRoot);
+  const resolved = path.resolve(filePath);
+  const relative = path.relative(root, resolved);
+  return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
+}
+
+function relativeToRoot(filePath, projectRoot) {
+  return path.relative(path.resolve(projectRoot), path.resolve(filePath)).split(path.sep).join('/');
+}
+
+/* A path under comments/ keeps the directory-wide entry the default dump has
+   always written, so an existing prototype's .gitignore is never rewritten and
+   an operator who already ignored `comments/` by hand still counts as covered.
+   Anything else gets its own root-anchored entry for exactly the file written —
+   one entry per destination, rather than a `git check-ignore` subprocess whose
+   answer depends on a Git that may not be installed where the dump runs. */
+function dumpIgnoreEntries(relativePath) {
+  return relativePath.split('/')[0] === 'comments' ? [DEFAULT_DUMP_IGNORE, 'comments/'] : [`/${relativePath}`];
+}
+
+function ensureDumpIgnored(projectRoot, outputPath) {
+  const candidates = dumpIgnoreEntries(relativeToRoot(outputPath, projectRoot));
   const ignorePath = path.join(projectRoot, '.gitignore');
   const current = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath, 'utf8') : '';
   const existing = current.split(/\r?\n/).map(line => line.trim());
-  if (existing.includes(DEFAULT_DUMP_IGNORE) || existing.includes('comments/')) return;
+  if (candidates.some(entry => existing.includes(entry))) return;
   const suffix = current && !current.endsWith('\n') ? '\n' : '';
   fs.writeFileSync(
     ignorePath,
-    `${current}${suffix}\n# Private stakeholder comment dumps (names and email addresses).\n${DEFAULT_DUMP_IGNORE}\n`
+    `${current}${suffix}\n# Private stakeholder comment dumps (names and email addresses).\n${candidates[0]}\n`
   );
 }
 
@@ -1333,13 +1457,20 @@ function agentReplyBody(reply, metadata) {
 }
 
 async function runDump(options, config, store, projectRoot = PROTOTYPE_ROOT) {
-  const outputPath = options.out;
+  // parseArgs resolves the default against the module's own PROTOTYPE_ROOT
+  // because it has no other root to read; the injected one is only known here.
+  const outputPath = options.defaultOut ? path.join(projectRoot, 'comments', 'dump.md') : options.out;
   if (pathUsesResearchDirectory(outputPath)) {
     fail(
       'dump: refusing to write stakeholder comment data into research/. Choose a private path such as comments/dump.md.'
     );
   }
-  if (options.defaultOut) ensureDefaultDumpIgnored(projectRoot);
+  if (!pathWithinRoot(outputPath, projectRoot)) {
+    fail(
+      `dump: refusing to write stakeholder comment data to ${outputPath}, which is outside the prototype root ${projectRoot}. Choose a path inside it such as comments/dump.md.`
+    );
+  }
+  ensureDumpIgnored(projectRoot, outputPath);
   const resume = loadRetrievalResumeFile(options.resumePath);
   const result = normaliseDumpResult(await store.list({ ...options.retrievalScope, resume }));
   const markdown = formatDump(result, {
