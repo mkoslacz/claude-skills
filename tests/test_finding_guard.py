@@ -232,6 +232,241 @@ No new findings beyond the `docs/impl-guides/guide.md#IMPL-01` regression.
 
 ## Handoff"""
 
+# IV-01's own shape, in the direction the repository chose: a `Read how` cell
+# whose shell pipeline is written with the entity the two skills now mandate.
+# `&#124;` carries no pipe character, so the four-column row parses as four and
+# the value column keeps its own value.
+ENTITY_PIPE_EFFECTS = """# Review with a pipelined reading
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/review.md#CR-01` | escaped-pipe rows | `grep -c x file &#124; wc -l` | 219 |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+# CR-55's own shape: a lowercase first cell. `FINDING_ID` and `ANY_ID` are both
+# case-sensitive, so the row minted no identity AND the Handoff `Scope`
+# cross-check found nothing to complain about — the finding vanished silently.
+# The correctly-cased row beside it is the control.
+CASE_VARIANT_FINDINGS = """# Review with one lowercase ID
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | correctly cased |
+| cr-07 | medium | lowercase |
+| Iv-09 | low | mixed case |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, cr-07, Iv-09`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+# The shape the Handoff cross-check already catches, kept as-is: `**CR-07**` is
+# not the token, so this check must stay silent and leave that refusal alone.
+BOLD_CELL_FINDINGS = """# Review with a bold first cell
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | correctly cased |
+| **CR-07** | medium | bold, not the bare token |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-07`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+# A lowercase row inside a fenced block: quoted text mints nothing, so it must
+# not be named either.
+QUOTED_CASE_VARIANT = """# Findings quote with a lowercase row
+
+```markdown
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| cr-77 | critical | quoted, not emitted |
+```
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# One artifact that mints its own card and *also* verifies another guide's.
+# The refusal must reach only the self-referencing row: a blanket refusal of the
+# whole table would satisfy every other assertion here and break real reports.
+MIXED_VERIFICATION_GUIDE = """# Guide that verifies one card independently and one of its own
+
+### IMPL-02: Two
+**Source:** `docs/audits/review.md#CR-02`
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | independent |
+| `docs/impl-guides/second.md#IMPL-02` | verified | its own |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/second.md`
+"""
+
+ONE_CARD_GUIDE = """# Guide with a single card
+
+### IMPL-01: One
+**Source:** `docs/audits/review.md#CR-01`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+# CR-07's own shape: the card names one source and *disclaims* the other in
+# prose. Reading the whole card body planned the disclaimed finding, so one
+# `verified` outcome closed it and `open` printed `0 / 2`.
+DISCLAIMING_GUIDE = """# Guide whose prose disclaims a finding
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+This card deliberately does *not* address `docs/audits/review.md#CR-02`.
+
+**Files:** `docs/audits/review.md`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+VERIFIED_ONE_CARD = """# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | test:first |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#IMPL-01`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+# The abbreviated continuation form on one line, and the same list soft-wrapped
+# across two — both must still plan both findings.
+ABBREVIATED_SOURCE_GUIDE = """# Guide using the abbreviated source form
+
+### IMPL-01: Both on one line
+**Source:** `docs/audits/review.md#CR-01`, `#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+WRAPPED_SOURCE_GUIDE = """# Guide whose source list soft-wraps
+
+### IMPL-01: Both, wrapped
+**Source:** `docs/audits/review.md#CR-01`,
+`#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+# No `**Source:**` field at all — the refs live only in prose.
+SOURCELESS_GUIDE = """# Guide with no source field
+
+### IMPL-01: First
+It is about `docs/audits/review.md#CR-01`, but says so nowhere structural.
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+# CR-08's own shape: one guide that both mints a card and marks it `verified`.
+# No implementation report and no second artifact exist anywhere, and before the
+# producer/consumer refusal this closed `CR-01` with `check` exiting 0.
+SELF_VERIFYING_GUIDE = """# Guide that verifies its own card
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | I checked my own work |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `verified`
+- Evidence: `none`
+- Next: `none`
+"""
+
+# The same collapse one step earlier, at the other outcome table.
+SELF_REPORTING_GUIDE = """# Guide that reports implementing its own card
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | I did it |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `implemented`
+- Evidence: `none`
+- Next: `/impl-verify docs/impl-guides/guide.md`
+"""
+
 # CR-32 fixtures: two guides, each with its own card named `IMPL-01`. Card IDs
 # are unique only within a guide, so this pair is the minimal reproduction of
 # the cross-guide bare-ID collision the finding describes.
@@ -2292,6 +2527,404 @@ class FindingGuardTests(unittest.TestCase):
                 if artifact.path == "docs/impl-guides/verify.md"
             )
             self.assertEqual(verification.verifications, {target: "verified"})
+
+    def test_a_backslash_does_not_escape_a_pipe_in_a_lifecycle_row(self) -> None:
+        """IV-01: the row parser splits on every pipe and unescapes nothing.
+
+        Both skills used to promise the opposite, so a row written to the
+        documented rule gained a column: `Read how` was truncated at the
+        escape, the pipeline's tail was promoted into `Value at emission`, the
+        real value was discarded, and the guard returned zero errors.
+
+        The repository chose to make the documentation true rather than the
+        parser, because teaching `_cells` the escape changes what 216 rows in
+        70 committed, immutable artifacts parse to — one of which loses a
+        `downgrade_refs` entry it has carried since it was committed. This
+        assertion is the half that keeps the promise from coming back.
+        """
+        row = r"| `docs/a.md#OP-01` | observable | grep x \| wc -l | 219 |"
+
+        cells = GUARD._cells(row)
+
+        self.assertEqual(len(cells), 5)
+        self.assertEqual(cells[2], "grep x \\")
+        self.assertEqual(cells[-1], "219")
+
+    def test_the_entity_spelling_keeps_a_four_column_effects_row_intact(self) -> None:
+        """End to end: `&#124;` is what a literal pipe is written as.
+
+        The entity carries no pipe character, so the row parses as the four
+        columns its header declares, `Read how` keeps the whole pipeline, and
+        `Value at emission` keeps its own value rather than the pipeline's
+        tail.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", ENTITY_PIPE_EFFECTS)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                analysis.artifacts[0].effects, ["docs/audits/review.md#CR-01"]
+            )
+
+            row = next(
+                line
+                for line in ENTITY_PIPE_EFFECTS.splitlines()
+                if "#CR-01" in line and line.startswith("|")
+            )
+            cells = GUARD._cells(row)
+
+            self.assertEqual(len(cells), 4)
+            self.assertEqual(cells[2], "`grep -c x file &#124; wc -l`")
+            self.assertEqual(cells[3], "219")
+
+    def test_both_delivery_skills_carry_the_same_literal_pipe_rule(self) -> None:
+        """The promise is deleted from both, in the same words, byte for byte.
+
+        Two skills stating one parser rule in two wordings is how the false
+        promise survived unnoticed in the first place, so the sentence is
+        asserted as one string against both files rather than paraphrased in
+        each.
+        """
+        sentence = (
+            "Write a literal `|` inside Target or Payload as the entity "
+            r"`&#124;`; `\|` is not honoured."
+        )
+        forbidden = "so it does not split the row"
+
+        for skill in ("start-impl", "impl-verify"):
+            with self.subTest(skill=skill):
+                text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+
+                self.assertIn(sentence, text)
+                self.assertNotIn(forbidden, text)
+                self.assertNotIn("is escaped as", text)
+
+    def test_analyze_states_its_contract_and_its_one_mutation(self) -> None:
+        """CR-39: the module's only in-place mutation was invisible and threefold.
+
+        `analyze` carried no docstring at all while rewriting
+        `artifact.decisions` at three separate points, each restating the same
+        rule in its own inline comment. The invariant is derived from the AST
+        rather than asserted as prose, so a fourth inline rewrite reddens this
+        the day it is written.
+        """
+        tree = ast.parse(
+            (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
+        )
+        analyze = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "analyze"
+        )
+        helper = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_strip_decisions"
+        )
+
+        self.assertIn("artifact.decisions", ast.get_docstring(analyze) or "")
+        self.assertIn("artifact.decisions", ast.get_docstring(helper) or "")
+        self.assertEqual(
+            [
+                node
+                for node in ast.walk(analyze)
+                if isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Attribute) and target.attr == "decisions"
+                    for target in node.targets
+                )
+            ],
+            [],
+        )
+        self.assertTrue(
+            any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_strip_decisions"
+                for node in ast.walk(analyze)
+            )
+        )
+
+    def test_stripping_decisions_preserves_the_surviving_order(self) -> None:
+        """`artifact.decisions` is a list whose order is consumed downstream.
+
+        Rebuilding it through a set would pass every membership assertion and
+        silently reorder what `_validate_scope` and `analyze` iterate.
+        """
+        artifact = GUARD.Artifact("docs/audits/review.md")
+        artifact.decisions = [
+            "docs/audits/review.md#CR-03",
+            "docs/audits/review.md#CR-01",
+            "docs/audits/review.md#CR-02",
+        ]
+
+        GUARD._strip_decisions(artifact, ["docs/audits/review.md#CR-01"])
+
+        self.assertEqual(
+            artifact.decisions,
+            ["docs/audits/review.md#CR-03", "docs/audits/review.md#CR-02"],
+        )
+
+        GUARD._strip_decisions(artifact, [])
+
+        self.assertEqual(
+            artifact.decisions,
+            ["docs/audits/review.md#CR-03", "docs/audits/review.md#CR-02"],
+        )
+
+    def test_a_case_variant_finding_id_is_named_rather_than_dropped(self) -> None:
+        """CR-55: a lowercase ID minted nothing and nothing warned.
+
+        The message names *every* offender from the collected set, so an
+        author who repairs the one it named does not meet a second message
+        naming the next. The correctly-cased row beside them is the control
+        that keeps this from being satisfied by refusing the whole table.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", CASE_VARIANT_FINDINGS)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.artifacts[0].findings, ["CR-01"])
+            self.assertEqual(len(analysis.errors), 1)
+            self.assertIn("cr-07", analysis.errors[0])
+            self.assertIn("Iv-09", analysis.errors[0])
+            self.assertIn("CR-07", analysis.errors[0])
+            self.assertIn("IV-09", analysis.errors[0])
+            self.assertEqual(self.run_guard(root, "check").returncode, 1)
+
+    def test_the_case_check_reads_only_the_rows_own_first_cell(self) -> None:
+        """Header rows, separators, a bold cell and a quoted table are untouched.
+
+        Widening beyond the first cell multiplies false-positive surface on an
+        immutable corpus, where a false positive refuses forever with no legal
+        repair. `**CR-07**` is already caught by the Handoff `Scope`
+        cross-check and must keep being caught by that, not by this.
+        """
+        for name, body, expected in (
+            ("bold first cell", BOLD_CELL_FINDINGS, "Handoff Scope"),
+            ("quoted table", QUOTED_CASE_VARIANT, None),
+        ):
+            with (
+                self.subTest(shape=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", body)
+                analysis = GUARD.analyze(root)
+
+                self.assertNotIn("case-sensitive", " ".join(analysis.errors), name)
+                if expected is None:
+                    self.assertEqual(analysis.errors, [])
+                else:
+                    self.assertIn(expected, " ".join(analysis.errors))
+
+    def test_a_findings_table_with_no_case_variant_reports_nothing_new(self) -> None:
+        """The green control: the check adds no message to a correct report.
+
+        A guard that fired on the ordinary shape would have been caught by the
+        corpus sweep, but only after it had already refused 600 artifacts.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.artifacts[0].findings, ["CR-01", "CR-02"])
+
+    def test_a_card_does_not_plan_a_finding_its_prose_disclaims(self) -> None:
+        """CR-07: a card plans what `**Source:**` names, not what it mentions.
+
+        Reading the whole card body meant one `verified` outcome closed a
+        finding the card explicitly said it was not addressing, and `open`
+        printed `0 / 2` with `check` exiting 0.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", DISCLAIMING_GUIDE)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED_ONE_CARD)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
+                ("docs/audits/review.md#CR-01",),
+            )
+            self.assertEqual(
+                [ref for _state, ref, _by in GUARD.open_findings(analysis)],
+                ["docs/audits/review.md#CR-02"],
+            )
+
+    def test_an_abbreviated_source_ref_still_plans_both_findings(self) -> None:
+        """The `` `#CR-02` `` continuation form, on one line and wrapped.
+
+        Narrowing the read to the `**Source:**` field must not narrow it to a
+        single physical line: four committed guides already wrap theirs.
+        """
+        for name, body in (
+            ("one line", ABBREVIATED_SOURCE_GUIDE),
+            ("soft-wrapped", WRAPPED_SOURCE_GUIDE),
+        ):
+            with (
+                self.subTest(shape=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", SOURCE)
+                self.write(root, "docs/impl-guides/guide.md", body)
+                analysis = GUARD.analyze(root)
+
+                self.assertEqual(analysis.errors, [])
+                self.assertEqual(
+                    analysis.cards["docs/impl-guides/guide.md#IMPL-01"].sources,
+                    ("docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"),
+                )
+
+    def test_a_card_without_a_source_field_still_names_its_own_defect(self) -> None:
+        """The existing refusal survives the narrowing rather than going silent.
+
+        A card whose refs live only in prose now plans nothing — which must
+        read as the missing-source error it always was, not as a card that
+        quietly planned zero findings.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", SOURCELESS_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/impl-guides/guide.md: IMPL-01 has no exact source "
+                "finding reference",
+                analysis.errors,
+            )
+
+    def test_a_bold_field_after_source_is_not_a_source_continuation(self) -> None:
+        """`**Files:**` shares the soft-wrapped block and must not be read.
+
+        A group ends at the next bold field label, so the refs a card lists
+        under `**Files:**` are not refs the card plans. Without that boundary
+        the narrowing would read the whole metadata block and change nothing.
+        """
+        segment = DISCLAIMING_GUIDE.splitlines()
+        groups = GUARD._card_source_groups(segment)
+
+        self.assertEqual(groups, ["**Source:** `docs/audits/review.md#CR-01`"])
+
+    def test_a_guide_cannot_verify_the_card_it_mints(self) -> None:
+        """CR-08: the producer/consumer separation, at the closing table.
+
+        Before the refusal this single file closed `CR-01` on its own word:
+        `check` exited 0, `open` printed `0 / 1`, and no second artifact
+        existed. The row must now record nothing, so the refusal cannot
+        double as the closure it refuses.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", SELF_VERIFYING_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            guide = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/guide.md"
+            )
+            self.assertEqual(guide.verifications, {})
+            self.assertEqual(len(guide.errors), 1)
+            self.assertIn("## Card verification", guide.errors[0])
+            self.assertIn("docs/impl-guides/guide.md", guide.errors[0])
+            self.assertIn("IMPL-01", guide.errors[0])
+            self.assertIn(
+                "docs/audits/review.md#CR-01",
+                {ref for _state, ref, _by in GUARD.open_findings(analysis)},
+            )
+            self.assertEqual(self.run_guard(root, "check").returncode, 1)
+
+    def test_a_guide_cannot_report_implementing_the_card_it_mints(self) -> None:
+        """The same refusal at `## Card results`, asserted as its own heading.
+
+        Leaving this table legal would only move the self-judgement one step
+        earlier, to the table nobody thought to check.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", SELF_REPORTING_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            guide = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/guide.md"
+            )
+            self.assertEqual(guide.results, {})
+            self.assertEqual(len(guide.errors), 1)
+            self.assertIn("## Card results", guide.errors[0])
+            self.assertIn("docs/impl-guides/guide.md", guide.errors[0])
+            self.assertEqual(self.run_guard(root, "check").returncode, 1)
+
+    def test_the_self_judgement_refusal_reaches_only_the_offending_row(self) -> None:
+        """One table, two rows: the independent one lands, the own one does not.
+
+        A blanket refusal of any table in a card-minting artifact would pass
+        every other assertion for this card and break every real report that
+        legitimately carries both.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", ONE_CARD_GUIDE)
+            self.write(root, "docs/impl-guides/second.md", MIXED_VERIFICATION_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            second = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/second.md"
+            )
+            self.assertEqual(
+                second.verifications, {"docs/impl-guides/guide.md#IMPL-01": "verified"}
+            )
+            self.assertEqual(
+                [ref for _state, ref, _by in GUARD.open_findings(analysis)],
+                ["docs/audits/review.md#CR-02"],
+            )
+            self.assertEqual(len(second.errors), 1)
+            self.assertIn("IMPL-02", second.errors[0])
+
+    def test_an_independent_verification_of_another_guides_card_still_closes(
+        self,
+    ) -> None:
+        """The control: separation is what is refused, not the outcome table.
+
+        Without this the refusal could be satisfied by a parser that simply
+        stopped reading `## Card verification` at all.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            verification = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/verify.md"
+            )
+            self.assertEqual(
+                verification.verifications,
+                {
+                    "docs/impl-guides/guide.md#IMPL-01": "verified",
+                    "docs/impl-guides/guide.md#IMPL-02": "verified",
+                },
+            )
+            self.assertEqual(GUARD.open_findings(analysis), [])
 
     def test_a_quoted_findings_table_mints_no_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

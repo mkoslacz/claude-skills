@@ -352,7 +352,8 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 One row per independently re-executed probe; omit the section when none was specified. Verdicts:
 `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole command above, never
 a hand-written driver. Record the **set difference** against that command's baseline and its exact
-invocation, not only `ran=`. Escape a literal `|` inside Target or Payload as `\|`.
+invocation, not only `ran=`.
+Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ---
 

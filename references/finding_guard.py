@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,9 +77,22 @@ EFFECT_FIELDS = ("observable", "read how", "value at emission")
 FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
 CARD_TOKEN = r"IMPL-\d+"
 FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
+# The same shape, read case-blind. Identity stays case-SENSITIVE — this pattern
+# only separates "a row that meant to be a finding and got the case wrong" from
+# prose, so the miss can be named instead of dropped. `ANY_ID` is case-sensitive
+# too, so the Handoff `Scope` cross-check saw nothing to complain about either
+# and a lowercase row left no trace anywhere (`CR-55`).
+FINDING_ID_ANY_CASE = re.compile(rf"^{FINDING_TOKEN}$", re.IGNORECASE)
 CARD_ID = re.compile(rf"^{CARD_TOKEN}$")
 ANY_ID = re.compile(rf"\b(?:{FINDING_TOKEN}|{CARD_TOKEN})\b")
 CARD_HEADING = re.compile(rf"^###\s+({CARD_TOKEN}):")
+# A card's planned sources are the `**Source:**` field, never its whole body.
+# `**Files:**`, `**Workstream:**` and the prose beneath them are other fields
+# on the same soft-wrapped block, so a group ends at the next bold field label
+# as well as at a blank line or a `BLOCK_OPENER` — which is what keeps a card
+# that *disclaims* a finding in prose from planning it.
+CARD_FIELD = re.compile(r"^\*\*[^*\n]+:\*\*")
+SOURCE_FIELD = re.compile(r"^\*\*Source:\*\*")
 SEVERITY_HEADINGS = frozenset({"sev", "severity"})
 # The emitting report's own minute stamp is the only date this module reads: no
 # Git call, no filesystem time, no clock. A path without one prints `—` rather
@@ -785,11 +798,19 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     separator lines, and malformed rows create no identity and carry nothing.
     """
     severity_column: int | None = None
+    case_variants: set[str] = set()
     for line in _finding_sections(lines):
         cells = _cells(line)
         if not cells:
             continue
         if not FINDING_ID.fullmatch(cells[0]):
+            if FINDING_ID_ANY_CASE.fullmatch(cells[0]):
+                # Scoped to the row's own first cell, deliberately. Widening it
+                # to the Handoff `Scope` or to any cell multiplies false-positive
+                # surface with no measured benefit, and a false positive on an
+                # already-committed, immutable report would refuse forever with
+                # no legal repair.
+                case_variants.add(cells[0])
             # A header row carries the severity column's position for the rows
             # beneath it. Read from the row's own header rather than a fixed
             # index: an `OP-nn` table heads it `Sev` at index 1 and an `IV-nn`
@@ -814,6 +835,16 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
             continue
         for cell in cells[1:]:
             artifact.downgrade_refs.update(_naming_mentions(cell))
+    if case_variants:
+        # Every offender, derived from the collected set — not a count and not
+        # the first one. An author who fixes the row the message names and
+        # re-runs must not meet a second message naming the next.
+        offenders = sorted(case_variants)
+        artifact.errors.append(
+            "finding IDs are case-sensitive, so these first cells create no "
+            f"identity and nothing else warns: {', '.join(offenders)}; write "
+            f"{', '.join(offender.upper() for offender in offenders)}"
+        )
     duplicates = sorted(
         finding
         for finding in set(artifact.findings)
@@ -821,6 +852,61 @@ def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     )
     if duplicates:
         artifact.errors.append(f"duplicate finding rows: {', '.join(duplicates)}")
+
+
+def _card_source_groups(segment: list[str]) -> list[str]:
+    """Each `**Source:**` field in a card body, with its wrapped continuation.
+
+    A group opens on a `**Source:**` line and runs until the line that ends
+    it: a blank line, a `BLOCK_OPENER`, or the next bold field label. The last
+    of those three is what separates a *continuation* of the source list from
+    the `**Severity/Priority:**` and `**Files:**` fields that share the same
+    soft-wrapped block in every guide this repository has written.
+
+    Groups are returned separately rather than joined, so an antecedent path
+    on one `**Source:**` line cannot silently resolve an abbreviated `` `#CR-02` ``
+    on a different one — the contract scopes that resolution to a single
+    logical line, and joining would widen it.
+    """
+    groups: list[str] = []
+    current: list[str] | None = None
+    for line in segment:
+        if SOURCE_FIELD.match(line):
+            if current is not None:
+                groups.append("\n".join(current))
+            current = [line]
+            continue
+        if current is None:
+            continue
+        if not line.strip() or BLOCK_OPENER.match(line) or CARD_FIELD.match(line):
+            groups.append("\n".join(current))
+            current = None
+            continue
+        current.append(line)
+    if current is not None:
+        groups.append("\n".join(current))
+    return groups
+
+
+def _card_source_refs(segment: list[str], problems: list[str]) -> list[str]:
+    """The findings a card plans: read from `**Source:**`, not from its prose.
+
+    The contract presents a card's sources as the `**Source:**` bullet and
+    every template writes them there, but this parser used to treat every ref
+    anywhere in the card body as planned — including one in a sentence that
+    explicitly disclaimed it. A single `verified` outcome on that card then
+    closed the disclaimed finding, and `open` reported it closed.
+
+    That is the identical over-broad read `_naming_mentions` exists to fix for
+    the direction that *reopens* work; this is the same read on the direction
+    that closes it, which is the worse of the two. Detection was partial
+    rather than absent — `check` first demands the incidental ref appear in
+    the guide's Handoff Scope — but a careless author simply adds it there.
+    """
+    refs: list[str] = []
+    for group in _card_source_groups(segment):
+        refs.extend(_extract_refs(group, problems))
+    return list(dict.fromkeys(refs))
 
 
 def _parse_cards(lines: list[str], artifact: Artifact) -> None:
@@ -836,11 +922,10 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
             ),
             len(lines),
         )
-        segment = "\n".join(lines[start:end])
         problems: list[str] = []
         sources = tuple(
             ref
-            for ref in _extract_refs(segment, problems)
+            for ref in _card_source_refs(lines[start:end], problems)
             if FINDING_ID.fullmatch(ref.rsplit("#", 1)[1])
         )
         card_id = match.group(1)
@@ -858,6 +943,29 @@ def _parse_cards(lines: list[str], artifact: Artifact) -> None:
 def _parse_outcomes(
     lines: list[str], artifact: Artifact, heading: str, allowed: set[str]
 ) -> dict[str, str]:
+    """Record one outcome per card, refusing an artifact that judges its own.
+
+    An outcome table in the artifact that *mints* the card records nothing.
+    The contract says twice that only an **independent** `verified` outcome
+    closes a finding, and until this refusal existed the separation was not
+    enforced even at the level of two files: one `docs/impl-guides/guide.md`
+    minting `### IMPL-01:` and carrying a `## Card verification` row for it
+    closed its source finding, `check` exited 0 and `open` printed `0 / 1`,
+    with no implementation report and no second artifact anywhere.
+
+    It is the same refusal `_parse_decisions` already makes, for the same
+    reason it makes it. A rejection's "only remaining structural safeguard …
+    is that the decision lives in its own artifact instead of the guide that
+    plans around it" — and that argument was never applied to the verification
+    that closes ordinary work, which is the wider hole of the two. `##
+    Card results` is refused symmetrically: a guide that reports implementing
+    its own cards is the same collapse one step earlier, and leaving it legal
+    would only move the self-judgement to the table nobody thought to check.
+
+    The refused row records no outcome, so the refusal cannot double as the
+    closure it refuses — the finding stays open and `check` exits non-zero.
+    """
+    minted = {card.key for card in artifact.cards}
     outcomes: dict[str, str] = {}
     for line in _section(lines, heading):
         cells = _cells(line)
@@ -897,6 +1005,16 @@ def _parse_outcomes(
             artifact.errors.append(
                 f"{heading}: one card per row, each with its own outcome and "
                 f"evidence; row names {', '.join(refs)}"
+            )
+            continue
+        if refs[0] in minted:
+            # The producer/consumer separation, enforced. Recording the outcome
+            # anyway would let the refusal double as the closure it refuses.
+            artifact.errors.append(
+                f"{heading}: {artifact.path} mints "
+                f"{refs[0].rsplit('#', 1)[1]} and records its own outcome for "
+                "it; only an independent artifact judges a card — move this "
+                f"row into a separate report that cites {artifact.path}"
             )
             continue
         outcome = cells[1].strip("` ").lower()
@@ -1445,7 +1563,48 @@ def _discharge_errors(
     return errors
 
 
+def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
+    """Drop refused refs from `artifact.decisions` — the one mutation point.
+
+    This is the module's only in-place rewrite of a parsed artifact, and the
+    rule behind it is not visible from any call site: **a refusal never
+    doubles as the closure it refuses.** A decision row that `analyze` turns
+    down — because it conflicts with a live card, because its `landed`
+    delivery commit does not resolve, or because its discharge preconditions
+    do not hold — must record no decision at all, or the derivation carries
+    the finding as closed on the strength of the row that was just rejected.
+
+    It takes an iterable rather than one ref because the three refusals do not
+    have the same shape: the conflict path refuses a whole set at once, while
+    the `landed` and discharge paths refuse one ref per iteration of their own
+    loop. Order is rebuilt in place and never through a set, because
+    `artifact.decisions` is a list whose order is consumed downstream.
+    """
+    dropped = set(refused)
+    if not dropped:
+        return
+    artifact.decisions = [ref for ref in artifact.decisions if ref not in dropped]
+
+
 def analyze(root: Path) -> Analysis:
+    """Derive the whole lifecycle graph from the artifacts under `root`.
+
+    Parse every discovered artifact, index the active ones, then check what no
+    single artifact can see on its own: that every card's source finding
+    exists, that every outcome, projection and decision names something real,
+    that a verification covers every card in the guide it verifies, and that a
+    decision closes only work no active guide plans.
+
+    It also *mutates* what it parsed, which is the one thing about this
+    function a caller cannot infer from its signature: a refused decision row
+    is stripped from `artifact.decisions` through `_strip_decisions`, so the
+    refusal cannot double as the closure it refuses. That rewrite happens at
+    exactly one place now; it used to happen at three, each restating the same
+    rule in its own inline comment, buried in the module's longest function.
+
+    Returns the artifacts as parsed-and-adjusted, plus every error found. It
+    writes nothing to disk and no state anywhere else.
+    """
     discovered, discover_errors = _discover(root)
     parse_errors: list[str] = []
     artifacts = [parse_artifact(root, path, parse_errors) for path in discovered]
@@ -1517,14 +1676,7 @@ def analyze(root: Path) -> Analysis:
             "work no active guide plans"
             for finding_ref in conflicted
         )
-        # A refused row records no decision, exactly as the discharge refusal below
-        # already does: otherwise the refusal doubles as the closure it refuses and
-        # the derivation carries the finding as closed. Both CLI paths fail closed
-        # on the error, so this was latent rather than a live hole — but the rule
-        # the comment above states was not the rule the code applied.
-        artifact.decisions = [
-            ref for ref in artifact.decisions if ref not in set(conflicted)
-        ]
+        _strip_decisions(artifact, conflicted)
         for finding_ref, commit in artifact.landed.items():
             resolved = _git(
                 root,
@@ -1546,20 +1698,13 @@ def analyze(root: Path) -> Analysis:
                 f"{commit} in {LANDED_FIELDS[0]}, which is not a commit in this "
                 "repository; a commit-shaped token is not a commit"
             )
-            artifact.decisions = [
-                ref for ref in artifact.decisions if ref != finding_ref
-            ]
+            _strip_decisions(artifact, [finding_ref])
         for finding_ref, cited in artifact.discharges.items():
             refusals = _discharge_errors(finding_ref, cited, cards, planned, verified)
             if not refusals:
                 continue
             errors.extend(f"{artifact.path}: {error}" for error in refusals)
-            # A refused row records no decision, exactly as a malformed one
-            # records none: otherwise the refusal doubles as the closure it
-            # refuses and `open` derives the finding as closed anyway.
-            artifact.decisions = [
-                ref for ref in artifact.decisions if ref != finding_ref
-            ]
+            _strip_decisions(artifact, [finding_ref])
         verification_guides = {
             card_ref.rsplit("#", 1)[0] for card_ref in artifact.verifications
         }
