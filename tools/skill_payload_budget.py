@@ -47,7 +47,11 @@ TARGET_EXEMPTIONS: dict[str, str] = {
         "references/design-prototype-review-pages.md"
     ),
     "vault-review": (
-        "30,166 B measured 2026-08-05 (docs/audits/code-review-report-v12.md#CR-05): "
+        "30,264 B measured 2026-08-18 (docs/audits/code-review-report-v11.md#CR-33, IMPL-08 of "
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235.md): a conditional citation "
+        "of references/runtime-execution.md, +98 B, so the agent-launching skill resolves a tier "
+        "without pulling that 19.7 KB file onto the mandatory path. Was 30,166 B measured "
+        "2026-08-05 (docs/audits/code-review-report-v12.md#CR-05): "
         "the five-field `## Handoff` block this skill's documented report template was "
         "missing is what made a report written verbatim from it an INACTIVE artifact — "
         "its findings never entered the graph and `check` exited 0. A report template "

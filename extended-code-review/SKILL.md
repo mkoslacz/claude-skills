@@ -47,7 +47,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
 **Execution strategy:**
-- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the full codebase context, `references/untrusted-content.md` (it inherits none of your context and is the process reading the third-party tree), its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format.
+- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the full codebase context, `references/untrusted-content.md` (it inherits none of your context and is the process reading the third-party tree), its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format. When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
 

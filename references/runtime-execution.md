@@ -1,6 +1,6 @@
 # Runtime execution adapter
 
-Read this when a guide is about to be executed by more than one agent, or when a card declares a
+Read this before any multi-agent launch, not only guide execution, or when a card declares a
 capability requirement. A card states what the work *needs*; this file decides how the active runtime
 *provides* it. The mapping rules here name no vendor model — model names age, and a stale list
 silently downgrades work. The one deliberate exception is the dated advisory calibration table
@@ -218,8 +218,8 @@ The safe path for a runtime without isolation. It is **first-class, not degraded
 the same file-ownership discipline that makes an isolated guide execution wave mergeable at all.
 
 1. **Declare disjoint ownership before launch.** Every agent receives an explicit list of the files
-   it owns. No path appears in two lists. Cards whose scopes cannot be split go to the same agent or
-   to different guide execution waves.
+   it owns. No path appears in two lists — checked by `tools/launch_preconditions.py`. Cards whose
+   scopes cannot be split go to the same agent or to different guide execution waves.
 2. **Ownership is a hard boundary.** Each agent prompt states its list and forbids creating or
    modifying anything outside it, including tests and docs it would otherwise be tempted to fix.
 3. **Shared files stay with the orchestrator** — `version.txt`, `CHANGELOG.md`, `CLAUDE.md`,
@@ -246,13 +246,13 @@ Applies to every mode, including the isolated one.
 3. On a mismatch exactly one recovery is authorised: a **clean** tree whose HEAD is an **ancestor**
    of the expected base runs `git merge --ff-only <expected base>`, reports the new HEAD, and
    proceeds. A **divergent or dirty** tree **stops** until the base is resolved, never automatically.
+   Both halves: `tools/launch_preconditions.py`.
 
-Why it is mandatory, and why detection alone is not: in the 2026-08-02 attempt two of three agents
-sat at `8c86eae` — a lineage-era commit in which the guide and `references/finding_guard.py` do not
-exist — and noticed only because they looked. On 2026-08-17 the shape recurred, detection fired, and
-three of four workstreams still returned nothing at 547,175 subagent tokens because the procedure
-prescribed only "stop"; the fourth fast-forwarded a clean tree and finished. A stale base produces
-plausible work against the wrong code; the check costs one command, the recovery one more.
+Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
+`8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed
+only because they looked. On 2026-08-17 it recurred: detection fired, yet three of four workstreams
+still wasted 547,175 subagent tokens because the procedure only said "stop"; the fourth fast-forwarded
+a clean tree and finished. A stale base produces plausible work against the wrong code.
 
 ## What the implementation report and verification report must record
 

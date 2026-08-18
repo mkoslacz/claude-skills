@@ -7,11 +7,11 @@
   "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
   "known_limit_rule": "CR-38: a brief may carry `paraphrase: true` — deliberately built to avoid the expected owner's own description vocabulary rather than echo it, so the suite tests robustness to real phrasing, not just description separability. When such a paraphrase is honestly measured to lose the ranking outright, it carries `known_limit` instead of a clean win: the actual winner, the expected owner's own score and its ratio to the winner, and a non-empty reason. This is never resolved by rewording the brief, lowering claim_threshold, or adding a global tolerance — `test_known_limit_briefs_stay_accurately_measured` re-measures every one on each run, so an improvement or a further regression cannot drift silently under an unreviewed label. `measured_winner` doubles as that brief's sole allowance for the false-positive sweep. See `routing_escalation_trigger` in families.json for when this stops being tolerable.",
   "measured": {
-    "briefs": 46,
-    "single_owner_briefs": 45,
+    "briefs": 48,
+    "single_owner_briefs": 47,
     "polish_briefs": 17,
     "language_counts": {
-      "en": 29,
+      "en": 31,
       "pl": 17
     },
     "paraphrase_briefs": 7,
@@ -19,7 +19,7 @@
     "omissions": 0,
     "false_claims": 0,
     "strongest_competitor_ratio": 0.461,
-    "note": "Measured routing corpus with explicit language labels. English and Polish em-dash examples retain their declared labels, and the no-diacritics Polish design brief is correctly labelled `pl`. The corpus contains 17 Polish and 29 English briefs; owners, known limits, allowances, omissions, false claims, and competitor measurements are re-derived by the routing tests."
+    "note": "Measured routing corpus with explicit language labels. English and Polish em-dash examples retain their declared labels, and the no-diacritics Polish design brief is correctly labelled `pl`. The corpus contains 17 Polish and 31 English briefs; owners, known limits, allowances, omissions, false claims, and competitor measurements are re-derived by the routing tests."
   },
   "impl_03_measurement": {
     "scope": "Full routing corpus re-measured after the direct-change contract and review-cycle description update.",
@@ -450,6 +450,20 @@
       "language": "pl",
       "expected": ["design-prototype"],
       "note": "IMPL-5: OP-05's bare Polish ask — the clean case in the finding. design-prototype is the sole claimant, at 2.0 via 'komentarze' and 'prototypu' (both freq=1, both from its own 'komentarze do prototypu' trigger). Registered for completeness alongside its three harder siblings above."
+    },
+    {
+      "family": "review",
+      "brief": "Merge reviews: combine two existing audit reports into one consolidated presentation-only projection for impl-guide.",
+      "language": "en",
+      "expected": ["merge-reviews"],
+      "note": "CR-32/IMPL-11: merge-reviews and open-threads were full review-family members that never won any brief, so their descriptions could collapse to nonsense with the suite green. Wins outright at 6.16 against impl-guide's 1.41 (ratio 0.229), via merge-reviews' own 'merge', 'reviews', 'combine', 'audit', 'reports', 'projection', 'impl-guide' tokens."
+    },
+    {
+      "family": "review",
+      "brief": "Collect every still-open review finding across these repositories into one dated snapshot.",
+      "language": "en",
+      "expected": ["open-threads"],
+      "note": "CR-32/IMPL-11: open-threads' own trigger vocabulary. Wins outright at 6.31 against merge-reviews' 0.89 (ratio 0.141), via 'still-open', 'review', 'finding', 'repositories', 'dated', 'snapshot'."
     }
   ]
 }

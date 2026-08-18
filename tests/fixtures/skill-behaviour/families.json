@@ -18,7 +18,8 @@
         "merge-reviews",
         "open-threads"
       ],
-      "gaps": {}
+      "gaps": {},
+      "routing_gaps": {}
     },
     "delivery": {
       "skills": [
@@ -35,7 +36,8 @@
         "outcome-review",
         "review-cycle"
       ],
-      "gaps": {}
+      "gaps": {},
+      "routing_gaps": {}
     },
     "experience": {
       "skills": [
@@ -50,14 +52,16 @@
         "conversion-review",
         "legal-review"
       ],
-      "gaps": {}
+      "gaps": {},
+      "routing_gaps": {}
     },
     "design": {
       "skills": ["design-prototype"],
       "evidence_skills": [],
       "gaps": {
         "design-prototype": "Covered here for routing and context cost only. It emits a prototype, not a lifecycle artifact, and its output behaviour already has 69 Node tests in design-prototype/tools; repeating them in Python would add cost without adding evidence."
-      }
+      },
+      "routing_gaps": {}
     },
     "memory": {
       "skills": ["brain-memory", "session-wrap-up", "vault-review"],
@@ -65,7 +69,8 @@
       "gaps": {
         "brain-memory": "Writes vault session notes under a contract the vault's own manifest declares; brain-memory/setup/doctor.sh validates that contract, and this tier must not duplicate or second-guess it.",
         "session-wrap-up": "Writes CLAUDE.md and memory files, not a lifecycle artifact with stable finding IDs; it reaches review-lifecycle.md only on the conditional path, which is correct for a skill that usually wraps a session with no review artifacts in it."
-      }
+      },
+      "routing_gaps": {}
     }
   },
   "unassigned": {

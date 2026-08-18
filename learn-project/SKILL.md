@@ -109,6 +109,7 @@ For the fan-out path:
 4. Use this launch brief as a hard contract:
 
    Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit.
+   When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
 
    The agent's first action is `git -C <repo> rev-parse HEAD`; it reports the result before reading
    anything, and a mismatch with the expected base makes it stop. It reads only its disjoint slice

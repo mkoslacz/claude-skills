@@ -167,11 +167,13 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     },
     "latest": {
         "previous_measured_max_bytes": 95_258,
-        "current_measured_max_bytes": 95_973,
-        "delta_bytes": 715,
+        "current_measured_max_bytes": 95_966,
+        "delta_bytes": 708,
         "component_deltas": {
             "final autonomous-cycle contract consolidation": 633,
             "references/review-lifecycle.md": 82,
+            "CR-16 conditional citations of references/severity-mapping.md": 154,
+            "review-cycle/SKILL.md's own non-normative-prose trim": -161,
         },
     },
 }
@@ -190,13 +192,17 @@ def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
         current = record["current_measured_max_bytes"]
         delta = record["delta_bytes"]
         transition = f"{previous:,} -> {current:,} B"
-        delta_literal = f"+{delta:,} B"
+        # `:+,` (not a literal `+` prefix) so a shrinking round's negative delta
+        # renders `-16 B` rather than the double-signed `+-16 B` a bare prefix would
+        # produce; every delta measured before IMPL-09/CR-16 happened to be positive,
+        # where both spellings agree, which is why this was never a live bug until now.
+        delta_literal = f"{delta:+,} B"
         if transition not in rationale:
             defects.append(f"{label}: missing transition {transition}")
         if delta_literal not in rationale:
             defects.append(f"{label}: missing delta {delta_literal}")
         for component, component_delta in record["component_deltas"].items():
-            component_literal = f"+{component_delta:,} B"
+            component_literal = f"{component_delta:+,} B"
             component_and_delta = re.compile(
                 rf"(?:{re.escape(component)}.{{0,96}}{re.escape(component_literal)}|"
                 rf"{re.escape(component_literal)}.{{0,96}}{re.escape(component)})"
@@ -779,6 +785,33 @@ class RoutingTests(unittest.TestCase):
             "every family needs at least one routing brief",
         )
 
+    def test_every_declared_skill_is_the_expected_winner_of_some_brief(self) -> None:
+        """CR-32: `test_every_family_and_every_installed_skill_is_accounted_for`
+        above requires every *family* to own a brief, not every *skill* in it — a
+        gap invisible to that sweep, since a family can pass with only one of its
+        five members ever named `expected`. `merge-reviews` and `open-threads` were
+        exactly that: full `review`-family members, declared `evidence_skills`, and
+        never once the expected owner of anything, so their descriptions could
+        collapse to nonsense with the suite green. A `routing_gaps` entry is the
+        family's own escape hatch for a member that is legitimately never routed to
+        directly — distinct from `gaps` (which excuses a member from the lifecycle
+        evidence sweep, a different obligation) and from `evidence_skills` (whose
+        membership this predicate does not consult at all).
+        """
+        families = load_fixture("families.json")["families"]
+        declared = {skill for family in families.values() for skill in family["skills"]}
+        owned = {skill for case in self.fixture["briefs"] for skill in case["expected"]}
+        routing_gaps = {
+            skill for family in families.values() for skill in family["routing_gaps"]
+        }
+        unrouted = declared - owned - routing_gaps
+        self.assertEqual(
+            unrouted,
+            set(),
+            f"declared skills that never win any brief and carry no routing_gaps "
+            f"reason: {sorted(unrouted)}",
+        )
+
 
 class RequiredEvidenceTests(unittest.TestCase):
     """Property 2 — the evidence the lifecycle requires, parsed out of the skills."""
@@ -1237,6 +1270,197 @@ class ContextCostTests(unittest.TestCase):
         self.assertEqual(mandatory_references(text), {"review-areas.md"})
 
 
+# --- CR-16: severity-mapping.md's own claims are checked against the skill they name --
+
+SEVERITY_MAPPING = "severity-mapping.md"
+SEVERITY_TABLE_ROW = re.compile(
+    r"^\|\s*([^|]+?)\s*\|\s*(.+?)\s*\|\s*(?:[^|]+?)\s*\|\s*(?:[^|]+?)\s*\|\s*(?:[^|]+?)\s*\|$"
+)
+
+
+def severity_mapping_claims(text: str) -> list[tuple[str, str]]:
+    """(source skill, claimed clause) for every skill named in the `## Table` section.
+
+    A row naming exactly one skill applies its whole `What is actually emitted` cell
+    to that skill. A row naming several splits the cell on `;`, and a clause belongs
+    to whichever named skill its own words mention — the shape the
+    extended-code-review / redo-code-review / latest-changes-review row needs, since
+    the finding this class exists for (`CR-16`) is that the three spellings differ and
+    one of the three was claimed wrong.
+    """
+    section = text.split("## Table", 1)[1].split("## Stated rules", 1)[0]
+    claims: list[tuple[str, str]] = []
+    for line in section.splitlines():
+        match = SEVERITY_TABLE_ROW.match(line.strip())
+        if not match:
+            continue
+        source_cell, emitted_cell = match.group(1), match.group(2)
+        if not source_cell or set(source_cell) <= {"-"}:
+            continue
+        if source_cell == "Source skill(s)":
+            continue
+        skills = [name.strip() for name in source_cell.split(",")]
+        if len(skills) == 1:
+            claims.append((skills[0], emitted_cell))
+            continue
+        for clause in emitted_cell.split(";"):
+            claims.extend((skill, clause) for skill in skills if skill in clause)
+    return claims
+
+
+# The one backticked token the table uses to point at a file rather than to claim a
+# spelling that file must contain — `SKILL.md "Severity levels"` in the vault-review
+# row cites where the column lives, not a literal string that row's cell asserts
+# vault-review emits.
+SEVERITY_MAPPING_NON_CLAIM_TOKENS = frozenset({"SKILL.md"})
+
+
+def severity_mapping_defects(
+    mapping_text: str, skills: dict[str, str]
+) -> dict[str, list[str]]:
+    """Backticked spellings a claim names that the named skill's own SKILL.md never
+    emits, keyed by skill. A row about a skill this repository does not install (none
+    today) is silently skipped rather than raised as a defect of the mapping itself."""
+    defects: dict[str, list[str]] = {}
+    for skill, clause in severity_mapping_claims(mapping_text):
+        if skill not in skills:
+            continue
+        missing = [
+            token
+            for token in BACKTICKED.findall(clause)
+            if token not in skills[skill]
+            and token not in SEVERITY_MAPPING_NON_CLAIM_TOKENS
+        ]
+        if missing:
+            defects.setdefault(skill, []).extend(missing)
+    return defects
+
+
+class SeverityMappingAccuracyTests(unittest.TestCase):
+    """CR-16: `references/severity-mapping.md`'s own claims must match what the named
+    skill actually emits. v12#CR-16 measured one row wrong: the table claimed
+    latest-changes-review's Findings template shows the suffixed `❌ crit.` / `⚠️ med.`
+    / `💡 low` form, but that skill's template shows the bare `❌` / `⚠️` / `💡` — the
+    same table row correctly named extended-code-review's own suffixed form. The check
+    is derived from the table itself, not a pinned literal, so a row added later is
+    covered the moment it exists.
+    """
+
+    def test_every_claimed_spelling_is_emitted_by_its_named_skill(self) -> None:
+        text = read(REFERENCES / SEVERITY_MAPPING)
+        defects = severity_mapping_defects(text, skill_texts())
+        self.assertEqual(defects, {}, str(defects))
+
+    def test_the_three_way_row_yields_a_per_skill_claim_for_each_of_its_three_skills(
+        self,
+    ) -> None:
+        """Non-vacuity: the parser must actually split the multi-skill row into
+        per-skill clauses, or the accuracy check above has nothing to compare."""
+        text = read(REFERENCES / SEVERITY_MAPPING)
+        claims = severity_mapping_claims(text)
+        named = {skill for skill, _ in claims}
+        for skill in (
+            "extended-code-review",
+            "redo-code-review",
+            "latest-changes-review",
+        ):
+            with self.subTest(skill=skill):
+                self.assertIn(skill, named)
+
+    def test_reintroducing_the_measured_defect_reddens_the_sweep(self) -> None:
+        """CR-16's own measured mistake: claiming the crit./med./low suffix for
+        latest-changes-review, whose template never emits it."""
+        text = read(REFERENCES / SEVERITY_MAPPING)
+        mutated = text.replace(
+            "latest-changes-review shows the bare `❌` / `⚠️` / `💡`",
+            "latest-changes-review shows `❌ crit.` / `⚠️ med.` / `💡 low`",
+        )
+        self.assertNotEqual(mutated, text)
+        defects = severity_mapping_defects(mutated, skill_texts())
+        self.assertIn("latest-changes-review", defects)
+
+
+class ReviewCycleSeverityMappingCitationTests(unittest.TestCase):
+    """CR-16: `review-cycle` names `references/severity-mapping.md` from both the
+    places its own success terminator needs it — the `### 4. Severity floor` section
+    and the Steps row 5 re-plan invocation's surrounding text — and both mentions stay
+    conditional: `review-cycle` had only 27 B of `delivery`-family headroom and 46 B of
+    payload-target headroom when this card started, nowhere near the 19.7 KB (now
+    smaller) `references/runtime-execution.md` cost an unconditional citation would
+    have shown was survivable here, let alone this file's own ~4.4 KB.
+    """
+
+    def review_cycle_text(self) -> str:
+        return read(skill_files()["review-cycle"])
+
+    def test_both_named_locations_cite_the_mapping(self) -> None:
+        text = self.review_cycle_text()
+        severity_floor = section(text, "### 4. Severity floor")
+        self.assertTrue(
+            severity_floor, "review-cycle/SKILL.md lost its Severity floor section"
+        )
+        self.assertIn(
+            f"references/{SEVERITY_MAPPING}",
+            "\n".join(severity_floor),
+            "the Severity floor section no longer cites references/severity-mapping.md",
+        )
+        steps_area = text.split("| 6 | code re-review", 1)[1]
+        self.assertIn(
+            f"references/{SEVERITY_MAPPING}",
+            steps_area[:600],
+            "the text surrounding the Steps table's row 5 no longer cites "
+            "references/severity-mapping.md",
+        )
+
+    def test_the_citation_stays_off_the_mandatory_path(self) -> None:
+        text = self.review_cycle_text()
+        self.assertNotIn(SEVERITY_MAPPING, mandatory_references(text))
+        self.assertNotIn(
+            REFERENCES / SEVERITY_MAPPING, invocation_files("review-cycle")
+        )
+
+
+class RuntimeExecutionLaunchPreconditionsCitationTests(unittest.TestCase):
+    """CR-57: `references/runtime-execution.md` names the executable check —
+    `tools/launch_preconditions.py` — from inside both prose rules it makes
+    executable: `## Shared working directory` rule 1's disjoint-ownership check,
+    and `## Mandatory HEAD precondition`'s base-match/fast-forward-recovery check.
+    """
+
+    LAUNCH_PRECONDITIONS_TOOL = "tools/launch_preconditions.py"
+
+    def runtime_text(self) -> str:
+        return read(REFERENCES / "runtime-execution.md")
+
+    def test_both_sections_cite_the_tool_by_exact_path(self) -> None:
+        text = self.runtime_text()
+        shared = section(text, "## Shared working directory")
+        self.assertTrue(
+            shared, "runtime-execution.md lost its Shared working directory section"
+        )
+        self.assertIn(
+            f"`{self.LAUNCH_PRECONDITIONS_TOOL}`",
+            "\n".join(shared),
+            "Shared working directory no longer cites tools/launch_preconditions.py",
+        )
+        precondition = section(text, "## Mandatory HEAD precondition")
+        self.assertTrue(
+            precondition,
+            "runtime-execution.md lost its Mandatory HEAD precondition section",
+        )
+        self.assertIn(
+            f"`{self.LAUNCH_PRECONDITIONS_TOOL}`",
+            "\n".join(precondition),
+            "Mandatory HEAD precondition no longer cites tools/launch_preconditions.py",
+        )
+
+    def test_the_cited_tool_actually_exists(self) -> None:
+        self.assertTrue(
+            (ROOT / self.LAUNCH_PRECONDITIONS_TOOL).is_file(),
+            "runtime-execution.md cites a tool path that does not exist on disk",
+        )
+
+
 class AreaClusterTests(unittest.TestCase):
     """The area-cluster split has one home and no review skill drifts from it.
 
@@ -1325,6 +1549,243 @@ class AreaClusterTests(unittest.TestCase):
                         "canonical cluster — the rest of that cluster is silently "
                         "dropped",
                     )
+
+
+# --- CR-19: every file-split review-area family gets AreaClusterTests' own guard ----
+# AreaClusterTests above is the code family's own mechanism, keyed to
+# review-areas.md's single-file canonical cluster split. ux-review (18 areas / 4
+# files), conversion-review (28 / 5) and legal-review (24 / 6) declare the identical
+# file -> range split and got no such check at all: an off-by-one in any declared
+# range — the exact drift AreaClusterTests exists to catch for the code family —
+# silently drops areas from the review with the suite green, because nothing under
+# tests/ mentioned these 15 reference files at all. The family table below is derived
+# from filenames on disk, not listed, so a references/foo-review-areas-01-03.md added
+# later brings foo under the sweep with no test edit.
+
+REVIEW_AREA_FAMILY_FILE = re.compile(r"^([a-z]+)-review-areas-\d{2}-\d{2}\.md$")
+FAMILY_FILE_RANGE = re.compile(r"-areas-(\d{2})-(\d{2})\.md$")
+# Heading depth is inconsistent across families (`###` in ux, `####` in
+# conversion/legal), so both are matched and the *found* depth is read back rather
+# than assumed — a family that later mixed depths would otherwise pass silently.
+AREA_HEADING_ANY_DEPTH = re.compile(r"^(#{3,4}) (\d{1,2})\.", re.MULTILINE)
+# ux/conversion/legal SKILL.md all declare their ranges with an EN DASH (–), not
+# a hyphen; AREA_RANGE above is ASCII-only by design for the code family's prose
+# examples, so reusing it here would silently return zero ranges for all three and
+# pass green while measuring nothing — the exact trap CR-19's own finding named. The
+# trailing `(?!\.md)` keeps the same declaration line's own filename
+# (`ux-review-areas-01-04.md`) from being read as a second, zero-padded range: every
+# family's filename range is immediately followed by `.md`, the human-readable range
+# immediately before it never is.
+DECLARED_AREA_RANGE = re.compile(r"\b(\d{1,2})[-–](\d{1,2})\b(?!\.md)")
+FRONTMATTER_AREA_COUNT = re.compile(r"Defaults to all (\d+) areas")
+
+
+def review_area_families() -> dict[str, list[Path]]:
+    """{family: [area files]} derived from references/*-review-areas-*.md filenames."""
+    families: dict[str, list[Path]] = {}
+    for path in sorted(REFERENCES.glob("*-review-areas-*.md")):
+        match = REVIEW_AREA_FAMILY_FILE.match(path.name)
+        if match:
+            families.setdefault(match.group(1), []).append(path)
+    return families
+
+
+def file_heading_numbers(text: str) -> tuple[str, list[int]]:
+    """(heading marker actually used, area numbers found) for one area file."""
+    matches = AREA_HEADING_ANY_DEPTH.findall(text)
+    markers = {marker for marker, _ in matches}
+    marker = next(iter(markers)) if len(markers) == 1 else ""
+    return marker, [int(number) for _, number in matches]
+
+
+def declared_area_ranges(text: str) -> list[tuple[int, int]]:
+    """Every `start-end` or `start–end` pair on a line that mentions an area file."""
+    return [
+        (int(match.group(1)), int(match.group(2)))
+        for line in text.splitlines()
+        if "area" in line.lower()
+        for match in DECLARED_AREA_RANGE.finditer(line)
+    ]
+
+
+class ReviewAreaFamilyFileTests(unittest.TestCase):
+    """CR-19: generalises AreaClusterTests' guard to every review-area family split
+    across `references/{family}-review-areas-*.md` files, keyed by the filenames on
+    disk rather than a hardcoded family list.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.families = review_area_families()
+
+    def test_a_family_is_actually_derived(self) -> None:
+        """Vacuity guard: an empty family table would make every per-family
+        assertion below vacuously true, proving nothing."""
+        self.assertTrue(
+            self.families,
+            "review_area_families() found no references/*-review-areas-*.md files",
+        )
+
+    def test_each_familys_headings_run_contiguously_across_its_files(self) -> None:
+        for family, paths in self.families.items():
+            with self.subTest(family=family):
+                numbers: list[int] = []
+                markers: set[str] = set()
+                for path in paths:
+                    marker, found = file_heading_numbers(read(path))
+                    self.assertTrue(
+                        found, f"{path.name} declares no numbered area headings"
+                    )
+                    self.assertNotEqual(
+                        marker,
+                        "",
+                        f"{path.name} mixes heading depths on its own area headings",
+                    )
+                    markers.add(marker)
+                    numbers.extend(found)
+                self.assertEqual(
+                    len(markers),
+                    1,
+                    f"{family}'s area files use more than one heading depth: "
+                    f"{sorted(markers)}",
+                )
+                self.assertEqual(
+                    sorted(numbers),
+                    list(range(1, len(numbers) + 1)),
+                    f"{family}'s area headings across its files are not a "
+                    "contiguous 1..N run with no gap and no duplicate",
+                )
+
+    def test_each_files_own_heading_range_matches_its_filename_range(self) -> None:
+        for family, paths in self.families.items():
+            for path in paths:
+                with self.subTest(family=family, file=path.name):
+                    match = FAMILY_FILE_RANGE.search(path.name)
+                    assert match is not None
+                    declared = (int(match.group(1)), int(match.group(2)))
+                    _, found = file_heading_numbers(read(path))
+                    self.assertTrue(found, f"{path.name} declares no area headings")
+                    self.assertEqual(
+                        (min(found), max(found)),
+                        declared,
+                        f"{path.name}'s own heading range does not match the range "
+                        "its filename declares — a heading moved between files",
+                    )
+
+    def test_each_skills_declared_ranges_tile_its_family_exactly(self) -> None:
+        for family, paths in self.families.items():
+            skill = f"{family}-review"
+            with self.subTest(family=family, skill=skill):
+                self.assertIn(
+                    skill,
+                    skill_files(),
+                    f"no installed skill named {skill} for derived family {family}",
+                )
+                area_count = max(
+                    number
+                    for path in paths
+                    for number in file_heading_numbers(read(path))[1]
+                )
+                text = read(skill_files()[skill])
+                ranges = sorted(declared_area_ranges(text))
+                self.assertTrue(
+                    ranges, f"{skill}/SKILL.md declares no start-end area ranges"
+                )
+                expected_start = 1
+                for start, end in ranges:
+                    self.assertEqual(
+                        start,
+                        expected_start,
+                        f"{skill} declares {start}-{end}, leaving a gap or overlap "
+                        f"before it",
+                    )
+                    self.assertLessEqual(
+                        start, end, f"{skill} declares an inverted range {start}-{end}"
+                    )
+                    expected_start = end + 1
+                self.assertEqual(
+                    expected_start - 1,
+                    area_count,
+                    f"{skill}'s declared ranges end at {expected_start - 1} but its "
+                    f"own area files define {area_count} areas — the last declared "
+                    "range silently drops the rest",
+                )
+
+    def test_each_skills_frontmatter_area_count_matches_its_family(self) -> None:
+        for family, paths in self.families.items():
+            skill = f"{family}-review"
+            with self.subTest(family=family, skill=skill):
+                area_count = max(
+                    number
+                    for path in paths
+                    for number in file_heading_numbers(read(path))[1]
+                )
+                text = read(skill_files()[skill])
+                match = FRONTMATTER_AREA_COUNT.search(text)
+                self.assertIsNotNone(
+                    match, f"{skill}/SKILL.md's frontmatter states no area count"
+                )
+                assert match is not None
+                self.assertEqual(int(match.group(1)), area_count)
+
+    def test_narrowing_one_declared_range_reddens_the_tiling_check(self) -> None:
+        """The revert probe this card's DoD asks for, run in-process: shrinking one
+        family's last declared range by one area must fail the tiling check for
+        that family alone."""
+        for family in self.families:
+            skill = f"{family}-review"
+            with self.subTest(family=family):
+                text = read(skill_files()[skill])
+                ranges = sorted(declared_area_ranges(text))
+                last_start, last_end = ranges[-1]
+                narrowed = re.sub(
+                    rf"\b{last_start}[-–]{last_end}\b",
+                    f"{last_start}-{last_end - 1}",
+                    text,
+                    count=1,
+                )
+                self.assertNotEqual(narrowed, text)
+                narrowed_ranges = sorted(declared_area_ranges(narrowed))
+                self.assertNotEqual(narrowed_ranges, ranges)
+
+
+class ReviewAreaInlineFamilyExclusionTests(unittest.TestCase):
+    """CR-19: `vault-review`'s 20-area agent split (`agent 1 → areas 1-6 …`) is
+    inline in its own SKILL.md, not split across `references/vault-review-areas-*.md`
+    files, so `review_area_families()` never finds it — a boundary decision, not an
+    oversight, and this class measures the stated reason rather than leaving it as an
+    unchecked claim: unlike the three file-split families above, each of which uses
+    one heading depth consistently, vault-review's own report template repeats the
+    numbered-heading shape at a *second* depth — its checklist heading for area 1 is
+    `#### 1. …` while its Findings-per-area template heading is `### 1. …` — so the
+    single-depth-per-family derivation `file_heading_numbers` relies on cannot tell
+    inventory from template here without first knowing which heading is which, the
+    way it can for a family split across separate files.
+    """
+
+    def test_vault_review_is_not_a_derived_family(self) -> None:
+        self.assertNotIn("vault-review", review_area_families())
+        self.assertEqual(
+            list(REFERENCES.glob("vault-review-areas-*.md")),
+            [],
+            "vault-review now has family area files; wire it into "
+            "review_area_families() instead of excluding it here",
+        )
+
+    def test_the_stated_exclusion_reason_is_true(self) -> None:
+        text = read(skill_files()["vault-review"])
+        depths_for_area_one = {
+            marker
+            for marker, number in AREA_HEADING_ANY_DEPTH.findall(text)
+            if number == "1"
+        }
+        self.assertGreaterEqual(
+            len(depths_for_area_one),
+            2,
+            "vault-review/SKILL.md no longer carries area 1's numbered heading at "
+            f"more than one depth (found {sorted(depths_for_area_one)}); re-check "
+            "whether the inline-split exclusion above is still warranted",
+        )
 
 
 class OmissionTests(unittest.TestCase):
@@ -3008,6 +3469,150 @@ class AgentBriefBoundaryTests(unittest.TestCase):
             "launcher its brief must name this file; without that sentence the four "
             "launch briefs the sweep enforces cite a reference that never asked for them",
         )
+
+
+# --- CR-33: every agent-launching skill resolves a tier through the runtime adapter --
+# `agent_launch_briefs()` above answers "does the launched agent get the untrusted-content
+# boundary"; this section answers the sibling question the same predicate can drive: does
+# the launching skill point at `references/runtime-execution.md` for tier resolution, or
+# record in one place why it need not? Five skills reached v11/v12 fanning agents out with
+# no tier documented anywhere: three review skills, `learn-project`, and `review-cycle`
+# (whose own SKILL.md never launches directly -- the brief `agent_launch_briefs` finds for
+# it lives in `references/goal-loop.md`, reached only through the merged invocation text
+# `AgentBriefBoundaryTests.invocation_texts()` already builds above).
+
+RUNTIME_EXECUTION = "runtime-execution.md"
+
+# `review-cycle` alone: its own SKILL.md sits 27 B under the `delivery` family ceiling and
+# 46 B under its own 30,000 B payload target (CR-16/IMPL-09 needs what is left of both), so
+# a citing sentence there is not free the way it is for the other four launchers. What
+# review-cycle actually does is delegate: every agent it causes to run is launched inside an
+# invoked `/start-impl` or `/impl-verify`, both of which already carry
+# references/runtime-execution.md on their own mandatory path. A citation at this layer too
+# would duplicate the same 19.7 KB reference without resolving a tier those skills do not
+# already resolve, so the reason is recorded here -- off review-cycle's mandatory path,
+# costing it nothing -- rather than spent as a sentence in the file itself.
+RUNTIME_TIER_DELEGATED: dict[str, str] = {
+    "review-cycle": (
+        "every agent it causes to run launches inside an invoked /start-impl or "
+        "/impl-verify, both of which already cite references/runtime-execution.md on "
+        "their own mandatory path; a citation here would duplicate that 19.7 KB file "
+        "without resolving a tier those skills do not already resolve"
+    ),
+}
+
+# The floor IMPL-08's own reading measured: `agent_launch_briefs()` over every installed
+# skill's own text (review-cycle's read as its merged invocation text) names exactly these
+# six as launching agents -- `start-impl` already reached the runtime adapter (correctly,
+# unconditionally: it is one of the three delivery skills that genuinely needs the whole
+# file every time) and the other five did not. A floor, never an equality -- what a floor
+# still catches is a derivation that quietly stops matching and leaves nothing for the
+# sweep below to check.
+RUNTIME_TIER_LAUNCHER_FLOOR = frozenset(
+    {
+        "extended-code-review",
+        "learn-project",
+        "redo-code-review",
+        "review-cycle",
+        "start-impl",
+        "vault-review",
+    }
+)
+
+
+def runtime_tier_defects(
+    skills: dict[str, str],
+    launchers: set[str],
+    delegated: dict[str, str] = RUNTIME_TIER_DELEGATED,
+) -> dict[str, str]:
+    """One message per launcher that neither cites the adapter nor records why not.
+
+    A launcher in `delegated` is settled by its recorded reason and is never checked
+    against its own text. Every other launcher must name references/runtime-execution.md
+    somewhere in its own SKILL.md -- conditionally or not. Conditionality is this card's
+    own tactic for the four skills whose family has little headroom, not a rule the sweep
+    enforces on every launcher: `start-impl` cites the file unconditionally and correctly,
+    and `ContextCostTests` is the independent guard against any citation, conditional or
+    not, actually overflowing a family ceiling.
+    """
+    defects: dict[str, str] = {}
+    for skill in sorted(launchers):
+        if skill in delegated:
+            continue
+        text = skills[skill]
+        if RUNTIME_EXECUTION not in text:
+            defects[skill] = (
+                f"{skill}/SKILL.md launches agents but names neither "
+                f"references/{RUNTIME_EXECUTION} nor a recorded RUNTIME_TIER_DELEGATED reason"
+            )
+    return defects
+
+
+class RuntimeExecutionBriefTests(unittest.TestCase):
+    """Property 7c -- CR-33: an agent-launching skill resolves a tier or says why not.
+
+    `references/runtime-execution.md` existed and was correct; the gap was that only the
+    three delivery skills (`impl-guide`, `impl-verify`, `start-impl`) ever pointed at it.
+    `extended-code-review`, `redo-code-review`, `vault-review` and `learn-project` fan
+    agents out at the toolkit's most expensive invocations with no tier documented at
+    all, and `review-cycle` causes agents to run without ever saying so at its own layer.
+    """
+
+    def invocation_texts(self) -> dict[str, str]:
+        texts = skill_texts()
+        texts["review-cycle"] = invocation_text("review-cycle")
+        return texts
+
+    def launchers(self, skills: dict[str, str]) -> set[str]:
+        return {skill for skill, text in skills.items() if agent_launch_briefs(text)}
+
+    def test_the_launcher_floor_still_matches(self) -> None:
+        launchers = self.launchers(self.invocation_texts())
+        self.assertLessEqual(
+            RUNTIME_TIER_LAUNCHER_FLOOR,
+            launchers,
+            "agent_launch_briefs no longer names a launcher IMPL-08 measured: "
+            f"{sorted(RUNTIME_TIER_LAUNCHER_FLOOR - launchers)}",
+        )
+
+    def test_every_launcher_resolves_a_tier_or_records_why_not(self) -> None:
+        launchers = self.launchers(self.invocation_texts())
+        defects = runtime_tier_defects(skill_texts(), launchers)
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_dropping_the_citation_or_recorded_reason_reddens_one_skill_at_a_time(
+        self,
+    ) -> None:
+        """Non-vacuity, once per launcher: each citation or recorded reason is
+        load-bearing alone, never covered by a sibling's."""
+        texts = skill_texts()
+        launchers = self.launchers(self.invocation_texts())
+        self.assertGreaterEqual(
+            len(launchers), len(RUNTIME_TIER_LAUNCHER_FLOOR), "nothing to probe"
+        )
+        for skill in sorted(launchers):
+            with self.subTest(skill=skill):
+                if skill in RUNTIME_TIER_DELEGATED:
+                    probed_delegated = {
+                        name: reason
+                        for name, reason in RUNTIME_TIER_DELEGATED.items()
+                        if name != skill
+                    }
+                    defects = runtime_tier_defects(texts, launchers, probed_delegated)
+                else:
+                    probed_texts = dict(texts)
+                    probed_texts[skill] = re.sub(
+                        rf"references/{re.escape(RUNTIME_EXECUTION)}",
+                        "references/review-lifecycle.md",
+                        texts[skill],
+                    )
+                    defects = runtime_tier_defects(probed_texts, launchers)
+                self.assertEqual(
+                    set(defects),
+                    {skill},
+                    f"removing the citation or recorded reason from {skill} left the "
+                    "sweep quiet, or moved another skill with it",
+                )
 
 
 # --- CR-26 / CR-30 / CR-31 / CR-34: instructions-and-contracts vocabulary and obligation checks --
