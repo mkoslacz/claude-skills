@@ -1004,6 +1004,110 @@ class BaselineReuseTests(unittest.TestCase):
             self.assertTrue(results[1].restore_verified)
             self.assertEqual(counted.call_count, 3, "P1's 2 runs plus P2's 1")
 
+    def test_an_inherited_baseline_still_shows_its_provenance_after_a_mutation_failed_refusal(
+        self,
+    ) -> None:
+        """The exact visibility hole `impl-verify` measured: a probe that
+        inherits a good baseline and then hits `mutation-failed:` must still
+        say the baseline was inherited. Before the repair `measure()` reached
+        `baseline_source = "inherited"` for P2 but the `mutation-failed:`
+        `Result` below it carried neither `baseline_source` nor
+        `restore_verified`, so the printed row went silent about where the
+        number came from — indistinguishable from a probe that never reached
+        a baseline at all."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            probe1 = probe_runner.Probe(
+                probe_id="P1",
+                target_path="target.txt",
+                payload_old="RED\n",
+                payload_new="",
+                command=f"{sys.executable} fake_suite.py",
+                predicted=(),
+                green_control="removing the RED line only heals a known "
+                "failure, it reddens nothing",
+            )
+            result1 = probe_runner.measure(probe1, root)
+            self.assertEqual(result1.verdict, "green-control", result1.reasons)
+            self.assertEqual(result1.baseline_source, "measured")
+            self.assertTrue(result1.restore_verified)
+            carried = probe_runner._carry_forward(probe1, result1)
+            assert carried is not None
+
+            probe2 = probe_runner.Probe(
+                probe_id="P2",
+                target_path="target.txt",
+                payload_old="GUARD\n",
+                payload_new="",
+                command=f"{sys.executable} fake_suite.py",
+                predicted=("test_guard_present",),
+            )
+            with mock.patch.object(
+                probe_runner, "_atomic_write", side_effect=OSError("read-only fs")
+            ):
+                result2 = probe_runner.measure(probe2, root, carried=carried)
+
+            self.assertEqual(result2.verdict, "refused", result2.reasons)
+            self.assertIn("mutation-failed", result2.reasons[0])
+            # The hole: this must read "inherited", not "" — P2 never
+            # measured its own baseline at all, it adopted P1's.
+            self.assertEqual(result2.baseline_source, "inherited")
+            self.assertFalse(result2.restore_verified)
+            self.assertIsNone(probe_runner._carry_forward(probe2, result2))
+
+    def test_both_uncollected_refusals_fire_under_a_carried_baseline(self) -> None:
+        """The card's own most-at-risk property, driven on the half the
+        original round left untested (`impl-verify` named the gap): a batch
+        whose shared command never collects at all must refuse **both**
+        probes with `baseline-uncollected:`, cost exactly 2 runs — never 4,
+        and never a false `probed-uncollected:` from a mutated run that is
+        never reached — and neither row may claim an inherited baseline,
+        because nothing ever verified a restore to inherit."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            (root / "fake_suite.py").write_text(SELECTS_NOTHING, encoding="utf-8")
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(len(results), 2)
+            self.assertEqual(results[0].verdict, "refused", results[0].reasons)
+            self.assertIn("baseline-uncollected", results[0].reasons[0])
+            self.assertEqual(results[1].verdict, "refused", results[1].reasons)
+            self.assertIn("baseline-uncollected", results[1].reasons[0])
+            # Neither ever reached a baseline at all, so neither claims one —
+            # in particular P2 never inherits P1's non-measurement.
+            self.assertEqual(results[0].baseline_source, "")
+            self.assertEqual(results[1].baseline_source, "")
+            self.assertFalse(results[0].restore_verified)
+            self.assertFalse(results[1].restore_verified)
+            self.assertEqual(
+                counted.call_count, 2, "one baseline attempt per probe, no mutated run"
+            )
+
     def test_a_restore_failed_first_probe_abandons_the_rest_without_a_carried_baseline(
         self,
     ) -> None:
@@ -1252,6 +1356,37 @@ class MutationWindowTests(unittest.TestCase):
             self.assertEqual(result.verdict, "refused", result.reasons)
             self.assertIn("payload-inert", result.reasons[0])
             self.assertIn("byte-identical on disk", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+            # The baseline was reached (measured, here) before the payload
+            # turned out to be inert, so the refusal still says where the
+            # number came from — the visibility rule the card names, and the
+            # gap `impl-verify` measured: this refusal used to carry neither
+            # field.
+            self.assertEqual(result.baseline_source, "measured")
+            self.assertFalse(result.restore_verified)
+
+    def test_a_mutation_failed_refusal_still_shows_which_baseline_it_used(
+        self,
+    ) -> None:
+        """The exact counter-example `impl-verify` measured: a refusal that
+        reaches a baseline and then fails to write the mutation must still say
+        whether that baseline was measured or inherited, even though its own
+        restore was never independently confirmed (nothing carries forward)."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, FAKE_SUITE)
+            before = target.read_bytes()
+
+            with mock.patch.object(
+                probe_runner, "_atomic_write", side_effect=OSError("read-only fs")
+            ):
+                result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("mutation-failed", result.reasons[0])
+            self.assertIn("could not be rewritten", result.reasons[0])
+            self.assertEqual(result.baseline_source, "measured")
+            self.assertFalse(result.restore_verified)
             self.assertEqual(target.read_bytes(), before)
 
 

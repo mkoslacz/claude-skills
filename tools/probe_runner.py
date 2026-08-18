@@ -288,8 +288,12 @@ class Result:
     # "measured" or "inherited" once this probe reached a baseline at all —
     # set on every outcome that used one, including a refusal, so a reader
     # of the printed table can always tell where the number came from
-    # (`report`). Empty when this probe never reached that point (a
-    # validation or containment refusal).
+    # (`report`). That includes a refusal that lands *after* the baseline is
+    # in hand but before (or during) the mutated run — `payload-inert:` and
+    # `mutation-failed:` in `measure()` are exactly that shape, and both
+    # carry it. Empty only when this probe never reached a baseline at all:
+    # a validation/containment refusal, or the baseline run itself failing
+    # or not collecting (`baseline-uncollected:`).
     baseline_source: str = ""
     # True once this probe's own restore was independently confirmed
     # byte-for-byte against the snapshot `measure` took before mutating
@@ -1120,6 +1124,16 @@ def measure(
                     f"{probe.target_path} byte-identical on disk, so the probe "
                     "exercises neither the old rule nor the new one",
                 ),
+                # The baseline above was already reached — measured or
+                # inherited — so it is visible here too, per the invariant on
+                # the field itself: a refusal after the baseline is in hand
+                # still says where the number came from. `restore_verified`
+                # stays `False` regardless: no mutation was ever attempted, so
+                # there is nothing for an independent read-back to confirm,
+                # and `_carry_forward` must not let a successor inherit a
+                # restore this probe never checked.
+                baseline_source=baseline_source,
+                restore_verified=False,
             )
         try:
             _atomic_write(target, mutated, mode, window)
@@ -1130,6 +1144,13 @@ def measure(
                 (
                     f"mutation-failed: {probe.target_path} could not be rewritten ({error})",
                 ),
+                # Same reasoning as `payload-inert:` above: the baseline was
+                # already reached, but the write into the target failed
+                # before this probe's own restore could be independently
+                # confirmed, so `restore_verified` stays `False` and nothing
+                # carries forward.
+                baseline_source=baseline_source,
+                restore_verified=False,
             )
         run = _run(probe.command, root, timeout, window)
     try:
