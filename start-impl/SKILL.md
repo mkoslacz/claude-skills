@@ -45,7 +45,7 @@ Optional argument — path to the impl-guide:
 Optional second argument — comma-separated card IDs to implement:
 - `IMPL-1,IMPL-3,IMPL-5` — implement only these cards, skip all others
 - If not provided — implement all cards (existing behavior)
-- Cards filter respects workstream grouping — only workstreams containing selected cards are launched. If a workstream has some selected and some unselected cards, the agent gets only the selected ones.
+- Cards filter respects workstream grouping — only workstreams with a selected card launch; unselected cards inside them are skipped.
 
 Target repair form — exactly three positional arguments:
 
@@ -200,7 +200,7 @@ Blocked: {list or none}
 
 ### Single-workstream fallback
 
-If the execution plan has only one workstream, if the runtime exposes no agent API at all, or if the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the wave ran that way.
+If the plan has one workstream, the runtime exposes no agent API, or the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the wave ran that way.
 
 ## HOW TO IMPLEMENT A CARD
 
@@ -219,7 +219,7 @@ Grep the codebase for the same problem class. Don't stop at the file the card me
 
 - **1 occurrence** — fix inline.
 - **2 occurrences** — fix inline, flag a WARNING in the report ("same pattern in 2 places — watch for a third").
-- **3+ occurrences** — STOP. Extract a shared mechanism first (middleware, base class, utility, validator, hook), then fix ONCE in the shared code. Migrate all callsites.
+- **3+ occurrences** — STOP. Extract a shared mechanism first, then fix ONCE in the shared code and migrate all callsites.
 
 If the pattern doesn't exist yet, create it. That's the actual fix.
 
@@ -401,8 +401,9 @@ collide and fail closed on the immutability guard; write the second in the next 
 - **Managed-probe capacity evidence:** {per owner: three limits, conservative estimate/method,
   observed pre/post bytes, live-owner concurrency, result/refusal | `not applicable`}
 - **Managed-probe owner closeout:** {each exact role-qualified owner and its JSON closeout}
-- **Source-integrity evidence:** {status, tracked/untracked bytes, index, local/shared Git config,
-  refs, and Git administration before/after}
+- **Source-integrity evidence:** {measured, with commands: worktree count beyond the primary
+  checkout, `impl-save/*` tag count, `worktree-wf_*` branch count — plus tracked/untracked bytes,
+  index, local/shared Git config, refs, and Git administration before/after}
 - **Final post-join global audit:** {exact resolved-toolkit audit command and JSON zero result}
 - **Total cards:** N | ✅ N | ❌ N | ⏸️ N
 - **Cards merged (shared root cause):** {list of merged groups}
@@ -439,22 +440,22 @@ mismatch rather than rounding it up. Record each probe's exact command, not only
 literal `|` inside Target or Payload is escaped as `\|` so it does not split the row.
 
 ## Architectural changes
-[Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]
+[shared mechanisms and rationale]
 
 ## Warnings
-[2-occurrence patterns that didn't trigger refactor yet — watch for growth]
+[2-occurrence patterns not yet refactored]
 
 ## CLAUDE.md Changes Made
-[What was updated in CLAUDE.md as part of the mandatory post-implementation update — sections modified, patterns added, conventions documented]
+[CLAUDE.md sections/patterns updated]
 
 ## Deviations from plan
-[Cards where implementation differed from the guide — what and why]
+[cards that differed from the guide, and why]
 
 ## Failed / skipped cards
-[Cards that couldn't be implemented — what and why]
+[cards not implemented, and why]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on implementation preferences and anti-patterns observed.]
+[Follow `references/suggested-updates-template.md` (relative to this skill); focus on implementation preferences and anti-patterns.]
 
 [Omit this section if nothing personal was discovered.]
 
@@ -463,7 +464,7 @@ literal `|` inside Target or Payload is escaped as `\|` so it does not split the
 - **Verify next:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never
   discover or substitute it.
-- Run `/redo-code-review` if this was a major implementation wave
+- Run `/redo-code-review` after a major wave
 
 ## Handoff
 - Source: `{exact guide path}`
@@ -498,5 +499,4 @@ Implementation complete: X/Y cards done
 ## NEXT STEP
 
 Suggest the report's `/impl-verify` handoff in a **fresh session**: `/impl-verify {guide}
-{latest-impl-report}`, naming its exact implementation report. If implementation was large, also
-suggest `/redo-code-review` after verification to measure progress against the original audit.
+{latest-impl-report}`, naming its exact implementation report.

@@ -1878,6 +1878,296 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
             globals()["chain_head_violates"] = original
 
 
+# --- Git-residue counts in `Source-integrity evidence` cells --------------------------
+#
+# IMPL-01 (`…-0341.md#IV-01`): `start-impl/SKILL.md`'s implementation-report template
+# mandates a `Source-integrity evidence` cell asking for "status, tracked/untracked
+# bytes, index, local/shared Git config, refs, and Git administration before/after" —
+# prose, not a reading, and an author who believes the cleanup happened writes that it
+# happened. Measured at `0864f06`: one live worktree, one surviving `impl-save/*` tag,
+# eight `worktree-wf_*` branches, against `…-impl-report-20260818-0249.md`'s own cell
+# asserting none of the three. Nothing detected it: `finding_guard.py` does not read the
+# cell, `scratch_workspace.py audit --assert-clean` is scoped to the managed probe root
+# and is structurally blind to `.claude/worktrees/`, and no test opened an
+# implementation report's integrity claim at all before this class. Mirrors
+# `ChainHeadInImplementationReportsTests` above on purpose, with the same four-vector
+# defense:
+#
+#   subject set  Derived from `tracked_markdown_records()`, narrowed by the same
+#                `-impl-report-\d{8}-\d{4}\.md$` role-name shape and the
+#                `docs/impl-guides/` prefix — never a literal list of report paths. A
+#                report carrying no `Source-integrity evidence` bullet at all is
+#                skipped, not failed: its absence is a different rule this card does
+#                not own.
+#   boundary     `SOURCE_INTEGRITY_RULE_COMMIT` is `0864f06`, the commit that added the
+#                one report this round measured as violating — not this round's own
+#                base. Verified directly (not merely asserted): it is an ancestor of
+#                HEAD and leaves zero post-boundary tracked implementation reports
+#                today (`git rev-list 0864f06` names `0864f06` itself, so the violator
+#                lands pre-rule), while its own parent, `3060a44`, does not carry that
+#                report at all (`git ls-tree -r 3060a44 -- docs/impl-guides` has no
+#                `impl-report-20260818-0249` entry) — so one commit earlier would
+#                strand that same immutable violator post-boundary with no legal
+#                repair.
+#   exception    Deliberately absent, not merely empty — the same stance
+#                `LINE_RANGE_RULE_COMMIT` and `CHAIN_HEAD_RULE_COMMIT` both record
+#                above. The post-rule set is empty today, so a waiver dict would have
+#                nothing real to except.
+#   remedy       A new narrated cell is fixed before the report is committed; once
+#                committed the report is immutable and only a finding can carry it
+#                forward.
+#
+# What the predicate catches, and what it deliberately does not: three residue
+# categories — worktree, `impl-save/*` tag, `worktree-wf_*` branch — each needs a digit
+# paired with a backtick-quoted command within reach of its own keyword. A cell can name
+# a category and even a plausible cleanup action ("all eight agent worktrees were
+# removed") and still fail, because "eight" removed is not "0 remaining" and no digit
+# sits near the keyword at all in that shape. The word "0" alone with no command
+# anywhere nearby is deliberately still a failure — `_measures_category` below requires
+# both, never either.
+SOURCE_INTEGRITY_RULE_COMMIT = "0864f06"
+SOURCE_INTEGRITY_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+SOURCE_INTEGRITY_FIELD = re.compile(
+    r"^(\s*)-\s+\*\*Source-integrity evidence:?\*\*\s*(.*)$", re.IGNORECASE
+)
+
+# Measured at `0864f06` with the functions below: 11 tracked implementation reports
+# carry a `Source-integrity evidence` bullet, and all 11 would fail the rule above — the
+# pre-rule corpus never wrote a paired digit+command for any of the three categories,
+# `…-impl-report-20260818-0249.md` included. Floor, not equality, for the reason
+# `PRE_RULE_CHAIN_HEAD_REPORT_FLOOR` records above: the pre-rule set is frozen (a commit
+# made today can never be an ancestor of `SOURCE_INTEGRITY_RULE_COMMIT`), so what a floor
+# still catches is a parser that quietly stops matching.
+PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR = 11
+PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR = 11
+SOURCE_INTEGRITY_MEASURED_REPORT = (
+    "docs/impl-guides/code-review-report-v14-impl-guide-20260817-2209-"
+    "impl-report-20260818-0249.md"
+)
+
+_RESIDUE_CATEGORIES = (
+    ("worktree", re.compile(r"worktrees?\b(?!-wf)", re.IGNORECASE)),
+    ("impl-save tag", re.compile(r"impl-save", re.IGNORECASE)),
+    ("worktree-wf branch", re.compile(r"worktree-wf|\bwf_", re.IGNORECASE)),
+)
+_RESIDUE_DIGIT = re.compile(r"\d")
+_RESIDUE_COMMAND_SPAN = re.compile(r"`[^`]*`")
+_RESIDUE_PROXIMITY_WINDOW = 80
+
+
+def source_integrity_cell(text: str) -> str | None:
+    """The full (possibly wrapped) `Source-integrity evidence` cell, or None when the
+    report carries no such bullet at all.
+
+    Read as a block, not a line, the same "field is a block" reason `tier_field_block`
+    is: several committed cells wrap onto a 2-space-indented continuation line, exactly
+    the shape the mandated template itself uses. A continuation line is any line
+    indented deeper than the bullet's own dash; the block ends at the next line no
+    deeper than that, a blank line, or end of text.
+    """
+    lines = text.splitlines()
+    for start, line in enumerate(lines):
+        opener = SOURCE_INTEGRITY_FIELD.match(line)
+        if opener is None:
+            continue
+        indent = len(opener.group(1))
+        parts = [opener.group(2)]
+        for later in lines[start + 1 :]:
+            if not later.strip():
+                break
+            depth = len(later) - len(later.lstrip())
+            if depth <= indent:
+                break
+            parts.append(later.strip())
+        return " ".join(part for part in parts if part).strip()
+    return None
+
+
+def _measures_category(cell: str, keyword: re.Pattern[str]) -> bool:
+    """Whether `cell` pairs `keyword` with both a digit and a backtick-quoted command
+    within `_RESIDUE_PROXIMITY_WINDOW` characters of that keyword's own match.
+
+    Both are required. A bare digit near the keyword with no command anywhere nearby
+    ("0 worktrees") is exactly the shape the card's own edge case names and is
+    deliberately still unmeasured.
+    """
+    for match in keyword.finditer(cell):
+        start = max(0, match.start() - _RESIDUE_PROXIMITY_WINDOW)
+        end = min(len(cell), match.end() + _RESIDUE_PROXIMITY_WINDOW)
+        window = cell[start:end]
+        if _RESIDUE_DIGIT.search(window) and _RESIDUE_COMMAND_SPAN.search(window):
+            return True
+    return False
+
+
+def source_integrity_narrates(cell: str) -> bool:
+    """Whether a `Source-integrity evidence` cell fails to measure all three
+    Git-residue counts IMPL-01 requires — worktrees beyond the primary checkout,
+    `impl-save/*` tags, and `worktree-wf_*` branches — each as a number paired with the
+    command that produced it. True the instant any one of the three is missing that
+    pairing, so a cell that measures two categories and narrates the third still
+    violates.
+    """
+    return not all(
+        _measures_category(cell, pattern) for _, pattern in _RESIDUE_CATEGORIES
+    )
+
+
+class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
+    """IMPL-01 (`…-0341.md#IV-01`): no tracked post-rule implementation report's
+    `Source-integrity evidence` cell may narrate Git-residue cleanliness in prose; each
+    of the three residue counts — worktree, `impl-save/*` tag, `worktree-wf_*` branch —
+    must be a measured number paired with the command that produced it. See the
+    module-level comment above `SOURCE_INTEGRITY_RULE_COMMIT` for the subject set, the
+    boundary, the (deliberately absent) exception mechanism, and what
+    `source_integrity_narrates` catches.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Post-rule and pre-rule reports, each as `(path, cell text)`, for every
+        tracked implementation report carrying a `Source-integrity evidence` bullet. A
+        report with no such bullet is skipped, never failed.
+        """
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(SOURCE_INTEGRITY_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {SOURCE_INTEGRITY_RULE_COMMIT} does not "
+                "resolve here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, str]] = []
+        pre: list[tuple[str, str]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not SOURCE_INTEGRITY_REPORT_ROLE.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            cell = source_integrity_cell(text)
+            if cell is None:
+                continue  # no such bullet at all: a different rule owns this
+            entry = (record, cell)
+            (pre if record in before else post).append(entry)
+        return post, pre
+
+    def test_no_post_rule_report_violates_the_source_integrity_rule(self) -> None:
+        # Vacuous on the tree committed today — the post-rule set is empty, so all
+        # non-vacuity comes from the frozen pre-rule corpus below plus the mutation
+        # probe. The first real post-rule subject is this branch's own implementation
+        # report, the moment it is staged: `paths_added_before` sees only committed
+        # adds while `tracked_markdown_records()` reads `git ls-files`.
+        post, _ = self.reports()
+        for record, cell in post:
+            with self.subTest(report=record):
+                self.assertFalse(
+                    source_integrity_narrates(cell),
+                    f"{record}: `Source-integrity evidence` narrates Git residue "
+                    f"instead of measuring it ({cell[:180]!r})",
+                )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) carrying a "
+            f"Source-integrity evidence bullet, below the "
+            f"{PRE_RULE_SOURCE_INTEGRITY_REPORT_FLOOR} measured — that set cannot "
+            "shrink legally",
+        )
+        violating = {
+            record: cell for record, cell in pre if source_integrity_narrates(cell)
+        }
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the "
+            f"source-integrity rule, below the "
+            f"{PRE_RULE_SOURCE_INTEGRITY_VIOLATION_FLOOR} measured — neither the "
+            "predicate nor its boundary gate is doing anything measurable",
+        )
+        # The report `IV-01` names directly, pinned exactly so a rename or a move that
+        # coincidentally left the counts unchanged still reddens here.
+        self.assertIn(SOURCE_INTEGRITY_MEASURED_REPORT, violating)
+        # None of this leaked into the post-rule set the prospective guard above
+        # actually enforces. The subject is the *violating* dict, never the post-rule
+        # set itself: that set grows by every report a later round writes, so
+        # asserting it empty forbids the artifacts this contract exists to keep
+        # honest.
+        leaked = {
+            record: cell for record, cell in post if source_integrity_narrates(cell)
+        }
+        self.assertEqual(
+            leaked,
+            {},
+            "a post-rule report breaks the source-integrity rule",
+        )
+
+    def test_the_predicate_reads_measured_narrated_and_partial_cells(self) -> None:
+        # Constructed rather than read from the live corpus, so the predicate's
+        # correctness does not depend on which real reports currently exist — the
+        # same non-vacuity shape the sibling classes above use for their own
+        # predicates.
+        measured = (
+            "worktree count beyond the primary checkout: 0 "
+            "(`git worktree list --porcelain | wc -l`); `impl-save/*` tag count: 0 "
+            "(`git tag -l 'impl-save/*' | wc -l`); `worktree-wf_*` branch count: 0 "
+            "(`git branch --list 'worktree-wf_*' | wc -l`)."
+        )
+        narrated = (
+            "All eight agent worktrees were removed and `git worktree prune` run at "
+            "each wave boundary; `git worktree list` shows only the primary "
+            "checkout. All `impl-save/*` tags were deleted after their commits were "
+            "merged."
+        )
+        # The gap between the measured clause and the two narrated ones has to clear
+        # `_RESIDUE_PROXIMITY_WINDOW` on both sides, or the worktree count's own digit
+        # and command would still be in reach of the other two keywords and the cell
+        # would read as fully measured instead of partially so.
+        partial = (
+            "worktree count beyond the primary checkout: 0 "
+            "(`git worktree list --porcelain | wc -l`). "
+            "No numbers accompany the rest of this note, only a plain description of "
+            "what happened during cleanup. No numbers accompany the rest of this "
+            "note, only a plain description of what happened during cleanup. All "
+            "`impl-save/*` tags and `worktree-wf_*` branches were removed."
+        )
+        digit_alone = "0 worktrees. 0 impl-save/* tags. 0 worktree-wf_* branches."
+
+        self.assertFalse(source_integrity_narrates(measured))
+        self.assertTrue(source_integrity_narrates(narrated))
+        self.assertTrue(source_integrity_narrates(partial))
+        # The card's own named edge case: a bare digit next to the keyword, with no
+        # command anywhere in reach, is still a narration.
+        self.assertTrue(source_integrity_narrates(digit_alone))
+
+    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
+        self,
+    ) -> None:
+        # Proves the pre-rule sweep genuinely depends on the predicate, the same
+        # mutation-visibility shape used above: neutering the predicate so it never
+        # flags a violation must redden the test that claims the rule is load-bearing.
+        original = source_integrity_narrates
+        globals()["source_integrity_narrates"] = lambda cell: False
+        try:
+            result = unittest.TestResult()
+            SourceIntegrityGitResidueInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "neutering source_integrity_narrates left the pre-rule regression "
+                "proof green",
+            )
+        finally:
+            globals()["source_integrity_narrates"] = original
+
+
 class ReviewCycleTerminationContractTests(unittest.TestCase):
     """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, execution/pause
     boundary, and operator-gate list are the round's headline deliverable and shipped
