@@ -48,7 +48,7 @@ or interface label.
 ## Avoid hybrids and calques
 
 Avoid hybrid verbs such as `zdeployuj`, `zmerguj`, `zrollbackuj`, `zdebuguj`, and
-`wylistuj`; write `wdroż`, `połącz gałęzie`, `wycofaj zmianę`, `zdiagnozuj`, and
+`wylistuj`; write `wdróż`, `połącz gałęzie`, `wycofaj zmianę`, `zdiagnozuj`, and
 `wyświetl listę` instead. Avoid calques such as `zaadresować problem` and
 `przesunąć igłę`; write `rozwiązać problem` and `osiągnąć mierzalny postęp`.
 

@@ -644,14 +644,14 @@ NARROWED_GIT_STASH_ALLOWLIST_ENTRIES = {
     "Bash(git stash show*)",
     "Bash(git stash pop*)",
 }
-DESTRUCTIVE_ALLOWLIST_ENTRIES = {
-    "Bash(cp *)",
-    "Bash(cd *)",
-    "Bash(find *)",
-    "Bash(git stash*)",
-    "Bash(git stash drop*)",
-    "Bash(git stash clear*)",
-}
+# CR-26: the destructive check used to be a denylist of six exact literal strings
+# (`DESTRUCTIVE_ALLOWLIST_ENTRIES`) while its own failure message argued about a
+# class. Measured: `Bash(git clean*)`, `Bash(cp -r *)`, `Bash(chmod *)`,
+# `Bash(chown *)`, `Bash(mv *)`, `Bash(git reset --hard*)` and
+# `Bash(git stash drop *)` (one extra space) all passed it green. The literal set
+# is gone; `destructive_allowlist_entries()` below derives the verb-and-prefix set
+# from the template's own `## NOT included` section instead, so a bullet added
+# there is enforced without anyone touching this file.
 LOCAL_CLONE_PERMISSION_PATTERN = re.compile(
     r"^Bash\(.*\bgit\b(?:\s+[^()\s]+)*\s+clone\b"
 )
@@ -659,6 +659,21 @@ DIRECT_PROBE_RUNNER_PERMISSION_PATTERN = re.compile(
     r"^Bash\((?:[^()]*\s)?(?:[^()\s]*/)?probe_runner\.py(?:\s|\*|\)|$)"
 )
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
+NOT_INCLUDED_LEADING_COMMAND = re.compile(r"^- `([^`]+)`")
+# CR-26 additionally names a shape no `## NOT included` bullet can express as a
+# simple prefix: piping a downloaded payload straight into a shell interpreter
+# (`curl * | sh`). This is a structural sibling to `LOCAL_CLONE_PERMISSION_PATTERN`
+# / `DIRECT_PROBE_RUNNER_PERMISSION_PATTERN` above — a shape pattern, not an
+# enumerated command list — and it is checked in addition to, not instead of, the
+# documented verb-and-prefix sweep.
+PIPE_TO_SHELL_PATTERN = re.compile(r"\|\s*[\w./-]*\b(?:sh|bash|zsh)\b")
+# CR-39 (v12) / CR-54 (v11): the two documented-template additions still undone
+# once the third (`probe_runner.py`) is recognised as actively forbidden rather
+# than merely absent.
+REQUIRED_TIER2_BASELINE_ADDITIONS = {
+    "Bash(python3 -m coverage*)",
+    "Bash(shellcheck*)",
+}
 
 
 def permission_allowlist_entries(path: Path) -> list[str]:
@@ -700,6 +715,55 @@ def direct_probe_runner_permission_entries(entries: list[str]) -> set[str]:
     }
 
 
+def _entry_command_tokens(entry: str) -> list[str] | None:
+    """Split one `Bash(...)` entry's inner command into whitespace tokens, with a
+    single trailing `*` glob suffix removed first. Returns `None` for anything
+    that is not a plain `Bash(...)` entry.
+    """
+    match = re.fullmatch(r"Bash\((.*)\)", entry)
+    if match is None:
+        return None
+    inner = match.group(1)
+    if inner.endswith("*"):
+        inner = inner[:-1]
+    return inner.split()
+
+
+def destructive_allowlist_entries(entries: list[str]) -> set[str]:
+    """CR-26: reject any entry whose command overlaps a verb-and-prefix the
+    template's own `## NOT included` section names as never-grant, by whitespace
+    token rather than raw string prefix — `git merge-base*` (read-only) must never
+    be confused with the banned `git merge*` just because one string starts with
+    the other. Overlap is checked in both directions, so a broader grant such as
+    bare `Bash(git stash*)` is caught even though it is not itself narrower than
+    the documented `git stash drop*` bullet. The two explicitly narrowed `find`
+    shapes are exempted; every other prefix comes straight from the artifact.
+    Also rejects any entry that pipes into a shell interpreter, a shape no simple
+    prefix bullet can express.
+    """
+    destructive_token_lists = [
+        prefix[:-1].split() if prefix.endswith("*") else prefix.split()
+        for prefix in documented_destructive_prefixes()
+    ]
+    offending: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        if entry in NARROWED_FIND_ALLOWLIST_ENTRIES:
+            continue
+        tokens = _entry_command_tokens(entry)
+        overlaps = False
+        if tokens:
+            for bullet_tokens in destructive_token_lists:
+                shorter = min(len(tokens), len(bullet_tokens))
+                if shorter and tokens[:shorter] == bullet_tokens[:shorter]:
+                    overlaps = True
+                    break
+        if overlaps or PIPE_TO_SHELL_PATTERN.search(entry):
+            offending.add(entry)
+    return offending
+
+
 def live_allowlist_entries() -> list[str]:
     return permission_allowlist_entries(ROOT / ".claude/settings.json")
 
@@ -707,6 +771,23 @@ def live_allowlist_entries() -> list[str]:
 def documented_allowlist_entries() -> list[str]:
     text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
     return BASELINE_ALLOWLIST_ENTRY.findall(text)
+
+
+def documented_destructive_prefixes() -> list[str]:
+    """Every leading backticked command in the baseline allowlist's `## NOT
+    included` section — the destructive verb-and-argument-prefix set an operator
+    is told never to grant, read from the artifact itself (never hardcoded here)
+    so a bullet the parser stops matching collapses the subject set loudly rather
+    than silently shrinking the sweep.
+    """
+    text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+    section = text.split("## NOT included", 1)[1].split("## How to apply", 1)[0]
+    prefixes = []
+    for line in section.splitlines():
+        match = NOT_INCLUDED_LEADING_COMMAND.match(line.strip())
+        if match:
+            prefixes.append(match.group(1))
+    return prefixes
 
 
 COVERAGE_INCLUDE_PATTERN = re.compile(r"--include='([^']+)'")
@@ -1723,7 +1804,7 @@ class AllowlistContractTests(unittest.TestCase):
                 self.assertTrue(
                     entries, f"{source}: no allowlist entries found; sweep is vacuous"
                 )
-                offending = set(entries) & DESTRUCTIVE_ALLOWLIST_ENTRIES
+                offending = destructive_allowlist_entries(entries)
                 self.assertEqual(
                     offending,
                     set(),
@@ -1733,6 +1814,87 @@ class AllowlistContractTests(unittest.TestCase):
                     "reversible helper, and unreversible `git stash drop`/`clear` discard "
                     "work with no reflog entry a normal recovery reaches",
                 )
+
+    def test_destructive_allowlist_entries_are_derived_not_a_six_item_denylist(
+        self,
+    ) -> None:
+        """CR-26: the check used to be `set(entries) & DESTRUCTIVE_ALLOWLIST_ENTRIES`
+        over six exact literals, and nine hostile spellings (measured at guide time:
+        `literal-set 7 of 7 hostile spellings admitted` for the subset below) passed
+        it green. Every case here must be rejected by the derived detector; the
+        mutation sweep stays inside this one test, matching the CR-06
+        `narrowing_assignments` convention next door — restoring the old six-literal
+        denylist must redden exactly this test, not five fixture-only ones.
+        """
+        hostile_spellings = {
+            "original literal: cp *": "Bash(cp *)",
+            "original literal: cd *": "Bash(cd *)",
+            "original literal: find *": "Bash(find *)",
+            "original literal: git stash* (bare)": "Bash(git stash*)",
+            "original literal: git stash drop*": "Bash(git stash drop*)",
+            "original literal: git stash clear*": "Bash(git stash clear*)",
+            "git clean*": "Bash(git clean*)",
+            "git checkout*": "Bash(git checkout*)",
+            "rm -rf with a narrowing space": "Bash(rm -rf *)",
+            "bare cp, no space before the star": "Bash(cp*)",
+            "cp -r, narrower than the bullet": "Bash(cp -r *)",
+            "chmod *": "Bash(chmod *)",
+            "chown *": "Bash(chown *)",
+            "mv *": "Bash(mv *)",
+            "curl piped straight into sh": "Bash(curl * | sh)",
+            "git reset --hard, narrower than the bullet": "Bash(git reset --hard*)",
+            "git stash drop with one extra space": "Bash(git stash drop *)",
+            "find under root, not the narrowed shape": "Bash(find /*)",
+            "cd to root, not narrowed at all": "Bash(cd /*)",
+        }
+        for label, entry in hostile_spellings.items():
+            with self.subTest(hostile=label):
+                self.assertIn(
+                    entry,
+                    destructive_allowlist_entries([entry]),
+                    f"{entry!r} must be rejected by the derived destructive detector",
+                )
+
+        # The two explicitly narrowed `find` shapes, and every entry live in both
+        # corpora, must stay admitted through the same detector call — zero false
+        # positives, proven on the artifacts rather than a curated sample.
+        admitted_sources = {
+            ".claude/settings.json": live_allowlist_entries(),
+            "references/baseline-allowlist.md": documented_allowlist_entries(),
+        }
+        for source, entries in admitted_sources.items():
+            with self.subTest(admitted_source=source):
+                offending = destructive_allowlist_entries(entries)
+                self.assertEqual(
+                    offending,
+                    set(),
+                    f"{source}: the derived detector now rejects live entries "
+                    f"{sorted(offending)}",
+                )
+
+    def test_destructive_prefixes_are_parsed_from_every_not_included_bullet(
+        self,
+    ) -> None:
+        """The two-way half of CR-26: pin the parsed prefix count against an
+        independently counted quantity in the same artifact, so a `## NOT
+        included` bullet the parser stops matching collapses the subject set and
+        fails loudly rather than silently shrinking the sweep. No integer literal.
+        """
+        text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+        section = text.split("## NOT included", 1)[1].split("## How to apply", 1)[0]
+        bullet_lines = [
+            line for line in section.splitlines() if line.strip().startswith("- `")
+        ]
+        prefixes = documented_destructive_prefixes()
+        self.assertTrue(
+            prefixes, "references/baseline-allowlist.md: `## NOT included` is vacuous"
+        )
+        self.assertEqual(
+            len(prefixes),
+            len(bullet_lines),
+            "a `## NOT included` bullet the parser stops matching must collapse "
+            "the subject set loudly, not shrink it silently",
+        )
 
     def test_find_is_narrowed_to_the_used_shapes_in_both_files(self) -> None:
         sources = {
@@ -1776,6 +1938,70 @@ class AllowlistContractTests(unittest.TestCase):
             not_included,
             "the exclusion needs the same one-line reason its neighbours "
             "(`git checkout*`/`git clean*`) carry, not just a bare listing",
+        )
+
+    def test_baseline_allowlist_tier2_carries_the_still_undone_cr39_cr54_additions(
+        self,
+    ) -> None:
+        """CR-39 (v12) / CR-54 (v11): two of the three settings entries landed;
+        `references/baseline-allowlist.md` Tier 2 never gained the matching
+        template entries. The third (`probe_runner.py`) is now actively forbidden
+        by a landed contract test, not merely absent — see the sibling test below.
+        """
+        entries = set(documented_allowlist_entries())
+        self.assertTrue(
+            entries,
+            "references/baseline-allowlist.md: no allowlist entries found; "
+            "sweep is vacuous",
+        )
+        missing = REQUIRED_TIER2_BASELINE_ADDITIONS - entries
+        self.assertEqual(
+            missing,
+            set(),
+            f"references/baseline-allowlist.md is missing {sorted(missing)}",
+        )
+
+    def test_documented_allowlist_rejects_direct_probe_runner_approvals(
+        self,
+    ) -> None:
+        """CR-39 (v12) / CR-54 (v11): the primary risk of both findings is the
+        forbidden entry landing in the *template* every new project copies —
+        `direct_probe_runner_permission_entries` already guards
+        `.claude/settings*.json`; apply it to `documented_allowlist_entries()`
+        too, so planting the entry in `references/baseline-allowlist.md` is a
+        red suite rather than a silent grant handed to every future project.
+        """
+        entries = documented_allowlist_entries()
+        self.assertTrue(
+            entries,
+            "references/baseline-allowlist.md: no allowlist entries found; "
+            "direct-runner sweep is vacuous",
+        )
+        offending = direct_probe_runner_permission_entries(entries)
+        self.assertEqual(
+            offending,
+            set(),
+            "references/baseline-allowlist.md must not document a direct "
+            f"probe-runner approval: {sorted(offending)}",
+        )
+        # Negative fixture: the detector must actually catch the literal spelling
+        # CR-39/CR-54 both ask for, if it were ever planted in the template.
+        self.assertEqual(
+            direct_probe_runner_permission_entries(
+                entries + ["Bash(python3 tools/probe_runner.py*)"]
+            ),
+            {"Bash(python3 tools/probe_runner.py*)"},
+        )
+
+    def test_baseline_allowlist_documents_the_probe_runner_exclusion(self) -> None:
+        text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+        not_included = text.split("## NOT included", 1)[1]
+        self.assertIn("probe_runner.py", not_included)
+        self.assertIn(
+            "mutates",
+            not_included,
+            "the exclusion needs a stated reason, matching the one-line-reason "
+            "convention its `git stash drop`/`clear` neighbours carry",
         )
 
     def test_active_agent_permission_files_reject_clone_approvals(self) -> None:
@@ -1915,6 +2141,63 @@ class AllowlistContractTests(unittest.TestCase):
                     "Bash(/usr/bin/python3 /tmp/toolkit/tools/probe_runner.py *)",
                 },
             )
+
+
+def prescribed_hybrid_calque_forms(text: str) -> list[str]:
+    """The Polish forms `references/polish-output-profile.md`'s own `## Avoid
+    hybrids and calques` section prescribes — the backticked spans inside each
+    `write ... .` clause, derived from the artifact rather than hardcoded here.
+    """
+    section = text.split("## Avoid hybrids and calques", 1)[1].split("## ", 1)[0]
+    prescribed: list[str] = []
+    for clause in re.findall(r"write ([^.]*)\.", section):
+        prescribed.extend(re.findall(r"`([^`]+)`", clause))
+    return prescribed
+
+
+class PolishOutputProfileContractTests(unittest.TestCase):
+    """CR-61: `references/polish-output-profile.md` is the toolkit's one authority
+    for Polish output quality — cited by `brain-memory`, `session-wrap-up`,
+    `review-cycle` and `goal-loop.md` — and its own prescriptive list carried a
+    misspelling. The imperative of *wdrożyć* is `wdróż` (the o→ó alternation of
+    *położyć→połóż*, *wrócić→wróć*); `wdroż` is not a word.
+    """
+
+    def test_the_profile_prescribes_the_correct_imperative_not_the_misspelling(
+        self,
+    ) -> None:
+        text = (ROOT / "references/polish-output-profile.md").read_text(
+            encoding="utf-8"
+        )
+        prescribed = prescribed_hybrid_calque_forms(text)
+        self.assertTrue(
+            prescribed,
+            "references/polish-output-profile.md: `## Avoid hybrids and "
+            "calques` is vacuous",
+        )
+        self.assertIn(
+            "wdróż",
+            prescribed,
+            "the profile no longer prescribes the correct imperative of *wdrożyć*",
+        )
+        self.assertNotIn(
+            "wdroż",
+            prescribed,
+            "the profile still prescribes the misspelling `wdroż`",
+        )
+
+        # Mutation probe: reintroducing the misspelling must redden this test,
+        # matching the `test_new_repository_artifacts_are_english_except_for_the_
+        # goal_condition` convention of proving the guard on its own mutation.
+        mutated = text.replace("wdróż", "wdroż", 1)
+        self.assertNotEqual(mutated, text)
+        mutated_prescribed = prescribed_hybrid_calque_forms(mutated)
+        self.assertIn(
+            "wdroż",
+            mutated_prescribed,
+            "the language guard cannot detect its own representative mutation",
+        )
+        self.assertNotIn("wdróż", mutated_prescribed)
 
 
 class StartImplRepairInvocationContractTests(unittest.TestCase):

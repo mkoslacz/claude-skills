@@ -49,7 +49,8 @@ Stack-detect and include only what exists in the project:
 "Bash(python -m mypy*)",
 "Bash(mypy*)",
 "Bash(ruff check*)",
-"Bash(python --version*)"
+"Bash(python --version*)",
+"Bash(python3 -m coverage*)"
 ```
 
 **Go:**
@@ -67,6 +68,11 @@ Stack-detect and include only what exists in the project:
 "Bash(cargo clippy*)",
 "Bash(cargo build*)",
 "Bash(cargo --version*)"
+```
+
+**Shell:**
+```
+"Bash(shellcheck*)"
 ```
 
 ## Tier 3 — Local state changes (reversible)
@@ -98,14 +104,22 @@ These are intentionally excluded — never add them by default:
 - `git checkout*` — `checkout .` destroys work
 - `git reset*` — destructive
 - `git clean*` — destructive
-- `git stash drop*` / `git stash clear*` — discard stashed work with no reflog entry a normal
-  recovery reaches, the same criterion `git checkout*`/`git clean*` are excluded on above
+- `git stash drop*` — discard stashed work with no reflog entry a normal recovery reaches, the
+  same criterion `git checkout*`/`git clean*` are excluded on above
+- `git stash clear*` — discard stashed work with no reflog entry a normal recovery reaches, the
+  same criterion `git checkout*`/`git clean*` are excluded on above
 - `rm -rf*` — destructive
 - `cp *` — arbitrary overwrite of any user-writable file, including this settings file itself
 - `cd *` — the tools here use absolute paths; Bash already persists cwd
 - `find *` (bare) — `-exec`/`-delete` make it arbitrary execution or deletion; only the narrower
   `find . -name*` / `find . -type*` shapes above are pre-allowed
 - `npm version*` — creates commits + tags
+- `chmod *` — arbitrary permission change, including making a file executable
+- `chown *` — arbitrary ownership change
+- `mv *` — arbitrary move or overwrite, the same breadth `cp *` is excluded on above
+- `python3 tools/probe_runner.py*` — mutates tracked files by design; excluded from every tier
+  (a wrapper or absolute-path spelling too), enforced by
+  `AllowlistContractTests.test_active_agent_permission_files_reject_direct_probe_runner_approvals`
 
 ## How to apply
 
