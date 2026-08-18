@@ -167,10 +167,11 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     },
     "latest": {
         "previous_measured_max_bytes": 95_258,
-        "current_measured_max_bytes": 95_891,
-        "delta_bytes": 633,
+        "current_measured_max_bytes": 95_894,
+        "delta_bytes": 636,
         "component_deltas": {
             "final autonomous-cycle contract consolidation": 633,
+            "references/review-lifecycle.md": 3,
         },
     },
 }
