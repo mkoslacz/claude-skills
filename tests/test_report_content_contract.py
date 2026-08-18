@@ -2194,6 +2194,459 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
             globals()["source_integrity_narrates"] = original
 
 
+# --- IMPL-05: the report's measurable cells as a class, not one at a time -------------
+#
+# OP-01 (`docs/audits/operator-findings-20260818-1310-report-cell-class.md`):
+# `start-impl/SKILL.md`'s implementation-report template mandates 27 `## Summary` cells.
+# Five cycles built a guard for one cell each time a fresh verifier found a different
+# mandated cell untrue, and nothing ever derived the *set* — so a 28th cell arrives
+# unclassified and green by construction. This section is the class guard: every cell
+# the live template mandates must carry an explicit `measurable`/`narrative`
+# classification, and a cell the classification does not cover is a **named** test
+# failure, not a silent pass.
+#
+# The load-bearing requirement, and the one an earlier design failed: the classification
+# must not merely sit *next to* the guard — it must be wired to the *derived* set, so a
+# template edit that adds a bullet cannot leave it unclassified and green.
+# `test_a_template_edit_adding_an_unclassified_cell_fails_named_and_not_by_sitting_beside`
+# below proves this by construction: it mutates an in-memory **copy** of the template
+# text (never the file on disk — a sibling card owns `start-impl/SKILL.md` this round),
+# reruns the coverage test against that mutated text, and asserts the failure names the
+# injected cell.
+#
+# `mandated_summary_cell_names` is line-anchored the same way
+# `awk '/^## Summary$/{f=1;next} /^## /{f=0} f'` is, via `section_body`'s `lines.index`
+# boundary — never a `str.index` substring search. Measured while writing both the
+# source report and this guide: this exact file's own line 19 mentions
+# `` `## Card results` `` inside a sentence ("Record every attempted card in `` `## Card
+# results` ``, use exact ..."), well before the real `## Card results` heading at line
+# 414, and a substring reader over the raw text returns an empty span there — 0 mandated
+# cells from a template that mandates 27.
+#
+# `CELL_CLASSIFICATION` draws the `measurable`/`narrative` line on one criterion: a
+# `measurable` cell's claim can be checked later, at any time, against a **permanent**
+# fact — a committed file's existence, a Git object that resolves forever, or the same
+# report's own internal self-consistency. A `narrative` cell describes an
+# **execution-time** event (a test count, a coverage percentage, a probe's observed
+# capacity) that cannot be independently re-derived after the fact without re-running
+# history, and re-running today would not reproduce the historical value regardless,
+# since the tree has moved on. `Total cards` is exactly the finding's own worked example
+# ("`Total cards` must agree with `## Card results`") and is this card's required "at
+# least one new cell's checker": `TotalCardsAgreesWithCardResultsInImplementationReportsTests`
+# below subsumes it under `measurable` with the same four-vector defense
+# `ChainHeadInImplementationReportsTests` and
+# `SourceIntegrityGitResidueInImplementationReportsTests` above use, including a real
+# (not constructed) pre-rule violator this sweep measured:
+# `…-1517-impl-report-20260806-2110.md` writes `Total cards: 1` against 4 `## Card
+# results` rows, because that report's one card (`IMPL-1` of its own guide) itself
+# re-records four cards of an earlier guide — a real historical mismatch, frozen
+# pre-rule, never edited.
+START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
+SUMMARY_CELL_BULLET = re.compile(r"^-\s+\*\*([^:*]+):\*\*")
+
+# Measured at this card's own commit with `awk '/^## Summary$/{f=1;next} /^## /{f=0} f'
+# start-impl/SKILL.md | grep -cE '^- [*][*][^:*]+:[*][*]'`: 27. Floor, not equality — the
+# template mandating a 28th cell is exactly the event this guard exists to catch, and an
+# equality would turn that legitimate growth into a forced failure here instead of the
+# real signal, an unclassified name in `unclassified_mandated_cells`.
+MANDATED_SUMMARY_CELL_FLOOR = 27
+
+# One entry per cell `mandated_summary_cell_names` derives from the live template today.
+# `Previous verification-chain head` and `Source-integrity evidence` are the two cells
+# already guarded above; `Total cards` is the new one this card checks. The rest of the
+# `measurable` cells are classified, not yet individually checked — CLAUDE.md's own
+# review-cycle DoD for this card allows that: "the rest of the measurable cells may
+# follow in later work."
+CELL_CLASSIFICATION: dict[str, str] = {
+    "Source guide": "measurable",
+    "Source report": "measurable",
+    "Goal doc": "measurable",
+    "First guide": "measurable",
+    "Parent cycle": "measurable",
+    "Severity floor": "measurable",
+    "Start profile": "measurable",
+    "Invocation mode": "measurable",
+    "Verification feedback": "measurable",
+    "Previous verification-chain head": "measurable",
+    "Newest prior implementation evidence": "measurable",
+    "Attempted card subset": "measurable",
+    "Result commit": "measurable",
+    "Toolkit version": "measurable",
+    "Runtime and workspace mode": "narrative",
+    "Reasoning tier applied": "narrative",
+    "Agent bases": "measurable",
+    "Baseline tests": "narrative",
+    "Final tests": "narrative",
+    "Branch coverage (changed files)": "narrative",
+    "Mutation score (changed files)": "narrative",
+    "Managed-probe capacity evidence": "narrative",
+    "Managed-probe owner closeout": "narrative",
+    "Source-integrity evidence": "measurable",
+    "Final post-join global audit": "narrative",
+    "Total cards": "measurable",
+    "Cards merged (shared root cause)": "narrative",
+}
+
+
+def _start_impl_template_text() -> str:
+    """The live `start-impl/SKILL.md` text. A bare module-level function, not an
+    inlined `.read_text()` call, purely so the construction proof below can swap it
+    for an in-memory mutated copy without touching the file on disk — the same
+    monkeypatch shape `chain_head_violates` and `source_integrity_narrates` use above.
+    """
+    return START_IMPL_SKILL.read_text(encoding="utf-8")
+
+
+def mandated_summary_cell_names(text: str) -> list[str]:
+    """The exact `## Summary` cell names `text` (a `start-impl/SKILL.md`-shaped
+    implementation-report template) mandates, in template order.
+
+    Reads `section_body(text, "## Summary")` — line-anchored via `lines.index`, the
+    same boundary the module comment above explains — then matches each line against
+    `SUMMARY_CELL_BULLET`, mirroring the `awk`/`grep` measurement pattern exactly: a
+    continuation line of a wrapped cell (`Reasoning tier applied`,
+    `Managed-probe capacity evidence`) does not open with `- **name:**` and is not
+    counted twice, same as `awk` counts it once.
+    """
+    body = section_body(text, "## Summary")
+    names: list[str] = []
+    for line in body.splitlines():
+        match = SUMMARY_CELL_BULLET.match(line)
+        if match:
+            names.append(match.group(1))
+    return names
+
+
+def unclassified_mandated_cells(text: str) -> list[str]:
+    """Mandated `## Summary` cells `text` carries that `CELL_CLASSIFICATION` does not
+    cover, in template order. Empty when every mandated cell is classified — the
+    fail-closed signal this card exists to add.
+    """
+    return [
+        name
+        for name in mandated_summary_cell_names(text)
+        if name not in CELL_CLASSIFICATION
+    ]
+
+
+def _mutate_with_unclassified_summary_cell(text: str, name: str) -> str:
+    """`text` with one extra `## Summary` bullet named `name` inserted immediately
+    after the heading — the construction proof's payload. `name` is deliberately not a
+    key of `CELL_CLASSIFICATION`, so the mutated text carries exactly one unclassified
+    mandated cell. Operates on the string only; never touches a file.
+    """
+    lines = text.splitlines()
+    insertion = lines.index("## Summary") + 1
+    injected = f"- **{name}:** {{a bullet the template does not yet classify}}"
+    return "\n".join(lines[:insertion] + [injected] + lines[insertion:])
+
+
+class MandatedSummaryCellClassificationTests(unittest.TestCase):
+    """IMPL-05 (`…-1310-report-cell-class.md#OP-01`): every `## Summary` cell the live
+    `start-impl/SKILL.md` template mandates carries an explicit `measurable`/`narrative`
+    classification in `CELL_CLASSIFICATION`, derived from the template itself rather
+    than a hardcoded list, and a cell the classification does not cover is a named
+    failure. See the module-level comment above `START_IMPL_SKILL` for the
+    classification criterion, the line-anchoring defect this replaces, and why
+    `Total cards` is the new checked cell."""
+
+    def test_the_derived_mandated_set_meets_the_measured_floor(self) -> None:
+        cells = mandated_summary_cell_names(_start_impl_template_text())
+        self.assertGreaterEqual(
+            len(cells),
+            MANDATED_SUMMARY_CELL_FLOOR,
+            f"only {len(cells)} mandated `## Summary` cells were derived from the "
+            f"live template, below the {MANDATED_SUMMARY_CELL_FLOOR} measured at "
+            "this card's own commit — the line-anchored reader stopped matching",
+        )
+
+    def test_every_mandated_cell_carries_a_classification(self) -> None:
+        unclassified = unclassified_mandated_cells(_start_impl_template_text())
+        self.assertEqual(
+            unclassified,
+            [],
+            "start-impl/SKILL.md's implementation-report template mandates a "
+            f"`## Summary` cell with no measurable/narrative classification: "
+            f"{unclassified!r}. Add it to CELL_CLASSIFICATION in "
+            "tests/test_report_content_contract.py before this template edit ships.",
+        )
+
+    def test_every_classified_cell_names_a_real_value(self) -> None:
+        for name, value in CELL_CLASSIFICATION.items():
+            with self.subTest(cell=name):
+                self.assertIn(value, ("measurable", "narrative"))
+
+    def test_a_template_edit_adding_an_unclassified_cell_fails_named_and_not_by_sitting_beside(
+        self,
+    ) -> None:
+        # The load-bearing proof: the classification must be wired to the LIVE
+        # template, not merely sit next to the guard. This mutates only an in-memory
+        # copy of the template text — `start-impl/SKILL.md` on disk is never touched,
+        # and a sibling agent owns that file this round.
+        injected_name = "Newly Added Probe Ceiling"
+        self.assertNotIn(
+            injected_name,
+            CELL_CLASSIFICATION,
+            "the fixture's injected cell name collides with a real classified cell; "
+            "pick a name this suite does not already cover",
+        )
+        original_text = _start_impl_template_text()
+        self.assertEqual(
+            unclassified_mandated_cells(original_text),
+            [],
+            "the live template already carries an unclassified cell before the "
+            "construction proof even runs; fix that first",
+        )
+        mutated_text = _mutate_with_unclassified_summary_cell(
+            original_text, injected_name
+        )
+        self.assertIn(
+            injected_name,
+            unclassified_mandated_cells(mutated_text),
+            "adding a bullet to the template's `## Summary` section did not surface "
+            "as an unclassified cell — the classification is not wired to the live "
+            "template",
+        )
+
+        original_provider = globals()["_start_impl_template_text"]
+        globals()["_start_impl_template_text"] = lambda: mutated_text
+        try:
+            result = unittest.TestResult()
+            MandatedSummaryCellClassificationTests(
+                "test_every_mandated_cell_carries_a_classification"
+            ).run(result)
+        finally:
+            globals()["_start_impl_template_text"] = original_provider
+
+        self.assertFalse(
+            result.wasSuccessful(),
+            "adding a bullet to the template's `## Summary` section left the "
+            "classification-coverage test green — a template edit orphaned a cell "
+            "with nothing failing, the exact defect this card exists to close",
+        )
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn(injected_name, result.failures[0][1])
+
+
+# --- `Total cards` vs `## Card results`: IMPL-05's required new checked cell ----------
+#
+# The finding's own worked example of a measurable cell this class guard covers but a
+# per-cell guard had not yet checked. Same four-vector defense as
+# `ChainHeadInImplementationReportsTests` and
+# `SourceIntegrityGitResidueInImplementationReportsTests` above:
+#
+#   subject set  Derived from `tracked_markdown_records()`, narrowed by the same
+#                `-impl-report-\d{8}-\d{4}\.md$` role-name shape. A report carrying no
+#                `Total cards` bullet, or one whose value does not open with a number,
+#                is skipped — a different rule's subject.
+#   boundary     `TOTAL_CARDS_RULE_COMMIT` (`0308401`) is the commit that added the one
+#                report this sweep measured as violating
+#                (`…-1517-impl-report-20260806-2110.md`), not this round's own base. It
+#                is an ancestor of HEAD; moving the boundary one commit earlier would
+#                strand that same immutable violator post-boundary with no legal repair.
+#   exception    Deliberately absent — the post-rule set is empty today, the same stance
+#                the two sibling guards above record.
+#   remedy       A new disagreeing cell is fixed before the report is committed; once
+#                committed the report is immutable and only a finding can carry it
+#                forward.
+TOTAL_CARDS_RULE_COMMIT = "0308401"
+TOTAL_CARDS_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+TOTAL_CARDS_FIELD = re.compile(
+    r"^(\s*)-\s+\*\*Total cards:?\*\*\s*(.*)$", re.IGNORECASE
+)
+TOTAL_CARDS_LEADING_NUMBER = re.compile(r"^`?(\d+)`?")
+# Anchored on the first table column so a `## Probe results` row is never counted: that
+# table's first column is a backtick-quoted `PROBE-nn` id, and the guide-path#IMPL-ref
+# sits in its *second* column instead.
+CARD_RESULTS_ROW = re.compile(r"^\|\s*`[^`]*#IMPL-[0-9A-Za-z]+`\s*\|")
+
+# Measured with `paths_added_before("0308401")` at this card's own commit: 27 tracked
+# implementation reports carry a `Total cards` bullet with a leading number and predate
+# the boundary, and exactly 1 of those disagrees with its own `## Card results` row
+# count. Floors, not equalities, for the reason `PRE_RULE_CHAIN_HEAD_REPORT_FLOOR`
+# records above: the pre-rule set is frozen (a commit made today can never be an
+# ancestor of `TOTAL_CARDS_RULE_COMMIT`), so what a floor still catches is a parser that
+# quietly stops matching.
+PRE_RULE_TOTAL_CARDS_REPORT_FLOOR = 27
+PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR = 1
+TOTAL_CARDS_MEASURED_REPORT = (
+    "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
+    "impl-report-20260806-2110.md"
+)
+
+
+def total_cards_value(text: str) -> int | None:
+    """The leading integer of a report's `Total cards` cell, or None when the report
+    carries no such bullet, or its value does not open with a number — a report
+    carrying only prose there (none measured today) is a different rule's subject.
+    """
+    value = _first_field_value(text, TOTAL_CARDS_FIELD)
+    if value is None:
+        return None
+    match = TOTAL_CARDS_LEADING_NUMBER.match(value.strip())
+    return int(match.group(1)) if match else None
+
+
+def card_results_row_count(text: str) -> int:
+    """The number of `## Card results` table rows in `text` — every line whose first
+    column is a backtick-quoted `...#IMPL-...` ref. See `CARD_RESULTS_ROW`'s own
+    comment for why this cannot double-count a `## Probe results` row."""
+    return sum(1 for line in text.splitlines() if CARD_RESULTS_ROW.match(line))
+
+
+def total_cards_disagrees(text: str) -> bool:
+    """Whether `text`'s `Total cards` leading number disagrees with its own `## Card
+    results` row count. False when `text` carries no `Total cards` bullet, or one
+    without a leading number — a different rule's subject, not this one's."""
+    total = total_cards_value(text)
+    if total is None:
+        return False
+    return total != card_results_row_count(text)
+
+
+class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestCase):
+    """IMPL-05: no tracked post-rule implementation report's `Total cards` leading
+    number may disagree with its own `## Card results` row count. See the
+    module-level comment above `TOTAL_CARDS_RULE_COMMIT` for the subject set, the
+    boundary, the (deliberately absent) exception mechanism, and the real pre-rule
+    violator this sweep measured."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Post-rule and pre-rule reports, each as `(path, full report text)`, for
+        every tracked implementation report carrying a `Total cards` bullet with a
+        leading number. A report without one is skipped, never failed."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(TOTAL_CARDS_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {TOTAL_CARDS_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, str]] = []
+        pre: list[tuple[str, str]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not TOTAL_CARDS_REPORT_ROLE.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            if total_cards_value(text) is None:
+                continue  # no bullet, or no leading number: a different rule's subject
+            entry = (record, text)
+            (pre if record in before else post).append(entry)
+        return post, pre
+
+    def test_no_post_rule_report_disagrees_with_its_own_card_results_count(
+        self,
+    ) -> None:
+        # Vacuous on the tree committed today; non-vacuity comes from the frozen
+        # pre-rule corpus below plus the mutation self-probe. The first real post-rule
+        # subject is this branch's own implementation report, the moment it is
+        # staged: `paths_added_before` sees only committed adds while
+        # `tracked_markdown_records()` reads `git ls-files`.
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertFalse(
+                    total_cards_disagrees(text),
+                    f"{record}: `Total cards` ({total_cards_value(text)}) "
+                    f"disagrees with its own `## Card results` row count "
+                    f"({card_results_row_count(text)})",
+                )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_TOTAL_CARDS_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) carrying a Total cards "
+            f"bullet, below the {PRE_RULE_TOTAL_CARDS_REPORT_FLOOR} measured — that "
+            "set cannot shrink legally",
+        )
+        violating = {record for record, text in pre if total_cards_disagrees(text)}
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the Total-cards "
+            f"rule, below the {PRE_RULE_TOTAL_CARDS_VIOLATION_FLOOR} measured — "
+            "neither the predicate nor its boundary gate is doing anything "
+            "measurable",
+        )
+        # The measured report named directly, so a rename or a move that
+        # coincidentally left the counts unchanged still reddens here.
+        self.assertIn(TOTAL_CARDS_MEASURED_REPORT, violating)
+        leaked = {record for record, text in post if total_cards_disagrees(text)}
+        self.assertEqual(
+            leaked,
+            set(),
+            "a post-rule report breaks the Total-cards agreement rule",
+        )
+
+    def test_the_predicate_reads_agreeing_and_disagreeing_and_absent_cells(
+        self,
+    ) -> None:
+        # Constructed rather than read from the live corpus, so the predicate's
+        # correctness does not depend on which real reports currently exist — the
+        # same non-vacuity shape the sibling classes above use for their own
+        # predicates.
+        agreeing = (
+            "- **Total cards:** 3 | ✅ 3 | ❌ 0 | ⏸️ 0\n\n"
+            "## Card results\n\n"
+            "| Card | Outcome | Evidence |\n"
+            "|------|---------|----------|\n"
+            "| `docs/impl-guides/g.md#IMPL-01` | implemented | `abc123` |\n"
+            "| `docs/impl-guides/g.md#IMPL-02` | implemented | `abc123` |\n"
+            "| `docs/impl-guides/g.md#IMPL-03` | implemented | `abc123` |\n"
+        )
+        disagreeing = (
+            "- **Total cards:** 1 (`IMPL-1` of the `…-2039` guide, which itself "
+            "re-records four cards of `…-1517.md`) | ✅ 1 | ❌ 0 | ⏸️ 0\n\n"
+            "## Card results\n\n"
+            "| Card | Outcome | Evidence |\n"
+            "|------|---------|----------|\n"
+            "| `docs/impl-guides/g.md#IMPL-02` | implemented | `abc123` |\n"
+            "| `docs/impl-guides/g.md#IMPL-03` | implemented | `abc123` |\n"
+            "| `docs/impl-guides/g.md#IMPL-06` | implemented | `abc123` |\n"
+            "| `docs/impl-guides/g.md#IMPL-09` | implemented | `abc123` |\n"
+        )
+        no_bullet = "## Card results\n\n| `docs/impl-guides/g.md#IMPL-01` | implemented | `abc123` |\n"
+        prose_only = "- **Total cards:** several, see below\n\n## Card results\n\n"
+
+        self.assertFalse(total_cards_disagrees(agreeing))
+        self.assertTrue(total_cards_disagrees(disagreeing))
+        self.assertFalse(total_cards_disagrees(no_bullet))
+        self.assertFalse(total_cards_disagrees(prose_only))
+        self.assertEqual(total_cards_value(disagreeing), 1)
+        self.assertEqual(card_results_row_count(disagreeing), 4)
+
+    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
+        self,
+    ) -> None:
+        # Proves the pre-rule sweep genuinely depends on the predicate: neutering it
+        # so it never flags a violation must redden the test that claims the rule is
+        # load-bearing — the same mutation-visibility shape the sibling classes above
+        # use for their own predicates.
+        original = total_cards_disagrees
+        globals()["total_cards_disagrees"] = lambda text: False
+        try:
+            result = unittest.TestResult()
+            TotalCardsAgreesWithCardResultsInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "neutering total_cards_disagrees left the pre-rule regression proof "
+                "green",
+            )
+        finally:
+            globals()["total_cards_disagrees"] = original
+
+
 class ReviewCycleTerminationContractTests(unittest.TestCase):
     """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, execution/pause
     boundary, and operator-gate list are the round's headline deliverable and shipped
