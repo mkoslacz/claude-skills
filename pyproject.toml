@@ -24,7 +24,7 @@ requires-python = ">=3.12"
 # surface from the guard's own AST and resolves every piece of it against the
 # installed library.
 dependencies = [
-  "markdown-it-py>=3,<5",
+  "markdown-it-py>=4.2.0,<5",
 ]
 
 [project.optional-dependencies]
