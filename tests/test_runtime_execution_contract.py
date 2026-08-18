@@ -672,7 +672,21 @@ TABLE_SEPARATOR = re.compile(r"^\|[-|: ]+\|$")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 # `(ran=119)` is provenance for the set, not a member of it, and both forms occur.
 RAN_COUNT = re.compile(r"\(?\s*ran\s*=\s*\d+\s*\)?", re.IGNORECASE)
-NAMED_MEMBER = re.compile(r"`[^`]+`")
+# `IMPL-37` of `v11-v12-kept-backlog-impl-guide-20260818-2235.md`, itself `IV-01` of
+# `…-verify-report-20260818-2233.md`: `NAMED_MEMBER` used to be `` `[^`]+` `` — *any*
+# backticked span — so a cell naming only a backticked refusal code
+# (`` `mutation-failed:` ``) passed it, though the reddened set it stood for named two
+# tests and the cell named neither. Widened to require the backticked token itself be
+# shaped like a real test id: `test_[A-Za-z0-9_]+`, optionally module/class-qualified
+# with dots, optionally followed by the `bare (qualified)` form `unittest` itself prints
+# on a failure line. `test_named_member_accepts_every_form_probe_runner_reports` below
+# exercises this vocabulary through `tools/probe_runner.py`'s own `failing_tests`/
+# `method_name`, so a future change to what the runner recognises as a test id cannot
+# silently diverge from what this guard accepts. The existing weaker direction is kept
+# unchanged: `.search` still passes a cell the moment *any one* backticked span matches,
+# so a row naming several tests (only one of which is checked here) still clears it.
+_TEST_ID = r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*test_[A-Za-z0-9_]+"
+NAMED_MEMBER = re.compile(rf"`{_TEST_ID}(?:\s*\({_TEST_ID}\))?`")
 # What a reddened cell may say instead of naming a member: a declared green control has
 # an empty set, and there is no way to name the members of nothing.
 EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
@@ -2862,6 +2876,62 @@ class ProbeResultsReportTests(unittest.TestCase):
         offenders = rows_recording_a_count(header, rows)
         self.assertEqual(len(offenders), 2, offenders)
         self.assertTrue(all(row[0].startswith("`PROBE-P") for row in offenders))
+
+    def test_a_cell_naming_only_a_refusal_code_is_rejected(self) -> None:
+        """`IV-01` of `…-verify-report-20260818-2233.md`, the measured cell verbatim.
+
+        This round's own `PROBE-R2a` row passed the previous `NAMED_MEMBER` (any
+        backticked span) because its one backticked token was a refusal code, not a
+        test name, while the measured set held two tests and the cell named neither.
+        The widened rule must reject it — the rejecting-direction fixture the DoD asks
+        for.
+        """
+        header = ["Probe", "Reddened (set difference)"]
+        row = ["`P1`", "the provenance test for the `mutation-failed:` path"]
+        self.assertEqual(rows_recording_a_count(header, [row]), [row])
+
+    def test_a_correctly_formatted_row_is_still_accepted(self) -> None:
+        """The accepting-direction fixture: one real test name in backticks passes."""
+        header = ["Probe", "Reddened (set difference)"]
+        row = [
+            "`P1`",
+            "`test_a_mutation_failed_refusal_still_shows_which_baseline_it_used`",
+        ]
+        self.assertEqual(rows_recording_a_count(header, [row]), [])
+
+    def test_the_bare_count_control_still_flags(self) -> None:
+        """Widening `NAMED_MEMBER` must not narrow the rule it widens.
+
+        `14 reddened, 9 predicted` carries no backtick at all, so it was always the
+        weakest possible offender; keeping it flagged proves the repair only tightened
+        what counts as a *named* member and did not accidentally loosen the guard.
+        """
+        header = ["Probe", "Reddened (set difference)"]
+        row = ["`P1`", "14 reddened, 9 predicted"]
+        self.assertEqual(rows_recording_a_count(header, [row]), [row])
+
+    def test_named_member_accepts_every_form_probe_runner_reports(self) -> None:
+        """`NAMED_MEMBER`'s test-id shape is exercised through the runner's own
+        vocabulary rather than a second, independently-typed one.
+
+        `tools/probe_runner.py`'s `failing_tests()` recognises a bare method name, a
+        dotted `module.Class.test_x` id, and the `bare (module.Class.bare)` form
+        `unittest` itself prints on a failure line — reducing all three to the same
+        bare name via `method_name`. This test drives `failing_tests()` on synthetic
+        `FAIL:` lines in each of those three shapes and checks that a backticked
+        instance of the same candidate independently satisfies `NAMED_MEMBER`, so a
+        future change to what the runner recognises as a test id cannot silently
+        diverge from what this guard accepts.
+        """
+        bare = "test_a_mutation_failed_refusal_still_shows_which_baseline_it_used"
+        qualified = f"tests.test_probe_runner.BaselineReuseTests.{bare}"
+        printed = f"{bare} ({qualified})"
+        for candidate in (bare, qualified, printed):
+            with self.subTest(candidate=candidate):
+                self.assertEqual(
+                    probe_runner.failing_tests(f"FAIL: {candidate}"), {bare}
+                )
+                self.assertTrue(NAMED_MEMBER.search(f"`{candidate}`"), f"`{candidate}`")
 
     def test_the_documented_template_row_passes_both_predicates(self) -> None:
         # The other direction, without which the two predicates could simply refuse
