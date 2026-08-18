@@ -72,6 +72,137 @@ RUNTIME_REFERENCE_SECTIONS = (
     "## Mandatory HEAD precondition",
 )
 STALE_BASE_COMMIT = "8c86eae"
+# The 2026-08-17 recurrence, which is what separates prevention from detection: the
+# precondition fired and the wave was wasted anyway, because "stop" was the only
+# prescribed outcome. Pinned the way the first incident's commit is — the rule stays
+# evidenced, not merely asserted.
+SECOND_INCIDENT_EVIDENCE = "547,175 subagent tokens"
+PRE_DISPATCH_STEP = re.compile(
+    r"\bbefore launching\b[^.]{0,120}?\borchestrator\b", re.IGNORECASE
+)
+AUTHORISED_RECOVERY = re.compile(r"merge\s+--ff-only")
+
+# --- what a wave agent is told to run ------------------------------------------------
+#
+# OP-02 (…-2339): the block `start-impl/SKILL.md` copies verbatim into every agent
+# prompt told each agent "Run tests — all must pass (not just new ones)", so a wave of
+# N agents ran the whole suite N + 1 times, N of them concurrently on one machine —
+# measured at 985 tests and ~28 minutes a run. The obligation moves to the integrator;
+# it does not disappear.
+#
+# The class is closed BY INVERSION, never by a phrase denylist. A denylist of
+# whole-suite spellings ("all must pass", "full test suite", …) is the exact shape
+# `tests/test_lightweight_contract.py` records as IV-07 and closes with
+# `APPROVED_GUARD_BASE_ASSIGNMENTS`: it can only ever name the spellings someone
+# already thought of. Here the subject set is derived instead — every instruction unit
+# of the copied section that speaks about tests, suites or coverage at all — and each
+# one must be a member of the approved scoped set below. Any other instruction, however
+# spelled, fails by construction, because it is absent from a set rather than present
+# on a list.
+COPIED_EXECUTOR_HEADING = "## HOW TO IMPLEMENT A CARD"
+EXECUTOR_SKILL = ROOT / "start-impl" / "SKILL.md"
+VERIFIER_SKILL = ROOT / "impl-verify" / "SKILL.md"
+TESTING_SUBJECT = re.compile(r"\b(tests?|testing|suites?|coverage)\b", re.IGNORECASE)
+MARKDOWN_LIST_ITEM = re.compile(r"^\s*(?:\d+\.|[-*])\s+")
+
+# The one instruction that carries the scoping rule. It is named apart from the set so
+# the actor-scoping assertions run against the live derived text: the copied block's
+# own header says its rules apply "whether executed by you or by a sub-agent", so an
+# unconditional "run targeted tests" would also reach a solo orchestrator, whose full
+# sweep lives in a section the agent prompt never carries.
+AGENT_TEST_SCOPE_INSTRUCTION = (
+    "6. **Run tests scoped to your role.** A wave agent runs only what its own "
+    "modules and declared file scope reach, never the whole suite — the integrator "
+    "runs that once (`AFTER ALL CARDS`). Solo, you are that integrator and still "
+    "owe it. Neither scopes a fresh `/impl-verify`, where the full test suite, the "
+    "full quality-gate block, and the holistic regression audit run whole, every "
+    "time."
+)
+INTEGRATOR_SWEEP_SECTION = "## AFTER ALL CARDS"
+WAVE_ACTOR = "wave agent"
+SOLO_ACTOR = "Solo, you are that integrator"
+
+APPROVED_AGENT_TESTING_INSTRUCTIONS = frozenset(
+    {
+        "5. **Write tests** — match project conventions. For shared mechanisms: test "
+        "the mechanism AND at least one consumer.",
+        AGENT_TEST_SCOPE_INSTRUCTION,
+        "This is the **fast tier** run — unit tests + coverage on changed files. "
+        "Target: <30s. Mutation testing runs only in the final check (full tier), not "
+        "per-card.",
+        "1. **Determine what's available** — follow Fallback Hierarchy (coverage "
+        "exists → run coverage; neither → skip).",
+        "2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, "
+        "profile slowest tests and optimize (max 2 iterations).",
+        "3. **Run coverage** scoped to changed files.",
+        "- **Don't skip tests.**",
+    }
+)
+
+# The verifier carve-out is pinned as an AGREEMENT, not as two independent literals:
+# the claim is read out of `impl-verify/SKILL.md` and then required verbatim in
+# `start-impl/SKILL.md`. A fresh verifier still measures the whole tree — that single
+# measurement is what makes verification independent — so wording readable as scoping
+# a verifier's gates would be a worse regression than the duplicated suite runs the
+# scoping rule removes. `impl-verify/SKILL.md` is deliberately left unedited by the
+# card that added this guard, which is what makes the agreement a check on two
+# independently authored files rather than on one round's phrasing.
+WHOLE_TREE_MARKER = "run whole, every time"
+
+
+def instruction_units(section: str) -> list[str]:
+    """The section's instruction units, whitespace-normalized.
+
+    A unit is one Markdown list item together with the lines wrapped under it, or one
+    paragraph. Folding continuations into their own item is what stops an instruction
+    from hiding on a continuation line, where a physical-line scan would miss it.
+    """
+    units: list[list[str]] = []
+    current: list[str] = []
+    for line in section.splitlines():
+        if not line.strip():
+            if current:
+                units.append(current)
+                current = []
+            continue
+        if MARKDOWN_LIST_ITEM.match(line):
+            if current:
+                units.append(current)
+            current = [line]
+            continue
+        current.append(line)
+    if current:
+        units.append(current)
+    return [" ".join(" ".join(unit).split()) for unit in units]
+
+
+def agent_testing_instructions(section: str) -> list[str]:
+    """Every instruction unit of the copied executor section that speaks about tests."""
+    return [unit for unit in instruction_units(section) if TESTING_SUBJECT.search(unit)]
+
+
+def ordered_steps(section: str) -> list[str]:
+    """The section's numbered steps, in the order the procedure runs them."""
+    return [unit for unit in instruction_units(section) if re.match(r"\d+\.\s", unit)]
+
+
+def verifier_whole_tree_claim(text: str) -> str:
+    """The verifier's own fragment naming what it measures whole.
+
+    Read out of `impl-verify/SKILL.md` rather than written here, so the two skills are
+    checked against each other instead of against this file's memory of them.
+    """
+    collapsed = " ".join(text.split())
+    starts = [
+        match.start() for match in re.finditer(re.escape(WHOLE_TREE_MARKER), collapsed)
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            f"expected exactly one {WHOLE_TREE_MARKER!r} claim, found {len(starts)}"
+        )
+    end = starts[0] + len(WHOLE_TREE_MARKER)
+    return collapsed[collapsed.rfind(":", 0, starts[0]) + 1 : end].strip()
+
 
 # --- tier-resolution invariants ------------------------------------------------------
 #
@@ -1776,6 +1907,158 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("rev-parse HEAD", precondition)
         # The incident that made this mandatory rather than advisory.
         self.assertIn(STALE_BASE_COMMIT, precondition)
+
+    def test_the_head_precondition_prescribes_pre_dispatch_verification_and_recovery(
+        self,
+    ) -> None:
+        """OP-01 (…-2339): detection is not prevention, and "stop" is not recovery.
+
+        The sibling test above pins only that agents must *look*. It stayed green
+        through the 2026-08-17 recurrence, in which the check fired, three of four
+        workstreams stopped, and the wave was re-dispatched at 547,175 subagent
+        tokens — while the fourth agent recovered unaided by fast-forwarding a clean
+        ancestor. Both halves added for that finding are pinned here, each on its own
+        assertion, so removing either one reddens this test: the orchestrator's
+        verification *before* an agent is launched, and the single authorised
+        recovery afterwards. Order is asserted too — a recovery step that ran before
+        the pre-dispatch check would be a different procedure.
+        """
+        precondition = section_body(
+            self.runtime_reference(), "## Mandatory HEAD precondition"
+        )
+        steps = ordered_steps(precondition)
+        self.assertTrue(steps, "the precondition states no numbered procedure")
+
+        verifications = [
+            index
+            for index, step in enumerate(steps)
+            if PRE_DISPATCH_STEP.search(step.replace("*", ""))
+        ]
+        self.assertEqual(
+            len(verifications),
+            1,
+            "exactly one step must have the orchestrator verify an agent's base "
+            f"before that agent is launched; found {len(verifications)} in {steps}",
+        )
+        recoveries = [
+            index
+            for index, step in enumerate(steps)
+            if AUTHORISED_RECOVERY.search(step)
+        ]
+        self.assertEqual(
+            len(recoveries),
+            1,
+            "exactly one step must carry the authorised fast-forward recovery; found "
+            f"{len(recoveries)} in {steps}",
+        )
+        self.assertLess(
+            verifications[0],
+            recoveries[0],
+            "the pre-dispatch verification must come before the recovery it exists "
+            "to make unnecessary",
+        )
+
+        recovery = steps[recoveries[0]].replace("*", "")
+        for element in ("clean", "ancestor"):
+            with self.subTest(precondition_of_recovery=element):
+                self.assertRegex(recovery, rf"\b{element}\b")
+        for element in ("divergent", "dirty", "never"):
+            with self.subTest(refusal=element):
+                self.assertRegex(recovery, rf"\b{element}\b")
+        self.assertRegex(
+            recovery, r"\bstops?\b", "a divergent or dirty tree must still stop"
+        )
+        # Detection alone was already documented, already guarded, and already
+        # insufficient; the recurrence is the evidence for the recovery half.
+        self.assertIn(SECOND_INCIDENT_EVIDENCE, precondition)
+
+    def test_the_copied_executor_block_scopes_every_testing_instruction(self) -> None:
+        """OP-02 (…-2339): a wave of N agents must not run the whole suite N times.
+
+        Closed by inversion. Every instruction unit of the block `start-impl` copies
+        verbatim into each agent prompt that speaks about tests, suites or coverage is
+        derived, and each must be a member of the approved scoped set. A phrase
+        denylist is what IV-07 records as the failing shape and is deliberately not
+        used. The positive assertions run first: an empty derivation, or one that has
+        lost the scoping instruction, would make every membership check below vacuous.
+        """
+        section = section_body(
+            EXECUTOR_SKILL.read_text(encoding="utf-8"), COPIED_EXECUTOR_HEADING
+        )
+        instructions = agent_testing_instructions(section)
+        self.assertTrue(
+            instructions,
+            "no testing instruction derived from the copied executor block — the "
+            "membership check below would pass on any text at all",
+        )
+        self.assertIn(
+            AGENT_TEST_SCOPE_INSTRUCTION,
+            instructions,
+            "the copied block no longer scopes what a wave agent runs",
+        )
+        for instruction in instructions:
+            with self.subTest(instruction=instruction):
+                self.assertIn(
+                    instruction,
+                    APPROVED_AGENT_TESTING_INSTRUCTIONS,
+                    "an agent prompt may only carry a scoped testing instruction; "
+                    f"{instruction!r} is not one of the approved ones, so a wave of "
+                    "N agents would run it N times",
+                )
+        self.assertEqual(
+            set(instructions),
+            APPROVED_AGENT_TESTING_INSTRUCTIONS,
+            "the copied block must retain every approved scoped testing "
+            "instruction, the scoping rule included",
+        )
+
+        # Actor scoping: the block's header applies its rules "whether executed by
+        # you or by a sub-agent", so the scoping instruction must name the wave agent
+        # it constrains *and* leave a solo orchestrator its own full sweep, in a
+        # section that actually exists in the same file.
+        scoped = instructions[instructions.index(AGENT_TEST_SCOPE_INSTRUCTION)]
+        executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
+        self.assertIn(WAVE_ACTOR, scoped)
+        self.assertIn(SOLO_ACTOR, scoped)
+        self.assertIn(INTEGRATOR_SWEEP_SECTION.removeprefix("## "), scoped)
+        self.assertIn(
+            INTEGRATOR_SWEEP_SECTION,
+            executor,
+            "the scoping instruction points a solo orchestrator at a section this "
+            "skill does not have",
+        )
+
+    def test_the_executor_and_verifier_agree_the_verifier_measures_the_whole_tree(
+        self,
+    ) -> None:
+        """The scoping rule must not be readable as scoping a verifier's gates.
+
+        A fresh `/impl-verify` still measures the whole tree, and that single
+        measurement is what makes verification independent. Pinned as an agreement
+        rather than as two literals: the claim is read out of `impl-verify/SKILL.md`
+        and required verbatim in `start-impl/SKILL.md`, so the two skills are checked
+        against each other and either one drifting reddens this test.
+        """
+        claim = verifier_whole_tree_claim(VERIFIER_SKILL.read_text(encoding="utf-8"))
+        self.assertGreater(
+            claim.count(","),
+            1,
+            f"the verifier's whole-tree claim collapsed to {claim!r}; an agreement on "
+            "a fragment this short would hold for almost any wording",
+        )
+        executor = " ".join(EXECUTOR_SKILL.read_text(encoding="utf-8").split())
+        self.assertIn(
+            claim,
+            executor,
+            "start-impl and impl-verify disagree about what a fresh verifier "
+            f"measures: impl-verify says {claim!r}",
+        )
+        sentence = executor[: executor.index(claim) + len(claim)].rsplit(". ", 1)[-1]
+        self.assertIn(
+            "/impl-verify",
+            sentence,
+            "start-impl repeats the verifier's claim without saying whose it is",
+        )
 
 
 class ExecutionPlanTierTests(unittest.TestCase):

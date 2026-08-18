@@ -169,8 +169,8 @@ For each guide execution wave in the execution plan:
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
    - The commit rule for the resolved mode, taken verbatim from `references/runtime-execution.md`
    - Instruction to return a **workstream report** when done (format below)
-3. **Compare each agent's reported HEAD with the expected base.** A mismatch stops that agent's work
-   until it is resolved — a stale base produces plausible work against the wrong code.
+3. **Verify each workspace's base before launch, and compare every reported HEAD.** A mismatch
+   admits only the authorised recovery in `references/runtime-execution.md`; anything else stops.
 4. Agents in the same wave run **in parallel**.
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
@@ -233,7 +233,10 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 3. **If inline fix (1-2 occurrences):** implement directly.
 4. **Handle edge cases** listed in the card.
 5. **Write tests** — match project conventions. For shared mechanisms: test the mechanism AND at least one consumer.
-6. **Run tests** — all must pass (not just new ones).
+6. **Run tests scoped to your role.** A wave agent runs only what its own modules and declared file
+   scope reach, never the whole suite — the integrator runs that once (`AFTER ALL CARDS`). Solo, you
+   are that integrator and still owe it. Neither scopes a fresh `/impl-verify`, where the full test
+   suite, the full quality-gate block, and the holistic regression audit run whole, every time.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
 9. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the

@@ -239,17 +239,20 @@ reviewer does not read the absent parallelism as lost work.
 
 Applies to every mode, including the isolated one.
 
-1. The orchestrator names the **expected base commit** in every agent prompt.
+1. **Before launching an agent**, the orchestrator verifies its workspace already sits on the
+   **expected base commit** — provisioning is not evidence — and names that commit in the prompt.
 2. Each agent's **first action**, before reading or writing anything else, is
    `git -C <repo> rev-parse HEAD`, and it reports that commit.
-3. The orchestrator compares. On a mismatch that agent **stops** until the base is resolved; it does
-   not start work on a tree that is not the one planned against.
+3. On a mismatch exactly one recovery is authorised: a **clean** tree whose HEAD is an **ancestor**
+   of the expected base runs `git merge --ff-only <expected base>`, reports the new HEAD, and
+   proceeds. A **divergent or dirty** tree **stops** until the base is resolved, never automatically.
 
-Why it is mandatory rather than advisory: in the 2026-08-02 delivery attempt, two of three agents were
-provisioned worktrees checked out at `8c86eae` — a lineage-era commit in which the guide being
-implemented and `references/finding_guard.py` do not exist. Both detected it only because they
-happened to look. A stale base produces plausible work against the wrong code and is very hard to
-notice afterwards; the check costs one command.
+Why it is mandatory, and why detection alone is not: in the 2026-08-02 attempt two of three agents
+sat at `8c86eae` — a lineage-era commit in which the guide and `references/finding_guard.py` do not
+exist — and noticed only because they looked. On 2026-08-17 the shape recurred, detection fired, and
+three of four workstreams still returned nothing at 547,175 subagent tokens because the procedure
+prescribed only "stop"; the fourth fast-forwarded a clean tree and finished. A stale base produces
+plausible work against the wrong code; the check costs one command, the recovery one more.
 
 ## What the implementation report and verification report must record
 
