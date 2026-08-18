@@ -485,11 +485,11 @@ selective `/start-impl` command. Only target IV uses `/impl-guide ... {floor}{PR
   target IV — `/impl-guide {this exact report path} {floor}{PROFILE}` in-package or `... low` outside
 ```
 
-Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
-— a content-level gate reads tracked files via `git ls-files` (`tracked_markdown_records()`), so an
-unstaged report is invisible to it and a defect inside the report itself would ship uncaught. Any
-gate whose input includes the round's own artifacts is measured with those artifacts staged, never
-only before they exist on disk.
+Stage this report (`git add`) and run the full test suite once, with it staged — the staged state
+is the measurement state, so a content-level gate reading `git ls-files` never misses a defect an
+unstaged report would hide. On a red staged run, unstage the report and re-run the suite to separate
+a defect in the report from a defect in the tree — that cost is paid on failure, not on every
+success.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.
