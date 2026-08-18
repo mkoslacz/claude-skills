@@ -1919,12 +1919,18 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
 #
 # What the predicate catches, and what it deliberately does not: three residue
 # categories — worktree, `impl-save/*` tag, `worktree-wf_*` branch — each needs a digit
-# paired with a backtick-quoted command within reach of its own keyword. A cell can name
-# a category and even a plausible cleanup action ("all eight agent worktrees were
-# removed") and still fail, because "eight" removed is not "0 remaining" and no digit
-# sits near the keyword at all in that shape. The word "0" alone with no command
-# anywhere nearby is deliberately still a failure — `_measures_category` below requires
-# both, never either.
+# paired with a genuine command span (a backtick-quoted span opening with `git`, `npm`,
+# `python3`, or `node` — `_RESIDUE_COMMAND_SPAN`'s own shape, `COMMAND_RESULT`'s above)
+# within reach of its own keyword. A cell can name a category and even a plausible
+# cleanup action ("all eight agent worktrees were removed") and still fail, because
+# "eight" removed is not "0 remaining" and no digit sits near the keyword at all in that
+# shape. A bare digit next to a backtick span that only quotes the template's own field
+# name — `` `impl-save/*` ``, `` `worktree-wf_*` `` — with no command verb inside it is
+# *also* still a failure: an earlier, looser `_RESIDUE_COMMAND_SPAN` accepted any
+# backtick span as "a command", so a cell reading the template's three field names next
+# to three zeroes with no command anywhere in it passed as measured — defeated by the
+# guide's own template (IMPL-06). `_measures_category` below requires both a digit and
+# that narrower command span, never either alone.
 SOURCE_INTEGRITY_RULE_COMMIT = "0864f06"
 SOURCE_INTEGRITY_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
 SOURCE_INTEGRITY_FIELD = re.compile(
@@ -1951,7 +1957,12 @@ _RESIDUE_CATEGORIES = (
     ("worktree-wf branch", re.compile(r"worktree-wf|\bwf_", re.IGNORECASE)),
 )
 _RESIDUE_DIGIT = re.compile(r"\d")
-_RESIDUE_COMMAND_SPAN = re.compile(r"`[^`]*`")
+# Requires a command verb inside the backtick span — the module's own `COMMAND_RESULT`
+# shape above — not just any backtick-quoted text. A looser `` `[^`]*` `` accepted the
+# template's own field-name spans (`` `impl-save/*` ``, `` `worktree-wf_*` ``) as "a
+# command", so a cell reading those field names next to three zeroes and no command
+# passed as measured (IMPL-06, `…-0341.md#IV-01`'s own repair).
+_RESIDUE_COMMAND_SPAN = re.compile(r"`(?:git|npm|python3|node)\b[^`]*`")
 _RESIDUE_PROXIMITY_WINDOW = 80
 
 
@@ -1984,12 +1995,17 @@ def source_integrity_cell(text: str) -> str | None:
 
 
 def _measures_category(cell: str, keyword: re.Pattern[str]) -> bool:
-    """Whether `cell` pairs `keyword` with both a digit and a backtick-quoted command
-    within `_RESIDUE_PROXIMITY_WINDOW` characters of that keyword's own match.
+    """Whether `cell` pairs `keyword` with both a digit and a genuine command span (a
+    backtick-quoted span opening with `git`, `npm`, `python3`, or `node` —
+    `_RESIDUE_COMMAND_SPAN`) within `_RESIDUE_PROXIMITY_WINDOW` characters of that
+    keyword's own match.
 
-    Both are required. A bare digit near the keyword with no command anywhere nearby
-    ("0 worktrees") is exactly the shape the card's own edge case names and is
-    deliberately still unmeasured.
+    Both are required. A bare digit with no backtick span anywhere nearby ("0
+    worktrees") is unmeasured, and so is a bare digit next to a backtick span that only
+    quotes a field name with no command verb inside it — the template's own
+    `` `impl-save/*` `` / `` `worktree-wf_*` `` category labels are exactly that shape,
+    which is why a cell reading the template's three field names next to three zeroes
+    and no command still fails here.
     """
     for match in keyword.finditer(cell):
         start = max(0, match.start() - _RESIDUE_PROXIMITY_WINDOW)
@@ -2137,14 +2153,24 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
             "note, only a plain description of what happened during cleanup. All "
             "`impl-save/*` tags and `worktree-wf_*` branches were removed."
         )
-        digit_alone = "0 worktrees. 0 impl-save/* tags. 0 worktree-wf_* branches."
+        # The card's own named edge case (`…-0341.md#IV-01`'s repair, IMPL-06): the
+        # guide's own template (`start-impl/SKILL.md`) puts two of the three category
+        # names in backticks — `` `impl-save/*` `` and `` `worktree-wf_*` `` — with no
+        # command verb inside either span. A cell that reads those field names next to
+        # three zeroes and names no command anywhere is exactly the shape that
+        # defeated an earlier, looser `_RESIDUE_COMMAND_SPAN` (any backtick span
+        # counted as "a command"); this fixture keeps the real backticks rather than
+        # stripping them, so it exercises that shape instead of the unrelated
+        # no-backticks-at-all case.
+        template_field_names_alone = (
+            "worktree count beyond the primary checkout: 0; `impl-save/*` tag count: "
+            "0; `worktree-wf_*` branch count: 0"
+        )
 
         self.assertFalse(source_integrity_narrates(measured))
         self.assertTrue(source_integrity_narrates(narrated))
         self.assertTrue(source_integrity_narrates(partial))
-        # The card's own named edge case: a bare digit next to the keyword, with no
-        # command anywhere in reach, is still a narration.
-        self.assertTrue(source_integrity_narrates(digit_alone))
+        self.assertTrue(source_integrity_narrates(template_field_names_alone))
 
     def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
         self,
