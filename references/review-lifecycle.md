@@ -15,6 +15,7 @@ disappear silently:
 - only an independent `verified` outcome closes it, or an operator-confirmed decision row
   (see `## Finding decisions`);
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
+  When it is itself the defect, see `references/committed-artifact-repair.md`.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee a reviewer detects
 every defect first. It also excludes `HAND-nn` conversion-review handoff-gap identities — an
