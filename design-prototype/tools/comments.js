@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { ConverterPolicyError, resolveContainedPath } = require('./converter-policy.js');
 
 const PROTOTYPE_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_DUMP_PATH = path.join(PROTOTYPE_ROOT, 'comments', 'dump.md');
@@ -1325,11 +1326,10 @@ function pathUsesResearchDirectory(filePath) {
    destination itself has to be inside the root whose .gitignore is being
    written; an --out that resolves elsewhere is refused rather than ignored
    under a .gitignore that does not govern it. */
-function pathWithinRoot(filePath, projectRoot) {
+function containedDumpPath(filePath, projectRoot) {
   const root = path.resolve(projectRoot);
-  const resolved = path.resolve(filePath);
-  const relative = path.relative(root, resolved);
-  return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
+  const relative = path.relative(root, path.resolve(filePath)).split(path.sep).join('/');
+  return resolveContainedPath(root, relative, 'dump: --out', { fs, path });
 }
 
 function relativeToRoot(filePath, projectRoot) {
@@ -1465,7 +1465,10 @@ async function runDump(options, config, store, projectRoot = PROTOTYPE_ROOT) {
       'dump: refusing to write stakeholder comment data into research/. Choose a private path such as comments/dump.md.'
     );
   }
-  if (!pathWithinRoot(outputPath, projectRoot)) {
+  try {
+    containedDumpPath(outputPath, projectRoot);
+  } catch (error) {
+    if (!(error instanceof ConverterPolicyError)) throw error;
     fail(
       `dump: refusing to write stakeholder comment data to ${outputPath}, which is outside the prototype root ${projectRoot}. Choose a path inside it such as comments/dump.md.`
     );
