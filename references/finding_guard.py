@@ -1089,6 +1089,58 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
     return sorted(paths), sorted(errors)
 
 
+def _card_ids_by_source(artifact: Artifact) -> dict[str, list[str]]:
+    """Every card ID whose own `**Source:**` line names a given finding ref.
+
+    A finding ref alone does not say which card in *this* artifact planned it
+    — that is what a scope-mismatch message needs to add for the card-sources
+    role, since none of the other four roles has the same gap (a card-results
+    or card-verification ref already *is* a card ref, and a projection or
+    decision row names a finding directly).
+    """
+    card_ids: dict[str, list[str]] = {}
+    for card in artifact.cards:
+        card_id = card.key.rsplit("#", 1)[1]
+        for source in card.sources:
+            card_ids.setdefault(source, []).append(card_id)
+    return {source: sorted(ids) for source, ids in card_ids.items()}
+
+
+def _scope_ref_mismatch(
+    exact_refs: set[str],
+    expected_refs: set[str],
+    role_singular: str,
+    role_plural: str,
+    card_ids: dict[str, list[str]],
+) -> str:
+    """Name the offending refs and the role that does or does not back them.
+
+    Two directions, never conflated, each with its own literal label rather
+    than one derived from the other by suffix surgery (`role.rstrip('s')`
+    breaks the moment a role's own name already ends in "s", as `## Card
+    results` does). A ref Scope names that the winning role does not is an
+    over-claim: "Scope names X, which no {role_singular} does" — singular,
+    because the claim is a universal negative over every instance of that
+    role, not a count of how many are missing. A ref the role backs that Scope
+    omits reads "{role_plural} name X, which Scope omits" — plural, because
+    the row or line itself is the subject doing the naming. Only the
+    card-sources role carries a card ID annotation, since only there does a
+    bare finding ref fail to already identify what named it.
+    """
+    clauses: list[str] = []
+    extra = sorted(exact_refs - expected_refs)
+    if extra:
+        clauses.append(f"Scope names {', '.join(extra)}, which no {role_singular} does")
+    missing = sorted(expected_refs - exact_refs)
+    if missing:
+        named = [
+            f"{ref} ({', '.join(card_ids[ref])})" if card_ids.get(ref) else ref
+            for ref in missing
+        ]
+        clauses.append(f"{role_plural} name {', '.join(named)}, which Scope omits")
+    return "Handoff Scope exact refs differ: " + "; ".join(clauses)
+
+
 def _validate_scope(artifact: Artifact) -> list[str]:
     """Validate the Handoff Scope against finding and card inventories.
 
@@ -1101,6 +1153,13 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     enforce single-role structure, so a check that errors on multi-role artifacts
     is deliberately not implemented: when and if a measured case appears, this is
     where that check belongs.
+
+    A ref mismatch used to print two full sorted lists of long paths and leave
+    the reader to diff them by eye — the shorter list is not necessarily the
+    correctly-written one, and nothing named which table produced either side.
+    `_scope_ref_mismatch` replaces that with the set difference and the role
+    that owns each half, so the message blames the actual unreadable cell
+    instead of whichever side happened to be shorter.
     """
     scope = artifact.handoff.get("Scope", "")
     exact_refs = set(_extract_refs(scope))
@@ -1108,22 +1167,40 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     errors: list[str] = []
     finding_ids = set(artifact.findings)
     card_sources = {source for card in artifact.cards for source in card.sources}
-    card_results = set(artifact.results)
-    card_verifications = set(artifact.verifications)
-    expected_refs = (
-        card_sources
-        or card_results
-        or card_verifications
-        or set(artifact.projections)
-        or set(artifact.decisions)
+    roles: list[tuple[set[str], str, str]] = [
+        (card_sources, "card **Source:** line", "card **Source:** lines"),
+        (set(artifact.results), "## Card results row", "## Card results rows"),
+        (
+            set(artifact.verifications),
+            "## Card verification row",
+            "## Card verification rows",
+        ),
+        (
+            set(artifact.projections),
+            "## Finding projection row",
+            "## Finding projection rows",
+        ),
+        (
+            set(artifact.decisions),
+            "## Finding decisions row",
+            "## Finding decisions rows",
+        ),
+    ]
+    expected_refs, role_singular, role_plural = next(
+        (role for role in roles if role[0]), roles[-1]
     )
     if bare != finding_ids:
         errors.append(
             f"Handoff Scope finding IDs differ: expected {sorted(finding_ids)}, got {sorted(bare)}"
         )
     if exact_refs != expected_refs:
+        card_ids = (
+            _card_ids_by_source(artifact) if expected_refs is card_sources else {}
+        )
         errors.append(
-            f"Handoff Scope exact refs differ: expected {sorted(expected_refs)}, got {sorted(exact_refs)}"
+            _scope_ref_mismatch(
+                exact_refs, expected_refs, role_singular, role_plural, card_ids
+            )
         )
     return errors
 

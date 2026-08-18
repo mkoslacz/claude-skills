@@ -58,6 +58,24 @@ GUIDE = """# Guide
 - Next: `/start-impl docs/impl-guides/guide.md`
 """
 
+# OP-02's own shape: Scope wrongly claims CR-03 (no card sources it) and
+# wrongly omits CR-02 (IMPL-02's own `**Source:**` line names it).
+SCOPE_MISMATCH_GUIDE = """# Guide with a stray Scope ref and one missing
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+### IMPL-02: Second
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-03}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
 IMPLEMENTATION = """# Implementation
 
 ## Card results
@@ -6167,11 +6185,14 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
 
     def test_a_decision_report_scope_lists_every_decided_ref(self) -> None:
-        """The decided refs are what Scope is compared against, not the empty set.
+        """The named role is what Scope is compared against, not the empty set.
 
-        The expected side of the message is the assertion: an unparsed decision
-        table also produces a Scope error, but one that expects `[]` and so
-        proves nothing about the decisions being the artifact's role.
+        The role named in the message is the assertion: an unparsed decision
+        table also produces a Scope error, but one naming no role's rows at all
+        (every candidate set is empty), so this pins that the artifact's role
+        is genuinely read as `## Finding decisions`, not merely that some scope
+        error fired, and that the omitted ref — CR-03 — is named rather than
+        buried in a second full list.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6185,9 +6206,32 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertIn(
                 "docs/audits/decisions.md: Handoff Scope exact refs differ: "
-                "expected ['docs/audits/review.md#CR-02', "
-                "'docs/audits/review.md#CR-03'], got "
-                "['docs/audits/review.md#CR-02']",
+                "## Finding decisions rows name docs/audits/review.md#CR-03, "
+                "which Scope omits",
+                analysis.errors,
+            )
+
+    def test_scope_ref_mismatch_names_the_role_and_the_owning_card(self) -> None:
+        """OP-02's own incident: the shorter list was the correctly-written one.
+
+        Scope wrongly claims CR-03, which no card's `**Source:**` line names
+        at all, and wrongly omits CR-02, which IMPL-02's own `**Source:**`
+        line does name. The old message printed two full sorted lists and left
+        a reader to work out which side was wrong by eye; the new one names
+        the stray ref, the role that does or does not back each side, and the
+        exact card ID for the ref a card actually planned.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", SCOPE_MISMATCH_GUIDE)
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/impl-guides/guide.md: Handoff Scope exact refs differ: "
+                "Scope names docs/audits/review.md#CR-03, which no card "
+                "**Source:** line does; card **Source:** lines name "
+                "docs/audits/review.md#CR-02 (IMPL-02), which Scope omits",
                 analysis.errors,
             )
 
