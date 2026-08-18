@@ -24,7 +24,16 @@
   const DETAIL_CONCURRENCY = 4;
   const DELETE_BATCH_SIZE = 400;
   const ANCHOR_FIELDS = Object.freeze([
-    'page', 'viewport', 'lang', 'state', 'selector', 'selectorKind', 'rx', 'ry', 'label', 'text',
+    'page',
+    'viewport',
+    'lang',
+    'state',
+    'selector',
+    'selectorKind',
+    'rx',
+    'ry',
+    'label',
+    'text',
   ]);
   const ANCHOR_LIMITS = Object.freeze({
     label: 240,
@@ -48,7 +57,9 @@
   }
 
   function text(value) {
-    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+    return String(value == null ? '' : value)
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function iso(value) {
@@ -58,9 +69,9 @@
 
   function actor(user) {
     return {
-      uid: user && user.uid || 'unknown',
-      name: user && (user.displayName || user.email) || 'Unknown reviewer',
-      email: user && user.email || '',
+      uid: (user && user.uid) || 'unknown',
+      name: (user && (user.displayName || user.email)) || 'Unknown reviewer',
+      email: (user && user.email) || '',
     };
   }
 
@@ -69,7 +80,21 @@
     // Every recognised key has to be listed here: an option bag naming none of
     // them is read as a bare config object, so a new option added without a
     // line here silently becomes configuration and never reaches the layer.
-    if (input.config || input.schema || input.store || input.user || input.signIn || input.fetchConfig || input.configUrl || input.schemaUrl || input.createFirebaseClient || input.overview || input.roleLookup || input.confirmDelete) return input;
+    if (
+      input.config ||
+      input.schema ||
+      input.store ||
+      input.user ||
+      input.signIn ||
+      input.fetchConfig ||
+      input.configUrl ||
+      input.schemaUrl ||
+      input.createFirebaseClient ||
+      input.overview ||
+      input.roleLookup ||
+      input.confirmDelete
+    )
+      return input;
     return { config: input };
   }
 
@@ -155,7 +180,8 @@
       schemaError(label + ' must declare an object with properties.');
     }
     if (objectSchema.additionalProperties !== false) schemaError(label + ' must reject additional properties.');
-    if (objectSchema.required != null && !Array.isArray(objectSchema.required)) schemaError(label + '.required must be an array.');
+    if (objectSchema.required != null && !Array.isArray(objectSchema.required))
+      schemaError(label + '.required must be an array.');
     return objectSchema;
   }
 
@@ -186,7 +212,8 @@
         } catch (error) {
           configError(label + ' must be an http(s) URL without credentials.');
         }
-      } else if (rule.format != null) schemaError(label + ' schema has unsupported format ' + String(rule.format) + '.');
+      } else if (rule.format != null)
+        schemaError(label + ' schema has unsupported format ' + String(rule.format) + '.');
       return normalized;
     }
 
@@ -209,7 +236,8 @@
       });
       const required = new Set(objectSchema.required || []);
       required.forEach(key => {
-        if (!Object.prototype.hasOwnProperty.call(properties, key)) schemaError(label + ' schema requires undeclared ' + key + '.');
+        if (!Object.prototype.hasOwnProperty.call(properties, key))
+          schemaError(label + ' schema requires undeclared ' + key + '.');
       });
       const result = {};
       Object.entries(properties).forEach(([key, propertySchema]) => {
@@ -235,7 +263,7 @@
     try {
       response = await fetchConfig(options.schemaUrl || COMMENTS_CONFIG_SCHEMA_FILE, { cache: 'no-store' });
     } catch (error) {
-      throw new Error('COMMENTS_CONFIG_SCHEMA_UNAVAILABLE: ' + (error && error.message || String(error)));
+      throw new Error('COMMENTS_CONFIG_SCHEMA_UNAVAILABLE: ' + ((error && error.message) || String(error)));
     }
     if (!response || !response.ok) {
       throw new Error('COMMENTS_CONFIG_SCHEMA_UNAVAILABLE: unable to load ' + COMMENTS_CONFIG_SCHEMA_FILE + '.');
@@ -243,27 +271,29 @@
     try {
       return await response.json();
     } catch (error) {
-      throw new Error('COMMENTS_CONFIG_SCHEMA_INVALID: ' + (error && error.message || String(error)));
+      throw new Error('COMMENTS_CONFIG_SCHEMA_INVALID: ' + ((error && error.message) || String(error)));
     }
   }
 
   async function loadCommentsConfig(options) {
     const fetchConfig = options.fetchConfig || global.fetch;
     if (typeof fetchConfig !== 'function') throw new Error('COMMENTS_CONFIG_UNAVAILABLE: fetch is unavailable.');
-    if (options.config != null) return validateCommentsConfig(options.config, await loadCommentsConfigSchema(options, fetchConfig));
+    if (options.config != null)
+      return validateCommentsConfig(options.config, await loadCommentsConfigSchema(options, fetchConfig));
     let response;
     try {
       response = await fetchConfig(options.configUrl || COMMENTS_CONFIG_FILE, { cache: 'no-store' });
     } catch (error) {
-      throw new Error('COMMENTS_CONFIG_UNAVAILABLE: ' + (error && error.message || String(error)));
+      throw new Error('COMMENTS_CONFIG_UNAVAILABLE: ' + ((error && error.message) || String(error)));
     }
     if (response && response.status === 404) return null;
-    if (!response || !response.ok) throw new Error('COMMENTS_CONFIG_UNAVAILABLE: unable to load ' + COMMENTS_CONFIG_FILE + '.');
+    if (!response || !response.ok)
+      throw new Error('COMMENTS_CONFIG_UNAVAILABLE: unable to load ' + COMMENTS_CONFIG_FILE + '.');
     let config;
     try {
       config = await response.json();
     } catch (error) {
-      throw new Error('COMMENTS_CONFIG_INVALID_JSON: ' + (error && error.message || String(error)));
+      throw new Error('COMMENTS_CONFIG_INVALID_JSON: ' + ((error && error.message) || String(error)));
     }
     return validateCommentsConfig(config, await loadCommentsConfigSchema(options, fetchConfig));
   }
@@ -274,7 +304,9 @@
   }
 
   function fileNameOf(pathname) {
-    const name = String(pathname == null ? '' : pathname).split('/').pop();
+    const name = String(pathname == null ? '' : pathname)
+      .split('/')
+      .pop();
     return name || 'index.html';
   }
 
@@ -345,9 +377,10 @@
 
   function stateFromBody(config) {
     const ignored = new Set(['page', 'export', 'commenting']);
-    const keys = Array.isArray(config.stateKeys) && config.stateKeys.length
-      ? config.stateKeys
-      : Object.keys(document.body.dataset).filter(key => !ignored.has(key));
+    const keys =
+      Array.isArray(config.stateKeys) && config.stateKeys.length
+        ? config.stateKeys
+        : Object.keys(document.body.dataset).filter(key => !ignored.has(key));
     return keys.reduce((out, key) => {
       if (document.body.dataset[key] != null) out[key] = document.body.dataset[key];
       return out;
@@ -360,7 +393,7 @@
     while (node && node.nodeType === 1 && node !== document.body && parts.length < 7) {
       const tag = node.tagName.toLowerCase();
       const siblings = Array.from(node.parentElement ? node.parentElement.children : []).filter(
-        sibling => sibling.tagName === node.tagName,
+        sibling => sibling.tagName === node.tagName
       );
       parts.unshift(tag + ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')');
       node = node.parentElement;
@@ -394,9 +427,10 @@
     if (button && text(button.textContent)) return text(button.textContent);
     let previous = element;
     while (previous && previous !== document.body) {
-      const heading = previous.previousElementSibling && previous.previousElementSibling.matches('h1,h2,h3,h4,h5,h6')
-        ? previous.previousElementSibling
-        : previous.parentElement && previous.parentElement.querySelector('h1,h2,h3,h4,h5,h6');
+      const heading =
+        previous.previousElementSibling && previous.previousElementSibling.matches('h1,h2,h3,h4,h5,h6')
+          ? previous.previousElementSibling
+          : previous.parentElement && previous.parentElement.querySelector('h1,h2,h3,h4,h5,h6');
       if (heading && text(heading.textContent)) return text(heading.textContent);
       previous = previous.parentElement;
     }
@@ -412,7 +446,8 @@
     const rect = anchored.getBoundingClientRect();
     const clientX = event && event.clientX != null ? event.clientX : rect.left + rect.width / 2;
     const clientY = event && event.clientY != null ? event.clientY : rect.top + rect.height / 2;
-    const viewport = config.viewport || document.body.dataset.viewport || (/^m[-.]/.test(pageName()) ? 'mobile' : 'desktop');
+    const viewport =
+      config.viewport || document.body.dataset.viewport || (/^m[-.]/.test(pageName()) ? 'mobile' : 'desktop');
     return validateCommentAnchor({
       page: pageName(),
       viewport: viewport === 'mobile' ? 'mobile' : 'desktop',
@@ -442,10 +477,12 @@
     }
     const wanted = text(anchor.text);
     if (!wanted) return null;
-    return $$('body *').find(element => {
-      const candidate = text(element.innerText || element.textContent);
-      return candidate === wanted || (wanted.length > 12 && candidate.indexOf(wanted) !== -1);
-    }) || null;
+    return (
+      $$('body *').find(element => {
+        const candidate = text(element.innerText || element.textContent);
+        return candidate === wanted || (wanted.length > 12 && candidate.indexOf(wanted) !== -1);
+      }) || null
+    );
   }
 
   function messageData(message) {
@@ -459,8 +496,10 @@
   }
 
   function compareByTimestampThenId(left, right) {
-    return String(iso(left.createdAt) || '').localeCompare(String(iso(right.createdAt) || ''))
-      || String(left.id || '').localeCompare(String(right.id || ''));
+    return (
+      String(iso(left.createdAt) || '').localeCompare(String(iso(right.createdAt) || '')) ||
+      String(left.id || '').localeCompare(String(right.id || ''))
+    );
   }
 
   function threadSummary(snapshot) {
@@ -484,15 +523,19 @@
       if (active >= limit || !waiting.length) return;
       active += 1;
       const next = waiting.shift();
-      Promise.resolve().then(next.task).then(next.resolve, next.reject).finally(() => {
-        active -= 1;
+      Promise.resolve()
+        .then(next.task)
+        .then(next.resolve, next.reject)
+        .finally(() => {
+          active -= 1;
+          schedule();
+        });
+    }
+    return task =>
+      new Promise((resolve, reject) => {
+        waiting.push({ task, resolve, reject });
         schedule();
       });
-    }
-    return task => new Promise((resolve, reject) => {
-      waiting.push({ task, resolve, reject });
-      schedule();
-    });
   }
 
   async function createFirebaseClient(config, dependencies) {
@@ -503,8 +546,9 @@
     const dbApi = await loadModule(FIREBASE_CDN + 'firebase-firestore.js');
     const firebaseConfig = config.firebase;
 
-    const app = appApi.getApps().find(candidate => candidate.options.projectId === firebaseConfig.projectId)
-      || appApi.initializeApp(firebaseConfig);
+    const app =
+      appApi.getApps().find(candidate => candidate.options.projectId === firebaseConfig.projectId) ||
+      appApi.initializeApp(firebaseConfig);
     const auth = authApi.getAuth(app);
     const db = dbApi.getFirestore(app);
     const threads = dbApi.collection(db, 'prototypes', config.prototypeId, 'threads');
@@ -522,15 +566,25 @@
     }
 
     function watchThreadDocument(snapshot) {
-      if (!snapshot || !snapshot.id || !snapshot.ref || snapshot.ref.type !== 'document'
-        || threadWatchers.has(snapshot.id)) return;
-      const unsubscribe = dbApi.onSnapshot(snapshot.ref, current => {
-        if (current.exists()) return;
-        stopThreadWatcher(snapshot.id);
-        authoritativeObservers.forEach(observer => observer(snapshot.id));
-      }, error => {
-        authoritativeObservers.forEach(observer => observer(null, error));
-      });
+      if (
+        !snapshot ||
+        !snapshot.id ||
+        !snapshot.ref ||
+        snapshot.ref.type !== 'document' ||
+        threadWatchers.has(snapshot.id)
+      )
+        return;
+      const unsubscribe = dbApi.onSnapshot(
+        snapshot.ref,
+        current => {
+          if (current.exists()) return;
+          stopThreadWatcher(snapshot.id);
+          authoritativeObservers.forEach(observer => observer(snapshot.id));
+        },
+        error => {
+          authoritativeObservers.forEach(observer => observer(null, error));
+        }
+      );
       threadWatchers.set(snapshot.id, unsubscribe);
     }
 
@@ -555,7 +609,8 @@
       return Object.assign({ id: snapshot.id }, snapshot.data(), {
         createdAt: iso(snapshot.data().createdAt),
         resolvedAt: snapshot.data().resolvedAt ? iso(snapshot.data().resolvedAt) : null,
-        messages: messages.docs.map(item => messageData(Object.assign({ id: item.id }, item.data())))
+        messages: messages.docs
+          .map(item => messageData(Object.assign({ id: item.id }, item.data())))
           .sort(compareByTimestampThenId),
       });
     }
@@ -582,17 +637,21 @@
         return page.threads;
       },
       subscribe: function subscribe(onChange, onError) {
-        return dbApi.onSnapshot(pageQuery(null), async snapshot => {
-          try {
-            const docs = snapshot.docs || [];
-            docs.forEach(watchThreadDocument);
-            const firstPageCursor = docs.length === THREAD_PAGE_SIZE ? cursorFor(docs[docs.length - 1]) : null;
-            if (!loadedBeyondFirstPage) nextCursor = firstPageCursor;
-            onChange(docs.map(threadSummary).sort(compareByTimestampThenId));
-          } catch (error) {
-            if (onError) onError(error);
-          }
-        }, onError);
+        return dbApi.onSnapshot(
+          pageQuery(null),
+          async snapshot => {
+            try {
+              const docs = snapshot.docs || [];
+              docs.forEach(watchThreadDocument);
+              const firstPageCursor = docs.length === THREAD_PAGE_SIZE ? cursorFor(docs[docs.length - 1]) : null;
+              if (!loadedBeyondFirstPage) nextCursor = firstPageCursor;
+              onChange(docs.map(threadSummary).sort(compareByTimestampThenId));
+            } catch (error) {
+              if (onError) onError(error);
+            }
+          },
+          onError
+        );
       },
       add: async function add(thread, message) {
         const anchor = validateCommentAnchor(thread && thread.anchor);
@@ -655,10 +714,11 @@
         loadedBeyondFirstPage = true;
         return page.threads;
       },
-      loadThreadDetail: threadId => limitDetails(async () => {
-        const snapshot = await dbApi.getDoc(dbApi.doc(threads, threadId));
-        return snapshot.exists() ? readThread(snapshot) : null;
-      }),
+      loadThreadDetail: threadId =>
+        limitDetails(async () => {
+          const snapshot = await dbApi.getDoc(dbApi.doc(threads, threadId));
+          return snapshot.exists() ? readThread(snapshot) : null;
+        }),
       readOwnerRole: async user => {
         if (!user || user.emailVerified !== true || typeof user.email !== 'string' || !user.email) return false;
         const snapshot = await dbApi.getDoc(dbApi.doc(db, 'allowed', user.email));
@@ -696,10 +756,11 @@
         return () => authoritativeObservers.delete(observer);
       },
       resetThreadWatchers,
-      setOrphaned: (threadId, orphaned) => dbApi.updateDoc(dbApi.doc(threads, threadId), {
-        orphaned: Boolean(orphaned),
-        updatedAt: new Date().toISOString(),
-      }),
+      setOrphaned: (threadId, orphaned) =>
+        dbApi.updateDoc(dbApi.doc(threads, threadId), {
+          orphaned: Boolean(orphaned),
+          updatedAt: new Date().toISOString(),
+        }),
     });
 
     return {
@@ -710,7 +771,11 @@
         try {
           return await authApi.signInWithPopup(auth, provider);
         } catch (error) {
-          const redirectCodes = new Set(['auth/popup-blocked', 'auth/popup-closed-by-user', 'auth/cancelled-popup-request']);
+          const redirectCodes = new Set([
+            'auth/popup-blocked',
+            'auth/popup-closed-by-user',
+            'auth/cancelled-popup-request',
+          ]);
           if (redirectCodes.has(error && error.code) || /popup/i.test(String(error && error.message))) {
             await authApi.signInWithRedirect(auth, provider);
             return null;
@@ -724,6 +789,25 @@
   function privateOrphanUpdate(store, threadId, orphaned) {
     const details = STORE_PRIVATE.get(store);
     return details ? details.setOrphaned(threadId, orphaned) : Promise.resolve();
+  }
+
+  // The orphan marker is written from `renderThreads`, which runs on every
+  // re-render. A rejected write used to be swallowed by `.catch(() => {})`, so a
+  // thread could render detached while the store still called it attached (or
+  // the reverse) forever, with nothing anywhere saying why. This reports the
+  // cause the way `deleteButton` does -- one quiet `note()` line carrying the
+  // rejection's own message.
+  //
+  // Deliberately not `showError`: that clears `activeThread`, un-hides the
+  // popover and runs `cleanupSelection()`, so firing it from a background write
+  // inside `renderThreads` would close whatever thread the reviewer had open.
+  // The rejection is also absorbed here rather than returned, so one failed
+  // marker cannot stop the remaining threads from rendering.
+  function noteOrphanWriteFailure(pending, orphaned) {
+    const direction = orphaned ? 'set' : 'cleared';
+    return pending.catch(error => {
+      note('orphan marker not ' + direction + ': ' + ((error && error.message) || String(error)));
+    });
   }
 
   function privateHasNextPage(store) {
@@ -800,6 +884,12 @@
       this.owner = false;
       this.ownerResolved = false;
       this.capabilityListeners = new Set();
+      /* thread id -> the DOM node `renderThreads` resolved its anchor to, so the
+         scroll and resize handlers reposition against a known element instead of
+         re-running `elementFor` — whose orphan fallback scans every element in
+         the document and reads `innerText` on each. Rebuilt on every render and
+         cleared on destroy; it must never outlive one render cycle. */
+      this.anchorTargets = new Map();
       this.deletionOperations = new Map();
       this.deletionErrors = new Map();
       this.positionPins = this.positionPins.bind(this);
@@ -873,8 +963,9 @@
       this.selectionPrompt.hidden = true;
       this.selectionPrompt.setAttribute('role', 'status');
       this.selectionPrompt.setAttribute('aria-live', 'assertive');
-      this.selectionPrompt.innerHTML = '<strong>Click the place on the page where you want to add the comment</strong>'
-        + '<button type="button" class="pc-cancel-selection">Cancel</button>';
+      this.selectionPrompt.innerHTML =
+        '<strong>Click the place on the page where you want to add the comment</strong>' +
+        '<button type="button" class="pc-cancel-selection">Cancel</button>';
       document.body.append(this.tray, this.popover);
       $('.pc-cancel-selection', this.selectionPrompt).onclick = () => this.cleanupSelection();
     }
@@ -916,19 +1007,24 @@
       }
       const candidate = this.user;
       const lookup = this.options.roleLookup || (candidate => privateReadOwnerRole(this.store, candidate));
-      Promise.resolve().then(() => lookup(candidate)).then(isOwner => {
-        if (generation !== this.authGeneration) return;
-        this.owner = isOwner === true;
-        this.ownerResolved = true;
-        this.notifyCapabilities();
-        this.renderThreads();
-      }, () => {
-        if (generation !== this.authGeneration) return;
-        this.owner = false;
-        this.ownerResolved = true;
-        this.notifyCapabilities();
-        this.renderThreads();
-      });
+      Promise.resolve()
+        .then(() => lookup(candidate))
+        .then(
+          isOwner => {
+            if (generation !== this.authGeneration) return;
+            this.owner = isOwner === true;
+            this.ownerResolved = true;
+            this.notifyCapabilities();
+            this.renderThreads();
+          },
+          () => {
+            if (generation !== this.authGeneration) return;
+            this.owner = false;
+            this.ownerResolved = true;
+            this.notifyCapabilities();
+            this.renderThreads();
+          }
+        );
     }
 
     async loadThreads(generation) {
@@ -945,15 +1041,21 @@
         this.hasNextPage = privateHasNextPage(this.store);
         this.updateLoadMoreControl();
         if (this.unsubscribe) this.unsubscribe();
-        this.unsubscribe = this.store.subscribe(threads => {
-          if (generation !== this.authGeneration) return;
-          this.setThreads(threads, true);
-          this.hasNextPage = privateHasNextPage(this.store);
-          this.updateLoadMoreControl();
-        }, error => this.showError((error && error.message) || 'Subscription error', error));
+        this.unsubscribe = this.store.subscribe(
+          threads => {
+            if (generation !== this.authGeneration) return;
+            this.setThreads(threads, true);
+            this.hasNextPage = privateHasNextPage(this.store);
+            this.updateLoadMoreControl();
+          },
+          error => this.showError((error && error.message) || 'Subscription error', error)
+        );
       } catch (error) {
         if (generation !== this.authGeneration) return;
-        this.showError('Comments are unavailable. Confirm that this account is allowed to review this prototype.', error);
+        this.showError(
+          'Comments are unavailable. Confirm that this account is allowed to review this prototype.',
+          error
+        );
       }
     }
 
@@ -984,6 +1086,9 @@
       this.selectionPrompt = null;
       this.activeThread = null;
       this.capabilityListeners.clear();
+      // A destroyed layer must hold no DOM node: the next generation resolves
+      // its own, and a retained node here would keep a removed page alive.
+      this.anchorTargets.clear();
       if (this.onDestroy) this.onDestroy();
     }
 
@@ -1039,35 +1144,43 @@
 
     canDelete(thread) {
       return Boolean(
-        this.ownerResolved && this.owner && thread && thread.id
-        && ['open', 'resolved', 'deleting'].indexOf(thread.status) !== -1
+        this.ownerResolved &&
+        this.owner &&
+        thread &&
+        thread.id &&
+        ['open', 'resolved', 'deleting'].indexOf(thread.status) !== -1
       );
     }
 
     deleteThread(thread) {
-      const current = thread && this.threads.find(item => item.id === thread.id) || thread;
+      const current = (thread && this.threads.find(item => item.id === thread.id)) || thread;
       if (!this.canDelete(current)) return Promise.reject(new Error('COMMENTS_DELETE_FORBIDDEN'));
       if (this.deletionOperations.has(current.id)) return this.deletionOperations.get(current.id);
-      const confirmDelete = this.options.confirmDelete || (message => {
-        return typeof global.confirm === 'function' ? global.confirm(message) : false;
-      });
-      const label = current.anchor && current.anchor.label || current.id;
+      const confirmDelete =
+        this.options.confirmDelete ||
+        (message => {
+          return typeof global.confirm === 'function' ? global.confirm(message) : false;
+        });
+      const label = (current.anchor && current.anchor.label) || current.id;
       if (!confirmDelete('Delete the entire comment thread “' + label + '”? This cannot be undone.')) {
         return Promise.resolve(false);
       }
       this.deletionErrors.delete(current.id);
       this.setThreads([Object.assign({}, current, { status: 'deleting' })], true);
-      const operation = privateDeleteThread(this.store, current.id).then(() => {
-        this.removeThread(current.id);
-        return true;
-      }).catch(error => {
-        this.deletionErrors.set(current.id, 'Deletion did not finish. Retry deletion.');
-        this.setThreads([Object.assign({}, current, { status: 'deleting' })], true);
-        throw error;
-      }).finally(() => {
-        this.deletionOperations.delete(current.id);
-        this.notifyCapabilities();
-      });
+      const operation = privateDeleteThread(this.store, current.id)
+        .then(() => {
+          this.removeThread(current.id);
+          return true;
+        })
+        .catch(error => {
+          this.deletionErrors.set(current.id, 'Deletion did not finish. Retry deletion.');
+          this.setThreads([Object.assign({}, current, { status: 'deleting' })], true);
+          throw error;
+        })
+        .finally(() => {
+          this.deletionOperations.delete(current.id);
+          this.notifyCapabilities();
+        });
       this.deletionOperations.set(current.id, operation);
       this.notifyCapabilities();
       return operation;
@@ -1124,32 +1237,51 @@
 
     renderThreads() {
       $$('.proto-comment-pin').forEach(pin => pin.remove());
+      /* Rebuilt from scratch on every render, never merged. `elementFor`'s
+         orphan fallback sweeps `body *` and reads `innerText` on each hit, which
+         forces a synchronous layout per element; running that from the
+         capture-phase scroll handler made the cost O(document) per scroll event.
+         The resolution this method already performs is the answer, so it is kept
+         here for `positionPins` to consume.
+
+         Clearing first is the whole lifetime story: an entry holds a live DOM
+         node, so a map that survived a render could pin a comment to a detached
+         node from a previous page or layer generation — worse than the cost it
+         removes. Every path that changes the thread set ends in `setThreads`,
+         which ends here, so no separate invalidation hook is needed; `destroy`
+         clears it too, for the layer that is going away without re-rendering. */
+      this.anchorTargets.clear();
       // An overview page has no anchors, so every thread would miss, take the
       // detached branch below and be written back as orphaned. It reads
       // `this.threads` directly instead of being drawn on.
       if (this.overview) return;
       const detached = [];
-      this.threads.filter(thread => this.belongsToThisPage(thread)).forEach(thread => {
-        const target = elementFor(thread.anchor);
-        if (!target) {
-          detached.push(thread);
-          if (!thread.orphaned) privateOrphanUpdate(this.store, thread.id, true).catch(() => {});
-          return;
-        }
-        if (thread.orphaned) privateOrphanUpdate(this.store, thread.id, false).catch(() => {});
-        if (thread.status === 'resolved' && !this.showResolved) return;
-        const pin = document.createElement('button');
-        pin.type = 'button';
-        pin.className = 'proto-comment-pin'
-          + (thread.status === 'resolved' ? ' resolved' : '')
-          + (thread.status === 'deleting' ? ' deleting' : '');
-        pin.dataset.threadId = thread.id;
-        pin.setAttribute('aria-label', 'Open comment: ' + (thread.anchor && thread.anchor.label || 'comment'));
-        pin.textContent = thread.status === 'resolved' ? '✓' : (thread.status === 'deleting' ? '…' : '●');
-        pin.onclick = () => this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
-        document.body.appendChild(pin);
-        this.positionPin(pin, target, thread.anchor);
-      });
+      this.threads
+        .filter(thread => this.belongsToThisPage(thread))
+        .forEach(thread => {
+          const target = elementFor(thread.anchor);
+          if (!target) {
+            detached.push(thread);
+            if (!thread.orphaned) noteOrphanWriteFailure(privateOrphanUpdate(this.store, thread.id, true), true);
+            return;
+          }
+          if (thread.orphaned) noteOrphanWriteFailure(privateOrphanUpdate(this.store, thread.id, false), false);
+          if (thread.status === 'resolved' && !this.showResolved) return;
+          const pin = document.createElement('button');
+          pin.type = 'button';
+          pin.className =
+            'proto-comment-pin' +
+            (thread.status === 'resolved' ? ' resolved' : '') +
+            (thread.status === 'deleting' ? ' deleting' : '');
+          pin.dataset.threadId = thread.id;
+          pin.setAttribute('aria-label', 'Open comment: ' + ((thread.anchor && thread.anchor.label) || 'comment'));
+          pin.textContent = thread.status === 'resolved' ? '✓' : thread.status === 'deleting' ? '…' : '●';
+          pin.onclick = () =>
+            this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
+          document.body.appendChild(pin);
+          this.anchorTargets.set(thread.id, target);
+          this.positionPin(pin, target, thread.anchor);
+        });
       this.renderDetached(detached);
       this.positionPins();
     }
@@ -1177,9 +1309,14 @@
     }
 
     positionPins() {
+      // Reads the render-time resolution rather than re-resolving. A pin exists
+      // only for a thread `renderThreads` resolved a target for, so the map is
+      // populated for exactly the pins this sweep can find; a miss means the pin
+      // is stale and is left where it is rather than chasing it through a
+      // full-document text scan on a scroll event.
       $$('.proto-comment-pin').forEach(pin => {
         const thread = this.threads.find(item => item.id === pin.dataset.threadId);
-        const target = thread && elementFor(thread.anchor);
+        const target = thread && this.anchorTargets.get(thread.id);
         if (thread && target) this.positionPin(pin, target, thread.anchor);
       });
       this.positionTray();
@@ -1230,7 +1367,8 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = (thread.anchor && thread.anchor.label) || thread.id;
-        button.onclick = () => this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
+        button.onclick = () =>
+          this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
         item.appendChild(button);
         list.appendChild(item);
       });
@@ -1247,7 +1385,12 @@
       if (this.selectionPrompt && !this.selectionPrompt.parentElement) document.body.appendChild(this.selectionPrompt);
       if (this.selectionPrompt) this.selectionPrompt.hidden = false;
       this.selectionClick = event => {
-        if (event.target.closest('.proto-tools, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin')) return;
+        if (
+          event.target.closest(
+            '.proto-tools, .proto-comments-tray, .proto-comments-popover, .proto-comments-selection, .proto-comment-pin'
+          )
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         try {
@@ -1292,7 +1435,7 @@
       this.popover.hidden = false;
       this.popover.replaceChildren();
       const heading = document.createElement('strong');
-      heading.textContent = thread ? (thread.anchor && thread.anchor.label || 'Comment') : 'New comment';
+      heading.textContent = thread ? (thread.anchor && thread.anchor.label) || 'Comment' : 'New comment';
       const close = document.createElement('button');
       close.type = 'button';
       close.className = 'pc-close';
@@ -1311,8 +1454,8 @@
       if (thread && thread.status === 'deleting') {
         const deleting = document.createElement('p');
         deleting.className = 'pc-deleting';
-        deleting.textContent = this.deletionErrors.get(thread.id)
-          || 'This thread is being deleted and cannot accept replies.';
+        deleting.textContent =
+          this.deletionErrors.get(thread.id) || 'This thread is being deleted and cannot accept replies.';
         this.popover.appendChild(deleting);
         if (this.canDelete(thread)) this.popover.appendChild(this.deleteButton(thread, 'Retry deletion'));
         this.positionPopover(thread);
@@ -1330,10 +1473,11 @@
         submit.disabled = true;
         try {
           if (thread) await this.store.reply(thread.id, { author: actor(this.user), body: body, agent: false });
-          else await this.store.add(
-            { createdBy: actor(this.user), anchor: validateCommentAnchor(anchor) },
-            { author: actor(this.user), body: body, agent: false }
-          );
+          else
+            await this.store.add(
+              { createdBy: actor(this.user), anchor: validateCommentAnchor(anchor) },
+              { author: actor(this.user), body: body, agent: false }
+            );
           box.value = '';
           if (!thread) this.popover.hidden = true;
         } catch (error) {
@@ -1351,9 +1495,13 @@
         resolve.textContent = 'Resolve';
         resolve.onclick = async () => {
           resolve.disabled = true;
-          try { await this.store.resolve(thread.id, actor(this.user)); }
-          catch (error) { this.showError('This comment could not be resolved.', error); }
-          finally { resolve.disabled = false; }
+          try {
+            await this.store.resolve(thread.id, actor(this.user));
+          } catch (error) {
+            this.showError('This comment could not be resolved.', error);
+          } finally {
+            resolve.disabled = false;
+          }
         };
         actions.appendChild(resolve);
       }
@@ -1394,8 +1542,10 @@
       (thread.messages || []).forEach(message => {
         const item = document.createElement('article');
         const byline = document.createElement('small');
-        byline.textContent = (message.author && (message.author.name || message.author.email) || 'Reviewer')
-          + ' · ' + new Date(message.createdAt).toLocaleString();
+        byline.textContent =
+          ((message.author && (message.author.name || message.author.email)) || 'Reviewer') +
+          ' · ' +
+          new Date(message.createdAt).toLocaleString();
         const body = document.createElement('p');
         body.textContent = message.body;
         item.append(byline, body);
@@ -1478,10 +1628,14 @@
         { left: gutter, top: controls.bottom + gap, right: viewWidth - gutter, bottom: viewHeight - gutter },
         { left: gutter, top: gutter, right: controls.left - gap, bottom: viewHeight - gutter },
         { left: controls.right + gap, top: gutter, right: viewWidth - gutter, bottom: viewHeight - gutter },
-      ].map(region => Object.assign(region, {
-        height: region.bottom - region.top,
-        width: region.right - region.left,
-      })).filter(region => region.width > 0 && region.height > 0)
+      ]
+        .map(region =>
+          Object.assign(region, {
+            height: region.bottom - region.top,
+            width: region.right - region.left,
+          })
+        )
+        .filter(region => region.width > 0 && region.height > 0)
         .sort((left, right) => right.width * right.height - left.width * left.height);
 
       for (const region of regions) {
@@ -1494,8 +1648,11 @@
         this.popover.style.left = left + 'px';
         this.popover.style.top = top + 'px';
         const placed = this.popover.getBoundingClientRect();
-        const bounded = placed.left >= region.left && placed.right <= region.right
-          && placed.top >= region.top && placed.bottom <= region.bottom;
+        const bounded =
+          placed.left >= region.left &&
+          placed.right <= region.right &&
+          placed.top >= region.top &&
+          placed.bottom <= region.bottom;
         if (bounded && !this.overlapsControls(placed.left, placed.top, placed.width, placed.height)) return true;
       }
       return false;
@@ -1527,16 +1684,18 @@
       const anchor = thread.anchor || {};
       const state = readableAnchorState(anchor);
       const root = base || this.pageBase();
-      const carried = global.protoTools && typeof global.protoTools.carryQS === 'function'
-        ? global.protoTools.carryQS(Object.keys(state))
-        : '';
+      const carried =
+        global.protoTools && typeof global.protoTools.carryQS === 'function'
+          ? global.protoTools.carryQS(Object.keys(state))
+          : '';
       // The whole reference is validated, not anchor.page alone: what reaches
       // location.assign is the resolved concatenation. A refused anchor falls
       // back to the page being viewed, which is derived from location and never
       // from the store, so the fallback cannot be steered.
-      const url = navigableUrl((anchor.page || pageName()) + carried, root)
-        || new URL(pageName() + carried, root);
-      Object.keys(state).sort().forEach(key => url.searchParams.set(key, state[key]));
+      const url = navigableUrl((anchor.page || pageName()) + carried, root) || new URL(pageName() + carried, root);
+      Object.keys(state)
+        .sort()
+        .forEach(key => url.searchParams.set(key, state[key]));
       if (anchor.lang) url.searchParams.set('lang', anchor.lang);
       if (anchor.viewport) url.searchParams.set('viewport', anchor.viewport);
       url.hash = 'c=' + encodeURIComponent(thread.id);
@@ -1549,8 +1708,10 @@
       if (pagePath(base) !== safePagePath(anchor.page, base)) return true;
       const state = readableAnchorState(anchor);
       if (Object.keys(state).some(key => qp.get(key) !== String(state[key]))) return true;
-      return Boolean(anchor.lang && qp.get('lang') !== anchor.lang)
-        || Boolean(anchor.viewport && qp.get('viewport') !== anchor.viewport);
+      return (
+        Boolean(anchor.lang && qp.get('lang') !== anchor.lang) ||
+        Boolean(anchor.viewport && qp.get('viewport') !== anchor.viewport)
+      );
     }
 
     /* ---- the discussion seam -------------------------------------------
@@ -1653,7 +1814,9 @@
       close.className = 'pc-close';
       close.textContent = '×';
       close.setAttribute('aria-label', 'Close error');
-      close.onclick = () => { this.popover.hidden = true; };
+      close.onclick = () => {
+        this.popover.hidden = true;
+      };
       const header = document.createElement('header');
       header.appendChild(close);
       const error = document.createElement('p');
@@ -1688,8 +1851,8 @@
       }
       if (generation != null && generation !== screenInitGeneration) return null;
       if (generation != null && activeScreenLayer) activeScreenLayer.destroy();
-      const ownsCurrentGeneration = () => generation == null
-        || (generation === screenInitGeneration && activeScreenLayer === layer);
+      const ownsCurrentGeneration = () =>
+        generation == null || (generation === screenInitGeneration && activeScreenLayer === layer);
       layer = new CommentLayer(config, options, ownsCurrentGeneration);
       if (generation != null) {
         activeScreenLayer = layer;
@@ -1705,7 +1868,7 @@
       return layer;
     } catch (error) {
       if (layer) layer.destroy();
-      note('not started: ' + (error && error.message || 'configuration error'));
+      note('not started: ' + ((error && error.message) || 'configuration error'));
       return null;
     }
   }

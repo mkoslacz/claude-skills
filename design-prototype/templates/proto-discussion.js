@@ -158,11 +158,13 @@
           remove.type = 'button';
           remove.onclick = function () {
             remove.disabled = true;
-            Promise.resolve(layer.deleteThread(thread)).catch(function (error) {
-              state.fail(section, 'Deletion did not finish. Retry deletion.', error);
-            }).finally(function () {
-              remove.disabled = false;
-            });
+            Promise.resolve(layer.deleteThread(thread))
+              .catch(function (error) {
+                state.fail(section, 'Deletion did not finish. Retry deletion.', error);
+              })
+              .finally(function () {
+                remove.disabled = false;
+              });
           };
           item.appendChild(remove);
         }
@@ -197,14 +199,12 @@
       hydrate: function (thread) {
         if (hydrating[thread.id]) return;
         hydrating[thread.id] = true;
-        layer
-          .loadDetail(thread)
-          .catch(function (error) {
-            // Released, or a thread whose fetch failed once shows "Loading…"
-            // for the life of the page and is never asked for again.
-            delete hydrating[thread.id];
-            if (global.console && global.console.error) global.console.error('[proto-discussion] detail:', error);
-          });
+        layer.loadDetail(thread).catch(function (error) {
+          // Released, or a thread whose fetch failed once shows "Loading…"
+          // for the life of the page and is never asked for again.
+          delete hydrating[thread.id];
+          if (global.console && global.console.error) global.console.error('[proto-discussion] detail:', error);
+        });
       },
     };
 
@@ -231,9 +231,8 @@
       redraw();
     };
 
-    var stopCapabilities = typeof layer.onCapabilitiesChanged === 'function'
-      ? layer.onCapabilitiesChanged(redraw)
-      : function () {};
+    var stopCapabilities =
+      typeof layer.onCapabilitiesChanged === 'function' ? layer.onCapabilitiesChanged(redraw) : function () {};
     var destroyed = false;
     function destroy() {
       if (destroyed) return;

@@ -24,9 +24,9 @@
     "test:comments-domain": "node quality/run-comments-emulator-tests.js domain",
     "test:comments-owner": "node quality/run-comments-emulator-tests.js owner",
     "test:coverage": "node quality/run-node-coverage.js",
-    "lint": "eslint --max-warnings=0 \"*.js\" \"quality/*.js\" \"test/**/*.js\"",
-    "format": "prettier --write \"*.js\" \"*.cjs\" \"quality/*.js\" \"test/**/*.js\" \"*.json\"",
-    "format:check": "prettier --check \"*.js\" \"*.cjs\" \"quality/*.js\" \"test/**/*.js\" \"*.json\""
+    "lint": "eslint --max-warnings=0 \"*.js\" \"quality/*.js\" \"test/**/*.js\" \"../*.js\" \"../templates/*.js\"",
+    "format": "prettier --write \"*.js\" \"quality/*.js\" \"test/**/*.js\" \"*.json\" \"../*.js\" \"../*.cjs\" \"../templates/*.js\"",
+    "format:check": "prettier --check \"*.js\" \"quality/*.js\" \"test/**/*.js\" \"*.json\" \"../*.js\" \"../*.cjs\" \"../templates/*.js\""
   },
   "dependencies": {
     "firebase-admin": "^14.2.0",

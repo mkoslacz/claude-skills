@@ -352,8 +352,13 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertEqual(
             1, self.panel.count("function mountReviewerControls(type, callbacks)")
         )
+        # Single-quoted since the shipped templates joined the tools under one
+        # prettier config, whose `singleQuote` rewrote this literal. The
+        # assertion still pins the exact source line on purpose: the closed
+        # capability is the point, and a looser match would pass on a set that
+        # had grown a second control type.
         self.assertIn(
-            'const REVIEWER_CONTROL_TYPES = new Set(["comments"]);', self.panel
+            "const REVIEWER_CONTROL_TYPES = new Set(['comments']);", self.panel
         )
         self.assertNotIn("proto-comments-tools", self.comments_layer)
 
