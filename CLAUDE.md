@@ -262,7 +262,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `8.2.0`.
+- Version: `9.0.0`.
 - The checkout estimator **bounds** what changes materialized size instead of refusing it, for every
   shape it currently reads — no shape is turned away by name any more. A declared checkout filter is not
   bounded but **removed**: the estimate names the drivers every materializing command neutralizes,

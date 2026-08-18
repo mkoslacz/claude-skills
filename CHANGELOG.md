@@ -5,6 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [9.0.0] - 2026-08-18
+
+### Added
+
+- `tests/node_runtime.py` resolves a `node` executable and skips — never fails — off major
+  22, routing all four Python subprocess sites that shell out to `node`; `markdown-toolkit`
+  now pins Node 22 in CI too, and the hardcoded, nonexistent-on-this-host
+  `/opt/homebrew/opt/node@22/bin` prepend that silently resolved ambient `node` is gone.
+- `tests/test_binding_behaviour_claim_contract.py` derives the checkout estimator's shape
+  set from `references/scratch_workspace.py` by AST, floors it at 8, and classifies each
+  shape differentially against a control repository — so a stale CLAUDE.md disposition
+  claim is a red suite instead of a fifth cycle on the same class.
+- `design-prototype/tools/test/quality/nested-gate-contract.test.js` pins the nested
+  Node-suite determination now recorded in `design-prototype/tools/README.md`'s `## Node
+  coverage evidence`: three full-suite runs per `npm run test`, both nested hops blocking
+  their own event loop, and the browser-backed `panel-controls.test.js` tests as the
+  measured long pole.
+- `tests/test_lightweight_contract.py` derives the coverage `--include=` floor from the
+  published gate block and the tracked module inventory instead of trusting a hand-written
+  literal that no test reconciled against disk.
+- `tests/test_report_content_contract.py::ChainHeadInImplementationReportsTests` guards an
+  implementation report's `Previous verification-chain head` cell against the same-guide
+  contract `start-impl/SKILL.md` already states, closing the gap that let 5 of 62 tracked
+  reports violate it undetected.
+
+### Changed
+
+- **BREAKING.** The lossless guard (`references/finding_guard.py`) now denies Git hooks
+  and lazy fetch structurally (a `core.hooksPath` override to the platform null device,
+  `GIT_NO_LAZY_FETCH=1`) instead of naming one execution surface at a time, and refuses —
+  naming the driver and the path — a guarded path that carries a declared `filter`
+  attribute or a nested repository under the guarded trees. A target-repository
+  configuration that previously let the guard print `ok`/exit 0 while a configured program
+  executed, or let a rewritten committed report read as clean, now returns a named
+  refusal and exit 1.
+- The managed probe child's bound now reaches the whole process group it launched, not
+  just the direct pid: SIGTERM, a named grace constant, then SIGKILL, reaped by a bounded
+  drain before `close()` runs; a teardown failure on that path is surfaced instead of
+  silently swallowed while the operator reads the bound as cleanly enforced.
+- `runCoveragePackageCommand`'s nested `npm run test:coverage` now carries a named
+  `COVERAGE_PACKAGE_BUDGET_MS` (300000 ms) bound with `detached: true` and group-kills the
+  whole tree on expiry instead of leaking the orphaned coverage process; the documented
+  quality-gate block now discloses, immediately above `npm run test`, that this command
+  spawns that nested run on Node 22 and what its bound is.
+- `_ident_worst_case` corrected to `size + (size // 4) * 43` — Git's real `$Id$` expansion
+  is four bytes to forty-seven (`$Id: <40 hex> $`), not the five-to-forty-one the
+  docstring previously claimed — and `_TRUSTED_MUTATION_CONFIG` now neutralises
+  `submodule.recurse` so a repository-local `true` no longer fails `reset --hard` with
+  `fatal: could not reset submodule index` after the checkout already landed on disk.
+- CLAUDE.md's `## Current state` estimator passage now states what the code does — every
+  shape is neutralized, bounded, or admitted, none refused by name — under a new
+  `### Checkout estimator dispositions` subsection that the new differential guard checks
+  on every run, rather than a hand-written claim three prior cycles already had to correct
+  once each.
+
+### Fixed
+
+- CLAUDE.md and CHANGELOG.md's `[8.2.0]` entry claimed custom filters, LFS smudge,
+  `working-tree-encoding` and `core.sparseCheckout` "still refuse by name", and that
+  `core.sparseCheckout` was "the one upgrade path where an operator must change something
+  to keep a previously-'working' probe going". None of the four is refused at HEAD — all
+  four are neutralized, bounded, or admitted — and the claim was falsified by the very next
+  commit of the session that wrote it. The passage now names
+  `ScratchWorkspace._assert_required_paths_materialized` as what actually flags a sparse
+  checkout's real risk after allocation, and a differential guard checks the correction
+  against production on every run.
+
 ## [8.2.0] - 2026-08-17
 
 ### Added
