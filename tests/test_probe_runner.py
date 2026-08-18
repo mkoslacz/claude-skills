@@ -682,6 +682,368 @@ class ExecutionTests(unittest.TestCase):
             self.assertFalse((root / "ran").exists())
 
 
+class ReuseEligibilityTests(unittest.TestCase):
+    """`_reuse_eligible` and `_carry_forward` in isolation, no subprocess involved.
+
+    OP-01 states two conditions and the guide's own DoD scenario names a
+    third ("one command and one target"): this is where each is pinned on
+    its own, independent of anything a real probe command would print.
+    """
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": "python3 fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def carried(self, **overrides: object) -> probe_runner._CarriedBaseline:
+        spec: dict[str, object] = {
+            "command": "python3 fake_suite.py",
+            "target_path": "target.txt",
+            "count": 2,
+            "failing": frozenset({"test_known_red"}),
+        }
+        spec.update(overrides)
+        return probe_runner._CarriedBaseline(**spec)  # type: ignore[arg-type]
+
+    def test_no_carried_baseline_is_never_eligible(self) -> None:
+        """The first probe of every batch: nothing to reuse yet."""
+        self.assertFalse(probe_runner._reuse_eligible(self.probe(), None))
+
+    def test_a_matching_command_and_target_is_eligible(self) -> None:
+        self.assertTrue(probe_runner._reuse_eligible(self.probe(), self.carried()))
+
+    def test_a_different_command_is_not_eligible(self) -> None:
+        different = self.carried(command="python3 other_suite.py")
+        self.assertFalse(probe_runner._reuse_eligible(self.probe(), different))
+
+    def test_a_different_target_is_not_eligible(self) -> None:
+        """The guide's third condition: a shared command is not a shared question
+        when the target differs — DoD names "one command *and* one target"."""
+        different = self.carried(target_path="other.txt")
+        self.assertFalse(probe_runner._reuse_eligible(self.probe(), different))
+
+    def test_carry_forward_is_none_without_a_verified_restore(self) -> None:
+        """A refusal that never reached the restore check hands nothing on —
+        `restore_verified` defaults to `False` on exactly these Results."""
+        refused = probe_runner.Result(
+            "P",
+            "refused",
+            (
+                "payload-inert: applying this payload leaves target.txt "
+                "byte-identical on disk",
+            ),
+        )
+        self.assertIsNone(probe_runner._carry_forward(self.probe(), refused))
+
+    def test_carry_forward_is_none_after_restore_failed(self) -> None:
+        failed = probe_runner.Result("P", "restore-failed", ("tree-left-mutated: …",))
+        self.assertIsNone(probe_runner._carry_forward(self.probe(), failed))
+
+    def test_carry_forward_reflects_a_verified_restore_whatever_the_verdict(
+        self,
+    ) -> None:
+        """Gated on `restore_verified` alone, not on `verdict` — a probe whose
+        own mutated run was refused after a confirmed restore still hands its
+        baseline on (the `probed-uncollected:`/`collection-shrunk:` case)."""
+        refused_after_restore = probe_runner.Result(
+            "P",
+            "refused",
+            ("collection-shrunk: the mutation collected 1 tests",),
+            baseline=("test_known_red",),
+            baseline_ran="2",
+            baseline_source="measured",
+            restore_verified=True,
+        )
+
+        forward = probe_runner._carry_forward(self.probe(), refused_after_restore)
+
+        assert forward is not None
+        self.assertEqual(forward.command, "python3 fake_suite.py")
+        self.assertEqual(forward.target_path, "target.txt")
+        self.assertEqual(forward.count, 2)
+        self.assertEqual(forward.failing, frozenset({"test_known_red"}))
+
+
+class BaselineReuseTests(unittest.TestCase):
+    """`OP-01`: a same-command, same-target batch reuses a baseline, visibly.
+
+    Every fixture here runs real commands through `execute()` — nothing is
+    hand-built as a `Result` — because the property under test is what the
+    runner actually does with a process, not what a mock returns.
+    """
+
+    def tree(self, root: Path, target: str = TARGET) -> None:
+        (root / "target.txt").write_text(target, encoding="utf-8")
+        (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
+
+    def spec_path(self, root: Path, probes: list[dict[str, object]]) -> Path:
+        path = root / "probes.json"
+        path.write_text(json.dumps({"probes": probes}), encoding="utf-8")
+        return path
+
+    def test_two_probes_sharing_a_command_and_target_cost_three_runs(self) -> None:
+        """The card's own headline number: 2 probes, 3 runs, not 4."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    "payload_old": "RED\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "removing the RED line only heals a "
+                    "known failure, it reddens nothing",
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(counted.call_count, 3, "one baseline, two mutated runs")
+            self.assertEqual(spec.errors, [])
+            self.assertEqual(len(results), 2)
+            self.assertEqual(results[0].verdict, "green-control", results[0].reasons)
+            self.assertEqual(results[0].baseline_source, "measured")
+            self.assertTrue(results[0].restore_verified)
+            self.assertEqual(results[1].verdict, "match", results[1].reasons)
+            self.assertEqual(results[1].reddened, ("test_guard_present",))
+            self.assertEqual(results[1].baseline_source, "inherited")
+            self.assertTrue(results[1].restore_verified)
+            # The inherited baseline is the same value the first probe measured.
+            self.assertEqual(results[1].baseline, results[0].baseline)
+            self.assertEqual(results[1].baseline_ran, results[0].baseline_ran)
+
+    def test_the_reused_baseline_is_visible_in_the_printed_table(self) -> None:
+        """DoD: a reader of the table alone must be able to tell measured from
+        inherited — never only by re-reading `measure`'s source."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    "payload_old": "RED\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "heals a known failure, reddens nothing",
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+            results = probe_runner.execute(spec, root)
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                probe_runner.report(results, spec)
+            rendered = out.getvalue()
+
+            self.assertIn("| `P1` |", rendered)
+            self.assertIn("baseline measured", rendered)
+            self.assertIn("| `P2` |", rendered)
+            self.assertIn("baseline inherited", rendered)
+
+    def test_two_probes_with_different_commands_still_cost_four_runs(self) -> None:
+        """A shared target is not enough on its own; the command must match too."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            (root / "fake_suite_2.py").write_text(FAKE_SUITE, encoding="utf-8")
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    "payload_old": "RED\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "heals a known failure, reddens nothing",
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    # A different file, byte-identical contents: the command
+                    # string differs, which is all `_reuse_eligible` reads.
+                    "command": f"{sys.executable} fake_suite_2.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(counted.call_count, 4, "both baselines measured fresh")
+            self.assertEqual(results[0].baseline_source, "measured")
+            self.assertEqual(results[1].baseline_source, "measured")
+
+    def test_two_probes_with_different_targets_still_cost_four_runs(self) -> None:
+        """A shared command is not enough on its own; the target must match too.
+
+        `fake_suite.py` only ever reads `target.txt`, so mutating a second
+        file the command never looks at cannot change its output either way
+        — the point is that `_reuse_eligible` refuses on the target field
+        alone, before the command's actual behaviour enters into it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            (root / "target2.txt").write_text("PLACEHOLDER\n", encoding="utf-8")
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    "payload_old": "RED\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "heals a known failure, reddens nothing",
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target2.txt",
+                    "payload_old": "PLACEHOLDER\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "target2.txt is not read by fake_suite.py at all",
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(counted.call_count, 4, "both baselines measured fresh")
+            self.assertEqual(results[0].baseline_source, "measured")
+            self.assertEqual(results[1].baseline_source, "measured")
+
+    def test_an_inherited_baseline_still_refuses_a_probed_side_collapse(self) -> None:
+        """The property most at risk from this change, per the card: a run
+        this runner never executed must never read as a measurement. Here the
+        baseline is inherited (skipped), so the *only* run this probe makes is
+        the mutated one, and it is the one that collapses."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            (root / "fake_suite.py").write_text(
+                COLLAPSING_WHEN_MUTATED, encoding="utf-8"
+            )
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.txt",
+                    # Neither line this touches is read by `COLLAPSING_WHEN_MUTATED`
+                    # (it only ever checks for "GUARD"), so GUARD survives P1's
+                    # mutation and P1's own run stays a plain green control.
+                    "payload_old": "NOTE: nothing reads this line\n",
+                    "payload_new": "NOTE: still nothing\n",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": [],
+                    "green_control": "the note line is not GUARD, so nothing "
+                    "the fixture reads for moves",
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} fake_suite.py",
+                    "predicted_reddened_tests": ["test_suite"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(results[0].baseline_source, "measured")
+            self.assertEqual(results[0].verdict, "green-control", results[0].reasons)
+            # P2 inherited P1's baseline — one run only, its own mutated run —
+            # and that run is exactly the one that collapses under the mutation.
+            self.assertEqual(results[1].baseline_source, "inherited")
+            self.assertEqual(results[1].verdict, "refused", results[1].reasons)
+            self.assertIn("probed-uncollected", results[1].reasons[0])
+            self.assertTrue(results[1].restore_verified)
+            self.assertEqual(counted.call_count, 3, "P1's 2 runs plus P2's 1")
+
+    def test_a_restore_failed_first_probe_abandons_the_rest_without_a_carried_baseline(
+        self,
+    ) -> None:
+        """`restore-failed` on the very first probe: the remainder is
+        abandoned exactly as before, and nothing about the abandoned rows
+        claims an inherited baseline — there is no baseline to inherit."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sub").mkdir()
+            target = root / "sub" / "target.txt"
+            target.write_text(TARGET, encoding="utf-8")
+            (root / "destroy.sh").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
+            probes: list[dict[str, object]] = [
+                {
+                    "probe_id": "P1",
+                    "target_path": "sub/target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": "sh destroy.sh",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "sub/target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": "sh destroy.sh",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+            ]
+            spec = probe_runner.load_spec(self.spec_path(root, probes))
+
+            results = probe_runner.execute(spec, root)
+
+            self.assertEqual(results[0].verdict, "restore-failed")
+            self.assertEqual(results[1].verdict, "abandoned")
+            self.assertEqual(results[1].baseline_source, "")
+            self.assertFalse(results[1].restore_verified)
+
+
 class MutationWindowTests(unittest.TestCase):
     """One test per way a run can end, all measuring the same invariant.
 

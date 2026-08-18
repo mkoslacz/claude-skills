@@ -140,6 +140,20 @@ same command, so a tree carrying known failures reports what this probe broke
 rather than a raw total, and a scoped command (one module rather than the suite)
 is measured against its own baseline.
 
+Consecutive probes in one spec that share a command **and** a target reuse
+that baseline instead of re-measuring it: a batch of N such probes costs
+N + 1 runs of the command rather than 2N, because the second and later
+baselines are provably the same question asked again — the command has not
+changed, the target has not changed, and the probe immediately before this
+one had its own restore independently verified byte-for-byte, so the tree is
+back exactly where that baseline found it. Any one of those three failing —
+a different command, a different target, or a restore this runner did not
+itself confirm — forces a fresh baseline rather than trusting the carried
+one. Every result names which happened in `baseline_source`
+(`"measured"` or `"inherited"`), printed in the table `report` prints, so a
+reused baseline is never invisible in the evidence it helps produce
+(`docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01`).
+
 Spec format — JSON, one object with a `probes` list:
 
     {"probes": [{
@@ -271,6 +285,17 @@ class Result:
     baseline: tuple[str, ...] = ()
     ran: str = ""
     baseline_ran: str = ""
+    # "measured" or "inherited" once this probe reached a baseline at all —
+    # set on every outcome that used one, including a refusal, so a reader
+    # of the printed table can always tell where the number came from
+    # (`report`). Empty when this probe never reached that point (a
+    # validation or containment refusal).
+    baseline_source: str = ""
+    # True once this probe's own restore was independently confirmed
+    # byte-for-byte against the snapshot `measure` took before mutating
+    # anything. The one signal `_carry_forward` reads to decide whether the
+    # *next* probe may inherit this probe's baseline.
+    restore_verified: bool = False
 
     @property
     def ok(self) -> bool:
@@ -941,10 +966,88 @@ def _left_mutated(probe: Probe, target: Path, detail: str) -> Result:
     )
 
 
+@dataclass(frozen=True)
+class _CarriedBaseline:
+    """A measured baseline forwarded from one probe to the next in a batch.
+
+    `execute()` builds one of these from a probe's own `Result` once
+    `_carry_forward` confirms that probe's restore was independently
+    verified byte-for-byte, and offers it to the probe that follows.
+    `measure()` re-checks eligibility itself (`_reuse_eligible`) rather than
+    trusting the caller with it, because the properties that make reuse safe
+    — the command and the target both provably unchanged, the tree provably
+    back exactly where the last probe found it — are exactly the properties
+    a caller could get wrong.
+    """
+
+    command: str
+    target_path: str
+    count: int
+    failing: frozenset[str]
+
+
+def _reuse_eligible(probe: Probe, carried: _CarriedBaseline | None) -> bool:
+    """Whether `probe` may adopt `carried` instead of measuring its own baseline.
+
+    Both conditions the card asks for, checked together rather than either
+    alone: the command must be the one the carried baseline was measured
+    with, and the target must be the same file — OP-01's own batch (six
+    probes, one command, one target) is the case this exists to speed up, and
+    a shared command against a *different* target is not the same baseline
+    question. `carried is None` covers the first probe of every batch and
+    every probe following one whose restore this runner did not itself
+    verify (`_carry_forward` below) — either failing re-measures.
+    """
+    return (
+        carried is not None
+        and carried.command == probe.command
+        and carried.target_path == probe.target_path
+    )
+
+
+def _carry_forward(probe: Probe, result: Result) -> _CarriedBaseline | None:
+    """The baseline `probe`'s successor may inherit, or `None` if none may.
+
+    Gated on `result.restore_verified` alone, never on `result.verdict`: a
+    probe whose own mutated run was refused (`probed-uncollected:`,
+    `collection-shrunk:`, a timeout after the mutation) still hands its
+    baseline on, because those refusals are about the mutated run, not about
+    whether the baseline this probe measured or inherited was trustworthy, or
+    whether the tree came back exactly as this probe found it — restore
+    verification answers that question on its own, independent of what this
+    probe's command happened to report. A probe that never reached that
+    check at all — a validation refusal, a stale or inert payload, a failed
+    write, `restore-failed` itself — hands nothing on, and the probe after it
+    re-measures from scratch.
+    """
+    if not result.restore_verified:
+        return None
+    return _CarriedBaseline(
+        command=probe.command,
+        target_path=probe.target_path,
+        count=int(result.baseline_ran),
+        failing=frozenset(result.baseline),
+    )
+
+
 def measure(
-    probe: Probe, root: Path, timeout: float = COMMAND_TIMEOUT_SECONDS
+    probe: Probe,
+    root: Path,
+    timeout: float = COMMAND_TIMEOUT_SECONDS,
+    carried: _CarriedBaseline | None = None,
 ) -> Result:
-    """Run the baseline, mutate, run again, restore, and verify the restore."""
+    """Run the baseline (or reuse one), mutate, run again, restore, verify.
+
+    `carried` is the previous probe's baseline in the same batch, offered by
+    `execute()`. Eligibility is re-checked here, not assumed from the
+    caller — `_reuse_eligible` — and when it holds the baseline run for this
+    probe is skipped entirely rather than run and discarded, which is the
+    whole saving OP-01 asked for. Every returned `Result` says which
+    happened in `baseline_source` (`"measured"` or `"inherited"`), and
+    `restore_verified` records whether this probe's own restore was
+    independently confirmed byte-for-byte — the one signal `_carry_forward`
+    uses to decide what the probe after this one may inherit.
+    """
     target = root / probe.target_path
     # `execute` validates first, so this is the second answer to the same
     # question — kept because containment belongs where the write happens, and
@@ -954,38 +1057,50 @@ def measure(
         return Result(probe.probe_id, "refused", (outside,))
     snapshot = target.read_bytes()
     mode = stat.S_IMODE(target.stat().st_mode)
+    reusable = _reuse_eligible(probe, carried)
     # The window opens before the baseline run, not just around the mutation: the
     # baseline runs the same command, and a command that writes to the target is
-    # the one case where even an unmutated run can leave the tree changed.
+    # the one case where even an unmutated run can leave the tree changed. When
+    # `reusable`, that run never happens for this probe at all, so there is
+    # nothing before the mutation below for the window to guard here.
     with _MutationWindow(target, snapshot, mode) as window:
-        baseline_run = _run(probe.command, root, timeout, window)
-        if baseline_run.error:
-            return Result(
-                probe.probe_id,
-                "refused",
-                (
-                    f"{baseline_run.error}; this was the baseline run, so "
-                    f"{probe.target_path} carries no probe mutation",
-                ),
-            )
-        uncollected = uncollected_reason(baseline_run.output)
-        if uncollected:
-            return Result(
-                probe.probe_id,
-                "refused",
-                (
-                    f"baseline-uncollected: {uncollected}, so this command cannot "
-                    "ground a set difference; "
-                    f"{probe.target_path} carries no probe mutation",
-                ),
-            )
-        baseline_count = reported_test_count(baseline_run.output)
-        # `uncollected_reason` above already returned "" for this output, which
-        # only happens once `reported_test_count` came back neither `None` nor
-        # zero — carried forward so the probed run below has something to be
-        # measured against, per `LCR-12`.
-        assert baseline_count is not None
-        baseline = failing_tests(baseline_run.output)
+        baseline_count: int
+        if reusable:
+            assert carried is not None  # `_reuse_eligible` just confirmed this
+            baseline_count = carried.count
+            baseline = set(carried.failing)
+            baseline_source = "inherited"
+        else:
+            baseline_run = _run(probe.command, root, timeout, window)
+            if baseline_run.error:
+                return Result(
+                    probe.probe_id,
+                    "refused",
+                    (
+                        f"{baseline_run.error}; this was the baseline run, so "
+                        f"{probe.target_path} carries no probe mutation",
+                    ),
+                )
+            uncollected = uncollected_reason(baseline_run.output)
+            if uncollected:
+                return Result(
+                    probe.probe_id,
+                    "refused",
+                    (
+                        f"baseline-uncollected: {uncollected}, so this command cannot "
+                        "ground a set difference; "
+                        f"{probe.target_path} carries no probe mutation",
+                    ),
+                )
+            measured_count = reported_test_count(baseline_run.output)
+            # `uncollected_reason` above already returned "" for this output, which
+            # only happens once `reported_test_count` came back neither `None` nor
+            # zero — carried forward so the probed run below has something to be
+            # measured against, per `LCR-12`.
+            assert measured_count is not None
+            baseline_count = measured_count
+            baseline = failing_tests(baseline_run.output)
+            baseline_source = "measured"
         # The replacement is done on bytes, not on decoded text. `validate` reads
         # the target with universal newlines, so on a CRLF file a multi-line
         # payload can match there and match nothing at all in the bytes actually
@@ -1029,11 +1144,23 @@ def measure(
             "the bytes or mode on disk differ from the snapshot the runner took "
             "before it mutated anything",
         )
+    # From here the restore is independently verified byte-for-byte, so every
+    # return below carries `restore_verified=True` and the baseline this probe
+    # used — measured fresh or inherited, `baseline_source` says which —
+    # whatever this probe's own mutated run turns out to report.
+    # `_carry_forward` is what turns that into the next probe's option to
+    # reuse it; this function only ever reports its own truth.
+    baseline_ran_str = str(baseline_count)
+    baseline_tuple = tuple(sorted(baseline))
     if run.error:
         return Result(
             probe.probe_id,
             "refused",
             (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
+            baseline=baseline_tuple,
+            baseline_ran=baseline_ran_str,
+            baseline_source=baseline_source,
+            restore_verified=True,
         )
     uncollected = uncollected_reason(run.output)
     if uncollected:
@@ -1045,6 +1172,10 @@ def measure(
                 "difference would name that collapse rather than the assertion; "
                 f"{probe.target_path} was restored byte-for-byte",
             ),
+            baseline=baseline_tuple,
+            baseline_ran=baseline_ran_str,
+            baseline_source=baseline_source,
+            restore_verified=True,
         )
     probed_count = reported_test_count(run.output)
     # Same proof as the baseline's `assert` above, taken on this output instead.
@@ -1062,7 +1193,10 @@ def measure(
                 f"{probe.target_path} was restored byte-for-byte",
             ),
             ran=ran_count(run.output),
-            baseline_ran=str(baseline_count),
+            baseline_ran=baseline_ran_str,
+            baseline=baseline_tuple,
+            baseline_source=baseline_source,
+            restore_verified=True,
         )
     probed = failing_tests(run.output)
     reddened = tuple(sorted(probed - baseline))
@@ -1077,9 +1211,11 @@ def measure(
         verdict=verdict,
         reddened=reddened,
         healed=healed,
-        baseline=tuple(sorted(baseline)),
+        baseline=baseline_tuple,
         ran=ran_count(run.output),
-        baseline_ran=str(baseline_count),
+        baseline_ran=baseline_ran_str,
+        baseline_source=baseline_source,
+        restore_verified=True,
     )
 
 
@@ -1204,7 +1340,13 @@ def _abandoned(mutated_by: Probe, target: Path, remaining: list[Probe]) -> list[
     ]
 
 
-def _run_probe(probe: Probe, root: Path, validate_only: bool, timeout: float) -> Result:
+def _run_probe(
+    probe: Probe,
+    root: Path,
+    validate_only: bool,
+    timeout: float,
+    carried: _CarriedBaseline | None = None,
+) -> Result:
     """Validate and measure one probe, converting every ending into a verdict.
 
     The wrapper is per probe rather than per run because the results already
@@ -1225,7 +1367,7 @@ def _run_probe(probe: Probe, root: Path, validate_only: bool, timeout: float) ->
         # guess when `measure` ends by raising instead of by returning.
         snapshot = target.read_bytes()
         mode = stat.S_IMODE(target.stat().st_mode)
-        return measure(probe, root, timeout)
+        return measure(probe, root, timeout, carried)
     except Exception as error:
         return _escaped(probe, target, snapshot, mode, error)
 
@@ -1241,16 +1383,25 @@ def execute(
     Every probe still gets a row, including the ones that were never run: the
     table is where a round's evidence exists, and a probe silently missing from
     it is indistinguishable from a probe that was never specified.
+
+    Consecutive probes sharing one command and one target reuse a baseline
+    rather than re-measuring it (`_reuse_eligible`, inside `measure`); what
+    the next probe may inherit is derived fresh after every probe
+    (`_carry_forward`), never simply carried past one that never verified its
+    own restore — `restore-failed` in particular resets it by construction,
+    since the loop abandons the rest of the batch right there.
     """
     results: list[Result] = []
+    carried: _CarriedBaseline | None = None
     for index, probe in enumerate(spec.probes):
-        result = _run_probe(probe, root, validate_only, timeout)
+        result = _run_probe(probe, root, validate_only, timeout, carried)
         results.append(result)
         if result.verdict == "restore-failed":
             results.extend(
                 _abandoned(probe, root / probe.target_path, spec.probes[index + 1 :])
             )
             break
+        carried = _carry_forward(probe, result)
     return results
 
 
@@ -1274,6 +1425,11 @@ def report(results: list[Result], spec: Spec) -> None:
                 if result.baseline_ran
                 else f"ran={result.ran}"
             )
+        # Visible provenance for a reused baseline (`OP-01`): a reader must be
+        # able to tell a measured baseline from a carried one from the table
+        # alone, never only from re-reading `measure`'s source.
+        if result.baseline_source:
+            parts.append(f"baseline {result.baseline_source}")
         if result.healed:
             parts.append(f"healed {', '.join(result.healed)}")
         detail = "; ".join(parts) or "—"
