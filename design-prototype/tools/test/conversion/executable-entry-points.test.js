@@ -57,8 +57,17 @@ function memoryFs(files = {}) {
       stored.set(target, value);
       stored.delete(source);
     },
-    rmSync(file) {
+    rmSync(file, options = {}) {
       calls.removes.push(file);
+      if (options.recursive) {
+        // A real recursive rmSync removes the directory and everything nested under
+        // it; this in-memory fs has no real directories, only flat keys, so match by
+        // exact key or key-under-prefix instead (CR-44's staging-directory cleanup).
+        for (const key of [...stored.keys()]) {
+          if (key === file || key.startsWith(`${file}/`)) stored.delete(key);
+        }
+        return;
+      }
       stored.delete(file);
     },
     symlinkSync(source, target) {
@@ -68,7 +77,7 @@ function memoryFs(files = {}) {
     statSync(file) {
       const value = stored.get(file);
       if (!value) throw new Error(`ENOENT: ${file}`);
-      return { size: value.length };
+      return { isFile: () => true, size: value.length };
     },
     writeFileSync(file, value) {
       calls.writes.push(file);
@@ -77,7 +86,7 @@ function memoryFs(files = {}) {
   };
 }
 
-function generatorFixture({ existingOutput = null } = {}) {
+function generatorFixture({ existingOutput = null, thumbnailSource = null, zippedSchemaDonor = false } = {}) {
   const root = '/fixture';
   const manifestPath = `${root}/prototype.json`;
   const dumpPath = `${root}/dumps/dump-home.json`;
@@ -88,10 +97,14 @@ function generatorFixture({ existingOutput = null } = {}) {
     out: 'export.fig',
     rows: [{ label: 'main', frames: [{ id: 'home', name: 'Home' }] }],
     schemaFrom: 'schema.fig',
+    ...(thumbnailSource ? { thumbnail: 'source.png' } : {}),
   };
   const files = {
     [manifestPath]: JSON.stringify(manifest),
-    [`${root}/schema.fig`]: figSchema(),
+    // A donor that does NOT carry the fig-kiwi magic drives generate-fig down its
+    // `unzip` extraction branch (the figschema- staging directory), instead of the
+    // direct-read branch every other fixture in this file takes.
+    [`${root}/schema.fig`]: zippedSchemaDonor ? Buffer.from('PK-zip-donor', 'latin1') : figSchema(),
     [dumpPath]: JSON.stringify([
       {
         id: 'body',
@@ -102,6 +115,7 @@ function generatorFixture({ existingOutput = null } = {}) {
     ]),
   };
   if (existingOutput) files[outputPath] = existingOutput;
+  if (thumbnailSource) files[`${root}/source.png`] = thumbnailSource;
   return { manifestPath, outputPath, fs: memoryFs(files) };
 }
 
@@ -115,12 +129,14 @@ function generatorDependencies(filesystem, execFileSync, argv = []) {
     log: () => {},
     now: () => new Date('2026-07-30T12:34:56.000Z'),
     os: { tmpdir: () => '/tmp' },
-    pako: { inflateRaw: value => value },
     path,
     process: { argv: ['node', 'generate-fig.js', ...argv], pid: 77 },
     random: () => 0.5,
     warn: () => {},
-    zlib: { zstdCompressSync: () => Buffer.from('zstd') },
+    // inflateRawSync stands in for the schema-chunk decompression generate-fig now
+    // routes through decode.js's bounded inflateBounded (CR-11); identity mirrors the
+    // old `pako.inflateRaw` stub this replaced.
+    zlib: { inflateRawSync: value => value, zstdCompressSync: () => Buffer.from('zstd') },
   };
 }
 
@@ -172,6 +188,16 @@ function rendererSeams(filesystem, extra = {}) {
 test('generate-fig exposes an injectable executable seam that atomically promotes a complete fixture', () => {
   const { fs, manifestPath, outputPath } = generatorFixture();
   const processCalls = [];
+  // CR-44: the figout- staging directory is now removed on every exit path, success
+  // included, so meta.json cannot be read back after generateFig returns — capture its
+  // content at write time instead, the way the file's own promotion is proven by
+  // intercepting renameSync/rmSync rather than by inspecting a surviving temp path.
+  let metaContents = null;
+  const writeFileSync = fs.writeFileSync.bind(fs);
+  fs.writeFileSync = (file, value) => {
+    if (file.endsWith('/meta.json')) metaContents = Buffer.from(value).toString('utf8');
+    return writeFileSync(file, value);
+  };
   const result = generateFig(
     undefined,
     generatorDependencies(
@@ -192,9 +218,11 @@ test('generate-fig exposes an injectable executable seam that atomically promote
   );
   assert.deepEqual(fs.calls.renames, [[`${outputPath}.tmp-77-i`, outputPath]]);
   assert.equal(fs.readFileSync(outputPath, 'utf8'), 'complete archive');
-  assert.deepEqual(fs.calls.removes, []);
-  const metaPath = '/tmp/figout-fixture-0/meta.json';
-  assert.match(fs.readFileSync(metaPath, 'utf8'), /2026-07-30T12:34:56\.000Z/);
+  // The staging directory is promoted into the archive and then removed — success
+  // included (CR-44) — so it no longer survives the export.
+  assert.deepEqual(fs.calls.removes, ['/tmp/figout-fixture-0']);
+  assert.equal(fs.files.has('/tmp/figout-fixture-0/meta.json'), false);
+  assert.match(metaContents, /2026-07-30T12:34:56\.000Z/);
 });
 
 test('generate-fig cleans a failed temporary archive without replacing an existing output', () => {
@@ -213,7 +241,10 @@ test('generate-fig cleans a failed temporary archive without replacing an existi
   );
   assert.equal(fs.readFileSync(outputPath, 'utf8'), 'known-good archive');
   assert.deepEqual(fs.calls.renames, []);
-  assert.deepEqual(fs.calls.removes, [`${outputPath}.tmp-77-i`]);
+  // The failed temp archive is removed first (existing cleanupTmpFig guarantee), then
+  // the whole staging directory is removed too (CR-44) — the known-good output above
+  // proves neither cleanup step touched it.
+  assert.deepEqual(fs.calls.removes, [`${outputPath}.tmp-77-i`, '/tmp/figout-fixture-0']);
   assert.equal(fs.files.has(`${outputPath}.tmp-77-i`), false);
 });
 
@@ -236,8 +267,105 @@ test('generate-fig also cleans a complete temporary archive when atomic promotio
   );
   assert.equal(fs.readFileSync(outputPath, 'utf8'), 'known-good archive');
   assert.deepEqual(fs.calls.renames, [[`${outputPath}.tmp-77-i`, outputPath]]);
-  assert.deepEqual(fs.calls.removes, [`${outputPath}.tmp-77-i`]);
+  assert.deepEqual(fs.calls.removes, [`${outputPath}.tmp-77-i`, '/tmp/figout-fixture-0']);
   assert.equal(fs.files.has(`${outputPath}.tmp-77-i`), false);
+});
+
+// CR-44: both fs.mkdtempSync staging directories used to leak on every run — the
+// figout- one even on a fully successful export, the figschema- one whenever the
+// donor was a zipped Figma export rather than an already-extracted canvas.fig.
+
+test('generate-fig removes both staging directories on a successful export, including the schema-extraction one', () => {
+  const { fs, manifestPath, outputPath } = generatorFixture({ zippedSchemaDonor: true });
+
+  const result = generateFig(
+    [manifestPath],
+    generatorDependencies(fs, (command, args) => {
+      if (command === 'unzip') {
+        // Mirrors what the real `unzip -o -j <donor> canvas.fig -d <tmp>` would leave
+        // behind: the extracted canvas.fig, named by -d's own target directory.
+        fs.writeFileSync(path.join(args[5], 'canvas.fig'), figSchema());
+        return;
+      }
+      assert.equal(command, 'zip');
+      fs.writeFileSync(args[4], 'complete archive');
+    })
+  );
+
+  assert.deepEqual(result, { frames: 1, output: outputPath });
+  const survivors = [...fs.files.keys()].filter(
+    file => file.startsWith('/tmp/figschema-') || file.startsWith('/tmp/figout-')
+  );
+  assert.deepEqual(survivors, []);
+});
+
+test('a staging-directory cleanup failure never masks the export result or a real export error', () => {
+  const { fs, manifestPath, outputPath } = generatorFixture();
+  const rmSync = fs.rmSync.bind(fs);
+  fs.rmSync = (file, options) => {
+    if (String(file).startsWith('/tmp/figout-')) throw new Error('fixture: cleanup denied');
+    return rmSync(file, options);
+  };
+
+  const result = generateFig(
+    [manifestPath],
+    generatorDependencies(fs, (command, args) => {
+      assert.equal(command, 'zip');
+      fs.writeFileSync(args[4], 'complete archive');
+    })
+  );
+
+  assert.deepEqual(result, { frames: 1, output: outputPath });
+  assert.equal(fs.readFileSync(outputPath, 'utf8'), 'complete archive');
+});
+
+// CR-43: run()'s execFileSync carried no timeout, no killSignal and no maxBuffer, so a
+// hung `unzip` on a hostile donor, a wedged `sips`, or a stalled `zip` blocked the
+// export indefinitely.
+
+test('a child killed by the converter deadline surfaces as a GenerateFigError naming the binary', () => {
+  const { fs, manifestPath } = generatorFixture();
+
+  assert.throws(
+    () =>
+      generateFig(
+        [manifestPath],
+        generatorDependencies(fs, command => {
+          const error = new Error(command + ' hung');
+          error.code = 'ETIMEDOUT';
+          throw error;
+        })
+      ),
+    error =>
+      error instanceof GenerateFigError &&
+      error.message.includes('zip timed out after') &&
+      error.message.includes('.fig export failed:')
+  );
+});
+
+test('a sips thumbnail timeout degrades to the stub thumbnail instead of failing the export', () => {
+  const { fs, manifestPath, outputPath } = generatorFixture({ thumbnailSource: 'source bytes' });
+  const warnings = [];
+  const dependencies = {
+    ...generatorDependencies(fs, (command, args) => {
+      if (command === 'sips') {
+        const error = new Error('sips hung');
+        error.code = 'ETIMEDOUT';
+        throw error;
+      }
+      assert.equal(command, 'zip');
+      fs.writeFileSync(args[4], 'complete archive');
+    }),
+    warn: (...parts) => warnings.push(parts.join(' ')),
+  };
+
+  const result = generateFig([manifestPath], dependencies);
+
+  assert.deepEqual(result, { frames: 1, output: outputPath });
+  assert.ok(
+    warnings.some(line => line.includes('sips') && line.includes('stub thumbnail')),
+    'expected a stub-thumbnail warning naming sips: ' + JSON.stringify(warnings)
+  );
 });
 
 test('generate-fig rejects a hostile destination through its imported entry point before schema or a process run', () => {

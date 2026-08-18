@@ -12,10 +12,10 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
-const pako = require('pako');
 const { decodeBinarySchema, compileSchema } = require('kiwi-schema');
 const { execFileSync } = require('child_process');
-const { resolveGenerationManifest } = require('./converter-policy.js');
+const { resolveGenerationManifest, CONVERTER_RESOURCE_BUDGET } = require('./converter-policy.js');
+const { readBoundedFile, inflateBounded } = require('./decode.js');
 
 class GenerateFigError extends Error {
   constructor(message) {
@@ -27,6 +27,7 @@ class GenerateFigError extends Error {
 function createDependencies(overrides = {}) {
   const runtimeProcess = overrides.process || process;
   return {
+    budget: overrides.budget || CONVERTER_RESOURCE_BUDGET,
     compileSchema: overrides.compileSchema || compileSchema,
     crypto: overrides.crypto || crypto,
     decodeBinarySchema: overrides.decodeBinarySchema || decodeBinarySchema,
@@ -35,7 +36,6 @@ function createDependencies(overrides = {}) {
     log: overrides.log || console.log,
     now: overrides.now || (() => new Date()),
     os: overrides.os || os,
-    pako: overrides.pako || pako,
     path: overrides.path || path,
     pid: overrides.pid ?? runtimeProcess.pid,
     process: runtimeProcess,
@@ -55,19 +55,53 @@ function createDependencies(overrides = {}) {
    through `stdio` instead. Stdout is discarded — these binaries are run for their
    side effects; stderr goes to the terminal so a fatal failure still says why. */
 function run(bin, args, opts, deps) {
-  return deps.execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], ...opts });
+  try {
+    return deps.execFileSync(bin, args, {
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'ignore', 'inherit'],
+      timeout: CONVERTER_RESOURCE_BUDGET.deadlineMs,
+      ...opts,
+    });
+  } catch (e) {
+    // A hung `unzip` on a hostile donor, a wedged `sips` on a malformed image, or a
+    // stalled `zip` over the staged output would otherwise block the export forever
+    // (CR-43). Every other failure — a real ENOENT, a non-zero exit — passes through
+    // unchanged so its own call site keeps deciding how to react.
+    if (e && e.code === 'ETIMEDOUT') {
+      throw new GenerateFigError(bin + ' timed out after ' + CONVERTER_RESOURCE_BUDGET.deadlineMs + ' ms');
+    }
+    throw e;
+  }
+}
+
+// JSON.parse throws a bare SyntaxError with no file context. Every JSON site below is
+// untrusted input — a hand-edited manifest or a dump a prior stage produced — so each
+// read is wrapped into one GenerateFigError naming the offending path rather than
+// letting a raw SyntaxError, or a read failure, reach the caller unattributed (CR-11).
+function parseJsonFile(file, label, deps) {
+  let text;
+  try {
+    text = deps.fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    throw new GenerateFigError(label + ' could not be read: ' + file + ' (' + e.message + ')');
+  }
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new GenerateFigError(label + ' is not valid JSON: ' + file + ' (' + e.message + ')');
+  }
 }
 
 function main(argv, overrides = {}) {
   const deps = createDependencies(overrides);
-  const { compileSchema, crypto, decodeBinarySchema, fs, os, pako, path, zlib } = deps;
+  const { budget, compileSchema, crypto, decodeBinarySchema, fs, os, path, zlib } = deps;
   const arguments_ = argv === undefined ? deps.process.argv.slice(2) : argv;
   /* ---------- manifest ---------- */
   const manifestPath = path.resolve(arguments_[0] || 'prototype.json');
   if (!fs.existsSync(manifestPath)) {
     throw new GenerateFigError('manifest not found: ' + manifestPath + '  (see prototype.example.json)');
   }
-  const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const M = parseJsonFile(manifestPath, 'manifest', deps);
   const ROOT = path.dirname(manifestPath);
   const manifestPaths = resolveGenerationManifest(ROOT, M, arguments_[1], { fs, path });
   const DUMPS = manifestPaths.dumps;
@@ -111,10 +145,25 @@ function main(argv, overrides = {}) {
       fs.closeSync(fd);
     }
     // A file shorter than eight bytes cannot carry the magic; compare only what was read.
-    if (headLen === 8 && head.toString('latin1', 0, 8) === 'fig-kiwi') return fs.readFileSync(p);
+    // Both branches below route through decode.js's readBoundedFile rather than a bare
+    // fs.readFileSync — converter-policy.js names itself the sole policy boundary for
+    // this class of input, and a schema donor is exactly the untrusted .fig a user
+    // exports from Figma, the same as the canvas data chunk decode.js already bounds
+    // (CR-11). The figschema- extraction directory is removed on every exit path,
+    // success and throw alike (CR-44).
+    if (headLen === 8 && head.toString('latin1', 0, 8) === 'fig-kiwi') return readBoundedFile(p, deps, budget);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'figschema-'));
-    run('unzip', ['-o', '-j', p, 'canvas.fig', '-d', tmp], {}, deps);
-    return fs.readFileSync(path.join(tmp, 'canvas.fig'));
+    try {
+      run('unzip', ['-o', '-j', p, 'canvas.fig', '-d', tmp], {}, deps);
+      return readBoundedFile(path.join(tmp, 'canvas.fig'), deps, budget);
+    } finally {
+      try {
+        fs.rmSync(tmp, { force: true, recursive: true });
+      } catch (e) {
+        // The read result (or thrown error) above already carries the outcome;
+        // a failed best-effort cleanup must never replace it.
+      }
+    }
   }
   const src = schemaSource();
   let off = 8;
@@ -123,7 +172,7 @@ function main(argv, overrides = {}) {
   const len0 = src.readUInt32LE(off);
   off += 4;
   const chunk0raw = src.subarray(off, off + len0); // keep the compressed bytes verbatim
-  const schema = compileSchema(decodeBinarySchema(pako.inflateRaw(chunk0raw)));
+  const schema = compileSchema(decodeBinarySchema(inflateBounded(chunk0raw, 'schema chunk', deps, budget)));
   deps.log('schema ok, fig version', version);
 
   /* ---------- image registry ---------- */
@@ -270,7 +319,7 @@ function main(argv, overrides = {}) {
   });
 
   /* ---------- layout: rows top to bottom, frames left to right ---------- */
-  const frameBox = f => JSON.parse(fs.readFileSync(f, 'utf8'))[0].rect;
+  const frameBox = f => parseJsonFile(f, 'frame dump', deps)[0].rect;
   const pages = [];
   const canvasExtent = { w: 0, h: 0 };
   {
@@ -317,7 +366,7 @@ function main(argv, overrides = {}) {
 
   /* ---------- emit one frame per dump ---------- */
   for (const page of pages) {
-    const dump = JSON.parse(fs.readFileSync(page.file, 'utf8'));
+    const dump = parseJsonFile(page.file, 'frame dump', deps);
     const byId = new Map(dump.map(n => [n.id, n]));
     const kids = new Map();
     for (const n of dump) {
@@ -508,92 +557,107 @@ function main(argv, overrides = {}) {
   ]);
 
   /* ---------- assemble the zip ---------- */
+  // The whole staging directory is removed on every exit path below, success and
+  // throw alike (CR-44): its content is either already promoted into outFig by a
+  // clean zip, or abandoned by a failed one, so nothing legitimate is lost by
+  // removing it once this function is done with it.
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'figout-'));
-  fs.mkdirSync(path.join(stage, 'images'), { recursive: true });
-  fs.writeFileSync(path.join(stage, 'canvas.fig'), canvasFig);
-  fs.writeFileSync(
-    path.join(stage, 'meta.json'),
-    JSON.stringify({
-      client_meta: {
-        background_color: BG,
-        thumbnail_size: { width: 400, height: 225 },
-        render_coordinates: { x: 0, y: 0, width: Math.ceil(canvasExtent.w), height: Math.ceil(canvasExtent.h) },
-      },
-      file_name: M.fileName || 'Prototype',
-      developer_related_links: [],
-      exported_at: deps.now().toISOString(),
-    })
-  );
-  let thumbed = false;
-  if (M.thumbnail) {
-    const source = manifestPaths.thumbnail;
-    try {
-      // stderr is captured rather than inherited so a real sips failure can be quoted below.
-      run(
-        'sips',
-        ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')],
-        { stdio: ['ignore', 'ignore', 'pipe'] },
-        deps
-      );
-      thumbed = fs.existsSync(path.join(stage, 'thumbnail.png'));
-    } catch (e) {
-      // Two different failures used to look identical here. `sips` is macOS-only, so on
-      // Linux it is simply absent (ENOENT) and the stub thumbnail is the expected result;
-      // anything else is a real failure on a real binary and reads differently.
-      if (e.code === 'ENOENT') {
-        deps.warn(
-          '  thumbnail: `sips` not found — it ships with macOS only. ' +
-            'Using the stub thumbnail; the .fig is still valid.'
+  try {
+    fs.mkdirSync(path.join(stage, 'images'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'canvas.fig'), canvasFig);
+    fs.writeFileSync(
+      path.join(stage, 'meta.json'),
+      JSON.stringify({
+        client_meta: {
+          background_color: BG,
+          thumbnail_size: { width: 400, height: 225 },
+          render_coordinates: { x: 0, y: 0, width: Math.ceil(canvasExtent.w), height: Math.ceil(canvasExtent.h) },
+        },
+        file_name: M.fileName || 'Prototype',
+        developer_related_links: [],
+        exported_at: deps.now().toISOString(),
+      })
+    );
+    let thumbed = false;
+    if (M.thumbnail) {
+      const source = manifestPaths.thumbnail;
+      try {
+        // stderr is captured rather than inherited so a real sips failure can be quoted below.
+        run(
+          'sips',
+          ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')],
+          { stdio: ['ignore', 'ignore', 'pipe'] },
+          deps
         );
-      } else {
-        const why = (e.stderr && e.stderr.toString().trim()) || e.message;
-        deps.warn(
-          '  thumbnail: sips failed on ' +
-            source +
-            ' — ' +
-            why +
-            '\n  Using the stub thumbnail; the .fig is still valid.'
-        );
+        thumbed = fs.existsSync(path.join(stage, 'thumbnail.png'));
+      } catch (e) {
+        // Two different failures used to look identical here. `sips` is macOS-only, so on
+        // Linux it is simply absent (ENOENT) and the stub thumbnail is the expected result;
+        // anything else is a real failure on a real binary and reads differently — a run()
+        // timeout included, which lands here as a GenerateFigError with no `.code` and is
+        // therefore already handled by the same degrade-to-stub branch (CR-43).
+        if (e.code === 'ENOENT') {
+          deps.warn(
+            '  thumbnail: `sips` not found — it ships with macOS only. ' +
+              'Using the stub thumbnail; the .fig is still valid.'
+          );
+        } else {
+          const why = (e.stderr && e.stderr.toString().trim()) || e.message;
+          deps.warn(
+            '  thumbnail: sips failed on ' +
+              source +
+              ' — ' +
+              why +
+              '\n  Using the stub thumbnail; the .fig is still valid.'
+          );
+        }
       }
     }
-  }
-  if (!thumbed) fs.writeFileSync(path.join(stage, 'thumbnail.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
-  for (const [hex, v] of images) fs.writeFileSync(path.join(stage, 'images', hex), v.bytes);
-  // `outFig` is absolute (path.resolve, above), so running zip with `cwd: stage` — which
-  // replaces the old `cd "${stage}" &&` — cannot change where the archive lands.
-  //
-  // zip writes to a same-directory temp path — pid + a random suffix, mirroring
-  // dump-frames.js's job.out handling (IMPL-16) — and only a clean exit ever promotes it
-  // onto outFig via rename. There is no pre-emptive delete of outFig any more: the old
-  // `rmSync(outFig)` here meant an interruption mid-zip left a corrupt .fig at outFig with
-  // the previous good copy already gone — worse than never touching outFig until the
-  // replacement is actually ready. The temp file stays beside outFig rather than under
-  // os.tmpdir(), because a rename across filesystems is not atomic.
-  const tmpFig = outFig + '.tmp-' + deps.pid + '-' + deps.random().toString(36).slice(2, 8);
-  const cleanupTmpFig = () => {
+    if (!thumbed) fs.writeFileSync(path.join(stage, 'thumbnail.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    for (const [hex, v] of images) fs.writeFileSync(path.join(stage, 'images', hex), v.bytes);
+    // `outFig` is absolute (path.resolve, above), so running zip with `cwd: stage` — which
+    // replaces the old `cd "${stage}" &&` — cannot change where the archive lands.
+    //
+    // zip writes to a same-directory temp path — pid + a random suffix, mirroring
+    // dump-frames.js's job.out handling (IMPL-16) — and only a clean exit ever promotes it
+    // onto outFig via rename. There is no pre-emptive delete of outFig any more: the old
+    // `rmSync(outFig)` here meant an interruption mid-zip left a corrupt .fig at outFig with
+    // the previous good copy already gone — worse than never touching outFig until the
+    // replacement is actually ready. The temp file stays beside outFig rather than under
+    // os.tmpdir(), because a rename across filesystems is not atomic.
+    const tmpFig = outFig + '.tmp-' + deps.pid + '-' + deps.random().toString(36).slice(2, 8);
+    const cleanupTmpFig = () => {
+      try {
+        fs.rmSync(tmpFig, { force: true });
+      } catch (e) {
+        /* nothing left to remove */
+      }
+    };
     try {
-      fs.rmSync(tmpFig, { force: true });
+      run(
+        'zip',
+        ['-X', '-q', '-0', '-r', tmpFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
+        { cwd: stage },
+        deps
+      );
+      // This is the only line in this file that ever touches outFig.
+      fs.renameSync(tmpFig, outFig);
     } catch (e) {
-      /* nothing left to remove */
+      // Covers a non-zero zip exit (execFileSync throws) and a failed rename alike — either
+      // way the temp file is what's incomplete, never outFig.
+      cleanupTmpFig();
+      throw new GenerateFigError('.fig export failed: ' + e.message);
     }
-  };
-  try {
-    run(
-      'zip',
-      ['-X', '-q', '-0', '-r', tmpFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
-      { cwd: stage },
-      deps
-    );
-    // This is the only line in this file that ever touches outFig.
-    fs.renameSync(tmpFig, outFig);
-  } catch (e) {
-    // Covers a non-zero zip exit (execFileSync throws) and a failed rename alike — either
-    // way the temp file is what's incomplete, never outFig.
-    cleanupTmpFig();
-    throw new GenerateFigError('.fig export failed: ' + e.message);
+    deps.log('wrote ' + outFig + ' — ' + fs.statSync(outFig).size + ' bytes, ' + pages.length + ' frames');
+    return { output: outFig, frames: pages.length };
+  } finally {
+    try {
+      fs.rmSync(stage, { force: true, recursive: true });
+    } catch (e) {
+      // The result computed (or the error thrown) above already carries the
+      // outcome; a failed best-effort cleanup must never replace it (CR-44).
+    }
   }
-  deps.log('wrote ' + outFig + ' — ' + fs.statSync(outFig).size + ' bytes, ' + pages.length + ' frames');
-  return { output: outFig, frames: pages.length };
 }
 
 if (require.main === module) {

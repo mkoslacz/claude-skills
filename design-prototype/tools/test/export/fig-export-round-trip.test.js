@@ -35,9 +35,9 @@ const {
   prettyPrintSchema,
 } = require('kiwi-schema');
 
-const { CONVERTER_RESOURCE_BUDGET } = require('../../converter-policy.js');
+const { CONVERTER_RESOURCE_BUDGET, ConverterBudgetError } = require('../../converter-policy.js');
 const decode = require('../../decode.js');
-const { main: generateFig } = require('../../generate-fig.js');
+const { GenerateFigError, createDependencies, main: generateFig } = require('../../generate-fig.js');
 const { inspectNodes } = require('../../inspect.js');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -238,4 +238,67 @@ test('generate-fig builds a real .fig from the committed donor and decode recove
     '#f7f7f7': 1,
     '#ffffff': 2,
   });
+});
+
+// CR-11: generate-fig used to read the schema donor and inflate its chunk 0 with no
+// ceiling at all — a 305,761-byte deflate-raw stream expanded 1029x to 314 MB with no
+// error, and every JSON.parse(fs.readFileSync(...)) site threw a bare, file-less
+// SyntaxError on malformed input. These three tests prove the bound without ever
+// constructing a real multi-hundred-megabyte bomb fixture, following the same
+// budget-shrinking shape as decode.test.js's own
+// 'decompression is capped at the named converter budget without a real .fig fixture'.
+
+test('a malformed manifest fails with GenerateFigError naming the manifest path, not a bare SyntaxError', t => {
+  const root = prototypeRoot(t, fixtureDonor());
+  const manifestPath = path.join(root, 'prototype.json');
+  fs.writeFileSync(manifestPath, '{ not valid json');
+
+  assert.throws(
+    () => generateFig([manifestPath], { log: () => {}, warn: () => {} }),
+    error => {
+      assert.ok(error instanceof GenerateFigError, 'expected GenerateFigError, got ' + error.constructor.name);
+      assert.equal(error instanceof SyntaxError, false, 'a SyntaxError must never reach the caller unwrapped');
+      assert.ok(error.message.includes(manifestPath), 'message does not name the manifest path: ' + error.message);
+      return true;
+    }
+  );
+});
+
+test('a schema donor over the converter maxInputBytes budget is refused before schema compilation', t => {
+  const donor = fixtureDonor();
+  const root = prototypeRoot(t, donor);
+
+  assert.throws(
+    () =>
+      generateFig([path.join(root, 'prototype.json')], {
+        budget: { ...CONVERTER_RESOURCE_BUDGET, maxInputBytes: donor.length - 1 },
+        log: () => {},
+        warn: () => {},
+      }),
+    error => error instanceof ConverterBudgetError && error.limit === 'maxInputBytes'
+  );
+});
+
+test('chunk-0 decompression is capped at the named converter budget without a real bomb fixture', t => {
+  const root = prototypeRoot(t, fixtureDonor());
+
+  // A stubbed codec stands in for a real multi-hundred-megabyte inflate bomb, exactly
+  // as decode.test.js's own budget test does — the assertion is that the *budget* is
+  // enforced, not that a particular byte count is produced by a particular donor.
+  assert.throws(
+    () =>
+      generateFig([path.join(root, 'prototype.json')], {
+        budget: { ...CONVERTER_RESOURCE_BUDGET, maxDecompressedBytes: 3 },
+        log: () => {},
+        warn: () => {},
+        zlib: { inflateRawSync: () => Buffer.alloc(10) },
+      }),
+    error => error instanceof ConverterBudgetError && error.limit === 'maxDecompressedBytes'
+  );
+});
+
+test('the budget is an injectable override that defaults to CONVERTER_RESOURCE_BUDGET', () => {
+  assert.equal(createDependencies().budget, CONVERTER_RESOURCE_BUDGET);
+  const overridden = createDependencies({ budget: { maxInputBytes: 1 } });
+  assert.deepEqual(overridden.budget, { maxInputBytes: 1 });
 });
