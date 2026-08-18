@@ -17,7 +17,12 @@ const {
   listExecutableInventory,
   parseCoverageReport,
 } = require('../../quality/check-node-coverage.js');
-const { NodeCoverageEvidenceError, run: runNodeCoverage } = require('../../quality/run-node-coverage.js');
+const {
+  COVERAGE_CHILD_MAX_BUFFER_BYTES,
+  COVERAGE_CHILD_TIMEOUT_MS,
+  NodeCoverageEvidenceError,
+  run: runNodeCoverage,
+} = require('../../quality/run-node-coverage.js');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
@@ -599,6 +604,165 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
   assert.doesNotMatch(diagnostic, /BEGINNING-MARKER/);
   assert.doesNotMatch(diagnostic, /"status":"passed"/);
   assert.ok(Buffer.byteLength(diagnostic) <= 2300, Buffer.byteLength(diagnostic));
+});
+
+// IMPL-30 (docs/audits/code-review-report-v11.md#CR-74). Before this the nested
+// `node --experimental-test-coverage --test` spawn carried no timeout, no maxBuffer, and no
+// ETIMEDOUT handling anywhere in run() — it once hung silently for 57 minutes with no output and
+// no diagnostic. These four cases drive that spawn through its injection seam; none starts a real
+// nested coverage run.
+test('the Node coverage wrapper spawns the nested run detached with an explicit timeout and maxBuffer', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-spawn-options-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const evidenceFile = path.join(directory, 'coverage.log');
+  const childStdout = passingCoverageTranscript();
+  let spawnOptions;
+
+  runNodeCoverage(['--evidence-file', evidenceFile], {
+    root: TOOLS_ROOT,
+    nodeVersion: '22.0.0',
+    spawnSync: (command, args, options) => {
+      spawnOptions = options;
+      return { status: 0, stderr: Buffer.alloc(0), stdout: childStdout };
+    },
+    stdout: { write: () => {} },
+  });
+
+  assert.equal(spawnOptions.detached, true);
+  assert.equal(spawnOptions.timeout, COVERAGE_CHILD_TIMEOUT_MS);
+  assert.equal(spawnOptions.maxBuffer, COVERAGE_CHILD_MAX_BUFFER_BYTES);
+});
+
+test('the Node coverage wrapper fails by name and reaps the process group when the nested run times out', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-timeout-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const evidenceFile = path.join(directory, 'coverage.log');
+  const childStdout = Buffer.from('partial coverage output\n', 'utf8');
+  const childStderr = Buffer.from('partial stderr\n', 'utf8');
+  const killCalls = [];
+  const fakePid = 987654;
+  // spawnSync's own timeout returns rather than throws (measured on Node v22.22.3): error.code
+  // 'ETIMEDOUT', status null, signal 'SIGTERM'.
+  const timeoutError = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const errors = [];
+
+  assert.throws(
+    () =>
+      runNodeCoverage(['--evidence-file', evidenceFile], {
+        root: TOOLS_ROOT,
+        nodeVersion: '22.0.0',
+        spawnSync: () => ({
+          pid: fakePid,
+          error: timeoutError,
+          status: null,
+          stdout: childStdout,
+          stderr: childStderr,
+        }),
+        processKill: (pid, signal) => killCalls.push([pid, signal]),
+        stdout: { write: () => assert.fail('a timed-out run must not print a success receipt') },
+        stderr: { write: value => errors.push(Buffer.from(value)) },
+      }),
+    error =>
+      error instanceof NodeCoverageEvidenceError &&
+      error.code === 'COVERAGE_CHILD_TIMEOUT' &&
+      error.message.includes(`${COVERAGE_CHILD_TIMEOUT_MS} ms budget`) &&
+      error.message.includes('process group'),
+    'expiry must fail with a named budget and a named group signal, never a bare spawnSync ETIMEDOUT'
+  );
+
+  const transcript = Buffer.concat([childStdout, childStderr]);
+  assert.deepEqual(fs.readFileSync(evidenceFile), transcript, 'evidence must still be persisted on the timeout path');
+  if (GROUP_SIGNALS_SUPPORTED) {
+    assert.deepEqual(killCalls, [[-fakePid, 'SIGKILL']]);
+  } else {
+    assert.deepEqual(killCalls, []);
+  }
+  const diagnostic = Buffer.concat(errors).toString('utf8');
+  assert.match(diagnostic, /Node coverage failed \(evidence sha256:/);
+});
+
+test('the timeout group signal is refused for an invalid pid and swallows an already-gone group', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-timeout-guard-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+
+  // A non-integer/non-positive pid: the guard refuses to signal at all, matching
+  // killCoverageProcessGroup's own refusal.
+  {
+    const evidenceFile = path.join(directory, 'invalid-pid.log');
+    const timeoutError = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    const killCalls = [];
+    assert.throws(
+      () =>
+        runNodeCoverage(['--evidence-file', evidenceFile], {
+          root: TOOLS_ROOT,
+          nodeVersion: '22.0.0',
+          spawnSync: () => ({
+            pid: 0,
+            error: timeoutError,
+            status: null,
+            stdout: Buffer.alloc(0),
+            stderr: Buffer.alloc(0),
+          }),
+          processKill: (pid, signal) => killCalls.push([pid, signal]),
+          stderr: { write: () => {} },
+        }),
+      error => error instanceof NodeCoverageEvidenceError && error.code === 'COVERAGE_CHILD_TIMEOUT'
+    );
+    assert.deepEqual(killCalls, []);
+  }
+
+  // An already-exited group throws ESRCH, which is swallowed rather than propagated — the wrapper
+  // still reports the named timeout failure rather than an unrelated ESRCH.
+  if (GROUP_SIGNALS_SUPPORTED) {
+    const evidenceFile = path.join(directory, 'esrch.log');
+    const timeoutError = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    const esrch = Object.assign(new Error('No such process'), { code: 'ESRCH' });
+    assert.throws(
+      () =>
+        runNodeCoverage(['--evidence-file', evidenceFile], {
+          root: TOOLS_ROOT,
+          nodeVersion: '22.0.0',
+          spawnSync: () => ({
+            pid: 987655,
+            error: timeoutError,
+            status: null,
+            stdout: Buffer.alloc(0),
+            stderr: Buffer.alloc(0),
+          }),
+          processKill: () => {
+            throw esrch;
+          },
+          stderr: { write: () => {} },
+        }),
+      error => error instanceof NodeCoverageEvidenceError && error.code === 'COVERAGE_CHILD_TIMEOUT'
+    );
+  }
+});
+
+test('the Node coverage wrapper stays fail-closed on an ENOBUFS child result', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-enobufs-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const evidenceFile = path.join(directory, 'coverage.log');
+  const childStdout = Buffer.from('x'.repeat(200), 'utf8');
+  // Measured shape of an over-buffer spawnSync result: status null, error coded ENOBUFS.
+  const enobufs = Object.assign(new Error('spawnSync ENOBUFS'), { code: 'ENOBUFS' });
+  const errors = [];
+
+  assert.throws(
+    () =>
+      runNodeCoverage(['--evidence-file', evidenceFile], {
+        root: TOOLS_ROOT,
+        nodeVersion: '22.0.0',
+        spawnSync: () => ({ pid: 111, error: enobufs, status: null, stdout: childStdout, stderr: Buffer.alloc(0) }),
+        stdout: { write: () => assert.fail('an ENOBUFS run must not print a success receipt') },
+        stderr: { write: value => errors.push(Buffer.from(value)) },
+      }),
+    error => error === enobufs
+  );
+
+  assert.deepEqual(fs.readFileSync(evidenceFile), childStdout);
+  const diagnostic = Buffer.concat(errors).toString('utf8');
+  assert.match(diagnostic, /Node coverage failed \(evidence sha256:/);
 });
 
 // This options object deliberately carries no test-level `timeout` any more. It used to declare

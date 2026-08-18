@@ -40,13 +40,45 @@ function timeoutError(label) {
   return new ConverterPolicyError('CONVERTER_DEADLINE_EXCEEDED', 'conversion deadline exceeded while ' + label);
 }
 
-function waitFor(operation, label, timeoutMs, deps) {
+// `dispose`, when given, is handed whatever `operation` eventually resolves to IF AND ONLY IF the
+// timeout already won the race — i.e. exactly the case the caller can otherwise never observe: a
+// launch or newPage() that keeps running past the deadline and comes back with a live resource
+// nobody is holding a reference to any more. A `settled` flag decided synchronously inside the
+// same callback that also resolves/rejects the returned promise (never via a second `.then()` on
+// a derived promise) is what makes "did the timeout already win" answerable without a race of its
+// own between that decision and this check — the shape `runOne` in dump-frames.js already uses for
+// its own settle-once semantics. A late REJECTION of the losing operation is swallowed here rather
+// than surfaced: the timeout error already won and is what the caller sees, and there is nothing
+// to dispose of when the loser failed rather than produced a resource.
+function waitFor(operation, label, timeoutMs, deps, dispose) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.reject(timeoutError(label));
-  let timer;
-  const timed = new Promise((_, reject) => {
-    timer = deps.setTimeout(() => reject(timeoutError(label)), timeoutMs);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = deps.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(timeoutError(label));
+    }, timeoutMs);
+    Promise.resolve()
+      .then(operation)
+      .then(
+        value => {
+          if (settled) {
+            if (dispose) dispose(value);
+            return;
+          }
+          settled = true;
+          deps.clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          deps.clearTimeout(timer);
+          reject(error);
+        }
+      );
   });
-  return Promise.race([Promise.resolve().then(operation), timed]).finally(() => deps.clearTimeout(timer));
 }
 
 function remainingDeadline(label, deadline, deps, cap = Infinity) {
@@ -106,13 +138,20 @@ async function dumpDom(url, output, viewportWidth, overrides = {}) {
         }),
       'browser launch',
       remainingDeadline('browser launch', deadline, deps),
-      deps
+      deps,
+      // No `browser` variable in this scope ever holds a launch that loses the race — it stays
+      // undefined, exactly as it did before this change — so a late launch is closed here or not
+      // at all.
+      lateBrowser => closeQuietly(lateBrowser, 'browser cleanup (late launch)', deps)
     );
     page = await waitFor(
       () => browser.newPage(),
       'browser page creation',
       remainingDeadline('browser page creation', deadline, deps),
-      deps
+      deps,
+      // The outer `browser` variable is already assigned by the time newPage() can time out, so
+      // the finally block below still closes it; only the page itself needs its own late disposer.
+      latePage => closeQuietly(latePage, 'page cleanup (late page)', deps)
     );
     await waitFor(
       () => page.setViewport({ width, height: 1200 }),

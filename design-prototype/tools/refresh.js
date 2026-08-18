@@ -159,18 +159,38 @@ function hashFile(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+// Every path fingerprint() is handed is one of a fixed set of names (docs/usecases among them,
+// CR-33/v12), never a manifest-derived one — the manifest-derived paths already go through
+// resolveContainedPath's realpath check. lstatSync (never statSync, which follows symlinks) is
+// what makes a symlinked entry visible AS a symlink instead of as whatever it points at, both for
+// the walk root itself and for every child the recursive walk considers. Because a symlink is
+// never dereferenced here, a symlink cycle cannot recurse in this code at all — there is nothing
+// left to stop it with an ELOOP, since the walk never follows one to find out what is on the other
+// side.
 function fingerprint(file) {
-  if (!fs.existsSync(file)) return 'missing';
-  const stat = fs.statSync(file);
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch (_error) {
+    return 'missing';
+  }
+  if (stat.isSymbolicLink()) {
+    throw new RefreshError('refusing to fingerprint ' + file + ': it is a symlink, not the artifact itself');
+  }
   if (stat.isFile()) return 'file:' + hashFile(file);
   if (!stat.isDirectory()) return 'other:' + stat.size + ':' + stat.mtimeMs;
   const parts = [];
   const walk = current => {
     for (const name of fs.readdirSync(current).sort()) {
       const child = path.join(current, name);
-      const childStat = fs.statSync(child);
+      const childStat = fs.lstatSync(child);
       const rel = path.relative(file, child).split(path.sep).join('/');
-      if (childStat.isDirectory()) {
+      if (childStat.isSymbolicLink()) {
+        // Recorded by name only, never followed: a symlinked child changes the digest when it
+        // appears, moves or disappears, but its target is never read and never walked, so a
+        // hostile target outside the root contributes nothing to the hash and costs no IO.
+        parts.push('symlink:' + rel);
+      } else if (childStat.isDirectory()) {
         parts.push('dir:' + rel);
         walk(child);
       } else if (childStat.isFile()) {

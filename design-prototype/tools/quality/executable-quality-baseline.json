@@ -54,9 +54,9 @@
         "functions": 69.39
       },
       "dump-frames.js": {
-        "lines": 88.2,
-        "branches": 71.43,
-        "functions": 82.61
+        "lines": 89.24,
+        "branches": 71.57,
+        "functions": 84
       },
       "evidence-utils.js": {
         "lines": 91.53,
@@ -94,9 +94,9 @@
         "functions": 95.77
       },
       "refresh.js": {
-        "lines": 68.43,
-        "branches": 96.81,
-        "functions": 68.97
+        "lines": 85.44,
+        "branches": 97.91,
+        "functions": 84.21
       },
       "render-comments-rules.js": {
         "lines": 86.98,
@@ -114,8 +114,8 @@
         "functions": 100
       },
       "run-node-coverage.js": {
-        "lines": 80.63,
-        "branches": 65.12,
+        "lines": 87.5,
+        "branches": 71.43,
         "functions": 100
       },
       "validate-implementation-package.js": {

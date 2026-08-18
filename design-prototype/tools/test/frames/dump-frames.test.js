@@ -5,6 +5,8 @@ const { EventEmitter } = require('node:events');
 const test = require('node:test');
 
 const {
+  DEFAULT_FRAME_TIMEOUT_MS,
+  FRAME_TERMINATION_GRACE_MS,
   FrameDumpError,
   MAX_FRAME_TIMEOUT_MS,
   MAX_JOBS,
@@ -13,6 +15,10 @@ const {
   runOne,
   runQueue,
 } = require('../../dump-frames.js');
+
+// `process.kill(-pid, ...)` needs a real POSIX process group signal; skip the group-specific
+// assertions on Windows, matching GROUP_SIGNALS_SUPPORTED in dump-frames.js itself.
+const GROUP_SIGNALS_SUPPORTED = process.platform !== 'win32';
 
 const JOB = {
   id: 'home',
@@ -57,13 +63,23 @@ function createManifestFs(manifest) {
   };
 }
 
-function createChild() {
+function createChild({ pid = 4321 } = {}) {
   const child = new EventEmitter();
+  child.pid = pid;
   child.killSignals = [];
   child.kill = signal => {
     child.killSignals.push(signal);
   };
   return child;
+}
+
+function createProcessKill() {
+  const calls = [];
+  const processKill = (pid, signal) => {
+    calls.push([pid, signal]);
+  };
+  processKill.calls = calls;
+  return processKill;
 }
 
 function createTimers() {
@@ -84,12 +100,13 @@ function createTimers() {
   };
 }
 
-function frameDependencies({ child, fs, timers, logs = [] }) {
+function frameDependencies({ child, fs, timers, logs = [], processKill = createProcessKill() }) {
   return {
     clearTimeout: timers.clearTimeout,
     fs,
     log: message => logs.push(message),
     pid: 123,
+    processKill,
     random: () => 0.5,
     setTimeout: timers.setTimeout,
     spawn: () => child,
@@ -107,7 +124,7 @@ test('resolveConfig applies environment precedence and rejects non-finite, non-i
     frameTimeoutMs: 2000,
   });
   assert.deepEqual(resolveConfig({}, { jobs: 4, frameTimeoutMs: 4000 }), { jobs: 4, frameTimeoutMs: 4000 });
-  assert.deepEqual(resolveConfig({}, {}), { jobs: 3, frameTimeoutMs: 90_000 });
+  assert.deepEqual(resolveConfig({}, {}), { jobs: 3, frameTimeoutMs: DEFAULT_FRAME_TIMEOUT_MS });
 
   for (const invalid of ['NaN', 'Infinity', '0', '-1', '1.5', ' ', String(MAX_JOBS + 1)]) {
     assert.throws(() => resolveConfig({ JOBS: invalid }, {}), FrameDumpError);
@@ -226,11 +243,88 @@ test('runOne settles once on timeout and ignores a later clean close', async () 
 
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'timeout');
-  assert.deepEqual(child.killSignals, ['SIGKILL']);
+  // The promise settles on the SIGTERM step alone (IMPL-29): the grace-window SIGKILL below is a
+  // separate, later timer that this test never fires, so only the softer signal has gone out yet.
+  assert.deepEqual(child.killSignals, ['SIGTERM']);
   assert.equal(fs.calls.unlink.length, 1);
   assert.equal(fs.calls.rename.length, 0);
   assert.equal(timers.cleared.length, 1);
   assert.equal(logs.length, 1);
+});
+
+test('the frame child is spawned detached so its process group can be signalled', async () => {
+  const fs = createFrameFs();
+  const timers = createTimers();
+  let spawnOptions;
+  const resultPromise = runOne(JOB, {
+    ...frameDependencies({ child: createChild(), fs, timers }),
+    spawn: (execPath, args, options) => {
+      spawnOptions = options;
+      return createChild();
+    },
+  });
+
+  assert.equal(spawnOptions.detached, true);
+  timers.entries[0].callback();
+  await resultPromise;
+});
+
+test('a frame timeout sends SIGTERM immediately and, after the grace window, SIGKILLs the child and its process group', async () => {
+  const child = createChild({ pid: 4321 });
+  const fs = createFrameFs();
+  const timers = createTimers();
+  const processKill = createProcessKill();
+  const resultPromise = runOne(JOB, frameDependencies({ child, fs, timers, processKill }));
+
+  timers.entries[0].callback();
+  const result = await resultPromise;
+
+  assert.equal(result.reason, 'timeout');
+  assert.deepEqual(child.killSignals, ['SIGTERM']);
+  assert.equal(processKill.calls.length, 0, 'the group SIGKILL must wait for the grace window');
+  assert.equal(timers.entries.length, 2, 'the grace-window SIGKILL must be its own later timer');
+  assert.equal(timers.entries[1].delay, FRAME_TERMINATION_GRACE_MS);
+
+  timers.entries[1].callback();
+
+  assert.deepEqual(child.killSignals, ['SIGTERM', 'SIGKILL']);
+  if (GROUP_SIGNALS_SUPPORTED) {
+    assert.deepEqual(processKill.calls, [[-4321, 'SIGKILL']]);
+  } else {
+    assert.deepEqual(processKill.calls, []);
+  }
+});
+
+test('the grace-window group SIGKILL is refused for an invalid pid and swallows an already-gone group', async () => {
+  // A non-positive pid: the guard refuses to signal at all, matching killCoverageProcessGroup's
+  // own non-integer/non-positive-pid refusal. (0 rather than undefined: createChild's default
+  // parameter would silently substitute its own pid for an explicit `undefined`.)
+  {
+    const child = createChild({ pid: 0 });
+    const fs = createFrameFs();
+    const timers = createTimers();
+    const processKill = createProcessKill();
+    const resultPromise = runOne(JOB, frameDependencies({ child, fs, timers, processKill }));
+    timers.entries[0].callback();
+    await resultPromise;
+    timers.entries[1].callback();
+    assert.deepEqual(processKill.calls, []);
+  }
+
+  // An already-exited group throws ESRCH, which is swallowed rather than propagated.
+  if (GROUP_SIGNALS_SUPPORTED) {
+    const child = createChild({ pid: 4322 });
+    const fs = createFrameFs();
+    const timers = createTimers();
+    const esrch = Object.assign(new Error('No such process'), { code: 'ESRCH' });
+    const processKill = () => {
+      throw esrch;
+    };
+    const resultPromise = runOne(JOB, frameDependencies({ child, fs, timers, processKill }));
+    timers.entries[0].callback();
+    await resultPromise;
+    assert.doesNotThrow(() => timers.entries[1].callback());
+  }
 });
 
 test('runQueue enforces the job cap and releases slots as jobs settle', async () => {

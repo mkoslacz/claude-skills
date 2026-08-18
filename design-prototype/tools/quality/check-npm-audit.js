@@ -123,6 +123,34 @@ function advisoryKey({ id, package: packageName, path: packagePath }) {
   return `${id}\0${packageName}\0${packagePath}`;
 }
 
+// A field a real npm audit report sometimes omits — most commonly `range`, but any of these can
+// be absent when the source is a policy exception rather than an observed advisory (EXPIRED_ and
+// UNMATCHED_EXCEPTION have no matching advisory at all). Named rather than left as `undefined` so
+// CR-52's failure message never renders the literal string "undefined".
+const UNKNOWN_ADVISORY_FIELD = 'unknown';
+
+function optionalText(value) {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+// The one place that turns an advisory (or, for EXPIRED_/UNMATCHED_EXCEPTION, a policy exception
+// with no matching advisory) into the detail an operator actually needs: which advisory, in which
+// package, how severe, what range, where it lives, and which audit run produced it. Every one of
+// UNAPPROVED_ADVISORY, EXPIRED_EXCEPTION, UNMATCHED_EXCEPTION and ADVISORY_SCOPE_MISMATCH renders
+// through this, so a message that used to be a bare advisory number is now actionable without a
+// second lookup.
+function advisoryDetail(entry, auditPath) {
+  const id = entry && entry.id !== undefined && entry.id !== null ? String(entry.id) : UNKNOWN_ADVISORY_FIELD;
+  const packageName = (entry && optionalText(entry.package)) || UNKNOWN_ADVISORY_FIELD;
+  const packagePath = (entry && optionalText(entry.path)) || UNKNOWN_ADVISORY_FIELD;
+  const severity = (entry && optionalText(entry.severity)) || UNKNOWN_ADVISORY_FIELD;
+  const range = (entry && optionalText(entry.range)) || UNKNOWN_ADVISORY_FIELD;
+  return (
+    `advisory ${id} in package ${packageName} at ${packagePath} ` +
+    `(severity: ${severity}, range: ${range}) — audit read from ${auditPath || UNKNOWN_ADVISORY_FIELD}`
+  );
+}
+
 function policyExceptions(policy) {
   const raw = requireObject(policy, 'policy', 'POLICY_INVALID');
   if (
@@ -269,8 +297,16 @@ function normalizeAdvisories(audit) {
       for (const source of record.via) {
         if (isPlainObject(source)) {
           const id = canonicalId(source.source, `${packageName}.via.source`, 'AUDIT_INVALID');
+          // severity and range are read opportunistically, never required: the message they
+          // enrich already has a named marker for an audit that omits either (or both), and
+          // `advisoryKey` below is still built from id/package/path alone, so identity, dedup,
+          // sort order and policy matching are all untouched by these two extra fields.
+          const severity = optionalText(source.severity);
+          const range = optionalText(source.range);
           for (const packagePath of paths) {
             const advisory = { id, package: canonicalPackageName, path: packagePath };
+            if (severity !== undefined) advisory.severity = severity;
+            if (range !== undefined) advisory.range = range;
             advisories.set(advisoryKey(advisory), advisory);
           }
           via.push({ advisory: true });
@@ -322,7 +358,7 @@ function advisoryIds(audit) {
   return new Set(normalizeAdvisories(audit).map(advisory => advisory.id));
 }
 
-function assertAuditPolicy(audit, policy, now = new Date()) {
+function assertAuditPolicy(audit, policy, now = new Date(), auditPath = UNKNOWN_ADVISORY_FIELD) {
   if (!(now instanceof Date) || Number.isNaN(now.valueOf())) throw new TypeError('now must be a valid Date');
   const advisories = normalizeAdvisories(audit);
   const observed = new Map(advisories.map(advisory => [advisoryKey(advisory), advisory]));
@@ -330,16 +366,27 @@ function assertAuditPolicy(audit, policy, now = new Date()) {
   const today = now.toISOString().slice(0, 10);
   for (const [key, exception] of exceptions) {
     if (exception.reviewed_at > today) throw new NpmAuditPolicyError('POLICY_INVALID', `future review ${exception.id}`);
-    if (exception.expires < today) throw new NpmAuditPolicyError('EXPIRED_EXCEPTION', exception.id);
+    // A matching advisory is looked up opportunistically for severity/range even when the
+    // exception has already failed on its own terms (expired, or unmatched below): the detail is
+    // strictly additive, never a reason to change which code is thrown.
+    const matched = advisories.find(advisory => advisory.id === exception.id);
+    if (exception.expires < today) {
+      throw new NpmAuditPolicyError('EXPIRED_EXCEPTION', advisoryDetail(matched || exception, auditPath));
+    }
     if (!observed.has(key)) {
-      const sameId = advisories.some(advisory => advisory.id === exception.id);
-      throw new NpmAuditPolicyError(sameId ? 'ADVISORY_SCOPE_MISMATCH' : 'UNMATCHED_EXCEPTION', exception.id);
+      throw new NpmAuditPolicyError(
+        matched ? 'ADVISORY_SCOPE_MISMATCH' : 'UNMATCHED_EXCEPTION',
+        advisoryDetail(matched || exception, auditPath)
+      );
     }
   }
   for (const advisory of advisories) {
     if (!exceptions.has(advisoryKey(advisory))) {
       const sameId = [...exceptions.values()].some(exception => exception.id === advisory.id);
-      throw new NpmAuditPolicyError(sameId ? 'ADVISORY_SCOPE_MISMATCH' : 'UNAPPROVED_ADVISORY', advisory.id);
+      throw new NpmAuditPolicyError(
+        sameId ? 'ADVISORY_SCOPE_MISMATCH' : 'UNAPPROVED_ADVISORY',
+        advisoryDetail(advisory, auditPath)
+      );
     }
   }
   return { advisories, exceptions: [...exceptions.values()] };
@@ -432,6 +479,15 @@ function readAuditInput(capture) {
   }
 }
 
+// The persisted evidence keeps the pre-CR-52 narrow shape on purpose: `id`/`package`/`path` only,
+// never `severity`/`range`. Those two are additive detail for the failure MESSAGE, not a schema
+// this repository's own evidence contract commits to — persisting them would mean bumping
+// EVIDENCE_SCHEMA and rewriting the ten literal advisory objects `npm-audit-policy.test.js` already
+// pins with `assert.deepEqual`, for a value that already reached the operator through the message.
+function evidenceAdvisory({ id, package: packageName, path: packagePath }) {
+  return { id, package: packageName, path: packagePath };
+}
+
 function normalizedEvidence(capture, observation, advisories, error) {
   const normalized = {
     schema: EVIDENCE_SCHEMA,
@@ -441,7 +497,7 @@ function normalizedEvidence(capture, observation, advisories, error) {
       raw_stderr: capture.stderr.evidence,
       npm_exit_status: capture.exitStatus.evidence,
     },
-    advisories: error ? [] : sortAdvisories(advisories),
+    advisories: error ? [] : sortAdvisories(advisories).map(evidenceAdvisory),
   };
   if (error) normalized.error_code = error.code;
   return normalized;
@@ -518,7 +574,8 @@ function main(argv = process.argv.slice(2), overrides = {}) {
   const result = assertAuditPolicy(
     input.report,
     readJson(policyPath || path.join(__dirname, 'npm-audit-policy.json'), 'policy', 'POLICY_INVALID'),
-    now
+    now,
+    auditPath
   );
   log(
     `npm audit policy accepted ${result.advisories.length} advisory paths with ${result.exceptions.length} approved exceptions.`

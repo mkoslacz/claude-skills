@@ -29,11 +29,45 @@ const {
 const DEFAULT_JOBS = 3;
 const MIN_JOBS = 1;
 const MAX_JOBS = 16;
-const DEFAULT_FRAME_TIMEOUT_MS = 90_000;
+// Raised above CONVERTER_RESOURCE_BUDGET.deadlineMs (90_000, converter-policy.js) on purpose: the
+// child's own conversion deadline has to fire, and its bounded cleanup (up to 2 x cleanupMs =
+// 10_000 ms, run sequentially for the page then the browser) has to finish, BEFORE this parent-side
+// timeout would otherwise cut it off mid-teardown. 100_000 clears that 90_000 + 10_000 worst case
+// with headroom; the two were tied at 90_000/90_000 before this change (CR-66).
+const DEFAULT_FRAME_TIMEOUT_MS = 100_000;
 const MIN_FRAME_TIMEOUT_MS = 1_000;
 const MAX_FRAME_TIMEOUT_MS = 300_000;
+// SIGKILL cannot run puppeteer's own exit/SIGTERM teardown hook — the thing that actually asks
+// Chromium to close gracefully. SIGTERM first gives that hook a chance to run before the group is
+// killed outright; 2 s is generous for a CDP-driven browser.close() and small next to the frame
+// timeout itself.
+const FRAME_TERMINATION_GRACE_MS = 2_000;
+// The spawned child is only the leaf `node dump-dom.js` process; the Chromium tree it launches is
+// a grandchild, and a signal to the direct pid alone never reaches it — exactly what CR-66 measured
+// (8 Chromium processes surviving, reparented to init, after a `SIGKILL` to the direct child only).
+// `detached: true` puts the child in a fresh process group so the whole tree can be reached by its
+// negated pid, the same shape `killCoverageProcessGroup` in
+// test/quality/executable-quality.test.js already uses for the coverage gate's own nested spawn.
+// Windows has no process groups to signal; there the bound degrades to the direct child's own
+// kill below, and a surviving grandchild is a stated limit rather than a silent one.
+const GROUP_SIGNALS_SUPPORTED = process.platform !== 'win32';
 
 class FrameDumpError extends Error {}
+
+// Guarded exactly as killCoverageProcessGroup (test/quality/executable-quality.test.js): a
+// disabled platform, a non-integer/non-positive pid, or this process's own pid are refused rather
+// than signalled. A group that has already exited throws exactly ESRCH, which is swallowed —
+// anything else is a real failure and propagates.
+function signalFrameProcessGroup(pid, signal, deps) {
+  if (!GROUP_SIGNALS_SUPPORTED) return false;
+  if (!Number.isInteger(pid) || pid <= 0 || pid === deps.pid) return false;
+  try {
+    deps.processKill(-pid, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+  return true;
+}
 
 function configuredValue(environmentValue, manifestValue, fallback) {
   if (environmentValue !== undefined && environmentValue !== '') return environmentValue;
@@ -84,6 +118,7 @@ function createDependencies(overrides = {}) {
     dumpDomScript: overrides.dumpDomScript || runtimePath.join(__dirname, 'dump-dom.js'),
     env: overrides.env || process.env,
     log: overrides.log || console.log,
+    processKill: overrides.processKill || process.kill,
     runOne: overrides.runOne,
   };
 }
@@ -190,6 +225,7 @@ function runOne(job, overrides = {}) {
     try {
       child = deps.spawn(deps.execPath, [deps.dumpDomScript, job.url, tmpOut, String(job.width)], {
         stdio: 'ignore',
+        detached: true,
       });
     } catch (error) {
       settle({ kind: 'error', error });
@@ -200,10 +236,21 @@ function runOne(job, overrides = {}) {
       if (settled) return;
       timedOut = true;
       try {
-        child.kill('SIGKILL');
+        child.kill('SIGTERM');
       } catch (_error) {
         // A child that has already gone away is still one timed-out failure.
       }
+      // Runs on every expiry regardless of whether the SIGTERM above was enough: an
+      // already-exited child/group makes the guarded signal below a swallowed ESRCH, not an
+      // error, so this is a guaranteed fallback rather than a race against the child's own exit.
+      deps.setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch (_error) {
+          // Already gone; the group signal below is the one that matters for the browser tree.
+        }
+        signalFrameProcessGroup(child.pid, 'SIGKILL', deps);
+      }, FRAME_TERMINATION_GRACE_MS);
       settle({ kind: 'timeout' });
     }, deps.timeoutMs);
     child.on('error', error => settle(timedOut ? { kind: 'timeout' } : { kind: 'error', error }));
@@ -290,6 +337,7 @@ if (require.main === module) {
 module.exports = {
   DEFAULT_FRAME_TIMEOUT_MS,
   DEFAULT_JOBS,
+  FRAME_TERMINATION_GRACE_MS,
   FrameDumpError,
   MAX_FRAME_TIMEOUT_MS,
   MAX_JOBS,

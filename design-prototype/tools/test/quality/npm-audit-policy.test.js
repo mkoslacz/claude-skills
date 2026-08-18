@@ -12,6 +12,7 @@ const {
   assertAuditPolicy,
   digest,
   main,
+  normalizeAdvisories,
 } = require('../../quality/check-npm-audit.js');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'npm-audit');
@@ -120,6 +121,7 @@ test('dependency-audit policy accepts the exact fixture exception', () => {
         id: '110001',
         package: 'fixture-package',
         path: 'node_modules/fixture-package',
+        severity: 'high',
       },
     ],
     exceptions: [
@@ -199,6 +201,7 @@ test('dependency-audit policy accounts for a string-form via chained to another 
         id: '110001',
         package: 'fixture-package',
         path: 'node_modules/fixture-package',
+        severity: 'high',
       },
     ],
     exceptions: [
@@ -219,6 +222,96 @@ test('dependency-audit policy requires an owner, review date, and exact package 
   const missingOwner = exception();
   delete missingOwner.exceptions[0].owner;
   assertPolicyError(() => assertAuditPolicy(audit('new-advisory.json'), missingOwner, NOW), 'POLICY_INVALID');
+});
+
+// IMPL-33 (docs/audits/code-review-report-v11.md#CR-52). Before this every advisory-class error
+// rendered exactly one line — an advisory number and nothing else, e.g. `UNAPPROVED_ADVISORY:
+// 1119441` — leaving the operator to go dig up the package, severity, range, and dependency path
+// by hand. `new-advisory.json` deliberately omits `range` (real npm audit output sometimes does
+// too), so reusing it here also proves the omitted-field path renders a named marker rather than
+// the literal string "undefined".
+test('the UNAPPROVED_ADVISORY message names the advisory id, package, severity, an explicit range marker, the path, and the audit file — all derived from the fixture', () => {
+  const fixturePath = auditFile('new-advisory.json');
+  const [advisory] = normalizeAdvisories(audit('new-advisory.json'));
+  assert.equal(advisory.range, undefined, 'the fixture must omit range for this case to prove the marker path');
+
+  assert.throws(
+    () => assertAuditPolicy(audit('new-advisory.json'), EMPTY_POLICY, NOW, fixturePath),
+    error => {
+      assert.ok(error instanceof NpmAuditPolicyError && error.code === 'UNAPPROVED_ADVISORY');
+      assert.ok(error.message.includes(advisory.id), 'message must name the advisory id');
+      assert.ok(error.message.includes(advisory.package), 'message must name the package');
+      assert.ok(error.message.includes(advisory.path), 'message must name the dependency path');
+      assert.ok(error.message.includes(advisory.severity), 'message must name the severity');
+      assert.ok(
+        error.message.includes('range: unknown'),
+        'an omitted range must render a named marker, never undefined'
+      );
+      assert.ok(!error.message.includes('undefined'), 'never print the literal string undefined');
+      assert.ok(error.message.includes(fixturePath), 'message must name the audit file the checker read');
+      return true;
+    }
+  );
+});
+
+// EXPIRED_EXCEPTION and the exception-loop's own ADVISORY_SCOPE_MISMATCH both fire for an
+// exception whose id DOES still match a live advisory (fixture-package/110001), so both get the
+// same enrichment as UNAPPROVED_ADVISORY above, opportunistically looked up from that match.
+test('EXPIRED_EXCEPTION and an exception-side ADVISORY_SCOPE_MISMATCH are enriched from the still-matching advisory', () => {
+  const fixturePath = auditFile('new-advisory.json');
+  const [advisory] = normalizeAdvisories(audit('new-advisory.json'));
+  const cases = [
+    [
+      'EXPIRED_EXCEPTION',
+      () => assertAuditPolicy(audit('new-advisory.json'), exception({ expires: '2026-07-29' }), NOW, fixturePath),
+    ],
+    [
+      'ADVISORY_SCOPE_MISMATCH',
+      () =>
+        assertAuditPolicy(
+          audit('new-advisory.json'),
+          exception({ path: 'node_modules/other-package' }),
+          NOW,
+          fixturePath
+        ),
+    ],
+  ];
+  for (const [code, run] of cases) {
+    assert.throws(
+      run,
+      error => {
+        assert.ok(error instanceof NpmAuditPolicyError && error.code === code, code);
+        assert.ok(error.message.includes(advisory.id), `${code} message must name the advisory id`);
+        assert.ok(error.message.includes(advisory.severity), `${code} message must name the severity`);
+        assert.ok(error.message.includes(fixturePath), `${code} message must name the audit file`);
+        assert.ok(!error.message.includes('undefined'), `${code} message must never print undefined`);
+        return true;
+      },
+      code
+    );
+  }
+});
+
+// UNMATCHED_EXCEPTION fires when NO advisory matches at all (a clean audit): there is no advisory
+// to enrich from, so id/package/path come from the policy exception itself and severity/range fall
+// back to the same named marker as an omitted field — never a raw `undefined`.
+test('UNMATCHED_EXCEPTION still names id, package, and path from the exception when no advisory matches', () => {
+  const fixturePath = auditFile('clean.json');
+  const declared = exception().exceptions[0];
+  assert.throws(
+    () => assertAuditPolicy(audit('clean.json'), exception(), NOW, fixturePath),
+    error => {
+      assert.ok(error instanceof NpmAuditPolicyError && error.code === 'UNMATCHED_EXCEPTION');
+      assert.ok(error.message.includes(declared.id), 'message must name the exception id');
+      assert.ok(error.message.includes(declared.package), 'message must name the package');
+      assert.ok(error.message.includes(declared.path), 'message must name the dependency path');
+      assert.ok(error.message.includes('severity: unknown'), 'no matching advisory means severity is unknown');
+      assert.ok(error.message.includes('range: unknown'), 'no matching advisory means range is unknown');
+      assert.ok(!error.message.includes('undefined'), 'never print the literal string undefined');
+      assert.ok(error.message.includes(fixturePath), 'message must name the audit file');
+      return true;
+    }
+  );
 });
 
 test('dependency-audit checker writes byte-exact external normalized evidence before accepting a clean audit', t => {
@@ -284,6 +377,7 @@ test('dependency-audit checker preserves a vulnerable report with a nonzero npm 
         id: '110001',
         package: 'fixture-package',
         path: 'node_modules/fixture-package',
+        severity: 'high',
       },
     ],
     exceptions: exception().exceptions,
@@ -316,6 +410,7 @@ test('dependency-audit checker leaves a vulnerable report policy-driven when aud
         id: '110001',
         package: 'fixture-package',
         path: 'node_modules/fixture-package',
+        severity: 'high',
       },
     ],
     exceptions: exception().exceptions,
@@ -357,6 +452,23 @@ test('dependency-audit checker retains vulnerable evidence before an unapproved 
       },
     ],
   });
+});
+
+test('the CLI path threads the actual audit file argument into the UNAPPROVED_ADVISORY message, not just direct assertAuditPolicy calls', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'cli-enriched.json');
+  const capture = captureFiles(directory, { status: '1\n' });
+  const fixturePath = auditFile('new-advisory.json');
+
+  assert.throws(
+    () => runChecker(checkerArguments(fixturePath, emptyPolicyFile(directory), output, capture)),
+    error => {
+      assert.ok(error instanceof NpmAuditPolicyError && error.code === 'UNAPPROVED_ADVISORY');
+      assert.ok(error.message.includes(fixturePath), 'the CLI-supplied audit path, not a placeholder, must appear');
+      assert.ok(error.message.includes('severity: high'));
+      return true;
+    }
+  );
 });
 
 test('dependency-audit checker records canonical npm unavailability without leaking stderr', t => {

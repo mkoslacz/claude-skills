@@ -387,6 +387,47 @@ test('artifact fingerprints distinguish missing, file, and directory states', t 
   assert.notEqual(fingerprint(twin), directoryPrint);
 });
 
+// IMPL-31 (docs/audits/code-review-report-v12.md#CR-33). fingerprint() is handed a fixed set of
+// names — docs/usecases among them — never a manifest-derived one, and until this change it
+// walked with statSync, which follows symlinks. A symlinked docs/usecases took the recursive hash
+// walk outside the prototype root and read every file on the other side.
+test('fingerprint refuses a symlinked walk root and records a symlinked child by name without reading its target', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-fingerprint-symlink-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+
+  const outside = path.join(directory, 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'do not read me');
+
+  // The walk root itself is a symlink: refused, not followed.
+  const rootLink = path.join(directory, 'root-link');
+  fs.symlinkSync(outside, rootLink, 'dir');
+  assert.throws(
+    () => fingerprint(rootLink),
+    error => error instanceof RefreshError && /symlink/.test(error.message)
+  );
+
+  // A symlinked CHILD inside a real walk root: recorded by name, never dereferenced, so no file
+  // on the other side ever enters the digest.
+  const root = path.join(directory, 'walked');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'kept.txt'), 'kept');
+  fs.symlinkSync(outside, path.join(root, 'linked'), 'dir');
+  const withLink = fingerprint(root);
+  assert.match(withLink, /^dir:[0-9a-f]{64}$/);
+
+  fs.rmSync(path.join(root, 'linked'));
+  const withoutLink = fingerprint(root);
+  assert.notEqual(withoutLink, withLink, 'a symlinked child must still change the digest when it disappears');
+
+  // The target's existence and content are irrelevant to the digest: recreate the same-named
+  // symlink pointing at a now-removed target and get back the exact same fingerprint, proving the
+  // target was never read either time.
+  fs.rmSync(outside, { recursive: true, force: true });
+  fs.symlinkSync(outside, path.join(root, 'linked'), 'dir');
+  assert.equal(fingerprint(root), withLink);
+});
+
 test('the hub-preview fingerprint is a stable digest over the prototype root', () => {
   const print = fingerprintPreviews();
   assert.match(print, /^[0-9a-f]{64}$/);

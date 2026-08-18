@@ -18,6 +18,29 @@ const { digest, inside } = evidence;
 const FAILURE_TAIL_BYTES = 2048;
 const REQUIRED_NODE_MAJOR = 22;
 
+// This is the ACTUAL nested `node --experimental-test-coverage --test` process — the innermost
+// spawn in the tree — and until this change it carried no bound of its own: no `timeout`, no
+// `maxBuffer`, and no ETIMEDOUT handling anywhere in run(). It once hung silently for 57 minutes
+// with no output and no diagnostic (CR-74). Copies the shape already fixed once, one level out,
+// for the `npm run test:coverage` package command in
+// test/quality/executable-quality.test.js::COVERAGE_PACKAGE_BUDGET_MS: generous headroom over the
+// ordinary run rather than tuned for speed, so ordinary contention never trips it and only a
+// genuine hang does.
+const COVERAGE_CHILD_TIMEOUT_MS = 300000;
+// The default 1 MB `maxBuffer` is a second latent cliff; it already fails closed today (measured:
+// an over-buffer child returns `status: null` with an ENOBUFS error, which run() rethrows), but a
+// full coverage transcript can exceed it under a large suite. 64 MB gives headroom without
+// removing the bound outright.
+const COVERAGE_CHILD_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+// `detached: true` puts the child in its own process group so it can be reached by pgid.
+// spawnSync's own `timeout` kills the DIRECT CHILD ONLY (measured on Node v22.22.3: it returns
+// rather than throws, error.code 'ETIMEDOUT', status null, signal 'SIGTERM'); against the real
+// nested chain that leaves `node --experimental-test-coverage --test` alive with PPID 1 — the
+// exact process class CR-74 found idle. Windows has no process groups to signal; there the bound
+// degrades to spawnSync's own kill of the direct child, and a surviving grandchild is a stated
+// limit rather than a silent one.
+const GROUP_SIGNALS_SUPPORTED = process.platform !== 'win32';
+
 class NodeCoverageEvidenceError extends Error {
   constructor(code, message) {
     super(`${code}: ${message}`);
@@ -139,6 +162,21 @@ function writeFailure(evidence, transcript, stderr) {
   if (tail.length > 0) stderr.write(tail);
 }
 
+// Guarded exactly as killCoverageProcessGroup (test/quality/executable-quality.test.js): a
+// disabled platform, a non-integer/non-positive pid, or this process's own pid are refused rather
+// than signalled. A group that has already exited throws exactly ESRCH, which is swallowed —
+// anything else is a real failure and propagates. Returns whether the group was actually signalled.
+function killCoverageChildProcessGroup(pid, processKill) {
+  if (!GROUP_SIGNALS_SUPPORTED) return false;
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    processKill(-pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+  return true;
+}
+
 function successReceipt(report, evidence) {
   return JSON.stringify({
     schema: 'design-prototype/node-coverage-receipt/v1',
@@ -154,6 +192,7 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   const runtime = overrides.execPath || process.execPath;
   const runtimeVersion = overrides.nodeVersion === undefined ? process.versions.node : overrides.nodeVersion;
   const spawn = overrides.spawnSync || spawnSync;
+  const processKill = overrides.processKill || process.kill;
   const root = overrides.root || path.resolve(__dirname, '..');
   const stdout = overrides.stdout || process.stdout;
   const stderr = overrides.stderr || process.stderr;
@@ -164,6 +203,9 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   try {
     result = spawn(runtime, ['--experimental-test-coverage', '--test', ...tests], {
       cwd: root,
+      detached: true,
+      maxBuffer: COVERAGE_CHILD_MAX_BUFFER_BYTES,
+      timeout: COVERAGE_CHILD_TIMEOUT_MS,
     });
   } catch (error) {
     const evidence = persistEvidence(destination, Buffer.alloc(0));
@@ -179,6 +221,19 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   const transcript = Buffer.concat([toBuffer(result.stdout), toBuffer(result.stderr)]);
   const evidence = persistEvidence(destination, transcript);
   if (result.error) {
+    if (result.error.code === 'ETIMEDOUT') {
+      // spawnSync's own timeout reaches only the direct child; the group kill is what actually
+      // reaps a surviving `node --experimental-test-coverage --test` grandchild.
+      const groupKilled = killCoverageChildProcessGroup(result.pid, processKill);
+      writeFailure(evidence, transcript, stderr);
+      throw new NodeCoverageEvidenceError(
+        'COVERAGE_CHILD_TIMEOUT',
+        `nested coverage run exceeded its ${COVERAGE_CHILD_TIMEOUT_MS} ms budget and was stopped` +
+          (groupKilled
+            ? '; its process group was killed outright.'
+            : '; no process group signal is available on this platform, so a grandchild may have survived.')
+      );
+    }
     writeFailure(evidence, transcript, stderr);
     throw result.error;
   }
@@ -212,6 +267,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  COVERAGE_CHILD_MAX_BUFFER_BYTES,
+  COVERAGE_CHILD_TIMEOUT_MS,
   NodeCoverageEvidenceError,
   digest,
   externalEvidencePath,

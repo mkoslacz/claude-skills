@@ -205,6 +205,167 @@ test('DOM evaluation cannot outlive the conversion deadline and still releases t
   assert.deepEqual(runtime.events.slice(-2), ['page.close', 'browser.close']);
 });
 
+// IMPL-32 (docs/audits/code-review-report-v11.md#CR-67). `waitFor` only raced a timer against the
+// operation; it could never cancel it, so a launch or newPage() that resolved past the deadline
+// handed its browser to nobody. Both cases below control the launch/newPage promise by hand rather
+// than through fakeRuntime's normal immediate resolution, and fire the deadline timer directly —
+// the same shape the existing 'DOM evaluation cannot outlive...' test above already uses.
+
+test('a browser launch that resolves past the deadline is still closed', async () => {
+  const filesystem = fakeFilesystem();
+  const timers = controlledTimers();
+  const events = [];
+  let resolveLaunch;
+  const browser = {
+    async close() {
+      events.push('browser.close');
+    },
+    async newPage() {
+      events.push('browser.newPage');
+      return { async close() {}, async evaluate() {}, async goto() {}, async setViewport() {} };
+    },
+  };
+  const loadPuppeteer = () => ({
+    async launch() {
+      events.push('browser.launch.called');
+      return new Promise(resolve => {
+        resolveLaunch = () => resolve(browser);
+      });
+    },
+  });
+
+  const pending = dumpDom('file:///prototype/home.html', '/prototype/dump.json', 430, {
+    loadPuppeteer,
+    clearTimeout: timers.clearTimeout,
+    env: { CHROME_PATH: '/fake-chrome' },
+    fs: filesystem,
+    log: () => {},
+    now: () => 0,
+    setTimeout: timers.setTimeout,
+  });
+
+  await flushPromises();
+  const launchTimer = timers.entries.find(
+    timer => timer.delay === CONVERTER_RESOURCE_BUDGET.deadlineMs && !timer.cleared
+  );
+  assert.ok(launchTimer, 'the active browser-launch deadline must be observable');
+  launchTimer.callback();
+
+  await assert.rejects(
+    pending,
+    error => error instanceof ConverterPolicyError && error.code === 'CONVERTER_DEADLINE_EXCEEDED'
+  );
+  assert.equal(filesystem.calls.write.length, 0);
+
+  // The launch resolves AFTER dumpDom has already thrown; nothing in dumpDom's own scope still
+  // references this browser, so only the disposer wired through waitFor can reach it.
+  resolveLaunch();
+  await flushPromises();
+
+  assert.deepEqual(events.slice(-1), ['browser.close']);
+});
+
+test('a newPage() that resolves past the deadline is still closed, and the browser is closed too', async () => {
+  const filesystem = fakeFilesystem();
+  const timers = controlledTimers();
+  const events = [];
+  let resolveNewPage;
+  const page = { async close() {}, async evaluate() {}, async goto() {}, async setViewport() {} };
+  const browser = {
+    async close() {
+      events.push('browser.close');
+    },
+    async newPage() {
+      events.push('browser.newPage.called');
+      return new Promise(resolve => {
+        resolveNewPage = () =>
+          resolve({
+            ...page,
+            async close() {
+              events.push('page.close');
+            },
+          });
+      });
+    },
+  };
+  const loadPuppeteer = () => ({
+    async launch() {
+      events.push('browser.launch');
+      return browser;
+    },
+  });
+
+  const pending = dumpDom('file:///prototype/home.html', '/prototype/dump.json', 430, {
+    loadPuppeteer,
+    clearTimeout: timers.clearTimeout,
+    env: { CHROME_PATH: '/fake-chrome' },
+    fs: filesystem,
+    log: () => {},
+    now: () => 0,
+    setTimeout: timers.setTimeout,
+  });
+
+  await flushPromises();
+  const newPageTimer = timers.entries.find(
+    timer => timer.delay === CONVERTER_RESOURCE_BUDGET.deadlineMs && !timer.cleared
+  );
+  assert.ok(newPageTimer, 'the active page-creation deadline must be observable');
+  newPageTimer.callback();
+
+  await assert.rejects(
+    pending,
+    error => error instanceof ConverterPolicyError && error.code === 'CONVERTER_DEADLINE_EXCEEDED'
+  );
+  // The browser itself was already assigned before newPage() timed out, so dumpDom's own finally
+  // block closes it — unrelated to the late page's own disposer.
+  assert.deepEqual(events.slice(-1), ['browser.close']);
+
+  resolveNewPage();
+  await flushPromises();
+
+  assert.deepEqual(events.slice(-1), ['page.close']);
+});
+
+test('a late rejection from a timed-out launch never surfaces past the deadline error', async () => {
+  const filesystem = fakeFilesystem();
+  const timers = controlledTimers();
+  let rejectLaunch;
+  const loadPuppeteer = () => ({
+    async launch() {
+      return new Promise((_resolve, reject) => {
+        rejectLaunch = reject;
+      });
+    },
+  });
+
+  const pending = dumpDom('file:///prototype/home.html', '/prototype/dump.json', 430, {
+    loadPuppeteer,
+    clearTimeout: timers.clearTimeout,
+    env: { CHROME_PATH: '/fake-chrome' },
+    fs: filesystem,
+    log: () => {},
+    now: () => 0,
+    setTimeout: timers.setTimeout,
+  });
+
+  await flushPromises();
+  const launchTimer = timers.entries.find(
+    timer => timer.delay === CONVERTER_RESOURCE_BUDGET.deadlineMs && !timer.cleared
+  );
+  assert.ok(launchTimer, 'the active browser-launch deadline must be observable');
+  launchTimer.callback();
+
+  await assert.rejects(
+    pending,
+    error => error instanceof ConverterPolicyError && error.code === 'CONVERTER_DEADLINE_EXCEEDED'
+  );
+
+  // The late rejection must be swallowed rather than surfaced or turned into an unhandled
+  // rejection; there is nothing left for this test to assert against but that it does not throw.
+  rejectLaunch(new Error('late chrome crash'));
+  await flushPromises();
+});
+
 function fakeStyle() {
   return {
     backgroundColor: 'transparent',
