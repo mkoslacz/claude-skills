@@ -85,7 +85,7 @@ backup_once() {
   fi
 }
 
-owned_script() { [ -f "$1" ] && grep -Eq '^# brain-memory-managed: v[12]$' "$1"; }
+owned_script() { [ -f "$1" ] && grep -Eq "$BRAIN_MEMORY_MARKER_PATTERN" "$1"; }
 
 remove_managed_script() {
   local path="$1"

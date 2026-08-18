@@ -30,6 +30,14 @@ config_base_for_home() {
   fi
 }
 
+# --- managed-script marker ---------------------------------------------------
+# The one definition of what marks a script as ours, and the one pattern
+# doctor.sh, setup.sh and uninstall.sh all match against instead of each
+# carrying its own copy. A version-pinned copy here previously flagged an
+# installed hook *newer* than this checkout as "not a brain-memory script"
+# instead of the correct read: newer than this checkout, not foreign.
+BRAIN_MEMORY_MARKER_PATTERN='^# brain-memory-managed: v[0-9]+$'
+
 # --- codex binary -------------------------------------------------------------
 codex_binary() {
   if [ -n "${BRAIN_MEMORY_CODEX_BIN:-}" ]; then

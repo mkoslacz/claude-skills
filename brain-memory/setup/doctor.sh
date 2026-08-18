@@ -88,10 +88,11 @@ check_script() {
   # Nie zaszywaj numeru wersji markera. Zaszyte `v2` zgłaszało FAIL na hooku v3,
   # czyli na pliku **nowszym** niż to, co repo wtedy emitowało — a to jest stan
   # poprawny, nie usterka. Ta sama zasada, co przy wersji kontraktu sesji:
-  # odczytaj ją, nie zgaduj.
+  # odczytaj ją, nie zgaduj. Wzorzec pochodzi z jednego miejsca — lib.sh — nie
+  # jest tu duplikowany.
   local file="$1" label="$2"
   [ -f "$file" ] || { fail "$label: brak $file"; return; }
-  if ! grep -Eq '^# brain-memory-managed: v[0-9]+$' "$file"; then
+  if ! grep -Eq "$BRAIN_MEMORY_MARKER_PATTERN" "$file"; then
     fail "$label: brak markera brain-memory"
     return
   fi
@@ -192,11 +193,36 @@ allowed_delivery_states() {
   esac
 }
 
+# Reads a single field's value out of an ALREADY-CAPTURED frontmatter block
+# (as produced by frontmatter_block) instead of re-reading the note from
+# disk. Mirrors frontmatter_value's exact matching and trimming rules
+# (first line starting with "key:", strip leading whitespace, strip a
+# trailing comment and the whitespace before it, strip trailing whitespace)
+# so the two never drift apart despite reading from different sources.
+block_field_value() {
+  local block="$1" key="$2" line value
+  while IFS= read -r line; do
+    case "$line" in
+      "$key":*)
+        value="${line#*:}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%%#*}"
+        value="${value%"${value##*[![:space:]]}"}"
+        printf '%s\n' "$value"
+        return 0
+        ;;
+    esac
+  done <<< "$block"
+}
+
 validate_session() {
   local note="$1" base="$2" contract="$3"
   local pattern routing_rows record_type delivery_state artifacts allowed
+  local block
+  block="$(frontmatter_block "$note")"
+
   for pattern in "${BASE_REQUIRED_FIELDS[@]}"; do
-    frontmatter_block "$note" | grep -Eq "$pattern" || fail "sesja $base: brak lub niepoprawne pole $pattern"
+    grep -Eq "$pattern" <<< "$block" || fail "sesja $base: brak lub niepoprawne pole $pattern"
   done
 
   has_section "$note" '## Cel' || fail "sesja $base: brak ## Cel"
@@ -210,16 +236,16 @@ validate_session() {
   ' "$note")"
   [ "$routing_rows" -ge 3 ] || fail "sesja $base: ## Routing pamięci nie ma tabeli i co najmniej jednego wpisu"
 
-  if [ "$(frontmatter_value "$note" 'decision_ids')" != "[]" ]; then
+  if [ "$(block_field_value "$block" 'decision_ids')" != "[]" ]; then
     has_section "$note" '## Decyzje' || fail "sesja $base: decision_ids wymaga ## Decyzje"
   fi
 
   if [ "$contract" -ge 3 ]; then
     for pattern in "${CONTRACT3_REQUIRED_FIELDS[@]}"; do
-      frontmatter_block "$note" | grep -Eq "$pattern" || fail "sesja $base: brak lub niepoprawne pole $pattern"
+      grep -Eq "$pattern" <<< "$block" || fail "sesja $base: brak lub niepoprawne pole $pattern"
     done
-    record_type="$(frontmatter_value "$note" 'record_type')"
-    delivery_state="$(frontmatter_value "$note" 'delivery_state')"
+    record_type="$(block_field_value "$block" 'record_type')"
+    delivery_state="$(block_field_value "$block" 'delivery_state')"
     allowed="$(allowed_delivery_states "$record_type")"
     if [ -n "$allowed" ] && [ -n "$delivery_state" ]; then
       case " $allowed " in
@@ -235,7 +261,7 @@ validate_session() {
           ;;
       esac
     fi
-    artifacts="$(frontmatter_value "$note" 'artifacts')"
+    artifacts="$(block_field_value "$block" 'artifacts')"
     if [ -n "$artifacts" ] && [ "$artifacts" != "[]" ]; then
       has_section "$note" '## Co powstało' ||
         fail "sesja $base: niepuste artifacts wymaga ## Co powstało"
@@ -249,7 +275,7 @@ validate_session() {
 
 check_session_quality() {
   local session_dir="$VAULT/AI/Sessions" manifest note base stamp
-  local contract cutover window
+  local contract cutover window skipped
   local total=0 current=0 historical=0 legacy=0
   [ -d "$session_dir" ] || { fail "sesje: brak katalogu $session_dir"; return; }
   manifest="$session_dir/__manifest.md"
@@ -305,6 +331,11 @@ check_session_quality() {
 
   [ "$historical" -eq 0 ] || warn "sesje: $historical wpisów sprzed $window jest historycznych (append-only, nie walidowane)"
   [ "$legacy" -eq 0 ] || warn "sesje: $legacy wpisów poza kontraktem $contract (pozostawione append-only)"
+  # __manifest.md never matches the session-note glob and is not a session —
+  # excluding it by name is what keeps this warning silent on every healthy
+  # vault instead of firing on the manifest alone.
+  skipped="$(find "$session_dir" -maxdepth 1 -type f -name '*.md' ! -name '????-??-??-????-*.md' ! -name '__manifest.md' -print | wc -l | tr -d '[:space:]')"
+  [ "$skipped" -eq 0 ] || warn "sesje: pominięto $skipped plik(ów) *.md niepasujących do wzorca nazwy sesji (bez __manifest.md)"
   pass "sesje: sprawdzono $total wpisów; kontrakt $contract: $current"
 }
 

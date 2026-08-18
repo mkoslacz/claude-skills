@@ -35,9 +35,17 @@ Skrypt nie zgaduje ścieżki vaultu. Wymaga AI/__manifest.md i AI/Sessions/__man
 EOF
 }
 
-die() { echo "Błąd: $*" >&2; exit 1; }
 note() { echo "• $*"; }
 plan() { echo "PLAN: $*"; }
+die() {
+  echo "Błąd: $*" >&2
+  local entry
+  for entry in "${BACKUPS[@]:-}"; do
+    [ -n "$entry" ] || continue
+    echo "Kopia zapasowa: ${entry%%::*} -> ${entry#*::}" >&2
+  done
+  exit 1
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -131,7 +139,7 @@ backup_once() {
 owned_script_or_absent() {
   local path="$1"
   [ ! -e "$path" ] && return 0
-  grep -Eq '^# brain-memory-managed: v[0-9]+$' "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
+  grep -Eq "$BRAIN_MEMORY_MARKER_PATTERN" "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
 }
 
 write_config() {

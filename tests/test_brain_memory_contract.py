@@ -188,6 +188,35 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assertEqual(self.lines(result.stdout, "FAIL"), [])
         self.assertEqual(result.returncode, 0)
 
+    def test_unmatched_session_filenames_draw_a_warning_not_silent_zero(
+        self,
+    ) -> None:
+        """CR-46: a conforming note named outside the glob must not vanish.
+
+        `notatka-poza-glob.md` in the fixture is content-conforming but its
+        filename never matches `????-??-??-????-*.md`, so the sweep still
+        reports "sprawdzono 0 wpisów" — the point is that it must now also
+        WARN about the skip, naming the count, and that count must exclude
+        `__manifest.md` (a depth-1 *.md that never matches the glob either,
+        in this fixture and in the real vault).
+        """
+        result = self.run_doctor("unmatched-notes-vault")
+        self.assertIn("sesje: sprawdzono 0 wpisów", result.stdout)
+        skip_warnings = [
+            line for line in self.lines(result.stdout, "WARN") if "pominięto" in line
+        ]
+        self.assertTrue(
+            skip_warnings,
+            f"expected a WARN naming skipped *.md files; got:\n{result.stdout}",
+        )
+        # Exactly 1, not 2: the count must exclude __manifest.md, which sits
+        # in the same directory and never matches the glob either.
+        for line in skip_warnings:
+            with self.subTest(line=line):
+                self.assertIn("pominięto 1 plik", line)
+        self.assertEqual(self.lines(result.stdout, "FAIL"), [])
+        self.assertEqual(result.returncode, 0)
+
     def test_unknown_contract_warns_and_skips_instead_of_failing(self) -> None:
         result = self.run_doctor("unknown-contract-vault")
         warnings = [
@@ -241,6 +270,20 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assertIn("frontmatter_value \"$manifest\" 'session_contract'", text)
         self.assertIn("session_contract_cutover", text)
         self.assertNotIn("grep -Fqx 'session_contract: 2'", text)
+
+    # --- CR-47: frontmatter is captured once, not re-read per field ---------
+
+    def test_validate_session_reads_frontmatter_once_not_per_field(self) -> None:
+        """The read-once rewrite's own contract, stated verbatim in its DoD:
+        this construct re-read and re-parsed the note once per required
+        field (13 base, 4 more on contract 3) — its absence is what the
+        awk-invocation drop (117 -> 17 on the same 5-note fixture, measured
+        with the awk-counting shim from the guide's own reading command)
+        actually depends on.
+        """
+        text = DOCTOR.read_text(encoding="utf-8")
+        self.assertNotIn('frontmatter_block "$note" | grep', text)
+        self.assertIn("block_field_value", text)
 
 
 if __name__ == "__main__":

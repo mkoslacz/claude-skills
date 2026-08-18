@@ -31,6 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / "brain-memory" / "setup" / "setup.sh"
+UNINSTALL = ROOT / "brain-memory" / "setup" / "uninstall.sh"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
 VAULT = FIXTURES / "setup-vault"
 
@@ -46,6 +47,42 @@ MANAGED_MARKER = re.search(
     ).read_text(encoding="utf-8"),
     re.MULTILINE,
 ).group(0)
+
+# The one accepted-marker pattern lib.sh defines, read by parsing its own
+# text rather than spelling a version here — the constant this constant
+# checks against is exactly what would drift if doctor.sh/setup.sh/
+# uninstall.sh ever grew their own copy again.
+_LIB_MARKER_MATCH = re.search(
+    r"^BRAIN_MEMORY_MARKER_PATTERN='(.+)'$",
+    (ROOT / "brain-memory" / "setup" / "lib.sh").read_text(encoding="utf-8"),
+    re.MULTILINE,
+)
+assert _LIB_MARKER_MATCH is not None, "lib.sh must define BRAIN_MEMORY_MARKER_PATTERN"
+LIB_MARKER_PATTERN = _LIB_MARKER_MATCH.group(1)
+
+
+def tracked_setup_scripts() -> list[Path]:
+    """Every tracked `*.sh` directly under brain-memory/setup.
+
+    Excludes `lib.sh` itself (the marker's own definition point, which
+    legitimately carries the literal regex) and `templates/` (whose scripts
+    legitimately emit a literal marker line, not the check pattern). Derived
+    from `git ls-files` rather than hand-listed, so a fourth script dropped
+    into the directory is swept the day it exists.
+    """
+    output = subprocess.run(
+        ["git", "ls-files", "-z", "--", "brain-memory/setup/*.sh"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    setup_dir = Path("brain-memory/setup")
+    return sorted(
+        ROOT / name
+        for name in output.split("\0")
+        if name and Path(name).parent == setup_dir and Path(name).name != "lib.sh"
+    )
 
 
 def tree_state(root: Path) -> dict[str, tuple[object, ...]]:
@@ -119,6 +156,23 @@ class BrainMemorySetupContractTests(unittest.TestCase):
             "--agents",
             agents,
             "--skip-mcp",
+            "--target-home",
+            str(self.home),
+        ]
+        if apply:
+            argv.append("--apply")
+        return subprocess.run(
+            argv, capture_output=True, text=True, check=False, env=self.env
+        )
+
+    def run_uninstall(
+        self, *, agents: str = "claude", apply: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        argv = [
+            "bash",
+            str(UNINSTALL),
+            "--agents",
+            agents,
             "--target-home",
             str(self.home),
         ]
@@ -416,6 +470,38 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         self.assertEqual(
             [path for path in self.backups() if "settings.json" in path.name], []
         )
+        # Zero backups were collected before this refusal (a fresh home has
+        # nothing to back up yet): die() must print no extra line beyond the
+        # one "Błąd:" line above.
+        self.assertNotIn("Kopia zapasowa", result.stderr)
+
+    # --- CR-45: die() names every backup it collected before it -------------
+
+    def test_die_names_every_backup_collected_before_it(self) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+
+        # Edit the deployed hook script's content (keeping its marker line
+        # intact) so the next apply's install_managed_script backs it up
+        # before continuing — this must happen before the die() below.
+        script = self.claude_hook_script
+        script.write_text(
+            script.read_text(encoding="utf-8") + "# local edit\n", encoding="utf-8"
+        )
+        # Malform settings.json so merge_claude_settings — which runs right
+        # after install_managed_script for the claude branch — refuses.
+        self.claude_settings.write_text(
+            json.dumps({"hooks": {"SessionStart": {"not": "an array"}}}),
+            encoding="utf-8",
+        )
+
+        result = self.run_setup(agents="claude")
+
+        self.assertNotEqual(result.returncode, 0)
+        backups = self.backups()
+        self.assertTrue(backups, "expected at least one backup before the refusal")
+        for backup in backups:
+            with self.subTest(backup=backup.name):
+                self.assertIn(str(backup), result.stderr)
 
     def test_refuses_an_unclosed_pointer_marker(self) -> None:
         self.claude_pointer.parent.mkdir(parents=True)
@@ -441,6 +527,38 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Niespójne markery", result.stderr)
         self.assertEqual(self.claude_pointer.read_text(encoding="utf-8"), broken)
+
+    # --- CR-25: uninstall.sh must accept what setup.sh just installed -------
+
+    def test_setup_then_uninstall_round_trips_cleanly(self) -> None:
+        """A script `setup.sh --apply` just installed must not be foreign to
+        `uninstall.sh` — the exact residue `v[12]` left in `owned_script`
+        while `doctor.sh`/`setup.sh` had already moved to the derived
+        `v[0-9]+` pattern (both now read from the one `lib.sh` constant).
+        """
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        codex_script = self.codex_hook_script
+        claude_script = self.claude_hook_script
+        self.assertTrue(codex_script.exists())
+        self.assertTrue(claude_script.exists())
+
+        result = self.run_uninstall(agents="codex,claude")
+
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"uninstall should succeed; stdout:\n{result.stdout}\n"
+            f"stderr:\n{result.stderr}",
+        )
+        self.assertFalse(
+            codex_script.exists(), "the hook script setup installed must be gone"
+        )
+        self.assertFalse(
+            claude_script.exists(), "the hook script setup installed must be gone"
+        )
+        self.assertEqual(
+            tree_state(self.decoy_home), {}, "uninstall must only touch --target-home"
+        )
 
 
 if __name__ == "__main__":
@@ -535,14 +653,31 @@ class MandatorySessionNoteContractTests(unittest.TestCase):
                 self.assertIn("artifact://docs/...", text)
                 self.assertIn("bezpośrednio lokalnie", text)
 
+    def test_the_template_marker_matches_the_pattern_lib_sh_defines(self) -> None:
+        # Both sides are derived, not hand-typed: MANAGED_MARKER comes from
+        # the template file, LIB_MARKER_PATTERN from lib.sh's own text — no
+        # version number is spelled out anywhere in this test body.
+        self.assertRegex(MANAGED_MARKER, LIB_MARKER_PATTERN)
+
     def test_the_marker_check_is_derived_rather_than_pinned_to_one_version(
         self,
     ) -> None:
-        setup = self.read("brain-memory/setup/setup.sh")
-        doctor = self.read("brain-memory/setup/doctor.sh")
-        self.assertIn("^# brain-memory-managed: v[0-9]+$", setup)
-        self.assertIn("^# brain-memory-managed: v[0-9]+$", doctor)
-        for pinned in ("v[12]", "brain-memory-managed: v2'"):
-            with self.subTest(pinned=pinned):
-                self.assertNotIn(pinned, setup)
-                self.assertNotIn(pinned, doctor)
+        lib = self.read("brain-memory/setup/lib.sh")
+        self.assertIn("BRAIN_MEMORY_MARKER_PATTERN=", lib)
+        self.assertIn("^# brain-memory-managed: v[0-9]+$", lib)
+
+        scripts = tracked_setup_scripts()
+        # doctor.sh, setup.sh, uninstall.sh today; grows the day a fourth
+        # script is added to the directory.
+        self.assertGreaterEqual(len(scripts), 3, scripts)
+        for script in scripts:
+            text = script.read_text(encoding="utf-8")
+            with self.subTest(script=script.name):
+                # Each references the one lib.sh constant instead of
+                # carrying its own copy of the regex ...
+                self.assertIn("BRAIN_MEMORY_MARKER_PATTERN", text)
+                # ... so none of them can carry a pinned-version residue,
+                # inline or otherwise, ever again.
+                for pinned in ("v[12]", "brain-memory-managed"):
+                    with self.subTest(pinned=pinned):
+                        self.assertNotIn(pinned, text)
