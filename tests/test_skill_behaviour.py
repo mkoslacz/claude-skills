@@ -181,7 +181,7 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # component is the handover itself. impl-guide sat 50 B *below* review-cycle at the
     # round's base commit, and a maximum-to-maximum delta has to carry that gap or the
     # component arithmetic would not sum to what the two recorded figures differ by.
-    "latest": {
+    "IMPL-29": {
         "previous_measured_max_bytes": 95_966,
         "current_measured_max_bytes": 100_252,
         "delta_bytes": 4_286,
@@ -193,6 +193,17 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
             "impl-guide/SKILL.md": -18,
             "the delivery maximum changing hands from review-cycle to impl-guide": -50,
         },
+    },
+    # IMPL-06 (falsifiable card contract): a single-component transition, and the
+    # cleanest possible demonstration of why this file is measured against four
+    # families at once — one paragraph in `references/review-lifecycle.md` moves
+    # review, delivery, experience and memory by exactly the same 375 B and moves
+    # design by nothing at all.
+    "latest": {
+        "previous_measured_max_bytes": 100_252,
+        "current_measured_max_bytes": 100_627,
+        "delta_bytes": 375,
+        "component_deltas": {"references/review-lifecycle.md": 375},
     },
 }
 
@@ -1163,6 +1174,7 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "IMPL-29": delivery["impl_29_remeasurement"],
             "CR-33/CR-16": delivery["cr_33_cr_16_remeasurement"],
             "post-LCR runtime/resume": delivery[
                 "post_lcr_runtime_resume_remeasurement"
