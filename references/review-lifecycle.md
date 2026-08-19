@@ -311,6 +311,20 @@ The command scans only active Markdown artifacts under `docs/audits/` and `docs/
 Legacy documents without the five-field Handoff remain readable but are outside automatic state;
 when needed, import their actionable rows into a new `OP-nn` Findings report first.
 
+### Re-measuring an aged ref
+
+`open` derives what is still open, never whether it is still true: a ref decays when other work
+removes the defect it names. Re-measure there, where the set is read — not on a schedule — using
+the finding's **own** published observable: run the `Read how` of its `## Expected effects` row and
+compare with `Value at emission`. Two routes, no third. Still reproducing is ordinary open work.
+Gone is exactly the reading `landed` requires, so propose that row, carrying its commit, that same
+`Read how`, and what the run just returned.
+
+Nothing closes on age, and neither does this step: it yields evidence, and closure stays a
+`verified` card or a confirmed decision row. An observable that cannot be read, or that
+`## Expected effects` rules inadmissible, is a defect of the finding — report it as `outcome-review`
+already does, and guess nothing.
+
 ## Selection and cost boundary
 
 - Prefer an explicit path. Automatic selection considers only complete five-field artifacts and
