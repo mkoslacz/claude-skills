@@ -29,6 +29,21 @@ from tests.contract_support import (
     section_body,
     tracked_markdown_records,
 )
+from tests.support import load_guard
+from tests.test_runtime_execution_contract import (
+    PROBE_RESULTS_HEADING as RUNTIME_PROBE_RESULTS_HEADING,
+)
+from tests.test_runtime_execution_contract import (
+    probe_table as runtime_probe_table,
+)
+
+# IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
+# in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
+# loaded under a module-registration name unique to this file so importing this module
+# never rebinds another suite's `sys.modules` entry — the same shape
+# `tests/test_lightweight_contract.py:41,46` and `tests/test_finding_guard.py:26` already
+# use.
+GUARD = load_guard("report_content_contract")
 
 # --- review-cycle termination contract -----------------------------------------------
 #
@@ -427,8 +442,17 @@ def declared_finding_rows(text: str, finding_id: str) -> list[str]:
     at all yields no rows rather than raising, so the caller sees "0 rows", the same
     shape as any other non-match. Table-row identity (`^\\|\\s*<id>\\s*\\|`) within it,
     never substring or prefix.
+
+    IMPL-20 (`…-0902.md#IV-01`): reads `GUARD._visible_lines(text)` rather than
+    `text.splitlines()`, so a row that exists only inside a fenced code block or an
+    HTML comment declares no identity — the same reader-visible representation every
+    identity parser in `references/finding_guard.py` already consumes, rather than a
+    second comment/fence stripper invented at this call site. `_visible_lines` drops
+    quoted-region lines outright (it does not blank them), so `start`/`end` are
+    computed from that same filtered list throughout — never mixed with an index taken
+    from the raw text.
     """
-    lines = text.splitlines()
+    lines = GUARD._visible_lines(text)
     start = next(
         (i for i, line in enumerate(lines) if line.startswith("## Findings")), None
     )
@@ -616,6 +640,27 @@ class WaiverFindingReferenceShapeTests(unittest.TestCase):
                 self, "record", finding_path, finding_id
             )
             self.assertIn("CR-02", text)
+
+    def test_a_quoted_row_declares_no_identity_and_a_visible_one_still_does(
+        self,
+    ) -> None:
+        # IMPL-20 (`…-0902.md#IV-01`): `declared_finding_rows` used to read
+        # `text.splitlines()` raw, so a `## Findings` row inside a fenced code block or
+        # an HTML comment still declared identity — a waiver could then cite a finding
+        # the report never actually declares, and a row an author struck out by
+        # commenting it out would still satisfy one. Both quoted shapes now return zero
+        # rows; the identical row left plainly visible (no fence, no comment) still
+        # returns exactly one, so the fix is scoped to quoting rather than blanket.
+        fenced = "## Findings\n\n```markdown\n| OP-01 | x |\n```\n\n## Handoff\n"
+        hidden = "## Findings\n\n<!--\n| OP-01 | x |\n-->\n\n## Handoff\n"
+        control = "## Findings\n\n| OP-01 | x |\n\n## Handoff\n"
+        with self.subTest(shape="fenced code block"):
+            self.assertEqual(declared_finding_rows(fenced, "OP-01"), [])
+        with self.subTest(shape="HTML comment"):
+            self.assertEqual(declared_finding_rows(hidden, "OP-01"), [])
+        with self.subTest(shape="plainly visible control"):
+            rows = declared_finding_rows(control, "OP-01")
+            self.assertEqual(len(rows), 1, rows)
 
 
 class NamedModelInReportsTests(unittest.TestCase):
@@ -1185,6 +1230,31 @@ PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 4
 POST_RULE_CONFIRMATION_FLOOR = 1
 
 
+def _probe_results_line_indices(text: str) -> frozenset[int]:
+    """Every 0-indexed line of `text` that falls inside its own `## Probe results`
+    section.
+
+    IMPL-19 (`…-2350.md#IV-06`): derived from the exact heading
+    `tests/test_runtime_execution_contract.py`'s `PROBE_RESULTS_HEADING` names and the
+    same to-next-`## `-heading span `probe_table` there already scans internally
+    (`lines.index(PROBE_RESULTS_HEADING)` to the next `## ` line) — reused rather than
+    re-derived, so this file never carries a second local parser for what marks that
+    section. `probe_table` returning `None` (no such heading at all) is the one case
+    with no section to exclude; any other return — including the malformed-table `([],
+    [])` shape — still means the heading is present, so the whole span is excluded
+    regardless of whether the table under it parses cleanly.
+    """
+    if runtime_probe_table(text) is None:
+        return frozenset()
+    lines = text.splitlines()
+    start = lines.index(RUNTIME_PROBE_RESULTS_HEADING)
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    return frozenset(range(start, end))
+
+
 def confirmation_claim_scopes(text: str) -> list[str]:
     """Text spans containing a confirmation-style measurement claim.
 
@@ -1194,8 +1264,16 @@ def confirmation_claim_scopes(text: str) -> list[str]:
     many-card round, and a whole-document check would let that license an unevidenced claim
     elsewhere in the same file — measured directly against both known defective reports
     while this guard was designed.
+
+    A line inside the report's own `## Probe results` section (see
+    `_probe_results_line_indices`) never becomes a scope: a probe row's byte-exact
+    `payload_new` can reproduce this exact defect phrasing on purpose, as a target for
+    the probe's mutation, and that is not an unevidenced confirmation claim — it is the
+    documented lifecycle shape `references/review-lifecycle.md` requires be written with
+    no prose around it.
     """
     lines = text.splitlines()
+    excluded = _probe_results_line_indices(text)
     paragraphs: list[str] = []
     current: list[str] = []
     for line in lines:
@@ -1211,7 +1289,9 @@ def confirmation_claim_scopes(text: str) -> list[str]:
         for line in paragraph.splitlines():
             line_to_paragraph.setdefault(line, paragraph)
     scopes: list[str] = []
-    for line in lines:
+    for index, line in enumerate(lines):
+        if index in excluded:
+            continue
         if not CONFIRMATION_CLAIM.search(line):
             continue
         if line.lstrip().startswith("|"):
@@ -1396,6 +1476,29 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             has_checkable_evidence(prose_scopes[0]),
             "an unrelated paragraph's quote leaked into this paragraph's scope",
         )
+
+    def test_a_probe_results_row_is_excluded_and_the_identical_row_elsewhere_is_not(
+        self,
+    ) -> None:
+        # IMPL-19 (`…-2350.md#IV-06`): a probe row's byte-exact `payload_new` can
+        # reproduce this exact defect phrasing on purpose — that is the historical
+        # string `references/review-lifecycle.md` requires be written verbatim, not an
+        # unevidenced claim. Non-vacuous both ways: the row sitting under
+        # `## Probe results` yields no scope at all, while the identical row moved to an
+        # unrelated `## ` heading still yields one scope, and that scope still fails
+        # `has_checkable_evidence` — proving the exclusion is scoped to the section
+        # rather than to the phrase.
+        row = (
+            "| P1 | target.txt | `GUARD\\n` | `sh probe.sh` | refused | measurement "
+            "only — nothing changed; measurement recorded |"
+        )
+        probe_section = f"## Probe results\n\n{row}\n\n## Handoff\n"
+        self.assertEqual(confirmation_claim_scopes(probe_section), [])
+
+        elsewhere = f"## Card results\n\n{row}\n\n## Handoff\n"
+        other_scopes = confirmation_claim_scopes(elsewhere)
+        self.assertEqual(len(other_scopes), 1, other_scopes)
+        self.assertFalse(has_checkable_evidence(other_scopes[0]))
 
 
 # --- absolute line ranges in `## Expected effects` readers ---------------------------
