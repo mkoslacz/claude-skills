@@ -181,10 +181,20 @@ For each point in the Definition of Done:
 - [ ] not met — describe what's missing
 
 #### 2c. Tests
-- Do the tests from the "Test scenarios" section exist
-- Do they cover unit / integration / e2e as specified in the card
-- Do the tests PASS (run if possible: `npm test`, `pytest`, etc.)
-- Are the edge cases from the card covered by tests
+- Do the tests from the "Test scenarios" section exist, cover unit / integration / e2e as specified in the card, and cover the card's edge cases
+- Do the tests PASS (run if possible: `npm test`, `pytest`, etc.) — redirect the run to a file and read the **exit code** and the **failure block** from that file, never grepping a live pipe, whose interleaved output splits result lines and reports a clean run that failed. A runner already writing a results file needs no redirect; read it the same way.
+- **Can they fail?** Existence plus a green run is the control that already failed: a test that exists, passes and cannot be reddened satisfies both. Sample and measure.
+
+**The falsifiability sample — mandatory for every card this pass walks.** With `A` = the card's new
+or changed assertions, sample `ceil(sqrt(A))` of them, never fewer than 1 while `A > 0`, and record
+four parts: the **sample** (which assertions, out of `A`), the **mutation** (the byte-exact product
+change per sampled assertion), the **reddened set** (that run's own measured set difference, never a
+prediction), and the **restoration** (the tree byte-identical afterwards). Use the
+`## MUTATION-PROBE WORKSPACE` CLI above, never a hand-rolled driver, and write one
+`## Falsifiability samples` row per walked card.
+
+- `A = 0` — a documentation-only card with nothing to mutate — is a **recorded zero**: the row says `0` and names why. A walked card with **no row** is a *skipped* sample, never a passed one; the row set is derivable from `## Card verification`, so a third party sees the skip without rerunning anything.
+- A sampled mutation that reddens nothing is a finding **about that test**, not a failed verification step: the card keeps the outcome its DoD earns, and the inert assertion becomes an `IV-nn` row.
 
 #### 2d. Layer and architecture
 - Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
@@ -316,6 +326,7 @@ checks without re-running the work.
 | Tests required | N |
 | Tests existing | N (X%) |
 | Tests passing | N / N |
+| Falsifiability samples recorded | N of N walked cards |
 | Branch coverage (changed files) | X% (or N/A) |
 | Mutation score (changed files) | X% (or N/A) |
 | New findings (holistic audit) | N |
@@ -362,6 +373,17 @@ baseline and its exact invocation, not only `ran=`. A set read from staged or un
 moves with the index, so name what was staged — staging this report changes the tree the row was
 measured on.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
+
+## Falsifiability samples
+
+| Card | `A` | Sampled | Mutation (old → new) | Reddened (set difference) | Restored |
+|------|-----|---------|----------------------|---------------------------|----------|
+| `docs/impl-guides/{guide}.md#IMPL-01` | 9 | 3 — `test_a`, `test_b`, `test_c` | `src/foo.ts:42` `>=` → `>` | `test_a` | byte-identical |
+| `docs/impl-guides/{guide}.md#IMPL-02` | 0 | 0 — documentation-only card, nothing to mutate | — | — | — |
+
+One row per card whose `## Card verification` outcome is not `not checked` — that table derives the
+expected row set, so a **missing row reads as a skipped sample, not a passed one**. `Reddened` is
+this run's own measured set difference, never a prediction.
 
 ---
 
@@ -512,7 +534,7 @@ a colon here makes the checker demand a source finding for a heading that is onl
 ## GUIDELINES
 
 - **Verify the CODE, not declarations.** Don't trust a "TODO: done" comment — check the code exists.
-- **Run the tests** — run its test runner (`npm test`, `pytest`, `go test ./...`, `cargo test`); real results beat guesses.
+- **Run the tests** — run its test runner (`npm test`, `pytest`, `go test ./...`, `cargo test`) into a file, read the exit code and failure block from it, never a live pipe (2c); real results beat guesses.
 - **Don't generate false findings** — validation existing in a different file than the card suggested is not a finding.
 - **Severity must be realistic** — a missing edge-case test is ⚠️, not ❌; missing auth on a public endpoint is ❌.
 - **Only emitted target IV lineage is input for impl-guide** — ordinary dirty rows route back to

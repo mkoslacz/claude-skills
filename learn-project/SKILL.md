@@ -233,6 +233,11 @@ read-only, build, lint, and test commands that stay inside the working tree. Do 
 documented deploy, migration, destructive command, credential-requiring command, or command that
 writes outside the tree; record it in `gaps[]` with the exact safety reason.
 
+Redirect each run to a file and read its **exit code** and the **failure block** from that file;
+never grep a live pipe, whose interleaved output splits result lines mid-token and reports a clean
+run that in fact failed. A runner that already writes a results file needs no redirect; the reading
+rule still applies to it.
+
 A command that does not work today is a finding, not a list entry.
 
 Route every failed or safely unexecuted command to both destinations: add a `gaps[]` entry naming
