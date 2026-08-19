@@ -250,6 +250,10 @@ carries a worked findings row and its matching effects row.
   refuses all three before measuring anything, restores the working tree from a pre-run snapshot,
   and reports the reddened set as a difference against that same command's baseline. The author
   specifies; whoever integrates the round runs it.
+- Specs batched into one probe run must target disjoint assertions: no two specs in the same
+  invocation may predict the same reddened test. An attribution a batch leaves ambiguous — two
+  specs' predicted sets overlap, or the reddened set does not resolve to a single spec — is settled
+  by re-running each mutation alone, never by reasoning about which one caused it.
 - Mutation probes follow `## Managed mutation-probe worktrees`; the shared working directory is
   never their mutable checkout. The helper's per-command symlink configuration keeps tracked links
   functional without changing shared Git configuration.
