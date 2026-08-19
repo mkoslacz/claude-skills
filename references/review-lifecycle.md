@@ -28,8 +28,9 @@ and an unmet effect opens a new finding rather than mutating an earlier outcome.
 ## Canonical rows
 
 Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
-stable ID, one of the ten `FINDING_TOKEN` prefixes below (`references/finding_guard.py`, not
-retyped from memory); details may follow elsewhere, but only this table creates finding identity.
+stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, `OP-nn`,
+or `EFF-nn`. The table expands each, derived from `FINDING_TOKEN` (`references/finding_guard.py`)
+and not retyped; details may follow elsewhere, but only this table creates finding identity.
 `IMPL-nn` and two look-alikes are listed for contrast — none of the three is a finding class.
 
 | Prefix | Expansion | Emitting skill | Guard-tracked |
