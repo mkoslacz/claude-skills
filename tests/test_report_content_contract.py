@@ -16,6 +16,7 @@ than one artifact class — and each carries its own docstring below.
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 import unittest
@@ -2645,6 +2646,944 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
             )
         finally:
             globals()["total_cards_disagrees"] = original
+
+
+# --- IMPL-02: the `## Probe results` table a report claiming probes must carry --------
+#
+# `…-0202.md#IV-02`: the 2235 round's implementation report asserts in prose "43 probes,
+# 43 restores verified byte-identical, no `refused`" and carries no `## Probe results`
+# table at all. Six cards of that guide required a revert probe in their own Definition
+# of done and two required the reddened set to be *recorded*; the evidence was pointed at
+# "each workstream's own section of the wave transcript", which is not a committed
+# artifact. No third party can re-run, audit or contradict any of the 43, and the
+# verification built six probes of its own instead. Nothing detected it: `finding_guard.py`
+# does not read the section, and the only tests that mention it
+# (`test_lightweight_contract.py`, `test_skill_behaviour.py`) assert the *template* text in
+# `start-impl/SKILL.md` — no assertion anywhere opened a report to see whether the table
+# that template mandates ever arrived.
+#
+# Same four-vector defense as `ChainHeadInImplementationReportsTests`,
+# `SourceIntegrityGitResidueInImplementationReportsTests` and
+# `TotalCardsAgreesWithCardResultsInImplementationReportsTests` above:
+#
+#   subject set  Derived from `tracked_markdown_records()`, narrowed by the same
+#                `-impl-report-\d{8}-\d{4}\.md$` role shape and `docs/impl-guides/`
+#                prefix, then narrowed again to the reports that **claim** probe
+#                evidence. A report that ran no probe owes no table and is not a
+#                subject — the template says so itself ("omit the whole section when no
+#                card specified one — most do not"), so the claim is what creates the
+#                obligation. Never a literal list of report paths.
+#   boundary     `PROBE_TABLE_RULE_COMMIT` is `25eeead`, the commit that added the one
+#                report `IV-02` measured, not this round's own base. It is an ancestor of
+#                HEAD, and `test_the_boundary_commit_is_minimal_and_cannot_drift_forward`
+#                derives — rather than asserts in prose — that its own parent would strand
+#                that immutable violator post-boundary with no legal repair. That test is
+#                the lock on both directions: moved earlier, the main sweep reddens on an
+#                unrepairable report; moved later, no violator is stranded at the parent
+#                and the minimality assertion reddens.
+#   exception    A real, empty-today waiver map with a **bijection** against the live
+#                post-rule violator set, not the "deliberately absent" stance the three
+#                siblings take. Emptying it once an entry exists fails, and an entry the
+#                corpus no longer justifies fails too; each entry identifies the defect
+#                exactly by the header it measured, so a waiver cannot widen to absorb a
+#                second defect in the same file.
+#   remedy       A new defect is fixed in the report before it is committed — the report
+#                is staged, so `tracked_markdown_records()` already sees it while
+#                `paths_added_before` does not. Once committed the report is immutable and
+#                only a finding plus a waiver entry are legal.
+#
+# What "claims probe evidence" means, and why every leg of it is derived rather than
+# typed here. A claim has three admitted shapes:
+#
+#   1. an **identity** — a `PROBE-<id>` token, whose prefix is read out of the first cell
+#      of the template's own example row. A probe identifier exists only because probe
+#      rows exist; nothing else in an implementation report is keyed that way.
+#   2. the **term the lifecycle contract defines for the artifact**, read out of the
+#      `references/review-lifecycle.md` bullet that defines it ("the admissible form is
+#      the revert probe:").
+#   3. the **outcome word that same contract uses for what a probe produces**, read out of
+#      its "the predicted reddened test set" clause.
+#
+# Neither 2 nor 3 is a phrase this file chose. Both are extracted at read time from the
+# contract that owns the vocabulary, so a rename there moves this guard with it and a
+# deletion there fails it loudly instead of silently emptying the subject set. Three
+# candidate legs were measured against the 71 tracked implementation reports and
+# rejected: the bare word "probe", which the report template also spends on
+# `Managed-probe capacity evidence` and which therefore appears in every report; the
+# mandated column heads `Target` and `Payload`, ordinary enough that 24 and 17 of the 39
+# tableless reports use them for something else; and a backticked verdict from the
+# template's own `Verdicts:` line, because a report recording that a managed-worktree
+# allocation was `refused` claims no probe.
+#
+# The table is read by its **columns**, never by its heading alone: `IV-02`'s complaint is
+# that target, byte-exact payload, command, verdict and reddened set were unavailable to a
+# third party, and a heading over a two-column table supplies none of them. Containment
+# rather than equality — every mandated label must be present, and a report adding a
+# column of its own is not the defect `IV-02` named. Measured pre-rule: 7 committed
+# reports carry a four-column `Probe | Card | Verdict | Reddened (set difference)` table,
+# which is exactly the shape that drops the payload and the command.
+PROBE_TABLE_RULE_COMMIT = "25eeead"
+PROBE_TABLE_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+PROBE_RESULTS_HEADING = "## Probe results"
+START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
+LIFECYCLE_CONTRACT = ROOT / "references" / "review-lifecycle.md"
+GOAL_LOOP_CONTRACT = ROOT / "references" / "goal-loop.md"
+# The fenced implementation-report template, located by its own first line. Anchoring
+# there rather than on the first `## Probe results` in the file is load-bearing: the
+# skill's Step 4 prose names the same heading while describing managed-probe owners, and
+# reading that occurrence would derive the mandated columns from prose that has none.
+REPORT_TEMPLATE_ANCHOR = "# Implementation Report — {guide name}"
+PROBE_TEMPLATE_ROW = re.compile(r"^\|\s*`([A-Za-z][A-Za-z0-9]*)-[0-9A-Za-z]+`\s*\|")
+# The two clauses of `references/review-lifecycle.md` that name the vocabulary. Each is a
+# search, never a constant: no match means the contract has moved and the derivation
+# refuses instead of returning an empty subject set.
+LIFECYCLE_PROBE_TERM = re.compile(r"the admissible form is the ([a-z]+ probe):")
+LIFECYCLE_REDDENED_TERM = re.compile(r"the predicted ([a-z]+) test set")
+
+# Measured at `ea3989d` with the functions below: of 71 tracked implementation reports,
+# 47 claim probe evidence and 26 of those 47 do not carry every mandated column — 15 with
+# no `## Probe results` section at all, 11 with a narrower table. All 26 predate
+# `PROBE_TABLE_RULE_COMMIT`. Floors, not equalities, for the reason
+# `PRE_RULE_TOTAL_CARDS_REPORT_FLOOR` records above: the pre-rule set is frozen (a commit
+# made today can never be an ancestor of `25eeead`), so what a floor still catches is a
+# parser — here, a *derivation* — that quietly stops matching.
+PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 47
+PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 26
+PROBE_TABLE_MEASURED_REPORT = (
+    "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-"
+    "impl-report-20260819-0109.md"
+)
+
+# Empty today because the post-rule subject set is empty today, and live the moment it is
+# not: `test_every_recorded_probe_waiver_still_names_a_live_defect` asserts the bijection
+# in both directions, so emptying this map with a real violator present fails, and an
+# entry whose report has become compliant, been renamed, or fallen pre-rule fails too.
+# `columns` is the exact header the waived report carries — `none` when it carries no
+# `## Probe results` table — so an entry identifies one measured defect rather than
+# excusing a file.
+PROBE_TABLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
+
+
+@functools.cache
+def probe_results_template_section() -> str:
+    """The `## Probe results` block of `start-impl/SKILL.md`'s report template."""
+    text = START_IMPL_SKILL.read_text(encoding="utf-8")
+    template_at = text.index(REPORT_TEMPLATE_ANCHOR)
+    section_at = text.index(PROBE_RESULTS_HEADING, template_at)
+    end_at = text.index("\n## ", section_at + 1)
+    return text[section_at:end_at]
+
+
+def _header_cells(row: str) -> tuple[str, ...]:
+    """The cells of one Markdown table row, stripped of the outer pipes."""
+    return tuple(cell.strip() for cell in row.strip().strip("|").split("|"))
+
+
+@functools.cache
+def mandated_probe_columns() -> tuple[str, ...]:
+    """The column labels the report template's `## Probe results` table mandates."""
+    for line in probe_results_template_section().splitlines():
+        if line.startswith("|"):
+            return _header_cells(line)
+    raise AssertionError(
+        f"{START_IMPL_SKILL}: the `## Probe results` template carries no table header; "
+        "the mandated columns cannot be derived and this guard has no subject"
+    )
+
+
+@functools.cache
+def probe_identifier_pattern() -> re.Pattern[str]:
+    """`PROBE-<id>`, with the prefix read out of the template row's own first cell."""
+    for line in probe_results_template_section().splitlines():
+        match = PROBE_TEMPLATE_ROW.match(line)
+        if match:
+            prefix = re.escape(match.group(1))
+            return re.compile(rf"\b{prefix}-[0-9A-Za-z][0-9A-Za-z._-]*\b")
+    raise AssertionError(
+        f"{START_IMPL_SKILL}: the `## Probe results` template carries no example row, "
+        "so the probe-identifier shape cannot be derived"
+    )
+
+
+@functools.cache
+def revert_probe_terms() -> tuple[str, str]:
+    """The probe noun phrase and its outcome word, read out of the lifecycle contract.
+
+    Both come from the bullets of `references/review-lifecycle.md` that *define* the
+    revert probe, normalized through a whitespace join first because a Markdown soft
+    wrap splits either clause across two source lines. A clause that no longer resolves
+    raises rather than returning a default: this vocabulary is the whole subject set, and
+    a silent empty derivation is the failure mode this guard exists to make impossible.
+    """
+    text = " ".join(LIFECYCLE_CONTRACT.read_text(encoding="utf-8").split())
+    noun = LIFECYCLE_PROBE_TERM.search(text)
+    outcome = LIFECYCLE_REDDENED_TERM.search(text)
+    if noun is None or outcome is None:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the revert-probe definition no longer carries the "
+            "clauses this guard derives its vocabulary from; move the derivation with "
+            "the contract rather than typing the words here"
+        )
+    return noun.group(1), outcome.group(1)
+
+
+@functools.cache
+def probe_claim_patterns() -> tuple[re.Pattern[str], ...]:
+    """The three admitted shapes of a probe-evidence claim, each derived at read time."""
+    noun, outcome = revert_probe_terms()
+    spaced = noun.replace(" ", r"\s+")
+    return (
+        probe_identifier_pattern(),
+        re.compile(rf"\b{spaced}s?\b", re.IGNORECASE),
+        re.compile(rf"\b{outcome}\b", re.IGNORECASE),
+    )
+
+
+def probe_evidence_claims(text: str) -> list[str]:
+    """Every span by which `text` claims revert-probe evidence of its own run."""
+    found: list[str] = []
+    for pattern in probe_claim_patterns():
+        found.extend(pattern.findall(text))
+    return found
+
+
+def claims_probe_evidence(text: str) -> bool:
+    return bool(probe_evidence_claims(text))
+
+
+def report_probe_columns(text: str) -> tuple[str, ...]:
+    """The header cells of `text`'s own `## Probe results` table, `()` when it has none.
+
+    The heading is matched on its stripped line so a trailing space does not hide a real
+    table, and the scan stops at the next `## ` heading so a later table cannot stand in
+    for a section the report never wrote.
+    """
+    lines = text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.strip() == PROBE_RESULTS_HEADING
+        ),
+        None,
+    )
+    if start is None:
+        return ()
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.startswith("|"):
+            return _header_cells(line)
+    return ()
+
+
+def probe_table_violates(text: str) -> bool:
+    """Whether `text` claims probe evidence without carrying every mandated column.
+
+    False for a report that claims none: the template's own rule is that the section is
+    omitted when no card specified a probe, so a report that ran none owes no table.
+    """
+    if not claims_probe_evidence(text):
+        return False
+    carried = report_probe_columns(text)
+    return any(column not in carried for column in mandated_probe_columns())
+
+
+def rendered_probe_columns(text: str) -> str:
+    """A report's carried probe columns as one waiver-comparable string."""
+    carried = report_probe_columns(text)
+    return " | ".join(carried) if carried else "none"
+
+
+class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
+    """IMPL-02 (`…-0202.md#IV-02`): a tracked post-rule implementation report that claims
+    revert-probe evidence must carry the `## Probe results` table its own template
+    mandates, with every one of that template's columns.
+
+    What makes a report a subject, and why. The role-name shape
+    `-impl-report-YYYYMMDD-HHMM.md` under `docs/impl-guides/` selects the artifact class,
+    exactly as `NamedModelInReportsTests` does; a **claim** of probe evidence in that
+    report's own text selects the obligation. Claiming is the right trigger rather than,
+    say, the guide's card set, because the report template makes the section conditional
+    in precisely those words — "omit the whole section when no card specified one" — so a
+    report that ran no probe is not defective for carrying no table, while one that says
+    it ran 43 and shows none has published an unfalsifiable claim, which is the whole of
+    `IV-02`. The claim vocabulary is derived from the two contracts that own it —
+    `start-impl/SKILL.md` for the probe-identifier shape and the mandated columns,
+    `references/review-lifecycle.md` for the term and its outcome word — so this file
+    holds no phrase list of its own to go stale. See the module-level comment above
+    `PROBE_TABLE_RULE_COMMIT` for the boundary, the waiver bijection, and the three
+    candidate legs that were measured and rejected.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Post-rule and pre-rule reports, each as `(path, full report text)`, for every
+        tracked implementation report that claims probe evidence. A report claiming none
+        is skipped, never failed."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(PROBE_TABLE_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {PROBE_TABLE_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, str]] = []
+        pre: list[tuple[str, str]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not PROBE_TABLE_REPORT_ROLE.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            if not claims_probe_evidence(text):
+                continue  # claimed nothing, owes nothing: not this rule's subject
+            (pre if record in before else post).append((record, text))
+        return post, pre
+
+    def test_no_post_rule_report_claims_a_probe_without_the_mandated_table(
+        self,
+    ) -> None:
+        # Vacuous on the tree committed today — the post-rule set is empty, so all
+        # non-vacuity comes from the frozen pre-rule corpus below plus the two mutation
+        # probes. The first real post-rule subject is this round's own implementation
+        # report, the moment it is staged: `paths_added_before` sees only committed adds
+        # while `tracked_markdown_records()` reads `git ls-files`. That is the intended
+        # first bite, not an accident.
+        post, _ = self.reports()
+        for record, text in post:
+            waiver = PROBE_TABLE_EXCEPTIONS.get(record)
+            if waiver is not None and waiver.get("columns") == rendered_probe_columns(
+                text
+            ):
+                continue
+            with self.subTest(report=record):
+                missing = [
+                    column
+                    for column in mandated_probe_columns()
+                    if column not in report_probe_columns(text)
+                ]
+                self.assertEqual(
+                    missing,
+                    [],
+                    f"{record}: claims revert-probe evidence "
+                    f"({sorted(set(probe_evidence_claims(text)))[:4]}) but its "
+                    f"`{PROBE_RESULTS_HEADING}` table is missing {missing} — a claim "
+                    "no third party can re-run, audit or contradict",
+                )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_PROBE_CLAIM_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) claiming probe evidence, "
+            f"below the {PRE_RULE_PROBE_CLAIM_REPORT_FLOOR} measured — the claim "
+            "derivation has stopped matching and this guard is reading nothing",
+        )
+        violating = {record for record, text in pre if probe_table_violates(text)}
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the probe-table "
+            f"rule, below the {PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR} measured — "
+            "neither the derivation nor its boundary gate is doing anything "
+            "measurable",
+        )
+        # The report `IV-02` names directly, pinned exactly so a rename or a move that
+        # coincidentally left the counts unchanged still reddens here.
+        self.assertIn(PROBE_TABLE_MEASURED_REPORT, violating)
+        self.assertEqual(
+            rendered_probe_columns(dict(pre)[PROBE_TABLE_MEASURED_REPORT]),
+            "none",
+            "the report IV-02 measured now carries a probe table; it is committed and "
+            "immutable, so this can only mean the reader has moved",
+        )
+        leaked = {record for record, text in post if probe_table_violates(text)}
+        self.assertEqual(
+            leaked,
+            set(PROBE_TABLE_EXCEPTIONS),
+            "a post-rule report claims probe evidence without the mandated table and "
+            "no waiver records it",
+        )
+
+    def test_every_recorded_probe_waiver_still_names_a_live_defect(self) -> None:
+        # A bijection against the corpus, not a loop over the constant: a loop passes
+        # every iteration it runs and so stays green on an emptied map, which is one of
+        # the four recorded ways this class of guard has been defanged. Empty today
+        # because the post-rule violator set is empty today; both directions are live
+        # the moment either changes.
+        post, _ = self.reports()
+        text_by_report = dict(post)
+        justified = {record for record, text in post if probe_table_violates(text)}
+        self.assertEqual(
+            sorted(set(PROBE_TABLE_EXCEPTIONS) - justified),
+            [],
+            "a recorded waiver the corpus no longer justifies: its report now carries "
+            "the mandated columns, is missing, renamed, or outside the post-rule "
+            "subject set. Remove the PROBE_TABLE_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(PROBE_TABLE_EXCEPTIONS)),
+            [],
+            "a committed report claims probe evidence without the mandated table and "
+            "no waiver records the carry-forward defect; fix it before it is "
+            "committed, or record it with the finding that carries it forward",
+        )
+        for record, waiver in PROBE_TABLE_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertEqual(
+                    set(waiver),
+                    {"columns", "reason", "finding"},
+                    f"{record}: probe-table waiver has an unexpected shape",
+                )
+                self.assertTrue(
+                    waiver["columns"].strip(),
+                    f"{record}: blank waived column record — a waiver must identify "
+                    "the header it measured, `none` when there is no table",
+                )
+                self.assertEqual(
+                    waiver["columns"],
+                    rendered_probe_columns(text_by_report[record]),
+                    f"{record}: the waiver does not identify the report's current "
+                    f"`{PROBE_RESULTS_HEADING}` header exactly",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, _, finding_id = waiver["finding"].partition("#")
+                source = ROOT / finding_path
+                self.assertTrue(
+                    source.is_file(), f"{record}: {finding_path} does not exist"
+                )
+                self.assertIn(
+                    finding_id,
+                    source.read_text(encoding="utf-8"),
+                    f"{record}: {finding_path} carries no {finding_id} row",
+                )
+
+    def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
+        # The boundary's own lock, derived rather than argued in a comment. It must be
+        # exactly the commit that added the newest violator: one commit earlier strands
+        # that immutable report post-boundary with no legal repair (which the main sweep
+        # would then redden on), and any later commit strands nothing at its parent and
+        # reddens here. Both directions of "move the boundary commit" — one of the four
+        # recorded ways this class of guard has been defanged — are closed by the pair.
+        self.assertIsNotNone(
+            git_output("merge-base", "--is-ancestor", PROBE_TABLE_RULE_COMMIT, "HEAD"),
+            f"{PROBE_TABLE_RULE_COMMIT} is not an ancestor of HEAD",
+        )
+        post, pre = self.reports()
+        earlier = paths_added_before(f"{PROBE_TABLE_RULE_COMMIT}^")
+        if earlier is None:
+            self.skipTest(
+                f"{PROBE_TABLE_RULE_COMMIT}^ does not resolve here; the boundary's "
+                "minimality cannot be derived"
+            )
+        stranded = sorted(
+            record
+            for record, text in pre + post
+            if record not in earlier and probe_table_violates(text)
+        )
+        self.assertNotEqual(
+            stranded,
+            [],
+            f"moving the boundary to {PROBE_TABLE_RULE_COMMIT}^ would strand no "
+            "immutable violator, so this boundary is later than the newest defect it "
+            "excuses — it must be exactly the commit that added that report",
+        )
+        self.assertIn(PROBE_TABLE_MEASURED_REPORT, stranded)
+
+    def test_the_derivation_is_read_from_the_contracts_that_own_it(self) -> None:
+        # The vocabulary is not typed here, so what this asserts is the *shape* of what
+        # the two contracts yield, never the words themselves — an assertion listing the
+        # words would reintroduce the phrase list the derivation exists to avoid.
+        columns = mandated_probe_columns()
+        self.assertGreaterEqual(
+            len(columns),
+            5,
+            "the mandated probe table derives fewer than five columns; IV-02's "
+            "complaint is precisely that target, payload, command, verdict and "
+            "reddened set were unavailable",
+        )
+        self.assertEqual(
+            len(set(columns)), len(columns), f"duplicate columns {columns}"
+        )
+        noun, outcome = revert_probe_terms()
+        self.assertRegex(noun, r"^[a-z]+ probe$")
+        self.assertRegex(outcome, r"^[a-z]+$")
+        self.assertEqual(len(probe_claim_patterns()), 3)
+        identifier = probe_identifier_pattern()
+        self.assertTrue(identifier.search("`PROBE-01` | card"))
+        self.assertFalse(identifier.search("a probe was run"))
+        # Every leg matches something the contracts themselves say, so no leg can be
+        # silently emptied by a rename that leaves its regex compiling.
+        for pattern in probe_claim_patterns():
+            with self.subTest(pattern=pattern.pattern):
+                self.assertTrue(
+                    pattern.search(
+                        f"`PROBE-01` recorded the {noun}'s {outcome} set difference"
+                    )
+                )
+
+    def test_the_predicate_reads_a_claim_a_full_table_and_a_narrowed_one(self) -> None:
+        # Constructed rather than read from the live corpus, so the predicate's
+        # correctness does not depend on which real reports currently exist — the same
+        # non-vacuity shape the sibling classes above use for their own predicates.
+        noun, outcome = revert_probe_terms()
+        columns = mandated_probe_columns()
+        full = (
+            f"Every card carries one {noun}.\n\n"
+            f"{PROBE_RESULTS_HEADING}\n\n"
+            f"| {' | '.join(columns)} |\n"
+            f"|{'---|' * len(columns)}\n"
+            "| `PROBE-01` | `g.md#IMPL-01` | `x.py` | `a` → `b` | `cmd` | match | "
+            "`test_x` |\n"
+        )
+        narrowed = (
+            f"Every card carries one {noun}.\n\n"
+            f"{PROBE_RESULTS_HEADING}\n\n"
+            f"| {columns[0]} | {columns[-1]} |\n"
+            "|---|---|\n"
+            "| `PROBE-01` | `test_x` |\n"
+        )
+        prose_claim = (
+            f"43 {noun}s, 43 restores verified byte-identical; the {outcome} sets are "
+            "in each workstream's own section of the wave transcript.\n"
+        )
+        no_claim = (
+            "- **Total cards:** 3\n\n## Card results\n\n"
+            "| `docs/impl-guides/g.md#IMPL-01` | implemented | `abc123` |\n"
+        )
+        later_table = (
+            f"A {noun} ran.\n\n{PROBE_RESULTS_HEADING}\n\n"
+            "## Deviations from plan\n\n"
+            f"| {' | '.join(columns)} |\n"
+        )
+
+        self.assertFalse(probe_table_violates(full))
+        self.assertTrue(probe_table_violates(narrowed))
+        self.assertTrue(probe_table_violates(prose_claim))
+        self.assertFalse(probe_table_violates(no_claim))
+        self.assertTrue(
+            probe_table_violates(later_table),
+            "a table under a later heading stood in for the section the report never "
+            "wrote",
+        )
+        self.assertEqual(claims_probe_evidence(no_claim), False)
+        self.assertEqual(rendered_probe_columns(prose_claim), "none")
+        self.assertEqual(rendered_probe_columns(full), " | ".join(columns))
+
+    def test_weakening_the_claim_derivation_is_visible_on_the_regression_proof(
+        self,
+    ) -> None:
+        # The card's own revert probe, in permanent form: drop the two contract-derived
+        # legs so only the `PROBE-<id>` identity survives, and the report `IV-02`
+        # measured — which names no probe id — leaves the subject set entirely. Both
+        # floors and the pinned report must redden; a guard whose subject set can be
+        # narrowed silently is the failure this whole section exists to prevent.
+        original = probe_claim_patterns
+        globals()["probe_claim_patterns"] = lambda: (probe_identifier_pattern(),)
+        try:
+            post, pre = ProbeResultsTableInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).reports()
+            self.assertNotIn(PROBE_TABLE_MEASURED_REPORT, dict(pre))
+            result = unittest.TestResult()
+            ProbeResultsTableInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "narrowing the claim derivation to the identity leg left the pre-rule "
+                "regression proof green",
+            )
+        finally:
+            globals()["probe_claim_patterns"] = original
+
+    def test_removing_the_predicate_is_visible_on_the_regression_proof(self) -> None:
+        # The companion mutation the three sibling classes above each carry: neutering
+        # the predicate so it never flags a violation must redden the test that claims
+        # the rule is load-bearing.
+        original = probe_table_violates
+        globals()["probe_table_violates"] = lambda text: False
+        try:
+            result = unittest.TestResult()
+            ProbeResultsTableInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "neutering probe_table_violates left the pre-rule regression proof "
+                "green",
+            )
+        finally:
+            globals()["probe_table_violates"] = original
+
+
+# --- IMPL-03: the five Goal-tuple labels an implementation report must carry ----------
+#
+# `…-0202.md#IV-03`: `impl-verify`'s invocation contract requires the guide, the Goal doc
+# and the implementation report to agree byte-for-byte on a five-value tuple and to fail
+# closed on missing evidence. The 2235 round's report omitted three of the five and
+# carried `Runtime profile: default` in place of the last, so only two of five could be
+# compared. Nothing present contradicted the package, which is the only reason the
+# verification was not blocked — a fail-closed contract that happens not to bite is still
+# a contract nobody enforced.
+#
+# This guard checks the **labels**, never their values. Value agreement is `impl-verify`'s
+# own job, and duplicating it here would put two authorities on one rule — the second of
+# which would be a test file, silently overriding a skill that can see the Goal package
+# and the guide while this file can see neither.
+#
+# Same four vectors, and it reuses `IMPL-02`'s machinery above rather than re-deriving it:
+# `paths_added_before` for the boundary, the same role-name shape for the class, the same
+# waiver bijection, and the same boundary-minimality lock.
+#
+#   subject set  Every tracked `-impl-report-YYYYMMDD-HHMM.md` under `docs/impl-guides/`.
+#                Unlike `IMPL-02` there is no second narrowing: the tuple is mandatory for
+#                every implementation report the loop produces, so a report carrying none
+#                of it is the defect rather than a different rule's subject.
+#   boundary     `GOAL_TUPLE_RULE_COMMIT` is `25eeead` — the same commit, because the same
+#                report is the newest violator of both rules. Its minimality is derived,
+#                not asserted in prose.
+#   exception    An empty-today waiver map under the same bijection, each entry naming the
+#                exact labels its report is missing.
+#   remedy       Fixed in the report before it is committed; afterwards, a finding plus a
+#                waiver entry.
+#
+# The tuple's membership is derived, not typed: `references/goal-loop.md` owns the
+# contract and states it in one sentence — "treat … as one five-value tuple" — which is
+# parsed for the labels and then cross-checked against that same file's Goal-doc template,
+# where each label appears as its own bold field. Two independent readings of one contract
+# have to agree before this guard admits a label, so a split that silently produced four
+# labels, or six, fails instead of narrowing the rule.
+GOAL_TUPLE_RULE_COMMIT = "25eeead"
+GOAL_TUPLE_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+GOAL_TUPLE_DECLARATION = re.compile(r"treat (.+?) as one five-value tuple")
+GOAL_TUPLE_SEPARATOR = re.compile(r",\s*(?:and\s+)?")
+
+# Measured at `ea3989d`: 71 tracked implementation reports, 54 of them missing at least
+# one Goal-tuple field, all 54 pre-rule. Floors for the reason recorded above; the
+# violation floor is what catches a field reader that stops matching a form the corpus
+# really uses — the measured report writes its fields as top-level `**Label:**` lines
+# rather than as list bullets, and a bullet-only reader scores it 0 of 5 instead of the
+# 2 of 5 `IV-03` measured.
+PRE_RULE_GOAL_TUPLE_REPORT_FLOOR = 71
+PRE_RULE_GOAL_TUPLE_VIOLATION_FLOOR = 54
+GOAL_TUPLE_MEASURED_REPORT = PROBE_TABLE_MEASURED_REPORT
+GOAL_TUPLE_MEASURED_MISSING = ("First guide", "Severity floor", "Start profile")
+
+GOAL_TUPLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
+
+
+@functools.cache
+def goal_tuple_labels() -> tuple[str, ...]:
+    """The five tuple labels, read out of `references/goal-loop.md` twice over.
+
+    The declaring sentence supplies membership and order; the Goal-doc template in the
+    same file has to carry every label it yields as a bold field, or the derivation
+    refuses. Whitespace is normalized first because the declaring sentence soft-wraps
+    mid-tuple, and a line-at-a-time read would see three labels rather than five.
+    """
+    raw = GOAL_LOOP_CONTRACT.read_text(encoding="utf-8")
+    declaration = GOAL_TUPLE_DECLARATION.search(" ".join(raw.split()))
+    if declaration is None:
+        raise AssertionError(
+            f"{GOAL_LOOP_CONTRACT}: the five-value tuple is no longer declared in the "
+            "sentence this guard derives its membership from"
+        )
+    labels = tuple(
+        label.strip()
+        for label in GOAL_TUPLE_SEPARATOR.split(declaration.group(1))
+        if label.strip()
+    )
+    unrendered = [label for label in labels if f"**{label}:**" not in raw]
+    if unrendered or not labels:
+        raise AssertionError(
+            f"{GOAL_LOOP_CONTRACT}: {unrendered or 'no label'} derived from the tuple "
+            "declaration is not a field of the Goal-doc template in that same file; "
+            "the two readings disagree, so the membership cannot be trusted"
+        )
+    return labels
+
+
+@functools.cache
+def goal_tuple_field_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """One field matcher per derived label.
+
+    A field is a line opening with the bold label, optionally as a list bullet: the
+    corpus writes both `- **Goal doc:** …` and top-level `**Goal doc:** …`, and both are
+    the field. A label named mid-sentence is prose about the contract, not a value that
+    `impl-verify` can compare, so the match is anchored at the start of the line.
+    """
+    return tuple(
+        (
+            label,
+            re.compile(
+                rf"^\s*(?:[-*]\s+)?\*\*{re.escape(label)}:?\*\*",
+                re.IGNORECASE | re.MULTILINE,
+            ),
+        )
+        for label in goal_tuple_labels()
+    )
+
+
+def missing_goal_tuple_labels(text: str) -> list[str]:
+    """The derived tuple labels `text` carries no field for, in the contract's order."""
+    return [
+        label
+        for label, pattern in goal_tuple_field_patterns()
+        if not pattern.search(text)
+    ]
+
+
+def goal_tuple_failure_message(record: str, missing: list[str]) -> str:
+    """The failure a reader of this guard gets: which labels, and in which file.
+
+    Named rather than inlined so the message contract `IV-03`'s recommendation asks for
+    is itself assertable without a post-boundary report to fail against.
+    """
+    return (
+        f"{record}: the implementation report carries no field for "
+        f"{', '.join(missing)} — `impl-verify` compares the five-value Goal tuple "
+        "byte-for-byte and fails closed on missing evidence, so an absent label is an "
+        "uncomparable coordinate rather than an agreeing one"
+    )
+
+
+class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
+    """IMPL-03 (`…-0202.md#IV-03`): every tracked post-rule implementation report carries
+    a field for each of the five Goal-tuple labels.
+
+    What makes a report a subject, and why. The same role-name shape and
+    `docs/impl-guides/` prefix as `NamedModelInReportsTests`, with no second narrowing:
+    `start-impl/SKILL.md`'s report template lists all five as mandatory Summary fields and
+    `impl-verify` refuses to compare what is absent, so every implementation report owes
+    all five and a report carrying none of them is the defect rather than an artifact of a
+    different class. Only the labels are read — the values are `impl-verify`'s authority,
+    and a second one here would silently outrank it. See the module-level comment above
+    `GOAL_TUPLE_RULE_COMMIT` for the boundary, the waiver bijection, and the two-reading
+    derivation of the tuple's own membership.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Post-rule and pre-rule implementation reports, each as `(path, text)`."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(GOAL_TUPLE_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {GOAL_TUPLE_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, str]] = []
+        pre: list[tuple[str, str]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not GOAL_TUPLE_REPORT_ROLE.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            entry = (record, path.read_text(encoding="utf-8"))
+            (pre if record in before else post).append(entry)
+        return post, pre
+
+    def test_no_post_rule_report_omits_a_goal_tuple_label(self) -> None:
+        # Vacuous on the tree committed today, live the moment this round's own
+        # implementation report is staged — `paths_added_before` sees only committed
+        # adds while `tracked_markdown_records()` reads `git ls-files`.
+        post, _ = self.reports()
+        for record, text in post:
+            missing = missing_goal_tuple_labels(text)
+            waiver = GOAL_TUPLE_EXCEPTIONS.get(record)
+            if waiver is not None and waiver.get("labels") == ", ".join(missing):
+                continue
+            with self.subTest(report=record):
+                self.assertEqual(
+                    missing, [], goal_tuple_failure_message(record, missing)
+                )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_GOAL_TUPLE_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} implementation report(s), below the "
+            f"{PRE_RULE_GOAL_TUPLE_REPORT_FLOOR} measured — the role-name shape has "
+            "stopped matching and this guard is reading nothing",
+        )
+        violating = {
+            record: missing_goal_tuple_labels(text)
+            for record, text in pre
+            if missing_goal_tuple_labels(text)
+        }
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_GOAL_TUPLE_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the Goal-tuple rule, "
+            f"below the {PRE_RULE_GOAL_TUPLE_VIOLATION_FLOOR} measured — neither the "
+            "field reader nor its boundary gate is doing anything measurable",
+        )
+        # The report `IV-03` names directly, with the exact three labels it measured
+        # absent, so a field reader that drifts to a narrower or wider form reddens here
+        # rather than quietly changing what the rule means.
+        self.assertIn(GOAL_TUPLE_MEASURED_REPORT, violating)
+        self.assertEqual(
+            tuple(violating[GOAL_TUPLE_MEASURED_REPORT]),
+            GOAL_TUPLE_MEASURED_MISSING,
+        )
+        leaked = {record for record, text in post if missing_goal_tuple_labels(text)}
+        self.assertEqual(
+            leaked,
+            set(GOAL_TUPLE_EXCEPTIONS),
+            "a post-rule implementation report omits a Goal-tuple label and no waiver "
+            "records it",
+        )
+
+    def test_every_recorded_goal_tuple_waiver_still_names_a_live_defect(self) -> None:
+        # The same bijection as the probe-table waiver above, and for the same reason: a
+        # loop over the constant would stay green on an emptied map.
+        post, _ = self.reports()
+        missing_by_report = {
+            record: missing_goal_tuple_labels(text) for record, text in post
+        }
+        justified = {record for record, m in missing_by_report.items() if m}
+        self.assertEqual(
+            sorted(set(GOAL_TUPLE_EXCEPTIONS) - justified),
+            [],
+            "a recorded waiver the corpus no longer justifies: its report now carries "
+            "every Goal-tuple label, is missing, renamed, or outside the post-rule "
+            "subject set. Remove the GOAL_TUPLE_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(GOAL_TUPLE_EXCEPTIONS)),
+            [],
+            "a committed implementation report omits a Goal-tuple label and no waiver "
+            "records the carry-forward defect",
+        )
+        for record, waiver in GOAL_TUPLE_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertEqual(
+                    set(waiver),
+                    {"labels", "reason", "finding"},
+                    f"{record}: Goal-tuple waiver has an unexpected shape",
+                )
+                self.assertTrue(
+                    waiver["labels"].strip(),
+                    f"{record}: blank waived-label record — a waiver must name every "
+                    "label its report is missing, never stand in for all of them",
+                )
+                self.assertEqual(
+                    waiver["labels"],
+                    ", ".join(missing_by_report[record]),
+                    f"{record}: the waiver does not name the report's missing labels "
+                    "exactly, so it would widen as the report gained or lost one",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, _, finding_id = waiver["finding"].partition("#")
+                source = ROOT / finding_path
+                self.assertTrue(
+                    source.is_file(), f"{record}: {finding_path} does not exist"
+                )
+                self.assertIn(
+                    finding_id,
+                    source.read_text(encoding="utf-8"),
+                    f"{record}: {finding_path} carries no {finding_id} row",
+                )
+
+    def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
+        # The same two-directional lock the probe-table boundary carries above.
+        self.assertIsNotNone(
+            git_output("merge-base", "--is-ancestor", GOAL_TUPLE_RULE_COMMIT, "HEAD"),
+            f"{GOAL_TUPLE_RULE_COMMIT} is not an ancestor of HEAD",
+        )
+        post, pre = self.reports()
+        earlier = paths_added_before(f"{GOAL_TUPLE_RULE_COMMIT}^")
+        if earlier is None:
+            self.skipTest(
+                f"{GOAL_TUPLE_RULE_COMMIT}^ does not resolve here; the boundary's "
+                "minimality cannot be derived"
+            )
+        stranded = sorted(
+            record
+            for record, text in pre + post
+            if record not in earlier and missing_goal_tuple_labels(text)
+        )
+        self.assertNotEqual(
+            stranded,
+            [],
+            f"moving the boundary to {GOAL_TUPLE_RULE_COMMIT}^ would strand no "
+            "immutable violator, so this boundary is later than the newest defect it "
+            "excuses — it must be exactly the commit that added that report",
+        )
+        self.assertIn(GOAL_TUPLE_MEASURED_REPORT, stranded)
+
+    def test_the_tuple_membership_is_read_from_the_contract_that_owns_it(self) -> None:
+        # Shape, not words: an assertion listing the five labels would reintroduce the
+        # constant the derivation exists to avoid. What is pinned is that the sentence
+        # yields exactly the arity it declares and that every label it yields is a real
+        # field of the Goal-doc template in that same contract.
+        labels = goal_tuple_labels()
+        self.assertEqual(len(labels), 5, f"the declared tuple yielded {labels}")
+        self.assertEqual(len(set(labels)), len(labels), f"duplicate labels {labels}")
+        contract = GOAL_LOOP_CONTRACT.read_text(encoding="utf-8")
+        for label in labels:
+            with self.subTest(label=label):
+                self.assertRegex(label, r"^[A-Z][A-Za-z]*(?: [a-z]+)+$")
+                self.assertIn(f"**{label}:**", contract)
+        self.assertEqual(
+            tuple(label for label, _ in goal_tuple_field_patterns()), labels
+        )
+
+    def test_the_field_reader_takes_bullets_and_bold_lines_and_not_prose(self) -> None:
+        # Both directions, constructed rather than read from the live corpus. The prose
+        # case is the one that matters: a verification report discussing a missing label
+        # says its name in a sentence, and reading that as a field would score an
+        # uncomparable report compliant.
+        labels = goal_tuple_labels()
+        bulleted = "".join(f"- **{label}:** `x`\n" for label in labels)
+        bold_lines = "".join(f"**{label}:** `x`\n" for label in labels)
+        prose = (
+            "The report omits three of the five mandated fields — First guide, "
+            "Severity floor and Start profile — carrying Runtime profile: default in "
+            "place of the last.\n"
+        )
+        dropped = "".join(f"- **{label}:** `x`\n" for label in labels[:-1])
+
+        self.assertEqual(missing_goal_tuple_labels(bulleted), [])
+        self.assertEqual(missing_goal_tuple_labels(bold_lines), [])
+        self.assertEqual(missing_goal_tuple_labels(prose), list(labels))
+        self.assertEqual(missing_goal_tuple_labels(dropped), [labels[-1]])
+        # The message a reader of a real failure gets: the label and the file, which is
+        # what `IV-03`'s recommendation asks the guard to name.
+        message = goal_tuple_failure_message("docs/impl-guides/x.md", [labels[-1]])
+        self.assertIn(labels[-1], message)
+        self.assertIn("docs/impl-guides/x.md", message)
+
+    def test_removing_the_predicate_is_visible_on_the_regression_proof(self) -> None:
+        # Neutering the field reader so it never reports a missing label must redden the
+        # test that claims the rule is load-bearing — the same mutation-visibility shape
+        # the sibling classes above use for their own predicates.
+        original = missing_goal_tuple_labels
+        globals()["missing_goal_tuple_labels"] = lambda text: []
+        try:
+            result = unittest.TestResult()
+            GoalTupleLabelsInImplementationReportsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "neutering missing_goal_tuple_labels left the pre-rule regression "
+                "proof green",
+            )
+        finally:
+            globals()["missing_goal_tuple_labels"] = original
 
 
 class ReviewCycleTerminationContractTests(unittest.TestCase):
