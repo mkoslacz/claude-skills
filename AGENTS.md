@@ -1,6 +1,6 @@
 # Codex Skills
 
-This is the Codex entry point for a 20-skill, Markdown-first review toolkit. Read
+This is the Codex entry point for a 27-skill, Markdown-first review toolkit. Read
 [`CLAUDE.md`](CLAUDE.md) for full project intelligence.
 
 ## Architecture
@@ -23,11 +23,12 @@ second state store.
 | Group | Skills |
 |---|---|
 | Setup | kickstart, learn-project |
-| Review | extended-code-review, redo-code-review, latest-changes-review, product-review, ux-review, conversion-review, legal-review, vault-review |
+| Review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, product-review, ux-review, conversion-review, legal-review, vault-review |
 | Design | design-prototype |
 | Consolidation | merge-reviews, open-threads |
-| Delivery | impl-guide, start-impl, impl-verify, outcome-review, review-cycle |
-| Context | session-wrap-up, brain-memory |
+| Delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, progress-status |
+| Operator | toolkit-help, guide-me |
+| Context | session-wrap-up, handover, brain-memory, memory-curate |
 
 ## Working conventions
 

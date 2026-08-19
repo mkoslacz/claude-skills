@@ -21,6 +21,7 @@ newcomer does not have to open that file first.
 | Code review | `extended-code-review` | full, multi-area code review of the whole project |
 | Code review | `redo-code-review` | delta re-audit compared against the previous review |
 | Code review | `latest-changes-review` | fast review of just the latest changes, not the whole project |
+| Code review | `pragmatic-review` | subtractive review — whether code, guards, tests and documents deserve to exist at all |
 | Product review | `product-review` | capability and roadmap gaps |
 | Product review | `ux-review` | operability, recovery, accessibility, responsive behavior |
 | Product review | `conversion-review` | funnel and revenue mechanics |
@@ -29,13 +30,19 @@ newcomer does not have to open that file first.
 | Design | `design-prototype` | clickable, brand-accurate prototype and editable `.fig` export |
 | Consolidation | `merge-reviews` | presentation-only consolidation of explicit reports |
 | Consolidation | `open-threads` | derived snapshot of work still open in text artifacts |
+| Delivery | `operator-brief` | turn a request into a reviewable specification, then promote it to one source report |
 | Delivery | `impl-guide` | turn a review report or findings into an implementation guide |
 | Delivery | `start-impl` | execute a guide — implement its cards |
 | Delivery | `impl-verify` | independently verify an implementation against its guide |
 | Delivery | `outcome-review` | verify that a closed finding's expected effect actually landed |
 | Delivery | `review-cycle` | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
+| Delivery | `progress-status` | one read-only table locating a guide: wave, rounds, cards done of total |
+| Operator | `toolkit-help` | answer questions about the toolkit itself — which skill fits, what a lifecycle word means |
+| Operator | `guide-me` | walk the operator through pending decisions and operator-side work, with consequences |
 | Context | `session-wrap-up` | end-of-session context preservation, memory routing, CLAUDE.md handoff |
+| Context | `handover` | park unfinished work on a WIP branch and print the next session's prompt |
 | Context | `brain-memory` | read from and write to the shared operational memory (Obsidian vault) |
+| Context | `memory-curate` | index, deduplicate and reconcile the vault's `AI/` folder, by proposal only |
 
 `design-prototype` is a build skill with its own tested HTML ↔ editable `.fig` tooling. The
 review skills are Markdown procedures and load detailed area checklists only when those areas run.

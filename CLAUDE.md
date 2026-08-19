@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository is a 20-skill, review-driven toolkit for Claude Code and Codex. Review state is
+This repository is a 27-skill, review-driven toolkit for Claude Code and Codex. Review state is
 plain Markdown linked by exact paths and stable IDs. A checker reading Markdown with an implementation of
 CommonMark (`markdown-it-py`, a runtime dependency) derives the graph
 in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
@@ -97,6 +97,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 |---|---|
 | kickstart / learn-project | establish project structure and context |
 | extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
+| pragmatic-review | subtractive review: whether a thing deserves to exist at all |
 | product-review | capability and roadmap gaps |
 | ux-review | operability, recovery, accessibility, responsive behavior |
 | conversion-review | funnel and revenue mechanics |
@@ -105,10 +106,16 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | design-prototype | clickable, brand-accurate prototype and editable `.fig` export |
 | merge-reviews | presentation-only consolidation of explicit reports |
 | open-threads | derived snapshot of work still open in text artifacts |
+| operator-brief | author a reviewable specification, then promote it to one source report |
 | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
 | outcome-review | verify that a closed finding's expected effect actually landed |
 | review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
+| progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
+| toolkit-help | answer questions about the toolkit itself; starts no delivery |
+| guide-me | walk the operator through pending decisions and operator-side work, with consequences |
 | session-wrap-up / brain-memory | preserve project and personal operational context |
+| handover | park unfinished work on a WIP branch and print the next session's prompt |
+| memory-curate | index, deduplicate and reconcile the vault's `AI/` folder, by proposal only |
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
 and operable; conversion what it costs in a funnel; legal what exposure it creates; code review whether
@@ -325,7 +332,7 @@ guard.
   parses the YAML and is the first test that ever read it; migration for an existing prototype needs
   a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
   carry, which is what makes 7.0.0 breaking.
-- 20 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24. Review state is
+- 27 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
@@ -484,14 +491,16 @@ guard.
   test both halves of a two-sided change; assert constants against the artifact; validate the
   fixture and payload; record the reddened **set difference**, not a raw count. The integrator,
   not the author, executes the probe.
-- The context budget's binding family is `review`, not `design`. `design-prototype` never names
-  `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
-  move `design` at all — its own headroom is irrelevant to that file, whatever figure it currently
-  carries. Size an addition to `review-lifecycle.md` against `review`'s LIVE headroom, computed with
-  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes, load_fixture;b=load_fixture('context-budget.json')['families']['review'];print(b['ceiling_bytes']-invocation_bytes('extended-code-review'))"`
-  — the tightest of the four families the file actually reaches. The 1741 guide's own edge case
-  named `design` here and was wrong; measure with `invocation_bytes()` rather than trusting a
-  recorded rationale — this gotcha included, which is why no byte figure is inlined here any more.
+- The context budget's binding family for `references/review-lifecycle.md` is whichever of the four
+  families that file reaches has the least LIVE headroom — never `design`. `design-prototype` never
+  names the lifecycle contract on its mandatory path, so growing it cannot move `design` at all; its
+  own headroom is irrelevant to that file, whatever figure it currently carries. Which of the other
+  four binds changes from round to round: it was `review` when this gotcha was written and is
+  `memory` after IMPL-29, so derive it rather than reading a family name off this line —
+  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes, load_fixture;b=load_fixture('context-budget.json')['families'];print(sorted((s['ceiling_bytes']-invocation_bytes(s['measured_max_skill']), f, s['measured_max_skill']) for f, s in b.items() if f != 'design'))"`
+  prints every candidate's headroom, tightest first. The 1741 guide's own edge case named `design`
+  here and was wrong; measure with `invocation_bytes()` rather than trusting a recorded rationale —
+  this gotcha included, which is why no byte figure is inlined here any more.
 - The routing sweep thresholds on a **ratio** to the winner, so a new skill's description can push
   unrelated skills over 0.5 without any of their scores changing. A description that legitimately
   reuses one real token doubles that token's document frequency, halving every contribution from

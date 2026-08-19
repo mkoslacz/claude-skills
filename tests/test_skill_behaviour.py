@@ -166,7 +166,7 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
         "delta_bytes": 500,
         "component_deltas": {"post-LCR runtime/resume remediation": 500},
     },
-    "latest": {
+    "CR-33/CR-16": {
         "previous_measured_max_bytes": 95_258,
         "current_measured_max_bytes": 95_966,
         "delta_bytes": 708,
@@ -175,6 +175,23 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
             "references/review-lifecycle.md": 82,
             "CR-16 conditional citations of references/severity-mapping.md": 154,
             "review-cycle/SKILL.md's own non-normative-prose trim": -161,
+        },
+    },
+    # IMPL-29: the first transition where the delivery maximum changes hands, so one
+    # component is the handover itself. impl-guide sat 50 B *below* review-cycle at the
+    # round's base commit, and a maximum-to-maximum delta has to carry that gap or the
+    # component arithmetic would not sum to what the two recorded figures differ by.
+    "latest": {
+        "previous_measured_max_bytes": 95_966,
+        "current_measured_max_bytes": 100_252,
+        "delta_bytes": 4_286,
+        "component_deltas": {
+            "references/review-lifecycle.md": 2_540,
+            "references/memory-schema.md": 1_502,
+            "references/runtime-execution.md": 302,
+            "references/operator-intake-research.md": 10,
+            "impl-guide/SKILL.md": -18,
+            "the delivery maximum changing hands from review-cycle to impl-guide": -50,
         },
     },
 }
@@ -1146,6 +1163,7 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "CR-33/CR-16": delivery["cr_33_cr_16_remeasurement"],
             "post-LCR runtime/resume": delivery[
                 "post_lcr_runtime_resume_remeasurement"
             ],
@@ -1166,7 +1184,7 @@ class ContextCostTests(unittest.TestCase):
             delivery["measured_max_bytes"],
             DELIVERY_REMEASUREMENT_HISTORY["latest"]["current_measured_max_bytes"],
         )
-        self.assertEqual(delivery["measured_max_skill"], "review-cycle")
+        self.assertEqual(delivery["measured_max_skill"], "impl-guide")
         self.assertEqual(
             invocation_bytes(delivery["measured_max_skill"]),
             delivery["measured_max_bytes"],
@@ -1183,19 +1201,28 @@ class ContextCostTests(unittest.TestCase):
             with self.subTest(audit_evidence=evidence):
                 self.assertIn(evidence, audit)
 
-        latest = DELIVERY_REMEASUREMENT_HISTORY["latest"]
-        post_lcr = DELIVERY_REMEASUREMENT_HISTORY["post-LCR runtime/resume"]
-        lcr_11 = DELIVERY_REMEASUREMENT_HISTORY["LCR-11"]
+        # The chain is derived over every consecutive pair in the recorded order, not
+        # over two named pairs: a round that inserts a transition between two existing
+        # ones (IMPL-29 did) would otherwise leave its own continuity unchecked while
+        # the named assertions still passed.
+        ordered = list(DELIVERY_REMEASUREMENT_HISTORY.items())
+        self.assertGreaterEqual(len(ordered), 3, "the retained history lost records")
+        # `strict=False`: the pairing is deliberately one shorter than the history.
+        pairs = zip(ordered, ordered[1:], strict=False)
+        for (earlier_label, earlier), (later_label, later) in pairs:
+            with self.subTest(chain=f"{earlier_label} -> {later_label}"):
+                self.assertEqual(
+                    later["previous_measured_max_bytes"],
+                    earlier["current_measured_max_bytes"],
+                    f"the {later_label} record must begin at the {earlier_label} "
+                    "maximum",
+                )
         self.assertEqual(
-            post_lcr["previous_measured_max_bytes"],
-            lcr_11["current_measured_max_bytes"],
-            "the post-LCR record must begin at the audited LCR-11 maximum",
+            ordered[0][0],
+            "LCR-11",
+            "the chain must still start at the audited LCR-11 maximum",
         )
-        self.assertEqual(
-            latest["previous_measured_max_bytes"],
-            post_lcr["current_measured_max_bytes"],
-            "the latest record must begin at the post-LCR maximum",
-        )
+        self.assertEqual(ordered[-1][0], "latest")
         rationales = {
             "current remeasure": self.budget["current_remeasure"],
             "delivery latest remeasurement": delivery["latest_remeasurement_rationale"],
@@ -2902,6 +2929,30 @@ OBLIGATED_FLOOR = frozenset(
         "merge-reviews",
     }
 )
+# IMPL-29: the installed skills the predicate legitimately does not obligate, each with
+# the reason `test_no_installed_skill_currently_escapes_the_obligation` asks for by name.
+# It is an equality there, not a subtraction, so this dict is self-invalidating in three
+# directions at once: an entry for a skill that is no longer installed fails, a skill that
+# starts naming an unauthored path fails (its exclusion has gone stale and must be
+# deleted, not kept as a standing waiver), and a new escapee fails until its own reason is
+# written here. The fourth direction is checked inside the test: an excluded skill must
+# still carry `references/untrusted-content.md` on its own mandatory path, because that is
+# the half of every reason below which says the exclusion costs no coverage — a claim,
+# until it is read from the file.
+UNOBLIGATED_EXCLUSIONS: dict[str, str] = {
+    "toolkit-help": (
+        "Its whole subject is the toolkit itself: it derives every answer from the live "
+        "`name:`/`description:` frontmatter of the installed `*/SKILL.md` files and from "
+        "the lifecycle glossary in `references/`, and it names no other path in its "
+        "procedure. `references/` is on the operator's side of the authorship line by "
+        "`untrusted-content.md`'s own sentence, and a `*/SKILL.md` under this repository "
+        "is the same operator-authored configuration one directory over — so there is no "
+        "unauthored read for the boundary to precede. It cites the boundary anyway, on "
+        "its mandatory path, which is what makes this exclusion cost nothing: if the "
+        "skill ever gains a read of a report, a vault or a target project, the rule is "
+        "already in front of it and this entry is what fails."
+    ),
+}
 
 
 def operator_side_prefixes(reference_text: str) -> frozenset[str]:
@@ -2994,11 +3045,13 @@ class UntrustedContentWiringTests(unittest.TestCase):
     enumerates the obligated skills: the predicate reads each procedure and names the set,
     which is the only form that covers the skill nobody thought about.
 
-    IV-20: on the installed corpus this predicate resolves to all 20 of 20 skills today
-    (`test_no_installed_skill_currently_escapes_the_obligation`), so its discrimination
-    between a reader and a writer is exercised only on the synthetic documents below —
-    a real subject's presence in `obligated` is not evidence that skill was *measured* to
-    read unauthored content, only that the sweep has not yet found one that escapes it.
+    IV-20: on the installed corpus this predicate resolved to every skill there was, so
+    its discrimination between a reader and a writer was exercised only on the synthetic
+    documents below — a real subject's presence in `obligated` is not evidence that skill
+    was *measured* to read unauthored content, only that the sweep had not yet found one
+    that escapes it. IMPL-29 found the first: `toolkit-help` reads only this repository's
+    own skill frontmatter and glossary, and is recorded in `UNOBLIGATED_EXCLUSIONS` with
+    its reason rather than shrinking the subject set silently.
     """
 
     def reference_text(self) -> str:
@@ -3122,23 +3175,41 @@ class UntrustedContentWiringTests(unittest.TestCase):
         )
 
     def test_no_installed_skill_currently_escapes_the_obligation(self) -> None:
-        """A recorded measurement, not a rule: every one of the 20 installed skills names
-        at least one path outside the operator's configuration, `kickstart` included — it
+        """A recorded measurement, not a rule: nearly every installed skill names at
+        least one path outside the operator's configuration, `kickstart` included — it
         names `src/config/`, `models/` and `services/` in the project it bootstraps, and
         its Phase 0 guard inspects a directory whose contents it did not write.
 
         This is asserted rather than left implicit so that the day a skill legitimately
-        reads nothing unauthored, the exclusion has to be written down here with its
-        reason instead of quietly shrinking the sweep's subject set. That the predicate
-        *can* exclude is proved on synthetic documents above, not on the installed corpus.
+        reads nothing unauthored, the exclusion has to be written down with its reason
+        instead of quietly shrinking the sweep's subject set. IMPL-29 is that day:
+        `toolkit-help` reads only this repository's own skill frontmatter and glossary,
+        so it is recorded in `UNOBLIGATED_EXCLUSIONS` — an equality, so a stale entry
+        fails as loudly as a missing one. That the predicate *can* exclude is proved on
+        synthetic documents above, not on the installed corpus.
         """
         texts = skill_texts()
         self.assertEqual(
             set(texts) - self.obligated(texts),
-            set(),
-            "a skill stopped naming any unauthored path; record the exclusion and its "
-            "reason here, or restore the read step the predicate was measuring",
+            set(UNOBLIGATED_EXCLUSIONS),
+            "a skill stopped naming any unauthored path, or a recorded exclusion is "
+            "stale; record the exclusion and its reason in UNOBLIGATED_EXCLUSIONS, "
+            "delete the entry the predicate no longer excludes, or restore the read "
+            "step the predicate was measuring",
         )
+        for skill, reason in UNOBLIGATED_EXCLUSIONS.items():
+            with self.subTest(skill=skill):
+                self.assertIn(skill, texts, f"{skill} is not installed any more")
+                self.assertTrue(
+                    reason.strip(), f"the exclusion for {skill} carries no reason"
+                )
+                self.assertIn(
+                    UNTRUSTED_CONTENT,
+                    mandatory_references(texts[skill]),
+                    f"{skill} is excluded from the obligation on the strength of a "
+                    "reason that says it reaches the boundary anyway; it no longer "
+                    "does, so the exclusion is no longer free",
+                )
 
 
 # --- Property 7b: the boundary reaches the *launched* agent, not only the orchestrator -
@@ -3465,8 +3536,8 @@ class AgentBriefBoundaryTests(unittest.TestCase):
         a finding against text no committed file contains — a fabricated defect,
         the exact inverse of measuring the tree and refusing to invent.
 
-        The rule belongs here because this is the one file all 20 skills read on
-        the mandatory path and the one every fan-out brief must already name, so it
+        The rule belongs here because this is the one file every installed skill
+        reads on the mandatory path and the one every fan-out brief must name, so it
         reaches a launched agent by a route that is enforced. Derived from the
         artifact rather than pinned as a literal block: the paragraph is located by
         the distinction it draws, so rewording is free and deleting the rule is not.
@@ -3787,13 +3858,19 @@ BYTE_LITERAL = re.compile(r"\b[\d,]+\s*b(?:ytes)?\b", re.IGNORECASE)
 
 
 def context_budget_gotcha(text: str) -> str:
-    """Raw text of the CLAUDE.md gotcha naming `review` as the context budget's binding family.
+    """Raw text of the CLAUDE.md gotcha about the context budget's binding family.
 
     A raw substring search, not `blocks()`'s whitespace-joined form: the gotcha embeds a literal
     shell command on one physical line, and collapsing its internal line breaks would risk
     corrupting the exact text a byte-literal check — or a future revert probe — depends on.
+
+    IMPL-29 shortened the marker to the words that survive a re-measurement. The old one
+    ran through the family name (`... is \\`review\\``), and the family that binds is not a
+    constant: it was `review` when CR-34 wrote this and became `memory` when IMPL-20's
+    +1,502 B on memory-schema.md landed. Matching on the name meant the gotcha silently
+    stopped being found the moment it was corrected, which reads as "the gotcha is gone".
     """
-    marker = "- The context budget's binding family is `review`"
+    marker = "- The context budget's binding family"
     start = text.find(marker)
     if start == -1:
         return ""
@@ -4385,11 +4462,24 @@ class ContextBudgetGotchaTests(unittest.TestCase):
             bullet,
             "CLAUDE.md no longer carries the context-budget binding-family gotcha",
         )
-        self.assertIn(
-            "invocation_bytes('extended-code-review')",
-            bullet,
-            "the gotcha must name the command that produces review's live headroom",
-        )
+        # IMPL-29: the required substring was `invocation_bytes('extended-code-review')`,
+        # which pinned one family's reader into the rule. Every ingredient of the live
+        # measurement is still required — the fixture, the recorded ceiling and the live
+        # byte count — so a recorded figure still cannot stand in for the command; what is
+        # no longer pinned is *which* skill it is run on, because the binding family moves.
+        for ingredient in (
+            "load_fixture('context-budget.json')",
+            "ceiling_bytes",
+            "invocation_bytes(",
+            "measured_max_skill",
+        ):
+            with self.subTest(ingredient=ingredient):
+                self.assertIn(
+                    ingredient,
+                    bullet,
+                    "the gotcha must name the command that produces a family's live "
+                    "headroom, derived rather than pinned to one skill",
+                )
 
     def test_the_gotcha_carries_no_inlined_headroom_byte_literal(self) -> None:
         text = read(CLAUDE_MD)
