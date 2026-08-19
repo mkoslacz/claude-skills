@@ -460,7 +460,7 @@ guard.
   non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Skills normally hand off rather than invoke one another, and exactly two exceptions exist.
-  `review-cycle` is the sole bounded **orchestrator**: a target plus checkable outcomes defaults to
+  `review-cycle` is the sole bounded orchestrator: a target plus checkable outcomes defaults to
   `run`, invokes the planning/delivery/verification/outcome steps, and needs no second prompt; explicit `plan-only` builds the complete
   guide/Goal package and stops before `/start-impl`. Conversational `/impl-guide` and `review-cycle`
   `capability`/`direct-change` must first clear
