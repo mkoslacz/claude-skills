@@ -44,16 +44,17 @@ implementation is required evidence. For `direct-change`, no reference evidence 
    Preserve its stable `B-nn` IDs, evidence/conflict/assumption ledgers, web
    use/skip record, and cleared gate decisions. The two routes use the same report
    shape; do not repeat or weaken the intake research here.
-4. Write a new minute-stamped
-   `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`. Repository-facing
-   prose is English even when the incoming brief is Polish.
+4. Write a new minute-stamped operator-findings report at the path and in the
+   shape `operator-brief` owns. Repository-facing prose is English even when the
+   incoming brief is Polish.
 5. Mint exactly one stable `OP-nn` row per independently verifiable requested
    outcome. Do not import a nearby report, inferred backlog, or pre-existing open ref.
 
 ## Required report shape
 
-The report is an ordinary source artifact governed by
-`references/review-lifecycle.md`:
+The report is the ordinary source artifact `operator-brief` specifies, governed by
+`references/review-lifecycle.md`. It is not respelled here; what this route binds
+on top of that shape is:
 
 - metadata names the operator request, exact target, and every supplied reference;
 - `## Brief coverage`, `## Research evidence`, `## Conflicts`, `## Assumptions`,

@@ -375,6 +375,8 @@ collide and fail closed on the immutability guard; write the second in the next 
 ```markdown
 # Implementation Report — {guide name}
 
+**Delivery round:** {N} of {bound} | `none` outside a Review Cycle
+
 ## Summary
 - **Source guide:** {path}
 - **Source report:** {path}
@@ -417,7 +419,7 @@ collide and fail closed on the immutability guard; write the second in the next 
 | `docs/impl-guides/{guide}.md#IMPL-02` | failed | exact blocker |
 
 Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
-exactly once. Add detailed per-card notes below this compact table when useful.
+exactly once.
 For a repair, `Verification feedback` must equal the admitted verification-chain head,
 `Previous verification-chain head` must equal that same feedback path, and the first pass records
 `none`,
@@ -434,8 +436,8 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 |-------|------|--------|----------------------|---------|---------|---------------------------|
 | `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
-One row per probe a card specified; omit the whole section when no card specified one — most do
-not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole
+One row per probe a card specified; omit the whole section when none did.
+Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole
 command above, never a hand-written driver: `Command` is that `run-probes` invocation, not the
 inner test command, and `Reddened` is its own measured output, never the spec's
 `predicted_reddened_tests`. Record the **set difference** against its baseline, never a raw total;

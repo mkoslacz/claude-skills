@@ -15,8 +15,8 @@ Both callers **MUST** complete this contract after selecting the entry route and
 before allocating an operator-findings report path, writing a `## Findings` table,
 or minting any `OP-nn` row. Do not load it for an exact active report or guide on
 the ordinary `delivery` route. The caller still owns the single ordinary
-`docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` artifact, its
-lifecycle check, and its next-step dispatch. This reference emits nothing itself.
+operator-findings artifact whose path, shape and template `operator-brief` spells,
+its lifecycle check, and its next-step dispatch. This reference emits nothing itself.
 
 A validated prototype implementation-readiness package is neither loose operator
 input nor ordinary delivery evidence. Its admission is a separate conditional

@@ -269,11 +269,12 @@ On every repeat, `Previous verification-chain head` is the previous attempt's ex
 means a discovered or merely latest report.
 
 **No short form.** Report length is deliberate: the per-card narrative is the audit trail a reader
-checks without re-running the work — the reasoning `outcome-review` used to keep its full report
-for an empty run too.
+checks without re-running the work.
 
 ```markdown
 # Implementation Verification Report
+
+**Delivery round:** {N} of {bound} | `none` outside a Review Cycle
 
 ## Verification moment
 - **Date:** YYYY-MM-DD HH:MM:SS

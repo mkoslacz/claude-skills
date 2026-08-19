@@ -141,35 +141,10 @@ independently checkable requested outcome without reference evidence. Reference 
 not a prerequisite for `direct-change`; supplied evidence does not select `capability` by proximity.
 A named report or guide remains `delivery`.
 
-Before planning, write `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`: one stable
-`OP-nn` per independently verifiable outcome, a matching executable `## Expected effects` row, and
-a complete five-field `## Handoff`. Write repository prose in English. Use this report as the first
+Before planning, author the source report with `operator-brief`, which owns the
+`docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md` contract, its emission rules and
+its fenced template — one owner, cited here rather than copied. Use this report as the first
 `/impl-guide` source; legacy refs remain integrity evidence outside scope until the scope gate passes.
-
-```markdown
-# Operator findings — {short scope}
-
-**Generated:** {YYYY-MM-DD HH:MM:SS}
-**Source:** {operator request and route-specific reference evidence}
-**Target:** {exact target}
-
-## Findings
-| ID | Severity | Area | Finding |
-|---|---|---|---|
-| OP-01 | medium | {area} | {observed gap and independently checkable requested outcome} |
-
-## Expected effects
-| Finding | Observable | Read how | Value at emission |
-|---|---|---|---|
-| `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md#OP-01` | {observable} | `{executable command}` | {baseline value} |
-
-## Handoff
-- Source: `{operator request and route-specific references}`
-- Scope: `OP-01`
-- State: `reviewed`
-- Evidence: `{reachable commit and strongest baseline reading}`
-- Next: `/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md {floor}{PROFILE} --goal`
-```
 
 When either change entry is selected, read `references/review-cycle-change-entry.md` for authoring
 detail; dispatch, execution mode, safety, scope, and pause boundaries remain binding here.
@@ -350,6 +325,11 @@ Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promot
 planner is vendor-neutral. Row 5's `{floor}` maps a non-native vocabulary via
 `references/severity-mapping.md` when present.
 
+A `Fresh session: yes` row is executed by a launched **no-history** agent receiving only its
+exact invocation and paths, `references/untrusted-content.md`, and a ban on passing
+implementation reasoning; `references/goal-loop.md` owns that contract. Where no independent
+executor exists the run ends `BLOCKED`, never inline.
+
 For a convergent dirty card, skip only re-planning: repair on the same guide, emit a newer exact
 implementation report, then run the gate-appropriate verification — Goal and direct drivers agree.
 Rows 2–3 are one delivery round: all guide execution waves inside that `/start-impl` and its fresh
@@ -444,6 +424,9 @@ again.
   `delivery run`; resolve and print an unnamed one, then replay it, resolve its Goal doc, First
   guide, and Parent cycle, and block a second-generation mismatch. Ask only when more than one
   candidate exists; it is not source data.
+- **An attempted guide with no Goal tuple.** Adopt the package in place against that exact
+  guide — goal-doc, plus a cycle plan when a parent is wanted — rather than minting a
+  successor; `references/goal-loop.md` owns its preconditions and what still ends `BLOCKED`.
 - **A user asks for a change while legacy findings are open.** Select the matching change entry,
   never `delivery` because an old report exists. Root success in new OP refs; gate legacy work.
 - **Fresh re-review.** With no history and before success, call `accept_full_reaudit`; it closes or

@@ -235,6 +235,11 @@ A runtime with no agent API still executes the guide: one agent takes the workst
 order, one card at a time. The implementation report must say the guide execution wave ran sequentially, so a later
 reviewer does not read the absent parallelism as lost work.
 
+It covers **implementation waves only**. It never covers `/impl-verify`, `/outcome-review`, or
+`/redo-code-review`: each of those is an independent measurement executed by a launched
+no-history agent, and where the runtime exposes no such executor the run ends `BLOCKED` rather
+than measuring inline.
+
 ## Mandatory HEAD precondition
 
 Applies to every mode, including the isolated one.

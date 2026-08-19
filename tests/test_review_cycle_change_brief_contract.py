@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
-from tests.contract_support import contains_vendor_model
+from tests.contract_support import (
+    active_instruction_markdown,
+    contains_vendor_model,
+    tracked_markdown_records,
+)
 from tests.support import load_guard
 
 
@@ -24,6 +28,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
 ENTRY_REFERENCE_PATH = ROOT / "references" / "review-cycle-change-entry.md"
 INTAKE_REFERENCE_PATH = ROOT / "references" / "operator-intake-research.md"
+# IMPL-06 (`…-1526` guide): the operator-findings paragraph and its fenced template
+# left `review-cycle/SKILL.md` for the skill that owns authoring. `review-cycle` keeps
+# dispatch, execution mode, safety, scope, and the pause boundary — the five things the
+# change-entry section's own boundary sentence already reserved for it — so the
+# assertions below moved with the text rather than being dropped with it.
+OPERATOR_BRIEF_PATH = ROOT / "operator-brief" / "SKILL.md"
+SOURCE_REPORT_TEMPLATE_MARKER = "# Operator findings — {short scope}"
 CAPABILITY_PLAN_PATH = (
     ROOT / "docs" / "impl-guides" / "review-cycle-capability-20260807-1237.md"
 )
@@ -356,6 +367,61 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertEqual(full_review["expected"], ["extended-code-review"])
 
+    def test_the_source_report_template_has_exactly_one_non_docs_owner(self) -> None:
+        """OP-06: five non-docs files spelled the source-report contract; one owns it now.
+
+        The subject set is derived — every tracked Markdown file carrying active
+        instructions, which is `active_instruction_markdown`'s own class — so a sixth
+        home planted in a skill or reference nobody listed here still reddens this.
+        `docs/` is exempt for the reason that helper states: a committed report
+        legitimately quotes the template it was written from.
+        """
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; the tracked sweep has no subjects")
+        subjects = active_instruction_markdown(records)
+        self.assertTrue(subjects, "the instruction corpus emptied; nothing was swept")
+        owners = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in subjects
+            if SOURCE_REPORT_TEMPLATE_MARKER in read(path)
+        )
+
+        self.assertEqual(owners, ["operator-brief/SKILL.md"])
+
+        # And every route that used to restate it now names that owner.
+        for path in (
+            SKILL_PATH,
+            ROOT / "impl-guide" / "SKILL.md",
+            ENTRY_REFERENCE_PATH,
+            INTAKE_REFERENCE_PATH,
+        ):
+            with self.subTest(pointer=path.name):
+                self.assertIn("`operator-brief`", read(path))
+
+    def test_the_owner_keeps_the_three_emission_rules_and_the_route_keeps_its_five(
+        self,
+    ) -> None:
+        """The move is a relocation, not a deletion, in both directions.
+
+        `references/review-cycle-change-entry.md`'s own boundary sentence already named
+        what stays with the orchestrator; this asserts the split it describes actually
+        holds after the paragraph left.
+        """
+        owner = normalized(read(OPERATOR_BRIEF_PATH))
+        skill = normalized(read(SKILL_PATH))
+        for rule in (
+            "one stable `OP-nn` per independently verifiable outcome",
+            "a matching executable `## Expected effects` row",
+            "a complete five-field `## Handoff`",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, owner)
+        self.assertIn(
+            "dispatch, execution mode, safety, scope, and pause boundaries remain binding here",
+            skill,
+        )
+
     def test_each_requested_outcome_gets_a_source_identity(self) -> None:
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
         self.assertIn(
@@ -519,8 +585,9 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn(
             "/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-"
             "{short-scope}.md {floor}{PROFILE}",
-            skill,
+            normalized(read(OPERATOR_BRIEF_PATH)),
         )
+        self.assertIn("author the source report with `operator-brief`", skill)
         self.assertIn(
             "/impl-guide {newest exact *-verify-report-*.md} {floor}{PROFILE}", skill
         )
@@ -712,7 +779,10 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertIn("`plan-only` invokes the first `/impl-guide`", direct_entry_text)
         self.assertIn("embedding that same condition", normalized(skill))
         self.assertIn("never a second one", normalized(skill))
-        self.assertIn("Before planning, write", normalized(skill))
+        self.assertIn(
+            "Before planning, author the source report with `operator-brief`",
+            normalized(skill),
+        )
 
         procedure = section(skill, "## Procedure")
         step_6 = procedure.index("6. Save")
@@ -1009,6 +1079,21 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                 SKILL_PATH,
                 "as the first\n`/impl-guide` source; legacy refs remain integrity evidence outside scope",
                 "in every open report; legacy refs enter planning scope",
+            ),
+            # IMPL-06's two subjects: the template's single owner, and the pointer
+            # `review-cycle` keeps in its place. Both must be load-bearing, or the
+            # move would read as done while either half quietly vanished.
+            (
+                "test_the_source_report_template_has_exactly_one_non_docs_owner",
+                OPERATOR_BRIEF_PATH,
+                SOURCE_REPORT_TEMPLATE_MARKER,
+                "# Operator findings report",
+            ),
+            (
+                "test_the_direct_entry_runs_by_default_and_plan_only_stops_before_impl",
+                SKILL_PATH,
+                "author the source report with `operator-brief`",
+                "write the source report here",
             ),
         )
         original_read = read

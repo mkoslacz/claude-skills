@@ -134,10 +134,10 @@ package gate creates no cards and does not fall back to planning only the option
    evidence/conflict/assumption ledgers, deterministic web use/skip decision, and cleared gate
    decisions in the one ordinary report it specifies. If any material intake gate remains open,
    surface that gate and stop without an artifact. Only after that intake clears, save
-   `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with one `OP-nn` row per actionable item in a
-   canonical `## Findings` table, one `## Expected effects` row per `OP-nn` in the shape
-   `references/review-lifecycle.md` fixes, one matching execution-preview row, and a complete
-   Handoff. Run the lossless check, then use that file as the source. Do not silently summarize
+   `docs/audits/operator-findings-YYYYMMDD-HHMM.md` in the shape `operator-brief` owns — that
+   skill spells the `## Findings`, `## Expected effects` and `## Handoff` contract and its
+   template — plus one matching execution-preview row.
+   Run the lossless check, then use that file as the source. Do not silently summarize
    multiple items into one row.
 2. For a legacy report, first import its selected actionable rows into a new
    `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with the same canonical Findings, Expected
@@ -314,6 +314,7 @@ that goal-doc says so.
 **Source:** {exact report path}#{stable finding ID}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
+**Wave:** {guide execution wave this card runs in}
 **Reasoning tier:** {high OR standard OR economy}
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}

@@ -106,6 +106,32 @@ newer report. If any attempted implementation or verification evidence names the
 `BLOCKED`: a replacement would create competing card histories, so obtain an operator decision or
 plan a new reported finding instead.
 
+## Adopt-in-place continuation for an attempted pre-Goal guide
+
+The migration above covers an *unattempted* legacy package; a guide already implemented or verified
+that carries no `**Goal doc:**` row is the common case its last clause refuses. Adoption **in
+place** is that case's continuation, and is safe for the reason the refusal names: the hazard is two
+guides carrying the same cards, and adoption mints no second guide.
+
+Adopt only when all of these hold, and stay `BLOCKED` otherwise:
+
+1. Exactly one unambiguous guide, named by the operator or already resolved. Two candidates for one
+   chain is `BLOCKED`.
+2. Its chain replays from committed evidence alone — every implementation and verification report it
+   names is committed and reachable through the executable oracle.
+3. Source refs, severity floor, target scope, and accepted BCs copy from that guide and its source
+   reports **without reinterpretation**. A changed source, added scope, or revised BC is a new
+   planning request.
+4. No Goal package exists for it yet. An existing goal-doc or parent plan disagreeing on roots,
+   floor, profile, or BCs stays `BLOCKED`, unchanged, as does any second-generation mismatch.
+
+Then write the goal-doc — and the cycle plan when a parent is wanted — **against that existing
+guide**: `First guide` is its exact path, `Goal doc` and `Parent cycle` are the new files,
+`Severity floor` is the guide's own `Severity filter`, and each new root surface carries a visible
+`**Adopted guide:**` row naming that path. Mint no successor guide and edit no committed artifact:
+the guide, its reports, and its cards keep their identities and history. Later IV/EFF/full
+replacement guides and reports copy the adopted tuple like any other package.
+
 ## Goal-doc template
 
 ```markdown

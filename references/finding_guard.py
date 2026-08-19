@@ -2665,7 +2665,24 @@ def finding_severity(analysis: Analysis, finding_ref: str) -> str:
     return UNKNOWN_CELL
 
 
-def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
+@dataclass(frozen=True)
+class CardEvidence:
+    """Every per-card reading the two listings need, derived once.
+
+    `open_findings` and `card_states` read the same maps, and the whole
+    point of `cards` living in this module is that it is not a second derivation of
+    what the guard already computes. Building them here means a change to how an
+    outcome is read moves both listings together or neither.
+    """
+
+    by_finding: dict[str, dict[str, list[str]]]
+    attempts: dict[str, set[str]]
+    verifications: dict[str, set[str]]
+    attempt_evidence: dict[str, list[str]]
+    verification_evidence: dict[str, list[str]]
+
+
+def card_evidence(analysis: Analysis) -> CardEvidence:
     by_finding: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     attempts: dict[str, set[str]] = defaultdict(set)
     verifications: dict[str, set[str]] = defaultdict(set)
@@ -2684,6 +2701,61 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
         for card_ref, outcome in artifact.verifications.items():
             verifications[card_ref].add(outcome)
             verification_evidence[card_ref].append(f"{artifact.path}:{outcome}")
+    return CardEvidence(
+        by_finding, attempts, verifications, attempt_evidence, verification_evidence
+    )
+
+
+def card_states(analysis: Analysis) -> list[tuple[str, str, str, str]]:
+    """One row per planned card: its ref, union outcome, attempts, verifications.
+
+    The union is the optimistic one the lifecycle already defines — `verified` closes
+    a card even when another report assigns it something worse, because the union has
+    no ordering. The raw attempt and verification readings ride beside it verbatim, so
+    a reader sees the disagreement the union collapses instead of only its result.
+    """
+
+    derived = card_evidence(analysis)
+    rows: list[tuple[str, str, str, str]] = []
+    for card_ref in sorted(analysis.cards):
+        attempted = derived.attempts.get(card_ref, set())
+        verified = derived.verifications.get(card_ref, set())
+        if "verified" in verified:
+            state = "verified"
+        elif verified:
+            state = "verification open"
+        elif attempted:
+            state = "not verified"
+        else:
+            state = "not attempted"
+        rows.append(
+            (
+                card_ref,
+                state,
+                ", ".join(sorted(attempted)) or UNKNOWN_CELL,
+                ", ".join(sorted(verified)) or UNKNOWN_CELL,
+            )
+        )
+    return rows
+
+
+def _print_cards(analysis: Analysis) -> None:
+    rows = card_states(analysis)
+    closed = sum(1 for _, state, _, _ in rows if state == "verified")
+    print(f"cards: {len(rows)} / {closed} verified")
+    print("| Card | Outcome | Attempted | Verified |")
+    print("|---|---|---|---|")
+    for card_ref, state, attempted, verified in rows:
+        print(f"| `{card_ref}` | {state} | {attempted} | {verified} |")
+
+
+def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
+    derived = card_evidence(analysis)
+    by_finding = derived.by_finding
+    attempts = derived.attempts
+    verifications = derived.verifications
+    attempt_evidence = derived.attempt_evidence
+    verification_evidence = derived.verification_evidence
     rows: list[tuple[str, str, str]] = []
     decided = analysis.decided
     for finding in sorted(analysis.findings):
@@ -2744,7 +2816,7 @@ def _print_open(analysis: Analysis) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "open"))
+    parser.add_argument("command", choices=("check", "open", "cards"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--base",
@@ -2819,6 +2891,10 @@ def main() -> int:
         return 1
     if args.command == "open":
         _print_open(analysis)
+    elif args.command == "cards":
+        # Base-free, like `open`: this is a derivation of what the artifacts say,
+        # never a comparison against a commit.
+        _print_cards(analysis)
     else:
         # The open count rides on the one command every lifecycle step already
         # runs, so open work stays visible without a separate checkpoint. The

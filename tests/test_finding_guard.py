@@ -8446,6 +8446,186 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 errors,
             )
 
+    # --- `cards`: the per-card union listing (IMPL-18 of the 20260819-1526 guide) ---
+    #
+    # The guard already derived every per-card attempt and verification inside
+    # `open_findings` and collapsed them before printing. `cards` exposes that same
+    # derivation instead of letting a consumer parse the Markdown a second time, so
+    # both listings now read one `card_evidence` build and a change to how an outcome
+    # is read cannot move one of them without the other.
+
+    def test_card_states_carry_the_optimistic_union_and_its_raw_readings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+            analysis = GUARD.analyze(root)
+
+            rows = {row[0]: row for row in GUARD.card_states(analysis)}
+
+            self.assertEqual(sorted(rows), sorted(analysis.cards))
+            # IMPL-01 reads `verified` in one report and `failed` in a later one.
+            # The union is optimistic, and both readings stay visible beside it
+            # rather than the worse one disappearing into the collapsed state.
+            self.assertEqual(rows["docs/impl-guides/guide.md#IMPL-01"][1], "verified")
+            self.assertEqual(
+                rows["docs/impl-guides/guide.md#IMPL-01"][3], "failed, verified"
+            )
+            self.assertEqual(
+                rows["docs/impl-guides/guide.md#IMPL-01"][2], "implemented"
+            )
+
+    def test_card_states_separate_unattempted_from_unverified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            analysis = GUARD.analyze(root)
+
+            # Attempted, never measured — the state `open_findings` calls
+            # `not verified`, kept under the same word here.
+            attempted = {row[0]: row for row in GUARD.card_states(analysis)}
+            self.assertEqual(
+                [row[1] for row in attempted.values()],
+                ["not verified", "not verified"],
+            )
+            self.assertEqual(
+                attempted["docs/impl-guides/guide.md#IMPL-01"][2], "implemented"
+            )
+            self.assertEqual(
+                attempted["docs/impl-guides/guide.md#IMPL-01"][3], GUARD.UNKNOWN_CELL
+            )
+
+            self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+            analysis = GUARD.analyze(root)
+
+            rows = {row[0]: row for row in GUARD.card_states(analysis)}
+
+            self.assertEqual(
+                rows["docs/impl-guides/guide.md#IMPL-02"][1], "verification open"
+            )
+            self.assertEqual(rows["docs/impl-guides/guide.md#IMPL-02"][3], "partial")
+
+    def test_card_states_report_a_planned_but_untouched_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            analysis = GUARD.analyze(root)
+
+            rows = GUARD.card_states(analysis)
+
+            self.assertEqual(
+                rows,
+                [
+                    (
+                        "docs/impl-guides/guide.md#IMPL-01",
+                        "not attempted",
+                        GUARD.UNKNOWN_CELL,
+                        GUARD.UNKNOWN_CELL,
+                    ),
+                    (
+                        "docs/impl-guides/guide.md#IMPL-02",
+                        "not attempted",
+                        GUARD.UNKNOWN_CELL,
+                        GUARD.UNKNOWN_CELL,
+                    ),
+                ],
+            )
+
+    def test_the_cards_command_prints_one_row_per_card(self) -> None:
+        """In-process, so what the entry point RETURNS and PRINTS is measured.
+
+        A CLI exercised only through a real subprocess scores as dead code while
+        being fully tested, which is how `tools/*` breached its floor once already.
+        The subprocess assertion below keeps the shipped entry point covered too.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+            stdout = io.StringIO()
+            argv = ["finding_guard.py", "cards", "--root", str(root)]
+            with (
+                patch.object(sys, "argv", argv),
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                code = GUARD.main()
+            printed = stdout.getvalue()
+
+            self.assertEqual(code, 0, printed)
+            self.assertIn("cards: 2 / 1 verified", printed)
+            self.assertIn("| Card | Outcome | Attempted | Verified |", printed)
+            self.assertIn(
+                "| `docs/impl-guides/guide.md#IMPL-01` | verified | implemented "
+                "| verified |",
+                printed,
+            )
+            self.assertIn(
+                "| `docs/impl-guides/guide.md#IMPL-02` | verification open "
+                "| implemented | partial |",
+                printed,
+            )
+
+    def test_the_cards_command_needs_no_base_and_ships_as_an_entry_point(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+
+            result = self.run_guard(root, "cards")
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("cards: 2 / 0 verified", result.stdout)
+            self.assertNotIn("no Git HEAD to compare with", result.stderr)
+
+    def test_the_cards_command_fails_closed_on_an_analysis_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "docs/audits/invalid.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"# Review\n\xff\xfe\n")
+
+            result = self.run_guard(root, "cards")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("not valid UTF-8", result.stderr)
+
+    def test_both_listings_read_one_card_evidence_derivation(self) -> None:
+        """Non-vacuity for the shared derivation: break `card_evidence` and BOTH
+        listings must change. If `open_findings` kept a private copy, only `cards`
+        would move here and this assertion would pass while the duplication stayed."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(GUARD.open_findings(analysis), [])
+            self.assertTrue(
+                all(row[1] == "verified" for row in GUARD.card_states(analysis))
+            )
+
+            blinded = GUARD.CardEvidence({}, {}, {}, {}, {})
+            with patch.object(GUARD, "card_evidence", return_value=blinded):
+                self.assertEqual(
+                    [row[1] for row in GUARD.card_states(analysis)],
+                    ["not attempted", "not attempted"],
+                )
+                self.assertEqual(
+                    [state for state, _, _ in GUARD.open_findings(analysis)],
+                    ["unplanned", "unplanned"],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
