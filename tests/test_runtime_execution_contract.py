@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import NamedTuple
 
 from markdown_it import MarkdownIt
 
@@ -704,15 +705,33 @@ EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
 # spellings. Run against a file with three failing tests, `node --test` prints the title
 # **verbatim** and nothing else: TAP emits `not ok 1 - <title>`, the spec reporter
 # `✖ <title> (3.3ms)`. There is no token grammar to key on — the only checkable property
-# is that the cell *quotes* the sentence. What separates that sentence from the two
-# offender shapes is length, and the length floor is measured rather than chosen: the
-# repository's own Node suite declares 346 titles across 36 files whose shortest is six
-# words, and the shortest reddened title in any committed Node row is also six
-# (`overlapping detail batches leave history.replaceState native`), while `IV-12`'s
-# measured count phrase `14 reddened, 9 predicted` is four. The floor sits at five —
-# below every real title, above the count. `test_node_title_members_admits_every_title_the_node_suite_declares`
-# is the anti-narrowing anchor: raising this constant fails against the live corpus
-# rather than silently emptying the vocabulary back out.
+# is that the cell *quotes* the sentence, and the only cell-level axis separating that
+# sentence from the two offender shapes is length.
+#
+# `IMPL-01` of `…-impl-guide-20260819-0314-verify-report-20260819-0450.md` measured that
+# the first calibration of this floor read the wrong corpus. "346 titles across 36 files,
+# shortest six words" counts literal-string titles in the source; the runner prints
+# **357**, and four of them — `generated`, `asset`, `capture`, `fig` — are **one word**,
+# the subtests `test/implementation-package/implementation-package.test.js` opens with
+# `await t.test(label, …)` over a literal array.
+#
+# Those four stay outside the span vocabulary, deliberately, and this is the whole of the
+# reason: inside a single quoted span nothing separates `asset` from a count word (`two`)
+# or from a bare refusal token, so any rule admitting the first admits the other two and
+# hands back exactly the `IV-12` defect this vocabulary exists to catch — a cell
+# reporting a number instead of the set it stands for. Length is the only axis a cell
+# offers and it is the axis that fails here, so there is no sound cell-level rule for a
+# one-word title and none is claimed.
+#
+# What makes the exclusion sound is the runner rather than the cell, measured on Node
+# v22.22.3: a failing subtest is never printed alone. Every ancestor fails with it,
+# `failureType: 'subtestsFailed'`, each on its own `not ok` line — so a probe reddening
+# `asset` reddens the ten-word root above it too, and a cell naming the whole reddened
+# set always carries an admitted member. Every root title this suite declares is at least
+# six words. *That* invariant, not "every printed title is a legal span", is what
+# `test_every_reddened_set_the_node_runner_can_print_has_a_legal_cell` asserts, and
+# raising this constant fails there against the live corpus rather than silently emptying
+# the vocabulary back out.
 NODE_TITLE_MIN_WORDS = 5
 # The key: the row's own `Command` cell. A row that is not a Node probe never gains the
 # looser vocabulary, which `test_the_node_vocabulary_reaches_only_a_node_test_row` pins.
@@ -723,15 +742,63 @@ NODE_TEST_COMMAND = re.compile(r"\bnode\b[^\n]{0,120}?--test\b")
 CODE_SPAN = re.compile(r"(`+)([^\n]+?)\1")
 ALPHABETIC_WORD = re.compile(r"[A-Za-z]{2,}")
 # The live corpus the vocabulary is anchored against: every title this repository's own
-# `node --test` runs can print. A `${…}` template title is skipped because its printed
-# text is not in the source. Floors, not equalities — the suite only grows, and what a
-# floor still catches is an extractor that quietly stopped matching and left the anchor
-# asserting an invariant over nothing. Measured at emission: 346 titles in 36 files.
-NODE_TITLE_DECLARATION = re.compile(
-    r"(?:^|[\s.(])(?:test|it|describe)\(\s*(['\"`])(.+?)\1\s*,", re.MULTILINE
+# `node --test` runs can print. Two things the source-literal extractor missed, both
+# re-measured against the runner rather than assumed:
+#
+# 1. **What node discovers.** `npm run test` is a bare `node --test` from
+#    `design-prototype/tools`, and Node 22's default discovery is every `*.test.js`
+#    *and* every `*.js` under a `test/` directory — measured, not read off the docs. The
+#    three `test/comments/*.emulator.js` files therefore run and print four more titles
+#    that a `*.test.js` pathspec never sees.
+# 2. **What a title argument may be.** It is a string literal at nearly every call site
+#    but not at all of them: one site passes a bare identifier. Its printed text is not
+#    in the source, so no extractor can put it in the corpus — which is why a site is
+#    recorded rather than dropped, and why a dynamic title at **root** level is a named
+#    failure instead of a silent omission.
+#
+# A `${…}` substitution is removed rather than the whole title skipped: what is left is a
+# guaranteed lower bound on the words the runner prints, so a template title is measured
+# instead of excused. Floors, not equalities — the suite only grows, and what a floor
+# still catches is an extractor that quietly stopped matching and left the anchor
+# asserting an invariant over nothing. Measured at emission: 39 discovered files, 352
+# literal titles (331 root, 21 subtest), one dynamic subtest site, zero dynamic root
+# sites. 352, plus the one further instance the single template title prints, plus the
+# four the dynamic site prints, is the 357 the runner reports.
+NODE_DISCOVERY_PATHSPECS = (
+    "design-prototype/*.test.js",
+    "design-prototype/*/test/*.js",
 )
+NODE_TITLE_CALL = re.compile(
+    r"(?:^|[\s(;{])((?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?)(?:test|it|describe)\s*\(",
+    re.MULTILINE,
+)
+# A title computed at run time: the argument is a bare identifier and the call moves on.
+# `regex.test(email.toLowerCase())` and the prose `'…must declare at least one test()
+# call'` both match the call shape above and neither passes a title; requiring the comma
+# is what tells the three apart without a JavaScript parser.
+NODE_TITLE_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\s*,")
+TEMPLATE_SUBSTITUTION = re.compile(r"\$\{[^{}]*\}")
 NODE_TITLE_FILE_FLOOR = 30
 NODE_TITLE_CORPUS_FLOOR = 300
+# One is enough and one is the point: the anchor's subtest half is vacuous if the
+# extractor goes blind to the run-time-titled class again, which is exactly how the
+# first calibration passed while missing four printed titles.
+NODE_DYNAMIC_TITLE_SITE_FLOOR = 1
+
+
+class NodeTitleSite(NamedTuple):
+    """One `test`/`it`/`describe` call the Node runner can print a title for.
+
+    `receiver` is empty for a root call and names the test context for a subtest, which
+    is the distinction the anchor turns on: a root prints alone, a subtest never does.
+    `title` is `None` when the title is computed at run time and its printed text is
+    therefore not in the source.
+    """
+
+    path: str
+    line: int
+    receiver: str
+    title: str | None
 
 
 def max_backtick_run(text: str) -> int:
@@ -758,6 +825,70 @@ def node_title_members(cell: str) -> list[str]:
             continue
         named.append(span)
     return named
+
+
+def as_code_span(text: str) -> str:
+    """`text` quoted the way a report cell must quote it.
+
+    A title carrying backticks can only be closed by a longer run of them, which is not
+    hypothetical: one real title quotes `hidden` inside itself.
+    """
+    fence = "`" * (max_backtick_run(text) + 1)
+    return f"{fence}{text}{fence}"
+
+
+def guaranteed_printed_text(title: str) -> str:
+    """What the reporter is guaranteed to print of a source title.
+
+    A `${…}` substitution's text is not in the source, so it is removed rather than
+    counted: what remains is a lower bound on the printed title, which keeps a template
+    title inside the measurement instead of exempting it. A substitution expanding to
+    nothing is then still covered.
+    """
+    return TEMPLATE_SUBSTITUTION.sub(" ", title)
+
+
+def string_literal(argument: str) -> str:
+    """The contents of the JavaScript string literal `argument` starts with."""
+    quote = argument[0]
+    index = 1
+    while index < len(argument):
+        if argument[index] == "\\":
+            index += 2
+            continue
+        if argument[index] == quote:
+            break
+        index += 1
+    return argument[1:index]
+
+
+def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
+    """Every title-bearing `test`/`it`/`describe` call in one discovered file.
+
+    A call qualifies when its first argument is a string literal — the title — or a bare
+    identifier followed by a comma, which is a title the runner computes and prints and
+    no source scan can read. Everything else matching the call shape passes no title at
+    all: `regex.test(value)` is the RegExp method and `'…at least one test() call'` is
+    prose, and admitting either would put noise into a corpus whose only job is to be
+    exhaustive.
+    """
+    sites: list[NodeTitleSite] = []
+    for match in NODE_TITLE_CALL.finditer(text):
+        receiver = re.sub(r"\s+", "", match.group(1)).rstrip(".")
+        argument = text[match.end() :].lstrip()
+        line = text.count("\n", 0, match.start()) + 1
+        if argument[:1] in ("'", '"', "`"):
+            sites.append(NodeTitleSite(path, line, receiver, string_literal(argument)))
+        elif NODE_TITLE_IDENTIFIER.match(argument):
+            sites.append(NodeTitleSite(path, line, receiver, None))
+    return sites
+
+
+def title_is_admitted(title: str | None) -> bool:
+    """Whether a reddened cell may name `title` under the Node vocabulary."""
+    if title is None:
+        return False
+    return bool(node_title_members(as_code_span(guaranteed_printed_text(title))))
 
 
 # The anti-collapse anchor for `documented_probe_columns()`. Every field
@@ -3123,52 +3254,110 @@ class ProbeResultsReportTests(unittest.TestCase):
             NAMED_MEMBER.search("`the ignore guard covers an explicit --out`")
         )
 
-    def node_suite_titles(self) -> list[str]:
-        """Every title this repository's own `node --test` runs can print."""
-        records = git_lines(
-            "ls-files", "-z", "--", "design-prototype/tools/test/*.test.js"
-        )
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate the Node suite")
-        self.assertGreaterEqual(len(records), NODE_TITLE_FILE_FLOOR, len(records))
-        titles: list[str] = []
-        for record in records:
-            text = (ROOT / record).read_text(encoding="utf-8")
-            titles.extend(
-                title
-                for _, title in NODE_TITLE_DECLARATION.findall(text)
-                if "${" not in title
-            )
-        return titles
+    def node_suite_title_sites(self) -> list[NodeTitleSite]:
+        """Every title site in the file set `node --test` actually discovers.
 
-    def test_node_title_members_admits_every_title_the_node_suite_declares(
+        The pathspecs are node's own default discovery, not a `*.test.js` convention:
+        the three `test/comments/*.emulator.js` files run too, and the four titles they
+        print were outside the corpus the first calibration measured.
+        """
+        records: list[str] = []
+        for pathspec in NODE_DISCOVERY_PATHSPECS:
+            found = git_lines("ls-files", "-z", "--", pathspec)
+            if found is None:
+                self.skipTest("no Git work tree; cannot enumerate the Node suite")
+            records.extend(found)
+        discovered = sorted(set(records))
+        self.assertGreaterEqual(len(discovered), NODE_TITLE_FILE_FLOOR, len(discovered))
+        # Non-vacuity for the second pathspec, which is the half a `*.test.js` habit
+        # keeps deleting: a file floor cannot catch its loss, because the set stays well
+        # above the floor without it and only the titles disappear.
+        self.assertTrue(
+            [path for path in discovered if not path.endswith(".test.js")],
+            "node runs every *.js under a test/ directory, so a corpus holding only "
+            "*.test.js is back to a convention rather than to what the runner reads",
+        )
+        sites: list[NodeTitleSite] = []
+        for record in discovered:
+            sites.extend(
+                node_title_sites(record, (ROOT / record).read_text(encoding="utf-8"))
+            )
+        return sites
+
+    def test_every_reddened_set_the_node_runner_can_print_has_a_legal_cell(
         self,
     ) -> None:
         """The anti-narrowing anchor, and the only thing holding the length floor down.
 
         `NODE_TITLE_MIN_WORDS` is the whole vocabulary; raise it far enough and a Node
-        probe is back to having no legal spelling, with every fixture above still
-        green. Pinning it to a literal would only move the problem, so the constant is
-        measured instead: the subject set is the live corpus of titles the Node reporter
-        can print, read out of the suite by `git ls-files`, and the invariant is that
-        the vocabulary admits all of them. Raising the floor above the shortest real
-        title fails here and names it.
+        probe is back to having no legal spelling, with every fixture above still green.
+        Pinning it to a literal would only move the problem, so the constant is measured
+        against the live corpus instead.
+
+        What is measured is *not* "every printed title is an admitted span". The first
+        calibration claimed that and was wrong — four printed titles are one word, and
+        `NODE_TITLE_MIN_WORDS` records why no cell-level rule can admit them. The
+        invariant asserted here is the one a probe row actually needs: every reddened set
+        the runner can print carries at least one admitted member. A root title prints
+        alone, so it must be admitted itself. A subtest never prints alone — node fails
+        every ancestor with it — so what its set needs is an admitted root, which makes a
+        run-time-computed title checkable without knowing its text. A dynamic title at
+        root level would break that second half and is named here rather than dropped
+        from the corpus, and the floor on dynamic sites keeps the half from going vacuous
+        the moment the extractor stops seeing them.
         """
-        titles = self.node_suite_titles()
-        self.assertGreaterEqual(len(titles), NODE_TITLE_CORPUS_FLOOR, len(titles))
-        refused = []
-        for title in titles:
-            # A title carrying backticks can only be quoted by a longer run of them.
-            fence = "`" * (max_backtick_run(title) + 1)
-            if not node_title_members(f"{fence}{title}{fence}"):
-                refused.append(title)
+        sites = self.node_suite_title_sites()
+        self.assertGreaterEqual(len(sites), NODE_TITLE_CORPUS_FLOOR, len(sites))
+        roots = [site for site in sites if not site.receiver]
+        refused = [site for site in roots if not title_is_admitted(site.title)]
         self.assertEqual(
-            refused,
+            [f"{site.path}:{site.line} {site.title!r}" for site in refused],
             [],
-            "NODE_TITLE_MIN_WORDS has been raised above titles this repository's own "
-            f"`node --test` prints, so a probe reddening them has no legal cell again; "
-            f"the shortest real title is {min(len(t.split()) for t in titles)} words",
+            "a root title the Node reporter prints on its own line has no legal cell, "
+            "so a probe reddening it cannot record its set: either NODE_TITLE_MIN_WORDS "
+            "has been raised above a real title or a root title is now computed at run "
+            f"time; the shortest admitted root is "
+            f"{min(len(guaranteed_printed_text(s.title or '').split()) for s in roots)}"
+            " words",
         )
+        dynamic = [site for site in sites if site.title is None]
+        self.assertGreaterEqual(
+            len(dynamic),
+            NODE_DYNAMIC_TITLE_SITE_FLOOR,
+            "the extractor no longer sees a title computed at run time, so the corpus "
+            "is back to what the source literals say rather than what the runner prints",
+        )
+
+    def test_a_one_word_title_is_refused_and_prints_under_an_admitted_root(
+        self,
+    ) -> None:
+        """The deliberate exclusion, pinned with the property that makes it sound.
+
+        Both halves matter and neither is enough alone. The first pins that a one-word
+        span stays refused — it is the same shape as a count word and a bare refusal
+        token, so admitting it would reopen `IV-12`. The second pins the reason that is
+        not a false rejection: every run-time-titled site in the suite sits under a root
+        whose own title is admitted, and node fails that root whenever the subtest fails,
+        so the honest cell for such a reddened set always has something legal to say.
+        """
+        for title in ("generated", "asset", "capture", "fig"):
+            with self.subTest(title=title):
+                self.assertEqual(node_title_members(as_code_span(title)), [])
+        sites = self.node_suite_title_sites()
+        for site in [site for site in sites if site.title is None]:
+            with self.subTest(site=f"{site.path}:{site.line}"):
+                ancestors = [
+                    other
+                    for other in sites
+                    if other.path == site.path
+                    and not other.receiver
+                    and other.line < site.line
+                ]
+                self.assertTrue(ancestors, "a run-time title with no root above it")
+                self.assertTrue(
+                    title_is_admitted(ancestors[-1].title),
+                    f"{ancestors[-1].path}:{ancestors[-1].line}",
+                )
 
     def test_the_documented_template_row_passes_both_predicates(self) -> None:
         # The other direction, without which the two predicates could simply refuse
