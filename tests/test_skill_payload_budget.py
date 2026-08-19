@@ -43,9 +43,14 @@ class SkillPayloadBudgetTests(unittest.TestCase):
 # about that skill's payload, not about this tool — turned four of them red. A synthetic
 # entry cannot go stale for a reason outside this module.
 SYNTHETIC_EXEMPT_SKILL = "synthetic-exempt-skill"
+# The figure is derived from `TARGET_BYTES`, never spelled: a synthetic entry that
+# sits over yesterday's target and under today's reads as a *shrunk* exemption, and
+# `IMPL-28` raising the target 30,000 -> 33,000 turned exactly that into three red
+# tests about a skill that does not exist. Deriving it keeps this module's own rule
+# true — "a synthetic entry cannot go stale for a reason outside this module".
 SYNTHETIC_EXEMPT_REASON = (
-    "31,000 B measured 2026-08-19: a fixture entry for the per-entry pairing below, "
-    "never a real waiver — nothing on disk is named this"
+    f"{TARGET_BYTES + 1_000:,} B measured 2026-08-19: a fixture entry for the "
+    "per-entry pairing below, never a real waiver — nothing on disk is named this"
 )
 
 

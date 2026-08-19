@@ -10,7 +10,31 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-TARGET_BYTES = 30_000
+# Raised 30,000 -> 33,000 on 2026-08-19 by IMPL-28 of
+# docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md,
+# on an operator decision taken against a measurement rather than a feeling.
+#
+# What was measured. After that round, four independent delivery files sat inside 334 B of the
+# 30,000 B target -- start-impl 29,972, impl-verify 29,970, impl-guide 29,864, review-cycle
+# 29,666 -- while the fifth-largest skill was 3,580 B clear of it. Slicing each of the four by
+# heading and testing every title as a literal across tests/ put 11.6-15.7 kB per file under
+# headings no test names, so the mass to move exists. It is procedure steps (`Step 4: Implement`
+# 3,687 B, `Step 1: Gather materials` 4,390 B), not multi-area checklists, and extracting those
+# splits one procedure across two files -- which is what this target exists to prevent, not to
+# cause. The `references/{skill}-areas-{NN}-{NN}.md` shape fits review lenses, and every review
+# lens is already split or small.
+#
+# Why raise rather than refactor. The two budgets measure different things: moving delivery
+# contract into a mandatory-path reference silences this tool while leaving the per-invocation
+# cost unchanged, and raises it for every other skill that reads the new shared file. The number
+# follows this repository's own headroom rule, the one
+# tests/fixtures/skill-behaviour/context-budget.json applies to family ceilings:
+# 29,972 * 1.10 = 32,969.2, rounded up to the next 1,000.
+#
+# What did not move, and does not. HARD_CAP_BYTES stays 50,000 with no waivers. The largest
+# SKILL.md had 6,058 B of cap headroom at the decision, so the risk the cap bounds was not in
+# play; a refactor of the delivery family remains available as its own finding and its own round.
+TARGET_BYTES = 33_000
 HARD_CAP_BYTES = 50_000
 
 # The one format a `TARGET_EXEMPTIONS` reason is allowed to record its figure in:
@@ -21,7 +45,7 @@ HARD_CAP_BYTES = 50_000
 _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 
 # The target's one waiver mechanism (OP-03). A skill named here may sit over the
-# 30,000 B target, never over the hard cap, and only while its recorded
+# target, never over the hard cap, and only while its recorded
 # measurement still holds: `stale_exemptions` fails the run once the skill drops
 # back under the target, *or* once its recorded figure stops matching the live
 # measurement (IV-06/IMPL-4) — a reviewed exemption whose number nobody checks

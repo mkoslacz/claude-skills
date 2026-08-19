@@ -198,7 +198,8 @@ npm run format:check
 npm run lint
 ```
 
-The skill-body target is 30,000 bytes and the hard cap is 50,000 bytes. The hard cap is
+The skill-body target is 33,000 bytes — raised from 30,000 by `IMPL-28`, with the measurement
+that justified it recorded beside `TARGET_BYTES` — and the hard cap is 50,000 bytes. The hard cap is
 waiver-free; the target's reviewed exemptions are recorded with their measurement in
 `tools/skill_payload_budget.py` (`TARGET_EXEMPTIONS`), which is the source of truth for which
 skills are exempt and their current byte counts — the tool fails when a recorded exemption goes

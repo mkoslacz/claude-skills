@@ -91,7 +91,8 @@ npm run format:check
 npm run lint
 ```
 
-`SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. The target's reviewed
+`SKILL.md` target: 33,000 bytes, raised from 30,000 by `IMPL-28`; the measurement that justified
+it is recorded beside `TARGET_BYTES`. Hard cap: 50,000 bytes with no waivers. The target's reviewed
 exemptions are recorded with their measurement in `tools/skill_payload_budget.py`
 (`TARGET_EXEMPTIONS`), which is the source of truth for which skills are exempt and their current
 byte counts — the tool fails when a recorded exemption goes stale. Put detailed multi-area

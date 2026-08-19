@@ -4434,11 +4434,18 @@ class PerFileClaimInContextBudgetTests(unittest.TestCase):
         """Non-vacuity against the live strings, not a synthetic fixture: each sentence
         IV-11 measured, appended to the real rationale it was removed from, must be
         caught."""
+        # IV-11 measured these three shapes against the target of its day. The figure is
+        # derived from `TARGET_BYTES`, not spelled, for the same reason
+        # `PER_FILE_TARGET_CLAIM` derives it: `IMPL-28` raised the target 30,000 -> 33,000
+        # and a probe still naming the old number would silently stop reddening anything,
+        # leaving the real check above asserted by nothing. The shapes are IV-11's; only
+        # the number tracks the tool.
         measured = (
-            "vault-review/SKILL.md is now 29,947 B against the 30,000 B per-file "
-            "target.",
+            f"vault-review/SKILL.md is now 29,947 B against the {TARGET_BYTES:,} B "
+            "per-file target.",
             "It holds no TARGET_EXEMPTIONS entry.",
-            "conversion-review passes the 30 kB SKILL.md target with room to spare.",
+            f"conversion-review passes the {TARGET_BYTES // 1000} kB SKILL.md target "
+            "with room to spare.",
         )
         for claim in measured:
             with self.subTest(claim=claim):
