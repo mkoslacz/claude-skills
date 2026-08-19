@@ -70,7 +70,10 @@ own DoD against the current tree. It writes a new minute-stamped report — neve
 earlier one, and never a decision row, which `discharged` would not authorize for a card that can
 still converge. Measured on the `…-1108` guide: `IMPL-3` and `IMPL-4` moved `partial` → `verified` on
 re-measurement, closing `OP-01` and `OP-02`, and no `IV-nn` row was owed because an upgrade is not a
-downgrade.
+downgrade. Such a pass necessarily **reuses** the implementation report its predecessor consumed —
+there is no newer one by construction — so the two-argument contract's "reusing the same
+implementation report … is an operator gate" clause does not bite here; both the `…-1108` and
+`…-0805` re-measurements did exactly that.
 
 A direct target-IV replan may retain its originating OP only through the finite typed provenance
 form in `references/review-cycle-phase-contract.py`: one dirty verification head, one IV, one active
