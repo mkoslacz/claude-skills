@@ -691,6 +691,75 @@ NAMED_MEMBER = re.compile(rf"`{_TEST_ID}(?:\s*\({_TEST_ID}\))?`")
 # an empty set, and there is no way to name the members of nothing.
 EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
 
+# `IV-04` of `…-verify-report-20260819-0202.md`. The widening above is right for Python
+# and unwritable for Node: `tools/probe_runner.py` is unittest-only by design, `CLAUDE.md`
+# prescribes hand-measuring a Node probe, and a `node --test` title is a free-form
+# sentence that can never match `_TEST_ID`. `—` is reserved for a declared green control,
+# so a Node probe with a real, non-empty reddened set had **no legal spelling** at all and
+# the rule pushed its author toward the two dishonest escapes the widening exists to stop:
+# claim an empty set, or invent a Python-looking name. Measured live — 11 committed
+# reports carry Node rows that name their titles honestly and were flagged for it.
+#
+# The vocabulary below is derived from what the reporter prints, not from a list of
+# spellings. Run against a file with three failing tests, `node --test` prints the title
+# **verbatim** and nothing else: TAP emits `not ok 1 - <title>`, the spec reporter
+# `✖ <title> (3.3ms)`. There is no token grammar to key on — the only checkable property
+# is that the cell *quotes* the sentence. What separates that sentence from the two
+# offender shapes is length, and the length floor is measured rather than chosen: the
+# repository's own Node suite declares 346 titles across 36 files whose shortest is six
+# words, and the shortest reddened title in any committed Node row is also six
+# (`overlapping detail batches leave history.replaceState native`), while `IV-12`'s
+# measured count phrase `14 reddened, 9 predicted` is four. The floor sits at five —
+# below every real title, above the count. `test_node_title_members_admits_every_title_the_node_suite_declares`
+# is the anti-narrowing anchor: raising this constant fails against the live corpus
+# rather than silently emptying the vocabulary back out.
+NODE_TITLE_MIN_WORDS = 5
+# The key: the row's own `Command` cell. A row that is not a Node probe never gains the
+# looser vocabulary, which `test_the_node_vocabulary_reaches_only_a_node_test_row` pins.
+NODE_TEST_COMMAND = re.compile(r"\bnode\b[^\n]{0,120}?--test\b")
+# A CommonMark code span: a run of backticks closed by an equal run. The doubled form is
+# not decorative — one real title (`a class the pages toggle through `hidden` actually
+# hides`) itself contains backticks and can only be quoted that way.
+CODE_SPAN = re.compile(r"(`+)([^\n]+?)\1")
+ALPHABETIC_WORD = re.compile(r"[A-Za-z]{2,}")
+# The live corpus the vocabulary is anchored against: every title this repository's own
+# `node --test` runs can print. A `${…}` template title is skipped because its printed
+# text is not in the source. Floors, not equalities — the suite only grows, and what a
+# floor still catches is an extractor that quietly stopped matching and left the anchor
+# asserting an invariant over nothing. Measured at emission: 346 titles in 36 files.
+NODE_TITLE_DECLARATION = re.compile(
+    r"(?:^|[\s.(])(?:test|it|describe)\(\s*(['\"`])(.+?)\1\s*,", re.MULTILINE
+)
+NODE_TITLE_FILE_FLOOR = 30
+NODE_TITLE_CORPUS_FLOOR = 300
+
+
+def max_backtick_run(text: str) -> int:
+    """The longest run of consecutive backticks in `text`; 0 when it carries none."""
+    return max((len(run) for run in re.findall(r"`+", text)), default=0)
+
+
+def node_title_members(cell: str) -> list[str]:
+    """The quoted spans in `cell` shaped like a title `node --test` can print.
+
+    A member is a code span of at least `NODE_TITLE_MIN_WORDS` words, at least two of
+    them carrying a real alphabetic run — so a span of digits and punctuation cannot
+    stand in for a sentence. Deliberately the same weak direction as `NAMED_MEMBER`: one
+    qualifying span clears the cell, because the failure this rule catches is a cell
+    naming *none* of the reddened members, and a stricter rule would start refusing
+    honest rows on their prose.
+    """
+    named = []
+    for _, span in CODE_SPAN.findall(cell):
+        words = span.split()
+        if len(words) < NODE_TITLE_MIN_WORDS:
+            continue
+        if sum(1 for word in words if ALPHABETIC_WORD.search(word)) < 2:
+            continue
+        named.append(span)
+    return named
+
+
 # The anti-collapse anchor for `documented_probe_columns()`. Every field
 # `tools/probe_runner.py` requires of a spec must be reported by the table that reports
 # the run, so the requirement has a source outside the artifact it is applied to: the
@@ -888,6 +957,13 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
     naming even one member passes — because the failure mode measured was a cell naming
     *none* of them ("14 reddened, 9 predicted"), and a stricter rule would start
     refusing legitimate rows on their formatting.
+
+    Two admitted vocabularies, not one. `NAMED_MEMBER` is the Python direction and is
+    unchanged. `IV-04` of `…-verify-report-20260819-0202.md` measured that it leaves a
+    hand-measured Node probe with nothing legal to say, so a row whose **own `Command`
+    cell** names `node --test` may instead quote the titles that reddened. The key is
+    the row's, never the reader's: a Python row keeps the strict vocabulary even when
+    its reddened cell would satisfy the looser one.
     """
     index = next(
         (i for i, cell in enumerate(header) if cell.lower().startswith("reddened")),
@@ -895,12 +971,23 @@ def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[lis
     )
     if index is None:
         return []
+    command = next(
+        (i for i, cell in enumerate(header) if cell.lower().startswith("command")),
+        None,
+    )
     offenders = []
     for row in rows:
         if index >= len(row):
             continue
         residue = RAN_COUNT.sub("", row[index]).strip()
         if NAMED_MEMBER.search(residue):
+            continue
+        if (
+            command is not None
+            and command < len(row)
+            and NODE_TEST_COMMAND.search(row[command])
+            and node_title_members(residue)
+        ):
             continue
         if residue.strip("* _").lower() in EMPTY_SET_MARKERS:
             continue
@@ -2932,6 +3019,156 @@ class ProbeResultsReportTests(unittest.TestCase):
                     probe_runner.failing_tests(f"FAIL: {candidate}"), {bare}
                 )
                 self.assertTrue(NAMED_MEMBER.search(f"`{candidate}`"), f"`{candidate}`")
+
+    NODE_COMMAND_CELL = "`node --test test/conversion/converter-policy.test.js`"
+    NODE_TITLE_CELL = (
+        "`no pipeline tool re-implements the containment check "
+        "converter-policy.js owns`, `the use-case matrix refuses a screen that "
+        "escapes the prototype root through a symlink`"
+    )
+
+    def test_a_node_test_row_may_name_its_reddened_titles(self) -> None:
+        """`IV-04` — both directions of the second vocabulary, each on its own.
+
+        The accepted cell is `IV-PROBE-N1`'s, copied from the report whose placement of
+        it *outside* `## Probe results` was the finding. The rejected one is the same
+        row saying how many titles reddened instead of which — the `IV-12` shape, in
+        Node clothing. Widening the vocabulary must not widen it to that.
+        """
+        header = ["Probe", "Command", "Reddened (set difference)"]
+        naming = ["`N1`", self.NODE_COMMAND_CELL, self.NODE_TITLE_CELL]
+        silent = ["`N2`", self.NODE_COMMAND_CELL, "2 titles reddened, 1 predicted"]
+        for label, row, expected in (
+            ("names its reddened titles", naming, []),
+            ("names none of them", silent, [silent]),
+        ):
+            with self.subTest(row=label):
+                self.assertEqual(rows_recording_a_count(header, [row]), expected)
+
+    def test_the_node_vocabulary_reaches_only_a_node_test_row(self) -> None:
+        """The key is the row's own `Command` cell, not the reader's charity.
+
+        One reddened cell, three rows. Only the row that says it ran `node --test` may
+        quote a sentence; a `python3 -m unittest` row and a table with no `Command`
+        column at all keep the strict vocabulary. Without this direction the repair
+        would not be a second vocabulary but a hole in the first.
+        """
+        for label, header, row, expected_offenders in (
+            (
+                "node --test",
+                ["Probe", "Command", "Reddened (set difference)"],
+                ["`N1`", self.NODE_COMMAND_CELL, self.NODE_TITLE_CELL],
+                0,
+            ),
+            (
+                "python3 -m unittest",
+                ["Probe", "Command", "Reddened (set difference)"],
+                [
+                    "`P1`",
+                    "`python3 -m unittest tests.test_runtime_execution_contract`",
+                    self.NODE_TITLE_CELL,
+                ],
+                1,
+            ),
+            (
+                "no Command column",
+                ["Probe", "Reddened (set difference)"],
+                ["`P1`", self.NODE_TITLE_CELL],
+                1,
+            ),
+        ):
+            with self.subTest(command=label):
+                self.assertEqual(
+                    len(rows_recording_a_count(header, [row])), expected_offenders
+                )
+
+    def test_the_node_vocabulary_narrows_nothing_it_widens(self) -> None:
+        """The three controls `IMPL-37` and `IV-12` left behind, re-run on a Node row.
+
+        A widening is only safe if the offenders it inherited stay offenders on the new
+        path too — otherwise `node --test` in a `Command` cell becomes a way to buy the
+        old any-backticked-span rule back. So the bare count, the `mutation-failed:`
+        refusal code and a lone backticked identifier are asserted here *with* the Node
+        key present, not only on the Python rows above.
+        """
+        header = ["Probe", "Command", "Reddened (set difference)"]
+        for label, reddened in (
+            ("the bare count control", "14 reddened, 9 predicted"),
+            (
+                "the refusal-code cell",
+                "the provenance test for the `mutation-failed:` path",
+            ),
+            ("a lone backticked identifier", "`converter-policy.js`"),
+        ):
+            with self.subTest(cell=label):
+                row = ["`N1`", self.NODE_COMMAND_CELL, reddened]
+                self.assertEqual(rows_recording_a_count(header, [row]), [row])
+
+    def test_the_python_direction_is_byte_identical_to_what_shipped(self) -> None:
+        """`NAMED_MEMBER` is asserted as a constant, not exercised and assumed.
+
+        The card's first DoD bullet is that nothing about a Python row changes, and the
+        cheapest way to break it silently is to relax `_TEST_ID` while adding the Node
+        branch — every Node fixture would still pass. The pattern is therefore pinned
+        verbatim, and the guide's own reading is re-run as the behavioural half: a
+        `node --test` title must still be no `NAMED_MEMBER` at all, which is what makes
+        the `Command` key load-bearing rather than redundant.
+        """
+        self.assertEqual(
+            NAMED_MEMBER.pattern,
+            "`(?:[A-Za-z_][A-Za-z0-9_]*\\.)*test_[A-Za-z0-9_]+"
+            "(?:\\s*\\((?:[A-Za-z_][A-Za-z0-9_]*\\.)*test_[A-Za-z0-9_]+\\))?`",
+        )
+        self.assertIsNone(
+            NAMED_MEMBER.search("`the ignore guard covers an explicit --out`")
+        )
+
+    def node_suite_titles(self) -> list[str]:
+        """Every title this repository's own `node --test` runs can print."""
+        records = git_lines(
+            "ls-files", "-z", "--", "design-prototype/tools/test/*.test.js"
+        )
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate the Node suite")
+        self.assertGreaterEqual(len(records), NODE_TITLE_FILE_FLOOR, len(records))
+        titles: list[str] = []
+        for record in records:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            titles.extend(
+                title
+                for _, title in NODE_TITLE_DECLARATION.findall(text)
+                if "${" not in title
+            )
+        return titles
+
+    def test_node_title_members_admits_every_title_the_node_suite_declares(
+        self,
+    ) -> None:
+        """The anti-narrowing anchor, and the only thing holding the length floor down.
+
+        `NODE_TITLE_MIN_WORDS` is the whole vocabulary; raise it far enough and a Node
+        probe is back to having no legal spelling, with every fixture above still
+        green. Pinning it to a literal would only move the problem, so the constant is
+        measured instead: the subject set is the live corpus of titles the Node reporter
+        can print, read out of the suite by `git ls-files`, and the invariant is that
+        the vocabulary admits all of them. Raising the floor above the shortest real
+        title fails here and names it.
+        """
+        titles = self.node_suite_titles()
+        self.assertGreaterEqual(len(titles), NODE_TITLE_CORPUS_FLOOR, len(titles))
+        refused = []
+        for title in titles:
+            # A title carrying backticks can only be quoted by a longer run of them.
+            fence = "`" * (max_backtick_run(title) + 1)
+            if not node_title_members(f"{fence}{title}{fence}"):
+                refused.append(title)
+        self.assertEqual(
+            refused,
+            [],
+            "NODE_TITLE_MIN_WORDS has been raised above titles this repository's own "
+            f"`node --test` prints, so a probe reddening them has no legal cell again; "
+            f"the shortest real title is {min(len(t.split()) for t in titles)} words",
+        )
 
     def test_the_documented_template_row_passes_both_predicates(self) -> None:
         # The other direction, without which the two predicates could simply refuse
