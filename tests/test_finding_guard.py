@@ -1416,6 +1416,25 @@ SECTION_BODY_SWALLOWED = """# A heading above a bare fence
 - Next: `none`
 """
 
+# The shape only the second arm can reach, and the reason it is not redundant
+# with the third. There is **no quoted lifecycle heading here at all** — the
+# fence holds the rows and nothing else, and it closes — so the third arm has no
+# subject by construction. Measured: reverting the second arm alone against the
+# other three fixtures reddens nothing, because the third catches each of them
+# through the `## Handoff` or `## Expected effects` they carry inside the fence.
+# Without this fixture the second arm would ship inert and the round would have
+# proved only that one of the two arms works.
+TABLE_ONLY_SWALLOWED = """# A findings table nobody can read
+
+## Findings
+
+```text
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+```
+"""
+
 # The control the third arm is the exact complement of: every quoted lifecycle
 # heading also appears live, the fence closes, and live content follows it. This
 # is the shape `references/review-lifecycle.md` and every documented template
@@ -4326,7 +4345,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         """`IV-03`/`IV-04`: one live heading was never evidence the report survived.
 
         The shipped rule returned silence the moment ONE lifecycle heading sat
-        outside the fence, so all three of these passed with `errors == []`.
+        outside the fence, so all four of these passed with `errors == []`.
 
         Each row names what the old rule saw and what it cost. `EFFECTS_SWALLOWED`
         is the one the docstring's retired carve-out declared safe by name: the
@@ -4335,13 +4354,18 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         table — the falsifiable half of the report — was gone.
         `HANDOFF_SWALLOWED` keeps live findings rows and loses the Handoff, so
         the artifact is inactive and its critical never enters the graph.
-        `SECTION_BODY_SWALLOWED` is the shape the second arm reads: the heading
-        survives on the line above a bare fence and nothing under it does.
+        `SECTION_BODY_SWALLOWED` is `IV-04`'s own fixture: the heading survives
+        on the line above a bare fence and nothing under it does.
+        `TABLE_ONLY_SWALLOWED` is the row that separates the two new arms —
+        nothing quoted here is a lifecycle heading, so only the content-keyed
+        arm can see it, and a revert probe proved that without this row the
+        content-keyed arm ships inert.
         """
         for name, fixture, line_number, named, active in (
             ("effects only", EFFECTS_SWALLOWED, 15, "## Expected effects", True),
             ("handoff only", HANDOFF_SWALLOWED, 8, "## Handoff", False),
             ("section body", SECTION_BODY_SWALLOWED, 5, "## Findings", False),
+            ("table only", TABLE_ONLY_SWALLOWED, 5, "## Findings", False),
         ):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -4378,6 +4402,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             ("effects only", EFFECTS_SWALLOWED),
             ("handoff only", HANDOFF_SWALLOWED),
             ("section body", SECTION_BODY_SWALLOWED),
+            ("table only", TABLE_ONLY_SWALLOWED),
         ):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
