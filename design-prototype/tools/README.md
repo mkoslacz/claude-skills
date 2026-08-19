@@ -126,18 +126,19 @@ accept injected filesystem, path, logging and environment seams, so the
 executable-quality tests exercise conversion without a browser, Firebase or a
 network call.
 
-The initial `render.js` floor was measured locally on Node 25.8.2 from the
-retained coverage transcript: 64 tests, 62.98% lines, 37.31% branches and
-56.76% functions — a one-time historical record of how the floor was first
-derived, not the floor the gate enforces today. **The enforced floor is not
-restated here.** `quality/executable-quality-baseline.json` is the single
-source of truth for every one of those numbers — `node.minimum_tests` for the
-suite-count floor, `node.required_files["render.js"]` for the renderer's own
-lines/branches/functions floors. Copying a number out of that file and into
-this prose is exactly how a maintainer ends up defending a floor the gate no
-longer enforces; read the JSON directly instead. The local Node 25 reading
-above is not evidence of a Node 22 CI run — keep the first Node 22 coverage
-receipt as CI evidence before raising the baseline.
+The `render.js` floor was originally derived from a coverage transcript
+measured locally on Node 25.8.2, not from a Node 22 CI run — keep the first
+Node 22 coverage receipt as CI evidence before raising the baseline. **No
+figure from that original measurement is restated here, in any form**, because
+a number copied out of a coverage transcript and into this prose goes stale
+the moment the baseline moves and nothing then reddens to say so — that is the
+exact harm CR-17 named. `quality/executable-quality-baseline.json` is the
+single source of truth — `node.minimum_tests` for the suite-count floor,
+`node.required_files["render.js"]` for the renderer's own lines/branches/functions
+floors. Read the JSON directly for the enforced numbers; a maintainer who wants
+the currently enforced floor has no legal excuse to read it anywhere else, and
+`test/quality/readme-quality-floors.test.js` fails if this section is ever
+edited to quote one of its own again without matching the JSON exactly.
 
 ### Nested full-suite run: what `npm run test` waits on
 

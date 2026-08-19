@@ -61,3 +61,48 @@ test('README points at the baseline JSON fields that actually hold the enforced 
     'the README must name the baseline file as the source of truth'
   );
 });
+
+// IMPL-05 (v11-v12 kept backlog): CR-17 re-measured as still partial because
+// deleting the *instruction* to never lower a floor left the *numbers*
+// behind, and nothing reddened when a maintainer lowered the real floor to
+// exactly what the README quoted. Measured by hand: lowering
+// node.minimum_tests 305 -> 64 and node.required_files["render.js"] to
+// 62.98/37.31/56.76 -- i.e. exactly the README's own historical figures --
+// left `node --test test/quality/readme-quality-floors.test.js
+// test/quality/lint-scope.test.js test/quality/nested-gate-contract.test.js
+// test/quality/npm-audit-policy.test.js test/quality/runtime-seams.test.js`
+// at `# tests 38 / # pass 38 / # fail 0`: an empty set difference. This test
+// is the repair: it scopes to the "Renderer executable-quality ratchet"
+// section (the one place the README ever quoted a render.js/suite-count
+// figure) and derives its subject from that text plus the live baseline
+// JSON, rather than trusting either constant. With the historical figures
+// deleted it is vacuously satisfied; if a future edit quotes a number again,
+// the number must exactly match the JSON's own enforced floor or this test
+// names the mismatch and fails.
+function rendererRatchetSection(text) {
+  const heading = '### Renderer executable-quality ratchet';
+  const start = text.indexOf(heading);
+  assert.notEqual(start, -1, 'README must still carry the Renderer executable-quality ratchet section');
+  const rest = text.slice(start + heading.length);
+  const nextHeadingOffset = rest.search(/\n#{2,3} /);
+  return nextHeadingOffset === -1 ? rest : rest.slice(0, nextHeadingOffset);
+}
+
+test('the renderer ratchet section never quotes a floor-shaped number the baseline JSON does not enforce', () => {
+  const section = rendererRatchetSection(readme());
+  const data = baseline();
+  const renderFloor = data.node.required_files['render.js'];
+  const enforced = new Set([data.node.minimum_tests, renderFloor.lines, renderFloor.branches, renderFloor.functions]);
+
+  const percentFigures = [...section.matchAll(/(\d+(?:\.\d+)?)%/g)].map(m => Number(m[1]));
+  const testCountFigures = [...section.matchAll(/(\d+)\s+tests\b/g)].map(m => Number(m[1]));
+
+  for (const figure of [...percentFigures, ...testCountFigures]) {
+    assert.ok(
+      enforced.has(figure),
+      `the Renderer executable-quality ratchet section quotes ${figure}, which is not one of the ` +
+        `floors quality/executable-quality-baseline.json currently enforces (${[...enforced].join(', ')}); ` +
+        'a maintainer could lower the real floor to match this quoted-but-inert number and nothing would fail'
+    );
+  }
+});
