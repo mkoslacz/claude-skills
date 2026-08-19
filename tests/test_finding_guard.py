@@ -2537,10 +2537,13 @@ class FindingGuardTests(unittest.TestCase):
         real value was discarded, and the guard returned zero errors.
 
         The repository chose to make the documentation true rather than the
-        parser, because teaching `_cells` the escape changes what 216 rows in
-        70 committed, immutable artifacts parse to — one of which loses a
-        `downgrade_refs` entry it has carried since it was committed. This
-        assertion is the half that keeps the promise from coming back.
+        parser, because teaching `_cells` the escape changes what 225 rows in
+        71 committed, immutable artifacts parse to — the count of rows whose
+        cell split differs between the shipped `_cells` and an escape-aware
+        split, a point-in-time measurement at `ea3989d` that a later commit
+        can only grow. One of those rows loses a `downgrade_refs` entry it
+        has carried since it was committed. This assertion is the half that
+        keeps the promise from coming back.
         """
         row = r"| `docs/a.md#OP-01` | observable | grep x \| wc -l | 219 |"
 
