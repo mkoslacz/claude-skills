@@ -726,12 +726,23 @@ EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
 # What makes the exclusion sound is the runner rather than the cell, measured on Node
 # v22.22.3: a failing subtest is never printed alone. Every ancestor fails with it,
 # `failureType: 'subtestsFailed'`, each on its own `not ok` line — so a probe reddening
-# `asset` reddens the ten-word root above it too, and a cell naming the whole reddened
-# set always carries an admitted member. Every root title this suite declares is at least
-# six words. *That* invariant, not "every printed title is a legal span", is what
-# `test_every_reddened_set_the_node_runner_can_print_has_a_legal_cell` asserts, and
-# raising this constant fails there against the live corpus rather than silently emptying
-# the vocabulary back out.
+# `asset` reddens the ten-word root above it too, and a cell naming a whole reddened set
+# **of tests** always carries an admitted member. Every root title this suite declares is
+# at least six words. *That* invariant, not "every printed title is a legal span" and not
+# "every reddened set has a legal cell", is what
+# `test_every_reddened_test_set_the_node_runner_prints_has_an_admitted_member` asserts,
+# and raising this constant fails there against the live corpus rather than silently
+# emptying the vocabulary back out.
+#
+# "Of tests" is the exact scope, not a hedge (`IV-02` of `…-verify-report-20260819-0700.md`).
+# A file whose module load throws prints one root-level `not ok 1 - <file path>` and no
+# test title at all, and a bare path is one word, so this vocabulary refuses it — pinned
+# deliberately by `test_the_node_vocabulary_narrows_nothing_it_widens`'s
+# `converter-policy.js` control. That run collected nothing rather than reddening
+# something: it is the Node-side twin of `tools/probe_runner.py`'s `probed-uncollected:`
+# refusal, its `Verdict` is `refused`, and `EMPTY_SET_MARKERS` is the legal spelling of
+# its `Reddened` cell. `test_a_module_that_throws_on_load_is_refused_not_reddened` holds
+# that route open, so the scope above is a checked claim rather than a narrower promise.
 NODE_TITLE_MIN_WORDS = 5
 # The key: the row's own `Command` cell. A row that is not a Node probe never gains the
 # looser vocabulary, which `test_the_node_vocabulary_reaches_only_a_node_test_row` pins.
@@ -768,10 +779,23 @@ NODE_DISCOVERY_PATHSPECS = (
     "design-prototype/*.test.js",
     "design-prototype/*/test/*.js",
 )
+# `IV-01` of `…-verify-report-20260819-0700.md`. A JavaScript member call is written on
+# one line: the `.` binds a receiver to the call it precedes, and nothing that ended a
+# *previous* line is that receiver. The prefix's whitespace was `\s*`, which spans a
+# newline, so a module-level `test(` under a comment sentence ending in a word and a full
+# stop took that word as its receiver and was classified a subtest — 21 of the suite's 22
+# recorded subtests, all of them real roots. `[^\S\n]*` is `\s*` minus the line break, on
+# both sides of the `.`, which is the rule stated rather than the comment shape patched:
+# any prefix shape that has to cross a line break stops binding, not just this one.
 NODE_TITLE_CALL = re.compile(
-    r"(?:^|[\s(;{])((?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?)(?:test|it|describe)\s*\(",
+    r"(?:^|[\s(;{])((?:[A-Za-z_$][A-Za-z0-9_$]*[^\S\n]*\.[^\S\n]*)?)"
+    r"(?:test|it|describe)\s*\(",
     re.MULTILINE,
 )
+# The independent oracle for the same split, read off the call's own physical line rather
+# than from the pattern under test: whatever `<identifier>.` immediately precedes the
+# keyword there is the receiver, and an empty result is a root.
+SAME_LINE_RECEIVER = re.compile(r"([A-Za-z_$][A-Za-z0-9_$]*)[^\S\n]*\.[^\S\n]*$")
 # A title computed at run time: the argument is a bare identifier and the call moves on.
 # `regex.test(email.toLowerCase())` and the prose `'…must declare at least one test()
 # call'` both match the call shape above and neither passes a title; requiring the comma
@@ -784,6 +808,12 @@ NODE_TITLE_CORPUS_FLOOR = 300
 # extractor goes blind to the run-time-titled class again, which is exactly how the
 # first calibration passed while missing four printed titles.
 NODE_DYNAMIC_TITLE_SITE_FLOOR = 1
+# The same shape for the other half of the split. Bounding the receiver prefix to the
+# call's own line is a repair that could be over-applied into "never record a receiver",
+# and the equality it is checked by would be satisfied for free by exactly that mistake.
+# Measured after `IV-01`: one recorded subtest, the `await t.test(` in
+# `test/implementation-package/implementation-package.test.js`.
+NODE_SUBTEST_SITE_FLOOR = 1
 
 
 class NodeTitleSite(NamedTuple):
@@ -791,6 +821,11 @@ class NodeTitleSite(NamedTuple):
 
     `receiver` is empty for a root call and names the test context for a subtest, which
     is the distinction the anchor turns on: a root prints alone, a subtest never does.
+    A receiver binds only within the call's own source line — `IV-01` of
+    `…-verify-report-20260819-0700.md` measured 21 real roots recorded as subtests
+    because the prefix's whitespace crossed a line break into a comment above them.
+    `line` is therefore the line the call keyword itself sits on, not wherever the
+    regex's leading boundary character happened to fall.
     `title` is `None` when the title is computed at run time and its printed text is
     therefore not in the source.
     """
@@ -862,9 +897,11 @@ def string_literal(argument: str) -> str:
     return argument[1:index]
 
 
-def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
-    """Every title-bearing `test`/`it`/`describe` call in one discovered file.
+def node_title_calls(text: str) -> list[tuple[re.Match[str], str]]:
+    """Every `test`/`it`/`describe` call in `text` that passes a title, with its argument.
 
+    One home for "is this a title site", so the extractor and the guard that audits the
+    extractor's classification cannot disagree about which calls they are talking about.
     A call qualifies when its first argument is a string literal — the title — or a bare
     identifier followed by a comma, which is a title the runner computes and prints and
     no source scan can read. Everything else matching the call shape passes no title at
@@ -872,16 +909,59 @@ def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
     prose, and admitting either would put noise into a corpus whose only job is to be
     exhaustive.
     """
-    sites: list[NodeTitleSite] = []
+    found = []
     for match in NODE_TITLE_CALL.finditer(text):
-        receiver = re.sub(r"\s+", "", match.group(1)).rstrip(".")
         argument = text[match.end() :].lstrip()
-        line = text.count("\n", 0, match.start()) + 1
-        if argument[:1] in ("'", '"', "`"):
-            sites.append(NodeTitleSite(path, line, receiver, string_literal(argument)))
-        elif NODE_TITLE_IDENTIFIER.match(argument):
-            sites.append(NodeTitleSite(path, line, receiver, None))
+        if argument[:1] in ("'", '"', "`") or NODE_TITLE_IDENTIFIER.match(argument):
+            found.append((match, argument))
+    return found
+
+
+def same_line_receiver(text: str, keyword_offset: int) -> str:
+    """The receiver a reader sees on the call's own source line, or `""` for a root.
+
+    Derived from the physical line rather than from `NODE_TITLE_CALL`, so it is an
+    independent oracle for the split the anchor turns on and not a second spelling of
+    the pattern under test.
+    """
+    line_start = text.rfind("\n", 0, keyword_offset) + 1
+    match = SAME_LINE_RECEIVER.search(text[line_start:keyword_offset])
+    return match.group(1) if match else ""
+
+
+def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
+    """Every title-bearing `test`/`it`/`describe` call in one discovered file."""
+    sites: list[NodeTitleSite] = []
+    for match, argument in node_title_calls(text):
+        receiver = re.sub(r"\s+", "", match.group(1)).rstrip(".")
+        # The keyword's own offset: `end(1)` is where the optional receiver prefix
+        # stops, which is the keyword whether or not that prefix matched anything.
+        line = text.count("\n", 0, match.end(1)) + 1
+        title = string_literal(argument) if argument[:1] in ("'", '"', "`") else None
+        sites.append(NodeTitleSite(path, line, receiver, title))
     return sites
+
+
+def receiver_disagreements(path: str, text: str) -> list[str]:
+    """Sites whose recorded receiver is not what the call's own source line shows.
+
+    The classification audit `IV-01` asks for. Both floors stayed green through that
+    defect because `NODE_TITLE_FILE_FLOOR` counts files and `NODE_TITLE_CORPUS_FLOOR`
+    counts sites, and a misclassification moves neither — so what is checked here is the
+    split itself, in both directions: a receiver the source line does not carry, and a
+    receiver the source line does carry that the extractor dropped.
+    """
+    disagreements = []
+    for match, _ in node_title_calls(text):
+        recorded = re.sub(r"\s+", "", match.group(1)).rstrip(".")
+        physical = same_line_receiver(text, match.end(1))
+        if recorded != physical:
+            line = text.count("\n", 0, match.end(1)) + 1
+            disagreements.append(
+                f"{path}:{line} recorded receiver {recorded!r}, "
+                f"its own source line shows {physical!r}"
+            )
+    return disagreements
 
 
 def title_is_admitted(title: str | None) -> bool:
@@ -898,6 +978,20 @@ def title_is_admitted(title: str | None) -> bool:
 # a new required field fails here until the table gains its column. Asserted against
 # `REQUIRED_FIELDS` both ways, because a mapping that is only iterated is a mapping that
 # can be emptied — this repository's recorded fourth vacuous-guard shape.
+
+# `IV-01` of `…-verify-report-20260819-0645.md`. The delivery pair, in one place, because
+# both probe-prose rules below are asserted over both halves of it. The previous round
+# taught only `start-impl` that a `Command` cell is the `run-probes` invocation and a
+# `Reddened` cell the runner's own output, so the exact defect stayed reachable through
+# the *verification* half — the template that generates the probe table of the report
+# that found it. `documented_probe_columns()` already required the two headers identical
+# and read this same pairing from its own inline copy; one tuple is what stops the column
+# rule and the prose rule from disagreeing about which files "both templates" names.
+DELIVERY_TEMPLATES = (
+    ("start-impl", "implementation-report"),
+    ("impl-verify", "verification-report"),
+)
+
 SPEC_FIELD_COLUMNS = {
     "probe_id": ("probe",),
     "target_path": ("target",),
@@ -3024,10 +3118,7 @@ class ProbeResultsReportTests(unittest.TestCase):
     def documented_probe_columns(self) -> list[str]:
         """The column vocabulary both delivery templates document, asserted identical."""
         headers = {}
-        for skill, marker in (
-            ("start-impl", "implementation-report"),
-            ("impl-verify", "verification-report"),
-        ):
+        for skill, marker in DELIVERY_TEMPLATES:
             blocks = [
                 block
                 for block in markdown_blocks(ROOT / skill / "SKILL.md")
@@ -3050,6 +3141,20 @@ class ProbeResultsReportTests(unittest.TestCase):
         return headers["start-impl"]
 
     def test_the_documented_columns_cannot_collapse(self) -> None:
+        # The pair itself, first. `DELIVERY_TEMPLATES` is what "both delivery templates"
+        # means for the column rule and for the two prose rules below, so a tuple that
+        # named one skill twice — or dropped one — would let every one of them pass while
+        # checking a single file. Both halves are derived: the roles are exactly the two
+        # report markers `contract_support` declares, and the skills are distinct.
+        self.assertEqual(
+            {marker for _, marker in DELIVERY_TEMPLATES},
+            {role for role in TEMPLATE_MARKERS if role.endswith("-report")},
+            "DELIVERY_TEMPLATES no longer covers exactly the two report templates",
+        )
+        skills = [skill for skill, _ in DELIVERY_TEMPLATES]
+        self.assertEqual(
+            len(set(skills)), len(skills), f"a skill is named twice: {skills}"
+        )
         # The anchor. Every field the runner requires of a spec must be reported by the
         # table that reports the run, and `REQUIRED_FIELDS` lives outside the artifact
         # being measured — so narrowing both templates together still fails here, and
@@ -3254,8 +3359,8 @@ class ProbeResultsReportTests(unittest.TestCase):
             NAMED_MEMBER.search("`the ignore guard covers an explicit --out`")
         )
 
-    def node_suite_title_sites(self) -> list[NodeTitleSite]:
-        """Every title site in the file set `node --test` actually discovers.
+    def node_suite_records(self) -> list[str]:
+        """The file set `node --test` actually discovers.
 
         The pathspecs are node's own default discovery, not a `*.test.js` convention:
         the three `test/comments/*.emulator.js` files run too, and the four titles they
@@ -3277,14 +3382,101 @@ class ProbeResultsReportTests(unittest.TestCase):
             "node runs every *.js under a test/ directory, so a corpus holding only "
             "*.test.js is back to a convention rather than to what the runner reads",
         )
+        return discovered
+
+    def node_suite_title_sites(self) -> list[NodeTitleSite]:
+        """Every title site in the file set `node --test` actually discovers."""
         sites: list[NodeTitleSite] = []
-        for record in discovered:
+        for record in self.node_suite_records():
             sites.extend(
                 node_title_sites(record, (ROOT / record).read_text(encoding="utf-8"))
             )
         return sites
 
-    def test_every_reddened_set_the_node_runner_can_print_has_a_legal_cell(
+    def test_a_receiver_binds_only_within_the_calls_own_line(self) -> None:
+        """`IV-01` of `…-verify-report-20260819-0700.md`, both directions, as fixtures.
+
+        The shape that exposed it, verbatim in form: a comment sentence ending in a word
+        and a full stop, immediately above a module-level `test(`. The real ones are
+        `converter-policy.test.js` (comment ends "…merely a defined one.") and
+        `readme-quality-floors.test.js` ("…and reddens this test."), and 21 sites of this
+        shape were recorded as subtests of that last word. The site's `line` is the second
+        one here for the same reason the receiver is empty: the record must name the call,
+        not the comment the pattern's leading boundary happened to reach back into.
+
+        The opposite direction is what stops the repair from degenerating into "never
+        record a receiver": a genuine `await t.test(` — one line, one call — must still
+        come back a subtest with its receiver intact.
+        """
+        root_source = (
+            "// The refusal is not a decision the operator makes, merely a defined one.\n"
+            "test('the execution opt-in is granted by the invocation', async () => {});\n"
+        )
+        roots = node_title_sites("fixture.test.js", root_source)
+        self.assertEqual(len(roots), 1, roots)
+        self.assertEqual(
+            roots[0].receiver,
+            "",
+            "the last word of the comment above bound as a receiver, so a module-level "
+            "test( is still read as a subtest",
+        )
+        self.assertEqual(roots[0].line, 2, "the site names the comment, not the call")
+
+        nested_source = (
+            "  await t.test('the package writes its own manifest', async () => {});\n"
+        )
+        nested = node_title_sites("fixture.test.js", nested_source)
+        self.assertEqual(len(nested), 1, nested)
+        self.assertEqual(
+            nested[0].receiver,
+            "t",
+            "a real member call on one line lost its receiver, so every site now reads "
+            "as a root and the anchor's subtest half is vacuous",
+        )
+        self.assertEqual(nested[0].line, 1)
+
+    def test_the_root_subtest_split_agrees_with_each_calls_own_source_line(
+        self,
+    ) -> None:
+        """`IV-01`'s invariant over the live corpus — a classification, not a third count.
+
+        Both existing floors stayed green through the defect: `NODE_TITLE_FILE_FLOOR`
+        counts files and `NODE_TITLE_CORPUS_FLOOR` counts sites, and moving 21 sites from
+        one side of the split to the other moves neither. What is asserted here is the
+        split itself, against an oracle read off each call's own physical line rather than
+        off the pattern under test — which fails for any future prefix shape that reaches
+        across a line break, not only for the comment shape that exposed this one. "A
+        column-0 `test(` is a root whatever precedes it on earlier lines" is the same
+        statement: such a call's own line carries no `<identifier>.` before the keyword.
+
+        Re-measured after the repair: 39 files, 353 title sites, 352 roots, 1 subtest —
+        was 331 roots and 22 subtests, 21 of which were roots misread this way.
+        """
+        records = self.node_suite_records()
+        disagreements: list[str] = []
+        receivers: list[NodeTitleSite] = []
+        for record in records:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            disagreements.extend(receiver_disagreements(record, text))
+            receivers.extend(
+                site for site in node_title_sites(record, text) if site.receiver
+            )
+        self.assertEqual(
+            disagreements,
+            [],
+            "the extractor's root/subtest split contradicts what the call's own source "
+            "line shows, so the anchor's root half is reading the wrong set of sites",
+        )
+        # Non-vacuity: an extractor that recorded no receiver at all would satisfy the
+        # equality above for free, and take the anchor's subtest half down with it.
+        self.assertGreaterEqual(
+            len(receivers),
+            NODE_SUBTEST_SITE_FLOOR,
+            "no call in the discovered suite is recorded as a subtest any more, so the "
+            f"receiver half of the split is asserting nothing: {receivers}",
+        )
+
+    def test_every_reddened_test_set_the_node_runner_prints_has_an_admitted_member(
         self,
     ) -> None:
         """The anti-narrowing anchor, and the only thing holding the length floor down.
@@ -3298,13 +3490,21 @@ class ProbeResultsReportTests(unittest.TestCase):
         calibration claimed that and was wrong — four printed titles are one word, and
         `NODE_TITLE_MIN_WORDS` records why no cell-level rule can admit them. The
         invariant asserted here is the one a probe row actually needs: every reddened set
-        the runner can print carries at least one admitted member. A root title prints
-        alone, so it must be admitted itself. A subtest never prints alone — node fails
-        every ancestor with it — so what its set needs is an admitted root, which makes a
-        run-time-computed title checkable without knowing its text. A dynamic title at
-        root level would break that second half and is named here rather than dropped
-        from the corpus, and the floor on dynamic sites keeps the half from going vacuous
-        the moment the extractor stops seeing them.
+        **of tests** the runner can print carries at least one admitted member. A root
+        title prints alone, so it must be admitted itself. A subtest never prints alone —
+        node fails every ancestor with it — so what its set needs is an admitted root,
+        which makes a run-time-computed title checkable without knowing its text. A
+        dynamic title at root level would break that second half and is named here rather
+        than dropped from the corpus, and the floor on dynamic sites keeps the half from
+        going vacuous the moment the extractor stops seeing them.
+
+        "Of tests" is the whole of the scope, and it is narrower than the name this test
+        used to carry (`IV-02` of `…-verify-report-20260819-0700.md`, which claimed every
+        reddened set the runner *can print*). A file whose module load throws prints one
+        root-level `not ok 1 - <file path>` and no test title at all; that class is
+        covered by `test_a_module_that_throws_on_load_is_refused_not_reddened` below, as a
+        `refused` verdict over an empty set, not by this invariant. Nothing here admits a
+        bare path, deliberately.
         """
         sites = self.node_suite_title_sites()
         self.assertGreaterEqual(len(sites), NODE_TITLE_CORPUS_FLOOR, len(sites))
@@ -3327,6 +3527,55 @@ class ProbeResultsReportTests(unittest.TestCase):
             "the extractor no longer sees a title computed at run time, so the corpus "
             "is back to what the source literals say rather than what the runner prints",
         )
+
+    def test_a_module_that_throws_on_load_is_refused_not_reddened(self) -> None:
+        """The class the anchor's old name covered and its body never checked.
+
+        `IV-02` of `…-verify-report-20260819-0700.md`. Measured on Node v22.22.3, a file
+        whose module load throws is reported as a single root-level
+        `not ok 1 - <file path>` with no ancestor: no test ran, there is no title to
+        quote, and the bare path is refused by both vocabularies. That run collected
+        nothing rather than reddening something — the Node-side twin of
+        `tools/probe_runner.py`'s `probed-uncollected:` refusal, which is unittest-only
+        and reaches no Node probe — so its row is `refused` over the empty set.
+
+        Three halves, because words alone would move the over-claim rather than repair
+        it: the path has no legal reddened cell, the empty set is the legal spelling of
+        that row, and `refused` is a verdict both shipped delivery templates already
+        offer. The vocabulary gains nothing here — admitting a path is exactly the
+        `IV-12` defect `test_the_node_vocabulary_narrows_nothing_it_widens` controls for
+        with this same `converter-policy.js`.
+        """
+        printed = "design-prototype/tools/test/conversion/converter-policy.js"
+        cell = as_code_span(printed)
+        header = ["Probe", "Command", "Verdict", "Reddened (set difference)"]
+        offender = ["`N1`", self.NODE_COMMAND_CELL, "refused", cell]
+        self.assertIsNone(NAMED_MEMBER.search(cell))
+        self.assertEqual(node_title_members(cell), [])
+        self.assertEqual(
+            rows_recording_a_count(header, [offender]),
+            [offender],
+            "a bare module path became an admitted reddened cell, which is the "
+            "vocabulary buying back exactly what IV-12 closed",
+        )
+        for marker in sorted(EMPTY_SET_MARKERS):
+            with self.subTest(marker=marker or "(blank)"):
+                row = ["`N1`", self.NODE_COMMAND_CELL, "refused", marker]
+                self.assertEqual(
+                    rows_recording_a_count(header, [row]),
+                    [],
+                    "a non-measurement has no legal row left, so its author is back to "
+                    "the two dishonest escapes this vocabulary exists to remove",
+                )
+        for skill, _ in DELIVERY_TEMPLATES:
+            with self.subTest(skill=skill):
+                prose, _, _ = self.delivery_probe_template(skill)
+                self.assertIn(
+                    "`refused`",
+                    " ".join(prose.split()),
+                    f"{skill}/SKILL.md no longer offers the verdict this class routes "
+                    "to, so the scope stated above is a promise nothing keeps",
+                )
 
     def test_a_one_word_title_is_refused_and_prints_under_an_admitted_root(
         self,
@@ -3364,10 +3613,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         # everything: the worked row the templates ship must be clean under both.
         header = self.documented_probe_columns()
         self.assertEqual(missing_columns(header, column_keywords(header)), [])
-        for skill, marker in (
-            ("start-impl", "implementation-report"),
-            ("impl-verify", "verification-report"),
-        ):
+        for skill, marker in DELIVERY_TEMPLATES:
             with self.subTest(skill=skill):
                 block = next(
                     block
@@ -3379,27 +3625,54 @@ class ProbeResultsReportTests(unittest.TestCase):
                 self.assertTrue(table[1], "the template shows no worked probe row")
                 self.assertEqual(rows_recording_a_count(*table), [])
 
-    def start_impl_probe_template(self) -> tuple[str, list[str], list[list[str]]]:
-        """The report template's own `## Probe results` section and its worked row.
+    def delivery_probe_template(
+        self, skill: str
+    ) -> tuple[str, list[str], list[list[str]]]:
+        """One delivery template's own `## Probe results` section and its worked row.
+
+        Parameterized by skill because the two rules below hold of the **pair**, not of
+        `start-impl` alone: `IV-01` of `…-verify-report-20260819-0645.md` measured that a
+        helper reading one file taught one file, and the defect stayed reachable through
+        the other. Every caller iterates `DELIVERY_TEMPLATES`, in the same shape
+        `documented_probe_columns()` already uses for the headers.
 
         Anchored on the **last** heading of that name, not the first. `start-impl` carries
         two — Step 4's managed-probe prose names one inline, and the report template opens
         the real one — and a forward split reads the prose and answers a different
         question about a different text. That is not a hypothetical: it was measured while
-        this card was written, and it inverted two of the three readings. The table this
-        returns is the anchor's own proof: only the template section carries a worked row,
-        so a section chosen the other way fails here rather than passing quietly.
+        the previous card was written, and it inverted two of the three readings. The
+        table this returns is the anchor's own proof: only the template section carries a
+        worked row, so a section chosen the other way fails here rather than passing
+        quietly. Where a file carries more than one such heading the anchor is checked
+        rather than assumed — the earlier section must *not* carry a worked row, so a
+        second template appearing above the real one fails here instead of silently
+        becoming the subject.
 
         The prose is returned with the table's own lines removed. Without that the worked
         row satisfies every token check by itself — it carries the full invocation — and a
         caller asserting the section *states* a rule would be reading the example instead.
         """
-        text = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertGreater(text.count(PROBE_RESULTS_HEADING), 1)
+        text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+        occurrences = text.count(PROBE_RESULTS_HEADING)
+        self.assertGreaterEqual(
+            occurrences,
+            1,
+            f"{skill}/SKILL.md documents no `{PROBE_RESULTS_HEADING}` section",
+        )
         tail = text.rsplit(PROBE_RESULTS_HEADING, 1)[1].split("\n## ", 1)[0]
         table = probe_table(f"{PROBE_RESULTS_HEADING}{tail}")
         assert table is not None
-        self.assertTrue(table[1], "the last section carries no worked probe row")
+        self.assertTrue(
+            table[1], f"{skill}'s last probe section carries no worked probe row"
+        )
+        if occurrences > 1:
+            forward = text.split(PROBE_RESULTS_HEADING, 1)[1].split("\n## ", 1)[0]
+            earlier = probe_table(f"{PROBE_RESULTS_HEADING}{forward}")
+            self.assertFalse(
+                earlier is not None and earlier[1],
+                f"{skill}/SKILL.md's first `{PROBE_RESULTS_HEADING}` section now shows a "
+                "worked row too, so 'the last one' no longer identifies the template",
+            )
         prose = "\n".join(
             line for line in tail.splitlines() if not line.startswith("|")
         )
@@ -3421,26 +3694,34 @@ class ProbeResultsReportTests(unittest.TestCase):
         prose and row cannot drift apart; the field a `Reddened` cell may not carry comes
         from `tools/probe_runner.py`'s own spec contract, so renaming it fails here instead
         of leaving the skill quietly stale.
+
+        Asserted over **both** delivery templates (`IV-01` of `…-0645.md`): the round that
+        landed this rule wrote it into `start-impl` only, and the verification half — the
+        template that generates the probe table of the report that found the defect — kept
+        none of it. Each skill is its own `subTest`, so removing the clause from one
+        reddens exactly that one.
         """
-        prose, header, rows = self.start_impl_probe_template()
-        collapsed = " ".join(prose.split())
         route = MANAGED_PROBE_COMMAND.split("scratch_workspace.py ", 1)[1].split()[0]
-        command = next(
-            index
-            for index, cell in enumerate(header)
-            if cell.lower().startswith("command")
-        )
-        self.assertIn(route, rows[0][command])
-        self.assertIn(route, collapsed)
         predicted = next(
             field
             for field in probe_runner.REQUIRED_FIELDS
             if field.startswith("predicted")
         )
-        self.assertIn(f"`{predicted}`", collapsed)
-        for clause in ("never the spec's", "not the inner test command"):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, collapsed)
+        for skill, _ in DELIVERY_TEMPLATES:
+            with self.subTest(skill=skill):
+                prose, header, rows = self.delivery_probe_template(skill)
+                collapsed = " ".join(prose.split())
+                command = next(
+                    index
+                    for index, cell in enumerate(header)
+                    if cell.lower().startswith("command")
+                )
+                self.assertIn(route, rows[0][command])
+                self.assertIn(route, collapsed)
+                self.assertIn(f"`{predicted}`", collapsed)
+                for clause in ("never the spec's", "not the inner test command"):
+                    with self.subTest(clause=clause):
+                        self.assertIn(clause, collapsed)
 
     def test_a_probe_row_whose_set_moves_with_the_index_records_the_tree_state(
         self,
@@ -3453,12 +3734,18 @@ class ProbeResultsReportTests(unittest.TestCase):
         card's own, measured `True`/`False`/`False` before the edit — pinning the
         measurement rather than a paraphrase of it is what keeps this from drifting into
         a check on wording.
+
+        Both templates, for `IV-01` of `…-0645.md`'s reason: the verification half read
+        `{'run-probes': True, 'predicted': False, 'staged': False, 'index': False}` while
+        this test was green, because the helper it used read `start-impl` alone.
         """
-        prose, _, _ = self.start_impl_probe_template()
-        collapsed = " ".join(prose.split()).lower()
-        for reading in ("run-probes", "predicted", "staged", "index"):
-            with self.subTest(reading=reading):
-                self.assertIn(reading, collapsed)
+        for skill, _ in DELIVERY_TEMPLATES:
+            with self.subTest(skill=skill):
+                prose, _, _ = self.delivery_probe_template(skill)
+                collapsed = " ".join(prose.split()).lower()
+                for reading in ("run-probes", "predicted", "staged", "index"):
+                    with self.subTest(reading=reading):
+                        self.assertIn(reading, collapsed)
 
     def committed_probe_tables(self) -> list[tuple[str, list[str], list[list[str]]]]:
         records = git_lines("ls-files", "-z", "--", "docs/*.md")

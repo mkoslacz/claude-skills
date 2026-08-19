@@ -351,8 +351,12 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 One row per independently re-executed probe; omit the section when none was specified. Verdicts:
 `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole command above, never
-a hand-written driver. Record the **set difference** against that command's baseline and its exact
-invocation, not only `ran=`.
+a hand-written driver: `Command` is that `run-probes` invocation, not the inner test command, and
+`Reddened` is this re-execution's own measured output, never the spec's `predicted_reddened_tests`
+and never the set the row under test recorded. Record the **set difference** against that command's
+baseline and its exact invocation, not only `ran=`. A set read from staged or untracked artifacts
+moves with the index, so name what was staged — staging this report changes the tree the row was
+measured on.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ---
@@ -471,12 +475,6 @@ originating card's Definition of Done, which `## Card verification` already cove
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 
-## Next step
-
-Choose exactly one route from `## Recommendation`. Dirty current-guide cards go directly to the
-selective `/start-impl` command. Only target IV uses `/impl-guide ... {floor}{PROFILE}` in-package or
-`/impl-guide ... low` outside one.
-
 ## Handoff
 - Source: `{exact guide, implementation-report, and Previous verification-chain head path | none}`
 - Scope: `{every exact guide path#IMPL-ID}`, {every new IV-nn finding ID}
@@ -511,7 +509,6 @@ a colon here makes the checker demand a source finding for a heading that is onl
 
 - **Verify the CODE, not declarations.** Don't trust a "TODO: done" comment — check the code exists.
 - **Run the tests** — run its test runner (`npm test`, `pytest`, `go test ./...`, `cargo test`); real results beat guesses.
-- **Be fair with "differently than plan"** — a better solution than the card suggested is OK; evaluate whether the goal was achieved, not whether the instruction was followed literally.
 - **Don't generate false findings** — validation existing in a different file than the card suggested is not a finding.
 - **Severity must be realistic** — a missing edge-case test is ⚠️, not ❌; missing auth on a public endpoint is ❌.
 - **Only emitted target IV lineage is input for impl-guide** — ordinary dirty rows route back to
