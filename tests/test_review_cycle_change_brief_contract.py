@@ -1026,10 +1026,26 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             artifact.errors,
         )
 
-    def test_review_cycle_is_an_evidence_emitter_not_a_delivery_gap(self) -> None:
+    def test_review_cycle_delegates_emission_and_is_a_recorded_delivery_gap(
+        self,
+    ) -> None:
+        """`OP-06`/`IMPL-06`: the source-report contract has one owner, and it is not this skill.
+
+        This assertion is the inverse of the one it replaces, deliberately. Brief `B-02` asked
+        for authoring to move into its own skill so `review-cycle` "uses that skill instead of
+        carrying its own copy"; `IMPL-06` moved the operator-findings paragraph and its fenced
+        template into `operator-brief` and left a pointer. `review-cycle` consequently defines
+        none of the five Handoff fields and documents no guard-registerable row, so
+        `RequiredEvidenceTests` would fail on it as an `evidence_skills` member. The pair below
+        keeps that a decided fact rather than a drifted one: membership is asserted on both
+        sides, and the `gaps` reason must be non-empty, because an empty reason is how a family
+        member silently stops being checked for anything.
+        """
         delivery = fixture(FAMILIES_FIXTURE_PATH)["families"]["delivery"]
-        self.assertIn("review-cycle", delivery["evidence_skills"])
-        self.assertNotIn("review-cycle", delivery["gaps"])
+        self.assertNotIn("review-cycle", delivery["evidence_skills"])
+        self.assertIn("review-cycle", delivery["gaps"])
+        self.assertTrue(delivery["gaps"]["review-cycle"].strip())
+        self.assertIn("operator-brief", delivery["evidence_skills"])
 
     def test_the_committed_capability_report_remains_immutable(self) -> None:
         result = subprocess.run(

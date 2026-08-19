@@ -498,6 +498,7 @@ TEMPLATE_SUBSTITUTIONS = {
     "docs/audits/code-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/latest-changes-review-YYYYMMDD-HHMM.md": FIXTURE_REPORT_PATH,
     "docs/audits/product-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/pragmatic-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/ux-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/conversion-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/legal-review-report-v{N}.md": FIXTURE_REPORT_PATH,

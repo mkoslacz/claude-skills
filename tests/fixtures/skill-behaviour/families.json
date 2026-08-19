@@ -1,7 +1,7 @@
 {
   "version": 1,
   "measured_at_commit": "2026-08-19 working tree (IMPL-29 of the operator-experience guide: 27 installed skills)",
-  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. `evidence_skills` are family members that emit lifecycle artifacts and are checked for guard-registerable stable IDs, executable Expected effects, the five-field Handoff, and accepted outcome vocabulary. A member outside that set needs a non-empty `gaps` reason. Review Cycle belongs to delivery.evidence_skills because its change entries emit ordinary OP source reports and its `run` mode is the sole bounded orchestrator for impl-guide, start-impl, impl-verify, and outcome-review; `plan-only` stops before implementation. IMPL-29 (27 skills): `pragmatic-review` joins review as an evidence skill — it emits `CR-nn` rows into `docs/audits/` like every other review lens — and `operator-brief` joins delivery as one, because IMPL-06 made it the single owner of the operator-findings source-report contract, template included. **Two committed contracts now disagree about review-cycle and the disagreement is recorded here rather than silently resolved.** IMPL-06 moved the operator-findings paragraph and its fenced template out of `review-cycle/SKILL.md`, leaving a pointer, so `RequiredEvidenceTests` fails on it: its own file defines none of the five Handoff fields and documents no row the guard registers. Moving it to a `gaps` entry — the fixture's own mechanism for exactly that — is refused by `tests/test_review_cycle_change_brief_contract.py::test_review_cycle_is_an_evidence_emitter_not_a_delivery_gap`, which asserts the opposite. Its membership is therefore left exactly as the earlier round pinned it. The repair is one of two operator decisions, not a fixture edit: restore a documented Handoff and findings row to `review-cycle/SKILL.md` (undoing part of IMPL-06), or retire that assertion and record the gap here. `guide-me` and `progress-status` join delivery as non-emitting readers of the chain, `handover` and `memory-curate` join memory the way `session-wrap-up` already sits there, and `toolkit-help` is unassigned with kickstart and learn-project. No sixth family is introduced: the shape that would justify one is a group of skills owing their own ceiling, their own Polish brief and their own paraphrase brief, and this round's newcomers each fit an existing family's context budget without moving its maximum.",
+  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. `evidence_skills` are family members that emit lifecycle artifacts and are checked for guard-registerable stable IDs, executable Expected effects, the five-field Handoff, and accepted outcome vocabulary. A member outside that set needs a non-empty `gaps` reason. Review Cycle belongs to delivery.evidence_skills because its change entries emit ordinary OP source reports and its `run` mode is the sole bounded orchestrator for impl-guide, start-impl, impl-verify, and outcome-review; `plan-only` stops before implementation. IMPL-29 (27 skills): `pragmatic-review` joins review as an evidence skill — it emits `CR-nn` rows into `docs/audits/` like every other review lens — and `operator-brief` joins delivery as one, because IMPL-06 made it the single owner of the operator-findings source-report contract, template included. **The review-cycle disagreement recorded by IMPL-29 is resolved here.** IMPL-06 moved the operator-findings paragraph and its fenced template out of `review-cycle/SKILL.md` into `operator-brief`, leaving a pointer, which is what brief B-02 asked for: \"`review-cycle` then uses that skill instead of carrying its own copy\". `review-cycle` therefore defines none of the five Handoff fields and documents no guard-registerable row, and it moves to `gaps` — the fixture's own mechanism for a family member that does not emit. The assertion that pinned the opposite, `test_review_cycle_is_an_evidence_emitter_not_a_delivery_gap`, was not deleted but rewritten to assert the new truth under a name that states it. Restoring a Handoff to `review-cycle` was the rejected alternative: it would undo the deduplication OP-06 exists to achieve and put the source-report contract back in two files. `guide-me` and `progress-status` join delivery as non-emitting readers of the chain, `handover` and `memory-curate` join memory the way `session-wrap-up` already sits there, and `toolkit-help` is unassigned with kickstart and learn-project. No sixth family is introduced: the shape that would justify one is a group of skills owing their own ceiling, their own Polish brief and their own paraphrase brief, and this round's newcomers each fit an existing family's context budget without moving its maximum.",
   "families": {
     "review": {
       "skills": [
@@ -39,12 +39,12 @@
         "start-impl",
         "impl-verify",
         "outcome-review",
-        "review-cycle",
         "operator-brief"
       ],
       "gaps": {
         "guide-me": "Emits no lifecycle artifact: it prints a walkthrough of pending operator decisions and operator-side tasks into the conversation, chooses nothing and closes nothing. It mints no stable ID and documents no Handoff by design — the artifacts it reads belong to the skills that wrote them.",
-        "progress-status": "Read-only by construction: one derived table printed into the conversation, with no artifact, cache or state, and `git status` byte-identical before and after a run. It counts outcome rows the delivery skills already committed and mints no identity of its own."
+        "progress-status": "Read-only by construction: one derived table printed into the conversation, with no artifact, cache or state, and `git status` byte-identical before and after a run. It counts outcome rows the delivery skills already committed and mints no identity of its own.",
+        "review-cycle": "Emits no source report of its own since IMPL-06 of docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md: the operator-findings paragraph and its fenced template moved to `operator-brief`, which now owns that contract outright, and `review-cycle` carries a pointer to it. What stays in `review-cycle` is dispatch, execution mode, safety, scope and the pause boundary — none of which mints a stable ID or documents a Handoff. Its `run` mode remains the sole bounded orchestrator for impl-guide, start-impl, impl-verify and outcome-review; orchestrating emitters is not emitting."
       },
       "routing_gaps": {}
     },
@@ -65,7 +65,9 @@
       "routing_gaps": {}
     },
     "design": {
-      "skills": ["design-prototype"],
+      "skills": [
+        "design-prototype"
+      ],
       "evidence_skills": [],
       "gaps": {
         "design-prototype": "Covered here for routing and context cost only. It emits a prototype, not a lifecycle artifact, and its output behaviour already has 69 Node tests in design-prototype/tools; repeating them in Python would add cost without adding evidence."
@@ -80,7 +82,9 @@
         "handover",
         "memory-curate"
       ],
-      "evidence_skills": ["vault-review"],
+      "evidence_skills": [
+        "vault-review"
+      ],
       "gaps": {
         "brain-memory": "Writes vault session notes under a contract the vault's own manifest declares; brain-memory/setup/doctor.sh validates that contract, and this tier must not duplicate or second-guess it.",
         "session-wrap-up": "Writes CLAUDE.md and memory files, not a lifecycle artifact with stable finding IDs; it reaches review-lifecycle.md only on the conditional path, which is correct for a skill that usually wraps a session with no review artifacts in it.",
