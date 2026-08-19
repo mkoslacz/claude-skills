@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import os
 import re
@@ -24,6 +25,77 @@ from tests.support import load_guard
 ROOT = Path(__file__).resolve().parents[1]
 
 GUARD = load_guard("finding_guard")
+
+
+# `OP-02`: five whole-corpus sweeps in this module each listed, re-read and
+# re-parsed all 715 tracked `*.md` on their own. Profiled with
+# `python3 -m unittest --durations 30 tests.test_finding_guard`, they were
+# 70.313 s of a 132.118 s module — 53% — and the redundancy is the parse, not
+# the I/O: one `_read_markdown` pass over the corpus is ~7.8 s while reading
+# every file is ~0.13 s. Deriving each of the three stages once per process is
+# what these helpers do; nothing about what any sweep asserts changes.
+@functools.cache
+def tracked_markdown_paths() -> tuple[str, ...]:
+    """Every tracked `*.md`, repository-relative, derived once per process.
+
+    `-z` NUL records rather than lines, for the reason `tracked_markdown_records`
+    in `tests/contract_support.py` states: line splitting reintroduces bogus
+    keys for renames and for any path with a space or a non-ASCII character, and
+    a Polish report filename was the measured case. The miss is silent.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    paths = tuple(record for record in listed.stdout.split("\0") if record)
+    if not paths:
+        raise AssertionError(
+            f"{ROOT}: `git ls-files -z -- '*.md'` listed nothing, so every corpus "
+            "sweep in this module would pass over an empty subject set"
+        )
+    return paths
+
+
+@functools.cache
+def tracked_markdown_texts() -> tuple[tuple[str, str], ...]:
+    """`(relative path, text)` for every tracked `*.md`, read once per process."""
+    return tuple(
+        (relative, (ROOT / relative).read_text(encoding="utf-8"))
+        for relative in tracked_markdown_paths()
+    )
+
+
+@functools.cache
+def tracked_markdown_reads() -> tuple[tuple[str, str, list[str], dict[int, int]], ...]:
+    """`(relative, text, lines, quoted)` — `_read_markdown` applied once per document.
+
+    **The values are shared and must be treated as read-only.** They are handed
+    out as the parser produced them rather than as tuples/mappings on purpose:
+    `test_both_parsers_read_every_tracked_document_identically` compares a
+    cached half against a freshly computed one with `assertEqual`, and a cached
+    `tuple` would never equal a fresh `list` however identical the content.
+
+    That same sweep is why the guard below exists. Its second half runs
+    `_read_markdown` under `patch.object(GUARD, "_BLOCK_ONLY", GUARD._COMMONMARK)`
+    and must never be served from here — a text-keyed cache spanning both halves
+    would return the unpatched result for the patched call and turn a two-parser
+    differential into a parser compared with itself, silently. The patched call
+    stays a direct `GUARD._read_markdown`; this refuses to *fill* while the
+    constant is swapped, so no test ordering can poison the shared corpus either.
+    """
+    if "inline" in GUARD._BLOCK_ONLY.core.ruler.get_active_rules():
+        raise AssertionError(
+            "the shared corpus was about to be derived while `_BLOCK_ONLY` is "
+            "patched to a full-preset parser; every sweep reading it would then "
+            "be comparing the wrong parse"
+        )
+    return tuple(
+        (relative, text, *GUARD._read_markdown(text))
+        for relative, text in tracked_markdown_texts()
+    )
 
 
 SOURCE = """# Review
@@ -1268,6 +1340,102 @@ A wrapped prose line that happens to start with backtick run followed by more wo
 | ID | Severity | Problem |
 |---|---|---|
 | CR-77 | critical | real finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+
+# `IV-03`/`IV-04`: the three partial-swallow shapes the whole-swallow rule was
+# measured to miss, plus the negative control that separates them from the
+# quotation every documented template actually is.
+#
+# `EFFECTS_SWALLOWED` is the worst of the three because it is the quietest:
+# `check` output is byte-identical to a healthy control while the entire
+# falsifiable half of the report is gone, since `_parse_effects` returns early
+# on a missing heading and `effects` sits outside `_validate_scope`'s role
+# precedence. `HANDOFF_SWALLOWED` keeps live findings rows and loses the
+# Handoff, so the artifact is INACTIVE and its criticals never reach the graph.
+# `SECTION_BODY_SWALLOWED` is `IV-04`'s own fixture: the heading survives on the
+# line above a bare fence and nothing under it does.
+EFFECTS_SWALLOWED = """# Effects eaten by a trailing fence
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+
+```text
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/prose.md#CR-77` | a thing | read it | now |
+"""
+
+HANDOFF_SWALLOWED = """# Handoff eaten by a fence below the rows
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+```
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+SECTION_BODY_SWALLOWED = """# A heading above a bare fence
+
+## Findings
+
+```
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# The control the third arm is the exact complement of: every quoted lifecycle
+# heading also appears live, the fence closes, and live content follows it. This
+# is the shape `references/review-lifecycle.md` and every documented template
+# have, and refusing it is the false positive that would stop the toolkit on its
+# own corpus.
+QUOTED_TEMPLATE_SUBSET = """# A template quoted beside the real thing
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+Write the section like this:
+
+```markdown
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | low | an example, not an emission |
+```
 
 ## Handoff
 - Source: `operator request`
@@ -3500,21 +3668,12 @@ class FindingGuardTests(unittest.TestCase):
         """
         renderer = MarkdownIt(GUARD.PRESET)
         heading = re.compile(r"<h2>(.*?)</h2>", re.DOTALL)
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", "*.md"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        paths = [record for record in listed.stdout.split("\0") if record]
-        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+        corpus = tracked_markdown_reads()
+        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
 
         live = quoted_count = 0
         compared: list[str] = []
-        for relative in paths:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            lines, quoted = GUARD._read_markdown(text)
+        for relative, text, lines, quoted in corpus:
             titles = [
                 line.removeprefix("## ")
                 for line in lines
@@ -3547,7 +3706,7 @@ class FindingGuardTests(unittest.TestCase):
         self.assertGreaterEqual(
             len(compared),
             200,
-            f"only {len(compared)} of {len(paths)} tracked files carried a "
+            f"only {len(compared)} of {len(corpus)} tracked files carried a "
             "lifecycle heading to compare; the predicate narrowed",
         )
 
@@ -3573,20 +3732,11 @@ class FindingGuardTests(unittest.TestCase):
         produced no inline tokens, would satisfy the assertion with nothing.
         """
         renderer = MarkdownIt(GUARD.PRESET)
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", "*.md"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        paths = [record for record in listed.stdout.split("\0") if record]
-        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+        corpus = tracked_markdown_reads()
+        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
 
         shown_lines = quoted_lines = 0
-        for relative in paths:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            lines, quoted = GUARD._read_markdown(text)
+        for relative, text, lines, quoted in corpus:
             quoted_lines += len(quoted)
             for token in renderer.parse(text):
                 if token.type != "inline" or token.map is None:
@@ -3620,20 +3770,11 @@ class FindingGuardTests(unittest.TestCase):
         Measured at this commit: 263 quoted blocks over 450 tracked files,
         covering 3,645 lines, with no overlap and no map past a document's end.
         """
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", "*.md"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        paths = [record for record in listed.stdout.split("\0") if record]
-        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+        corpus = tracked_markdown_reads()
+        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
 
         ranges = 0
-        for relative in paths:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            lines, _ = GUARD._read_markdown(text)
+        for relative, text, lines, _quoted in corpus:
             state = GUARD.StateCore(text, GUARD._COMMONMARK, {})
             GUARD._COMMONMARK.core.process(state)
             seen: set[int] = set()
@@ -3915,20 +4056,15 @@ class FindingGuardTests(unittest.TestCase):
         ):
             GUARD._read_markdown(SOURCE)
 
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", "*.md"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        paths = [record for record in listed.stdout.split("\0") if record]
-        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+        # The shared corpus serves the `_BLOCK_ONLY` half only. The full-preset
+        # half below is computed inside the patch, per document, and must stay
+        # that way: served from a text-keyed cache it would return the
+        # unpatched result and this sweep would compare a parser with itself.
+        corpus = tracked_markdown_reads()
+        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
 
         read_lines = quoted_lines = 0
-        for relative in paths:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            lines, quoted = GUARD._read_markdown(text)
+        for relative, text, lines, quoted in corpus:
             with patch.object(GUARD, "_BLOCK_ONLY", GUARD._COMMONMARK):
                 full_lines, full_quoted = GUARD._read_markdown(text)
             read_lines += len(lines)
@@ -4186,6 +4322,115 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertTrue(analysis.artifacts[0].active)
             self.assertEqual(analysis.artifacts[0].verifications, {})
 
+    def test_a_partly_swallowed_report_is_refused_and_names_the_loss(self) -> None:
+        """`IV-03`/`IV-04`: one live heading was never evidence the report survived.
+
+        The shipped rule returned silence the moment ONE lifecycle heading sat
+        outside the fence, so all three of these passed with `errors == []`.
+
+        Each row names what the old rule saw and what it cost. `EFFECTS_SWALLOWED`
+        is the one the docstring's retired carve-out declared safe by name: the
+        artifact stays ACTIVE with a complete Handoff, `check` output was
+        byte-identical to a healthy control, and the whole `## Expected effects`
+        table — the falsifiable half of the report — was gone.
+        `HANDOFF_SWALLOWED` keeps live findings rows and loses the Handoff, so
+        the artifact is inactive and its critical never enters the graph.
+        `SECTION_BODY_SWALLOWED` is the shape the second arm reads: the heading
+        survives on the line above a bare fence and nothing under it does.
+        """
+        for name, fixture, line_number, named, active in (
+            ("effects only", EFFECTS_SWALLOWED, 15, "## Expected effects", True),
+            ("handoff only", HANDOFF_SWALLOWED, 8, "## Handoff", False),
+            ("section body", SECTION_BODY_SWALLOWED, 5, "## Findings", False),
+        ):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, "docs/audits/prose.md", fixture)
+
+                analysis = GUARD.analyze(root)
+
+                self.assertEqual(len(analysis.errors), 1, analysis.errors)
+                error = analysis.errors[0]
+                self.assertTrue(error.startswith("docs/audits/prose.md: "), error)
+                self.assertIn("lifecycle content is quoted, not live", error)
+                self.assertIn(named, error)
+                self.assertIn(f"opened on line {line_number}", error)
+                # The state the refusal exists to describe, asserted rather than
+                # assumed: two of the three are inactive, and the first is not —
+                # which is exactly why `artifact.errors` could not carry it and
+                # why `analyze` suppressing that list for an inactive artifact is
+                # not the whole story either.
+                self.assertEqual(analysis.artifacts[0].active, active)
+                self.assertEqual(analysis.artifacts[0].effects, [])
+
+    def test_the_partial_swallow_refusal_also_fails_the_run(self) -> None:
+        """The second and third arms take the same unconditional channel as the first.
+
+        `EFFECTS_SWALLOWED` is the case that makes this assertion load-bearing
+        rather than a copy of the whole-swallow one: that artifact is ACTIVE and
+        carries a complete Handoff, so `artifact.errors` would have been reported
+        for it — and would still have been the wrong channel, because the same
+        message on the inactive `HANDOFF_SWALLOWED` beside it would vanish. One
+        channel for all three arms is what makes the exit code trustworthy for
+        every shape.
+        """
+        for name, fixture in (
+            ("effects only", EFFECTS_SWALLOWED),
+            ("handoff only", HANDOFF_SWALLOWED),
+            ("section body", SECTION_BODY_SWALLOWED),
+        ):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.write(root, "docs/audits/prose.md", fixture)
+
+                result = self.run_guard(root, "check")
+
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("lifecycle content is quoted, not live", result.stderr)
+                self.assertIn("docs/audits/prose.md", result.stderr)
+
+    def test_a_quoted_template_whose_headings_are_all_live_is_not_refused(self) -> None:
+        """The negative control the third arm is the exact complement of.
+
+        Every quoted lifecycle heading here also appears live, the fence closes,
+        and live content follows it. That is the shape of every documented
+        template in this repository and of `references/review-lifecycle.md`,
+        whose quoted `## Card results` and `## Card verification` are the one
+        measured false positive of the literal heading-set difference `IV-03`'s
+        recommendation named — 1 of 715 tracked `*.md`, and not a report. Keying
+        the arm on the surviving tail instead is what keeps this silent.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", QUOTED_TEMPLATE_SUBSET)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertTrue(analysis.artifacts[0].active)
+            self.assertEqual(analysis.artifacts[0].findings, ["CR-77"])
+
+    def test_the_swallow_docstring_records_no_mitigation_the_code_lacks(self) -> None:
+        """`IV-03`'s own delta: the deferral was disclosed and its reason was false.
+
+        The retired paragraph told the next operator that a partial swallow was
+        out of scope because "Such a document stays active, so its Scope
+        validation and its Handoff guard both still run" — and for the
+        Handoff-swallowed shape the artifact is INACTIVE, so `_validate_scope`
+        never runs, while `## Expected effects` is invisible to both named
+        guards by construction. Correcting the code and leaving that sentence
+        standing would re-create the defect class one paragraph down, which is
+        why the sentence is asserted gone rather than merely rewritten.
+        """
+        doc = GUARD._swallowed_lifecycle.__doc__ or ""
+        for retired in (
+            "Such a document stays active",
+            "out of scope on purpose",
+            "14 `SKILL.md`",
+        ):
+            self.assertNotIn(retired, doc)
+        self.assertIn("15 `SKILL.md`", doc)
+
     def test_no_tracked_lifecycle_artifact_in_this_repository_is_refused(self) -> None:
         """The corpus measurement, kept as a gate rather than a paragraph.
 
@@ -4194,29 +4439,29 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         guard can actually discover is swept, and the sweep is the assertion.
 
         The second half is the one that matters for the future. Run the same
-        predicate over the `SKILL.md` files and **14 of them are refused** —
+        predicate over the `SKILL.md` files and **15 of them are refused** —
         they document a report template inside a fence and, being skills rather
         than reports, carry no live lifecycle heading of their own. Nothing is
         wrong with those files; what keeps them safe is that `_discover` only
         reaches `docs/audits/` and `docs/impl-guides/`. Pinning that count here
         makes the scope load-bearing instead of incidental: widen the predicate
         beyond discovered artifacts and this test says exactly what it costs.
+
+        The count is prose here and a floor in the assertion on purpose, and the
+        prose was stale by one for as long as the fifteenth skill has existed.
+        The two widenings `IV-03` and `IV-04` bought add **nothing** to this set
+        — measured over all 715 tracked `*.md` at `8847c12` — which is the whole
+        reason they could ship: the literal heading-set difference `IV-03`'s
+        recommendation named refuses `references/review-lifecycle.md`, a
+        reference document and not a report, and would have reddened the
+        equality below.
         """
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", "*.md"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        paths = [record for record in listed.stdout.split("\0") if record]
-        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+        corpus = tracked_markdown_reads()
+        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
 
         refused = {
-            relative: GUARD._swallowed_lifecycle(
-                *GUARD._read_markdown((ROOT / relative).read_text(encoding="utf-8"))
-            )
-            for relative in paths
+            relative: GUARD._swallowed_lifecycle(lines, quoted)
+            for relative, _text, lines, quoted in corpus
         }
         discoverable = sorted(
             relative
@@ -4996,8 +5241,12 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         `open-threads/SKILL.md`'s per-root `check`.
 
         The work-tree-root run on byte-identical content is the control: both
-        layouts must report the same `compared 3 of 3`, which is what makes
-        this an assertion about the namespace rather than about the fixture.
+        layouts must report the same three counts, which is what makes this an
+        assertion about the namespace rather than about the fixture. Every one
+        of the three is namespace-independent by construction — `IV-12` split
+        the single reach ratio into visited/Git-visible/discovered, and a number
+        that differed between the two layouts would break this equality for a
+        reason unrelated to the double strip.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5016,7 +5265,10 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
         self.assertEqual(from_the_top.returncode, 0, from_the_top.stderr)
         self.assertEqual(from_below.returncode, 0, from_below.stderr)
-        self.assertIn("compared 3 of 3 artifacts against the base", from_the_top.stdout)
+        self.assertIn(
+            "3 artifacts in scope, 3 Git-visible, 0 changed since the base",
+            from_the_top.stdout,
+        )
         self.assertEqual(from_below.stdout, from_the_top.stdout)
 
         # The mechanism, not just the symptom: the prefix is real and the
@@ -5319,8 +5571,14 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         this were not so, the coverage check would refuse the ordinary act of
         writing a report, and the first operator to hit it would relax the rule
         back to nothing.
+
+        The two states differ in exactly one of the three counts `IV-12` split
+        apart, and that difference is the point: an untracked report is
+        Git-visible only once it is staged, so `git_visible` moves 2 -> 3 while
+        `visited` stays 1 and `discovered` stays 3. Reach is full in both, which
+        is what keeps the rule silent.
         """
-        for name, stage in (("untracked", False), ("staged", True)):
+        for name, stage, git_visible in (("untracked", False, 2), ("staged", True, 3)):
             with (
                 self.subTest(state=name),
                 tempfile.TemporaryDirectory() as directory,
@@ -5338,7 +5596,11 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 result = self.run_guard(root, "check", "--base", "HEAD")
 
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("compared 3 of 3 artifacts", result.stdout)
+                self.assertIn(
+                    f"3 artifacts in scope, {git_visible} Git-visible, "
+                    "1 changed since the base",
+                    result.stdout,
+                )
 
     def test_diff_relative_no_longer_empties_the_changed_set(self) -> None:
         """`IV-09`: the hole the previous round pinned, now closed at its call site.
@@ -5407,7 +5669,10 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             result = self.run_guard(root, "check", "--base", "HEAD")
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("compared 0 of 0 artifacts", result.stdout)
+            self.assertIn(
+                "0 artifacts in scope, 0 Git-visible, 0 changed since the base",
+                result.stdout,
+            )
 
     def test_check_names_what_the_base_comparison_reached(self) -> None:
         """`ok` is never bare: the run says what it compared.
@@ -5416,6 +5681,14 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         found nothing printed the same nine words. They no longer do, and the
         no-base case says so in its own words rather than reporting a zero that
         would read as a finding.
+
+        `IV-12` is why the clause carries three numbers instead of one ratio.
+        This fixture is committed and clean, so the comparison loop visits
+        nothing — and the retired wording called that `compared 3 of 3 artifacts
+        against the base`, a sentence about Git visibility that read as a claim
+        about work performed. The assertion below is the whole line rather than
+        a substring precisely so a future edit cannot quietly drop the visited
+        number back out of it.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5425,8 +5698,8 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(compared.returncode, 0, compared.stderr)
             self.assertIn(
-                "finding guard: ok (2 findings, 2 cards, 0 open); compared 3 of 3 "
-                "artifacts against the base",
+                "finding guard: ok (2 findings, 2 cards, 0 open); 3 artifacts in "
+                "scope, 3 Git-visible, 0 changed since the base",
                 compared.stdout,
             )
 
@@ -5438,6 +5711,112 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(skipped.returncode, 0, skipped.stderr)
             self.assertIn("; base comparison skipped", skipped.stdout)
+
+    def test_a_namespace_mismatch_is_not_reportable_as_success(self) -> None:
+        """`IV-12`: the class the reach rule was credited with closing, reopened.
+
+        The card that added `_reach_error` demanded the class be made
+        "unrepresentable as success", and it was not. Reintroduce the v12
+        `CR-03` mismatch — `_under_root` neutralised to the identity, so the
+        changed set keeps the repository-root prefix the rewrite exists to strip
+        — with a **tracked, modified** artifact carrying a downgrade of a
+        verified card, and the shipped code returned `[]` with `compared` at
+        `(3, 3)`. A full-looking count, exit 0, and both the silent-downgrade
+        and immutability guards comparing nothing.
+
+        `tracked` is why the reach rule cannot see it: on any healthy tree it is
+        full, so `reachable` stays at `C == T` however empty the changed half
+        is. Reading the changed half against Git's own repository-root output
+        instead is what makes the mismatch a refusal rather than a number.
+
+        The un-neutralised control below is not decoration. Without it this
+        passes on a `_namespace_error` that refuses every tree, which is the
+        failure mode a guard written against a mutation is most likely to have.
+        """
+
+        def run(neutralise: bool) -> tuple[list[str], GUARD.Compared]:
+            root = self.nested_verified_round(Path(directory), VERIFIED)
+            self.write(root, "docs/impl-guides/verify.md", REVERIFIED)
+            analysis = GUARD.analyze(root)
+            if neutralise:
+                with patch.object(
+                    GUARD, "_under_root", lambda paths, prefix: set(paths)
+                ):
+                    errors = GUARD.guard_changes(root, "HEAD", analysis)
+            else:
+                errors = GUARD.guard_changes(root, "HEAD", analysis)
+            assert analysis.compared is not None
+            return errors, analysis.compared
+
+        with tempfile.TemporaryDirectory() as directory:
+            mismatched, mismatched_counts = run(True)
+
+        self.assertEqual(len(mismatched), 1, mismatched)
+        self.assertIn("not in --root's namespace", mismatched[0])
+        self.assertIn("docs/impl-guides/verify.md", mismatched[0])
+        self.assertEqual(mismatched_counts.visited, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            reached, reached_counts = run(False)
+
+        # The control proves the refusal is about the mismatch and not about
+        # this tree: the same edit, un-neutralised, reaches the artifact and the
+        # guards it was hiding from fire on their own terms.
+        self.assertNotIn(
+            "not in --root's namespace", " ".join(reached), " ".join(reached)
+        )
+        self.assertTrue(
+            any("immutable; write a new file" in error for error in reached), reached
+        )
+        self.assertEqual(reached_counts.visited, 1)
+
+        # Git visibility is identical in both, which is exactly why it could
+        # never carry this: only the visited half moved.
+        self.assertEqual(mismatched_counts.git_visible, reached_counts.git_visible)
+        self.assertEqual(
+            (mismatched_counts.git_visible, mismatched_counts.discovered), (3, 3)
+        )
+
+    def test_the_namespace_check_names_both_directions_and_stays_silent_when_it_agrees(
+        self,
+    ) -> None:
+        """The invariant read directly, on the three inputs it is defined over.
+
+        `_namespace_error` compares the artifacts Git reported changed — read out
+        of the raw, repository-root-relative output — against the ones the
+        comparison visited after `_under_root`. Two ways to disagree and both are
+        named: a path that should have been visited and was not (`dropped`,
+        the v12 `CR-03` shape) and one visited that Git never reported
+        (`invented`, which the real rewrite cannot produce and which is therefore
+        unreachable through `guard_changes` — asserting it here is what stops
+        that half of the message from being untested prose).
+
+        The empty prefix is a separate case rather than a lucky pass: with no
+        prefix `_under_root` is the identity, so the identity this reads is
+        vacuous and saying so beats a check that can never fail.
+        """
+        discovered = {"docs/audits/a.md", "docs/audits/b.md"}
+        raw = {"base/project/docs/audits/a.md"}
+
+        self.assertEqual(
+            GUARD._namespace_error(
+                discovered, raw, {"docs/audits/a.md"}, "base/project/"
+            ),
+            [],
+        )
+        self.assertEqual(GUARD._namespace_error(discovered, raw, set(), ""), [])
+
+        dropped = GUARD._namespace_error(discovered, raw, set(), "base/project/")
+        self.assertEqual(len(dropped), 1, dropped)
+        self.assertIn("dropped: docs/audits/a.md", dropped[0])
+        self.assertNotIn("invented", dropped[0])
+
+        invented = GUARD._namespace_error(
+            discovered, raw, {"docs/audits/a.md", "docs/audits/b.md"}, "base/project/"
+        )
+        self.assertEqual(len(invented), 1, invented)
+        self.assertIn("invented: docs/audits/b.md", invented[0])
+        self.assertNotIn("dropped", invented[0])
 
     def test_check_fails_when_the_prefix_lookup_times_out(self) -> None:
         """Call site seven honours the `_git` invariant: a timeout is an error.

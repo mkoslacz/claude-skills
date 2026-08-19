@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 try:
     from markdown_it import MarkdownIt
@@ -199,15 +200,38 @@ class Artifact:
         return set(self.handoff) == HANDOFF_FIELDS
 
 
+class Compared(NamedTuple):
+    """The three quantities a base comparison actually has, kept apart.
+
+    One number used to stand for all three — `reachable`, the artifacts Git can
+    see *or* reported changed — and it fed both the non-vacuity rule and the
+    success line. Because `tracked` is full on any healthy tree that number
+    measures **Git visibility**, never what the comparison visited, so a clean
+    tree printed `compared 620 of 620 artifacts against the base` while the
+    comparison loop visited zero paths (`IV-12`).
+
+    `visited` is what `_silent_downgrades` and the immutability loop actually
+    walked (`changed & current`); `git_visible` is what was in scope and
+    tracked (`tracked & current`); `discovered` is what `_discover` found. The
+    rule still reads the union of the first two against the third — that is a
+    real hollow-`ok` route and is kept — but the line now reports each of them.
+    """
+
+    visited: int
+    git_visible: int
+    discovered: int
+
+
 @dataclass
 class Analysis:
     artifacts: list[Artifact]
     errors: list[str]
-    # How many discovered artifacts the base comparison could reach, out of how
-    # many exist. `None` until `guard_changes` runs, and that is a third state
-    # rather than a zero: a run with no base skipped the comparison entirely,
-    # which is what the success line must say instead of implying a clean one.
-    compared: tuple[int, int] | None = None
+    # What the base comparison visited, what it could see, and how many
+    # artifacts exist. `None` until `guard_changes` runs, and that is a fourth
+    # state rather than a zero: a run with no base skipped the comparison
+    # entirely, which is what the success line must say instead of implying a
+    # clean one.
+    compared: Compared | None = None
 
     @property
     def findings(self) -> set[str]:
@@ -463,8 +487,41 @@ def _is_lifecycle_heading(line: str) -> bool:
     return line in LIFECYCLE_HEADINGS or bool(FINDINGS_HEADING.fullmatch(line))
 
 
+def _raw_section(lines: list[str], start: int) -> range:
+    """The body lines of the heading at `start`, in the **raw** line array.
+
+    Deliberately not `_section`: that one reads the reader-visible array with
+    quoted lines already dropped, so a quoted heading is invisible to it and a
+    swallowed section would appear to run on into the next live one. Here every
+    `## ` line ends the section whether it is quoted or live, because a
+    quotation's own content belongs to the quotation and not to the section
+    above it.
+    """
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return range(start + 1, end)
+
+
+# The half of every refusal that explains the Markdown, shared by all three
+# arms so the grammar is stated once and cannot drift between them.
+_FENCE_GRAMMAR_ADVICE = (
+    "A line of three or more backticks or tildes, indented at most "
+    "three columns, opens a fenced code block that runs to a matching closer "
+    "or to the end of the file — and the closer belongs to the same "
+    "container, so a marker at column 0 does not close a fence opened inside "
+    "a list item. Move the real lifecycle sections outside that block, or "
+    "stop that line from opening one"
+)
+
+
 def _swallowed_lifecycle(lines: list[str], quoted: Quoted) -> str:
-    """Refuse a document that looks like a report and parses to nothing.
+    """Refuse a document that looks like a report and parses to less than it says.
 
     A prose line beginning with a bare backtick run really does open a fence
     and really does swallow the rest of the file. That is the correct reading —
@@ -475,60 +532,114 @@ def _swallowed_lifecycle(lines: list[str], quoted: Quoted) -> str:
     every row it wrote (`IV-06`, `IV-13`, and `CR-05`'s class reached by a
     different route).
 
-    The rule keys on the *difference*, never on absence: the raw text carries
-    at least one lifecycle heading and the parsed text carries none. A document
-    that is simply not a report — a README, a note, prose with no lifecycle
-    heading anywhere — has no difference and stays silent. A report that quotes
-    `## Card verification` to show an author what to write stays silent too,
-    because its own real headings sit outside the fence;
-    `references/review-lifecycle.md` is that shape, with three live lifecycle
-    headings beside its quotations.
+    Three arms, and the second and third exist because the first was measured
+    to be narrower than the silence it was written to end (`IV-03`, `IV-04`).
 
-    **Scope is load-bearing, not incidental.** Measured over 444 tracked
-    `*.md`: 0 of the discoverable artifacts are refused, and 14 `SKILL.md`
-    files would be. Those fourteen document a report template inside a fence
-    and, being skills rather than reports, carry no live lifecycle heading of
-    their own — so the DoD's assumption that every documented template "carries
-    its real content outside the fence" is true of this file and false of them.
-    What keeps them safe is that `_discover` reaches only `docs/audits/` and
-    `docs/impl-guides/`; a template is checked when it is *materialised* into a
-    report, where its content is live. Widening this predicate beyond
-    discovered artifacts would stop the toolkit on fourteen of its own files.
+    1. **Nothing live.** The raw text carries at least one lifecycle heading
+       and the parsed text carries none. A document that is simply not a report
+       — a README, a note, prose with no lifecycle heading anywhere — has no
+       difference and stays silent.
+    2. **Headings live, content gone.** Every live lifecycle heading's section
+       body is quoted or empty. `IV-04`'s measured shape is a bare fence on the
+       line after `## Findings`: the heading survives, every row and the whole
+       `## Handoff` do not, and the artifact is INACTIVE — so `analyze`
+       suppresses `artifact.errors`, `_validate_scope` never runs, and
+       `guard_changes`'s Handoff guard needs a surviving row the fence removed.
+       This is the recommendation's own wording, `{live lifecycle headings that
+       still carry their section content} == {}`, and it is why the arm reads
+       *every* live heading rather than any one of them.
+    3. **A section swallowed with the tail of the file.** A lifecycle heading
+       that is quoted, never appears live, and has no live non-blank line after
+       it anywhere. `IV-03`'s measured shape is `## Expected effects` inside an
+       unclosed fence below a live `## Findings`/`## Handoff`: `check` output is
+       byte-identical to the healthy control while the entire falsifiable half
+       of the report is deleted, because `_parse_effects` returns early on a
+       missing heading and `effects` is deliberately outside `_validate_scope`'s
+       role precedence.
 
-    A code block that swallows *some* headings and leaves others live is out of
-    scope on purpose. The difference rule cannot see it, and inventing a
-    partial-swallow rule here would be exactly the locally-invented third rule
-    that produced this finding twice already. Such a document stays active, so
-    its Scope validation and its Handoff guard both still run.
+    **The third arm is deliberately not the recommendation's literal
+    heading-set difference**, and the reason is measured rather than argued. A
+    strict superset of `{raw lifecycle headings}` over `{live lifecycle
+    headings}` refuses exactly one tracked file in this repository, and it is
+    not a report: `references/review-lifecycle.md` quotes `## Card results` and
+    `## Card verification` as templates it never carries live. What separates
+    that file from a swallowed report is not which headings are quoted but
+    whether the quotation gave the document back — its fences close and live
+    content follows them, while a runaway fence ends the file. So the arm keys
+    on the surviving tail, which is the reader-visible statement of the same
+    thing and owns no fence grammar of its own.
+
+    **Scope is load-bearing, not incidental.** Measured over 715 tracked
+    `*.md` at `8847c12`: 0 of the discoverable artifacts are refused by any
+    arm, 15 `SKILL.md` files are refused by the first, and arms two and three
+    add nothing on this corpus. Those fifteen document a report template inside
+    a fence and, being skills rather than reports, carry no live lifecycle
+    heading of their own. What keeps them safe is that `_discover` reaches only
+    `docs/audits/` and `docs/impl-guides/`; a template is checked when it is
+    *materialised* into a report, where its content is live. Widening this
+    predicate beyond discovered artifacts would stop the toolkit on fifteen of
+    its own files.
     """
-    first: tuple[int, str] | None = None
-    for index, line in enumerate(lines):
-        if not _is_lifecycle_heading(line):
-            continue
-        if index not in quoted:
-            return ""
-        if first is None:
-            first = (quoted[index], line)
-    if first is None:
-        return ""
-    opener, heading = first
+    headings = [
+        (index, line) for index, line in enumerate(lines) if _is_lifecycle_heading(line)
+    ]
+    live = [(index, line) for index, line in headings if index not in quoted]
+    swallowed = [(index, line) for index, line in headings if index in quoted]
     # Naming a *fence* is a fact here, not an assumption, and it is worth
     # stating why: every lifecycle heading is column-anchored, and every line
     # of the other quoting block carries four or more columns of indentation by
     # construction, so an indented code block can never contain one. Measured
     # over the 447 tracked `*.md`: 43 quoted lifecycle headings, all 43 in a
     # fence, 0 lines of any `code_block` starting at column 0 with content.
-    return (
-        f"lifecycle content is quoted, not live: {heading} sits inside the fence "
-        f"opened on line {opener + 1} by {lines[opener].strip()!r}, and no "
-        "lifecycle heading survives outside it, so this file emits and closes "
-        "nothing. A line of three or more backticks or tildes, indented at most "
-        "three columns, opens a fenced code block that runs to a matching closer "
-        "or to the end of the file — and the closer belongs to the same "
-        "container, so a marker at column 0 does not close a fence opened inside "
-        "a list item. Move the real lifecycle sections outside that block, or "
-        "stop that line from opening one"
-    )
+    if not live:
+        if not swallowed:
+            return ""
+        index, heading = swallowed[0]
+        opener = quoted[index]
+        return (
+            f"lifecycle content is quoted, not live: {heading} sits inside the fence "
+            f"opened on line {opener + 1} by {lines[opener].strip()!r}, and no "
+            "lifecycle heading survives outside it, so this file emits and closes "
+            f"nothing. {_FENCE_GRAMMAR_ADVICE}"
+        )
+
+    starved: list[tuple[int, str, int]] = []
+    for index, heading in live:
+        body = _raw_section(lines, index)
+        quoted_body = [line for line in body if line in quoted]
+        if quoted_body and not any(
+            line not in quoted and lines[line].strip() for line in body
+        ):
+            starved.append((index, heading, quoted[quoted_body[0]]))
+    if len(starved) == len(live):
+        opener = min(entry[2] for entry in starved)
+        names = ", ".join(sorted({entry[1] for entry in starved}))
+        return (
+            f"lifecycle content is quoted, not live: {names} survives outside the "
+            f"fence opened on line {opener + 1} by {lines[opener].strip()!r} but its "
+            "whole section body sits inside it, so every heading this file shows a "
+            "reader is empty and it emits and closes nothing. "
+            f"{_FENCE_GRAMMAR_ADVICE}"
+        )
+
+    live_names = {heading for _index, heading in live}
+    for index, heading in swallowed:
+        if heading in live_names:
+            continue
+        if any(
+            line not in quoted and lines[line].strip()
+            for line in range(index + 1, len(lines))
+        ):
+            continue
+        opener = quoted[index]
+        surviving = ", ".join(sorted(live_names))
+        return (
+            f"lifecycle content is quoted, not live: {heading} sits inside the fence "
+            f"opened on line {opener + 1} by {lines[opener].strip()!r} and nothing "
+            f"live follows it, so that section is gone while {surviving} still reads "
+            f"as live and the file looks healthy. {_FENCE_GRAMMAR_ADVICE}"
+        )
+    return ""
 
 
 def _section(lines: list[str], heading: str) -> list[str]:
@@ -2192,9 +2303,10 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     contribute findings, cards and outcomes to the graph.
 
     **The threshold, not the mechanism, is what changed.** Both numbers were
-    already computed and already printed on the `ok` line, so `compared 1 of 4`
-    with a broken artifact among the three unreached was an observed state that
-    nothing failed on — a green CI gate reading a disclosure no gate read. Two
+    already computed and already printed on the `ok` line — as `compared 1 of 4
+    artifacts against the base`, the wording `IV-12` retired — so a broken
+    artifact among the three unreached was an observed state that nothing failed
+    on: a green CI gate reading a disclosure no gate read. Two
     routes reach it and neither is exotic: a symlinked `docs/audits` directory,
     which `rglob` follows and Git does not track under that name (`IV-11`), and
     a filename written NFD on macOS while Git stores NFC, so the two strings
@@ -2212,12 +2324,16 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     both brand-new and staged, so this is not a refusal of every round's own
     new report.
 
-    What it does not buy is a full coverage guarantee. It is a floor over the
-    *outcome*, never a replacement for pinning each Git namespace at its call
-    site — `diff.relative=true` emptied the changed half while `ls-files` kept
-    the tracked half full, so reach stayed at `C == T` and this rule could not
-    see it at all (`IV-09`/`IV-10`). That one is closed where it lives, in
-    `_changed_paths`.
+    What it does not buy is a full coverage guarantee, and it is **not** the
+    closure of the namespace class — reading it as one is what left that class
+    open for two rounds (`IV-12`). It is a floor over the *outcome*, never a
+    replacement for pinning each Git namespace at its call site:
+    `diff.relative=true` emptied the changed half while `ls-files` kept the
+    tracked half full, so reach stayed at `C == T` and this rule could not see
+    it at all (`IV-09`/`IV-10`). That one is closed where it lives, in
+    `_changed_paths`; the residue — a rewrite that keeps a path it should have
+    stripped — is closed by `_namespace_error`, which reads the changed half
+    against Git's own output instead of against the tracked half.
     """
     unreached = sorted(discovered - reachable)
     if not unreached:
@@ -2237,6 +2353,53 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
         "silent-downgrade and Handoff guards never ran for the rest, which are "
         "in the graph and unguarded — Git cannot see them under the name "
         f"discovery found ({causes}): {', '.join(unreached)}"
+    ]
+
+
+def _namespace_error(
+    discovered: set[str], raw_changed: set[str], visited: set[str], prefix: str
+) -> list[str]:
+    """Refuse a changed set the `--root` rewrite lost artifacts out of.
+
+    `_reach_error` is a floor over the *outcome* and explicitly does not buy
+    this: `tracked` holds reach at `C == T` whatever the changed half does, so
+    the v12 `CR-03` namespace mismatch reintroduced in-process returns `[]` with
+    a full-looking count and exit 0 while the silent-downgrade and immutability
+    guards compare nothing (`IV-12`, measured `compared 3 of 3`).
+
+    So this reads the invariant directly instead of a symptom. `_changed_paths`
+    prints repository-root-relative paths and is pathspec-scoped to `<root>/docs`,
+    and `_under_root` rewrites them into `--root`'s namespace by stripping
+    `prefix`. Therefore an artifact is in the visited set **exactly when** its
+    repository-root spelling is in the raw output — an identity that holds by
+    construction whenever the rewrite is correct, and one this function can
+    check without a second Git call. It is not a coverage claim and not a
+    threshold: any disagreement means the rewrite dropped or kept a path it
+    should not have, and every guard downstream of it is comparing the wrong
+    set.
+
+    The one direction it deliberately does not read is a raw path that never
+    carried `prefix` at all — `diff.relative=true`'s shape. That is closed at
+    its call site by `--no-relative` (`IV-09`/`IV-10`), and reading it here
+    would refuse a legitimate tree: a work-tree-root artifact whose path string
+    happens to equal a `--root`-relative one is a real, if unusual, layout.
+    """
+    if not prefix:
+        # `_under_root` is the identity here, so the invariant is vacuous
+        # rather than true — saying so beats an assertion that cannot fail.
+        return []
+    expected = {path for path in discovered if f"{prefix}{path}" in raw_changed}
+    if expected == visited:
+        return []
+    lost = sorted(expected - visited)
+    kept = sorted(visited - expected)
+    return [
+        "the changed set is not in --root's namespace, so the immutability, "
+        "silent-downgrade and Handoff guards visited the wrong paths: Git "
+        f"reported {len(expected)} of the {len(discovered)} discovered "
+        f"artifacts changed and the comparison visited {len(visited)}"
+        + (f"; dropped: {', '.join(lost)}" if lost else "")
+        + (f"; invented: {', '.join(kept)}" if kept else "")
     ]
 
 
@@ -2447,8 +2610,17 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(changed_errors)
     # Only `raw_changed` is repo-root-relative; `tracked` already is not.
     changed = _under_root(raw_changed, prefix)
-    reachable = set(current) & (changed | tracked)
-    analysis.compared = (len(reachable), len(current))
+    # Three sets, not one. `visited` is what the loop below walks and what
+    # `_silent_downgrades` reads; `git_visible` is what Git can see at all;
+    # their union against `current` is what the non-vacuity rule tests. The
+    # union used to be all three, and on a healthy tree `git_visible` is full,
+    # so the union could never fall below `current` for a reason `visited`
+    # alone would have made obvious (`IV-12`).
+    visited = set(current) & changed
+    git_visible = set(current) & tracked
+    reachable = visited | git_visible
+    analysis.compared = Compared(len(visited), len(git_visible), len(current))
+    errors.extend(_namespace_error(set(current), raw_changed, visited, prefix))
     errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
     for path in sorted(changed):
@@ -2657,11 +2829,22 @@ def main() -> int:
         # that checked everything and found nothing. The clause is appended
         # after the closing bracket, leaving the counts inside it byte-stable
         # for anything already reading them.
+        #
+        # Three numbers rather than one ratio (`IV-12`). `compared N of N
+        # artifacts against the base` was true of Git visibility and read as a
+        # claim about work done: on a clean tree it said 620 of 620 while the
+        # comparison loop visited zero paths. Reporting `visited` *alone* would
+        # be the opposite error — an empty repository and an ordinary clean tree
+        # would both print 0, which four tests read as legitimate — so it is
+        # reported beside the other two, never as a replacement.
         if analysis.compared is None:
             reach = "; base comparison skipped"
         else:
-            reached, discovered = analysis.compared
-            reach = f"; compared {reached} of {discovered} artifacts against the base"
+            reach = (
+                f"; {analysis.compared.discovered} artifacts in scope, "
+                f"{analysis.compared.git_visible} Git-visible, "
+                f"{analysis.compared.visited} changed since the base"
+            )
         print(
             f"finding guard: ok ({len(analysis.findings)} findings, "
             f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"

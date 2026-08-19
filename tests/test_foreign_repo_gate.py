@@ -267,6 +267,11 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         A composed name is what every editor and every `pathlib.write_text`
         produces, and it must simply work — `check` reaching every artifact,
         not refusing one it cannot match against Git's own spelling.
+
+        The Git-visible count is what carries that here (`IV-12` split the old
+        single ratio into three): the tree is committed and clean, so nothing is
+        changed since the base, and a name Git spells differently from the
+        filesystem would drop straight out of `ls-files` and show up as 1.
         """
         name = unicodedata.normalize("NFC", "raport-wstępny-v1.md")
         self.write(f"docs/audits/{name}", POLISH_REPORT.format(name=name))
@@ -274,7 +279,10 @@ class ForeignRepositoryGateTests(unittest.TestCase):
 
         result = self.check()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("compared 2 of 2", result.stdout)
+        self.assertIn(
+            "2 artifacts in scope, 2 Git-visible, 0 changed since the base",
+            result.stdout,
+        )
 
     def test_a_source_ref_to_a_report_that_does_not_exist_is_refused(self) -> None:
         self.write(
