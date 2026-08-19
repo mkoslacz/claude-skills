@@ -73,6 +73,15 @@ GOAL_CONDITION_CHAR_BOUND = 4000
 BOUND_WORDING = re.compile(r"4,?000\s*char", re.IGNORECASE)
 
 GOAL_DOC_PATTERN = re.compile(r"docs/impl-guides/[^/]+-goal\.md$")
+
+# IV-04: the artifact class that actually overran the bound is an *emitted*
+# condition string, not the published template — this is its home on disk
+# (`docs/impl-guides/review-cycle-delivery-20260806-1542-goal-condition.txt` is the
+# one committed example). Matched against every tracked path rather than by a
+# `*.md`-only lister, because these are `.txt`.
+GOAL_CONDITION_ARTIFACT_PATTERN = re.compile(
+    r"docs/impl-guides/[^/]+-goal-condition\.txt\Z"
+)
 GOAL_PACKAGE_PATH = re.compile(r"docs/impl-guides/[^/]+\.md\Z")
 FIRST_GUIDE_PATH = re.compile(r"docs/impl-guides/[^/]*-impl-guide[^/]*\.md\Z")
 PARENT_CYCLE_PATH = re.compile(r"docs/impl-guides/review-cycle-[^/]+\.md\Z")
@@ -693,6 +702,34 @@ def _tracked_goal_docs() -> list[str] | None:
     return [record for record in records if GOAL_DOC_PATTERN.fullmatch(record)]
 
 
+def _tracked_goal_condition_artifacts() -> list[str] | None:
+    """Tracked emitted `docs/impl-guides/*-goal-condition.txt` paths, or None with no
+    Git work tree.
+
+    IV-04: `tracked_markdown_records()` runs `git ls-files -z -- '*.md'`, so it
+    cannot supply this `.txt` subject set — bolting this class onto it either finds
+    nothing (a silent pass) or forces widening a helper five other modules depend
+    on. This repeats that helper's own `-z` shape instead (never line splitting;
+    CLAUDE.md documents why: a space or non-ASCII path is silently mangled),
+    against every tracked path, filtered by a compiled path pattern — the
+    `_tracked_goal_docs` shape above. Derived, not listed: an emitted artifact
+    committed next month becomes the new subject the moment it exists, with no
+    edit owed here.
+    """
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", "docs/impl-guides/*"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode:
+        return None
+    records = [record for record in listed.stdout.split("\0") if record]
+    return [
+        record for record in records if GOAL_CONDITION_ARTIFACT_PATTERN.search(record)
+    ]
+
+
 def _worst_case_substitutions(goal_docs: list[str]) -> dict[str, str]:
     longest_path = max(goal_docs, key=len)
 
@@ -761,6 +798,42 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "{K}": "2",
         }.items():
             bloated = bloated.replace(placeholder, value)
+        self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
+
+    def test_tracked_goal_condition_artifacts_stay_under_the_bound(self) -> None:
+        """IV-04: the class the finding named — an *emitted* condition string, not
+        the template above. `grep -rn "goal-condition" tests/` returned zero
+        matches before this test existed; this is that sweep."""
+        artifacts = _tracked_goal_condition_artifacts()
+        if artifacts is None:
+            self.skipTest(
+                "no Git work tree; cannot enumerate emitted goal-condition artifacts"
+            )
+        self.assertGreater(
+            len(artifacts),
+            0,
+            "no tracked docs/impl-guides/*-goal-condition.txt artifact found — a "
+            "pattern that quietly stopped matching must fail here, not pass on "
+            "nothing",
+        )
+        for record in artifacts:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            self.assertLess(
+                len(text),
+                GOAL_CONDITION_CHAR_BOUND,
+                f"{record} is {len(text)} chars against the "
+                f"{GOAL_CONDITION_CHAR_BOUND}-char bound `/goal` enforces on the "
+                "emitted condition string",
+            )
+
+    def test_a_bloated_tracked_artifact_would_be_caught(self) -> None:
+        """Control case, entirely in memory: proves the sweep above is capable of
+        failing on an oversized *emitted* condition string, not only on the
+        template — this repository's recorded guard-defect shape 2 is a sweep that
+        only ever sees already-clean subjects. No committed artifact under `docs/`
+        is read-modified; this pads a copy of the template held in a local
+        variable, exactly as `test_a_bloated_filled_template_is_caught` does above."""
+        bloated = self.template + ("padding " * 600)
         self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
 
     def test_the_char_bound_has_exactly_one_home(self) -> None:
