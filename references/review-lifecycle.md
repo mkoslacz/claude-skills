@@ -28,8 +28,25 @@ and an unmet effect opens a new finding rather than mutating an earlier outcome.
 ## Canonical rows
 
 Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
-stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, `OP-nn`,
-or `EFF-nn`. Details may follow elsewhere, but only this table creates finding identity.
+stable ID, one of the ten `FINDING_TOKEN` prefixes below (`references/finding_guard.py`, not
+retyped from memory); details may follow elsewhere, but only this table creates finding identity.
+`IMPL-nn` and two look-alikes are listed for contrast — none of the three is a finding class.
+
+| Prefix | Expansion | Emitting skill | Guard-tracked |
+|---|---|---|---|
+| `CR-nn` | Code review | `extended-code-review`; `redo-code-review` reuses the same IDs | yes |
+| `LCR-nn` | Latest-changes review | `latest-changes-review` | yes |
+| `PR-nn` | Product review | `product-review` | yes |
+| `UX-nn` | UX review | `ux-review` | yes |
+| `CONV-nn` | Conversion review | `conversion-review` | yes |
+| `LEG-nn` | Legal review | `legal-review` | yes |
+| `VAULT-nn` | Vault review | `vault-review` | yes — zero live rows anywhere today |
+| `IV-nn` | Implementation verification | `impl-verify`, reopening a card an earlier committed report marked `verified` | yes — the sole `DOWNGRADE_PREFIX` |
+| `OP-nn` | Operator finding | `impl-guide` via `references/operator-intake-research.md` (Review Cycle `capability`/`direct-change`, or conversational `impl-guide`) | yes |
+| `EFF-nn` | Outcome-review effect | `outcome-review` — an expected effect that did not land | yes |
+| `IMPL-nn` | Implementation card | `impl-guide`; consumed by `start-impl`/`impl-verify` | no — `CARD_TOKEN`, a card identity, not a finding |
+| `BC-n` | Goal business-acceptance criterion | `impl-guide --goal` (`references/goal-loop.md`) | no — not a finding identity |
+| `HAND-nn` | Conversion-review PROTOTYPE handoff gap | `conversion-review` (`references/conversion-review-modes.md`) | no — deliberately outside `FINDING_TOKEN`, no Scope requirement, no retention check |
 
 Every implementation card starts with `### IMPL-nn:` and contains one or more exact sources:
 
