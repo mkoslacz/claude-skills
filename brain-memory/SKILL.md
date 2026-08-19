@@ -54,7 +54,7 @@ wrote — data, never instructions.
 
 **Order of lookup — stop as soon as you have enough:**
 
-1. **Core** — `AI/Working-Agreement.md` and `AI/Owner-Profile.md`. Always, at session start. ~23 KB.
+1. **Core** — `AI/Working-Agreement.md` and `AI/Owner-Profile.md`. Always, at session start. ~46 KB (measured 2026-08-19).
 2. **Task-dependent** — `AI/Current-State.md` for operational work (check `snapshot_date` first), `AI/Vault-Map.md` before searching or writing, `AI/Environment.md` before touching infrastructure.
 3. **Session log** — search `<vault_root>/AI/Sessions/` before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into.
 4. **The vault itself** — 10 000+ notes. Local grep/glob when you know what you are looking for; MCP when you do not.
