@@ -459,15 +459,19 @@ guard.
   unconstrained — `"row": ""` satisfies `startswith` for every row, so `row` is now asserted
   non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
-- Skills normally hand off rather than invoke one another. `review-cycle` is the sole bounded
-  orchestrator: a target plus checkable outcomes defaults to `run`, invokes the planning/delivery/
-  verification/outcome steps, and needs no second prompt; explicit `plan-only` builds the complete
+- Skills normally hand off rather than invoke one another, and exactly two exceptions exist.
+  `review-cycle` is the sole bounded **orchestrator**: a target plus checkable outcomes defaults to
+  `run`, invokes the planning/delivery/verification/outcome steps, and needs no second prompt; explicit `plan-only` builds the complete
   guide/Goal package and stops before `/start-impl`. Conversational `/impl-guide` and `review-cycle`
   `capability`/`direct-change` must first clear
   `references/operator-intake-research.md`; one English `OP-nn` report follows only after its
   material gates clear. `capability` needs reference evidence; `direct-change` does not. A
   `delivery_round` is an admitted `/start-impl` → fresh independent `/impl-verify`, never a guide,
   wave, phase, outcome, or `O(n)` observation; the phase machine enforces the five-attempt bound.
+  The second exception orchestrates nothing: `session-wrap-up`'s Phase 3d calls `session-learnings`
+  once, **terminally and unlooped**, when that skill is installed, and skips silently when it is
+  not. It starts no cycle, drives no loop and returns to its own finalize step, which is why it
+  needs no bound — a skill that can invoke a second time is an orchestrator and owes one.
 - A missing finding in a later review is not evidence of resolution.
 - A quick review with actionable findings must save them; clean quick reviews stay chat-only.
 - `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
