@@ -418,6 +418,62 @@ def waiver_finding_reference(
     return finding_path, finding_id
 
 
+def declared_finding_rows(text: str, finding_id: str) -> list[str]:
+    """`## Findings` table rows of `text` whose id cell is exactly `finding_id`.
+
+    The heading is matched by prefix (`## Findings`, `## Findings (sorted by
+    severity)`, `## Findings / Proposals` all qualify), the same tolerance
+    `finding_guard.py`'s own corpus already needs — a report carrying no such heading
+    at all yields no rows rather than raising, so the caller sees "0 rows", the same
+    shape as any other non-match. Table-row identity (`^\\|\\s*<id>\\s*\\|`) within it,
+    never substring or prefix.
+    """
+    lines = text.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith("## Findings")), None
+    )
+    if start is None:
+        return []
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    pattern = re.compile(rf"^\|\s*{re.escape(finding_id)}\s*\|")
+    return [line for line in lines[start + 1 : end] if pattern.match(line)]
+
+
+def assert_finding_identified_uniquely(
+    test: unittest.TestCase, record: str, finding_path: str, finding_id: str
+) -> str:
+    """Assert `finding_id` identifies exactly one declared row of `finding_path`'s own
+    `## Findings` table, and return the source report's text.
+
+    IMPL-04 (`…-0723.md#IMPL-04`, source `…-0645.md#IV-02`): `IMPL-02` closed the
+    blank-id half of the "unconstrained waiver field" class and left this half open —
+    the four call sites each followed `waiver_finding_reference` with a plain
+    `assertIn(finding_id, source.read_text(...))`, so an id that merely *prefixes* a
+    real finding of the named report passed too. `#CR-3` against a report carrying
+    `CR-30`…`CR-39` is the measured case: `"CR-3" in text` is `True` although `CR-3`
+    names none of the report's 80 declared findings. Matched here the same two-sided way
+    `TIER_ROW_EXCEPTIONS`'s own `row` field precedent already established (non-blank and
+    a match against exactly one real row) — a companion every one of the four call sites
+    now shares, so no fifth copy of this guard can silently regress back to substring
+    matching.
+    """
+    source = ROOT / finding_path
+    test.assertTrue(source.is_file(), f"{record}: {finding_path} does not exist")
+    text = source.read_text(encoding="utf-8")
+    rows = declared_finding_rows(text, finding_id)
+    test.assertEqual(
+        len(rows),
+        1,
+        f"{record}: {finding_id!r} identifies {len(rows)} row(s) of "
+        f"{finding_path}'s `## Findings` table, not exactly one — a waiver must name "
+        "one finding of the report it cites, not a prefix or substring of one",
+    )
+    return text
+
+
 def tier_field_block(text: str) -> list[str] | None:
     """The whole `Reasoning tier applied` field, or None when the report carries none.
 
@@ -513,9 +569,12 @@ class VendorModelMatcherTests(unittest.TestCase):
 
 
 class WaiverFindingReferenceShapeTests(unittest.TestCase):
-    """IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`): the shared waiver-shape
-    helper every waiver loop in this module now calls, tested directly against both
-    halves of its contract."""
+    """IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`) and IMPL-04
+    (`…-0723.md#IMPL-04`, source `…-0645.md#IV-02`): the shared waiver-shape helpers
+    every waiver loop in this module now calls, tested directly against every half of
+    their contract — a blank id (`waiver_finding_reference` alone), a well-formed shape,
+    and an id that resolves to no exact finding of the named report
+    (`assert_finding_identified_uniquely`, added by IMPL-04)."""
 
     def test_a_finding_with_no_hash_id_is_rejected_and_a_well_formed_one_is_accepted(
         self,
@@ -533,6 +592,30 @@ class WaiverFindingReferenceShapeTests(unittest.TestCase):
             )
             self.assertEqual(finding_path, "docs/audits/code-review-report-v11.md")
             self.assertEqual(finding_id, "CR-999")
+
+    def test_a_prefix_of_a_real_finding_identifies_none_and_a_real_one_identifies_one(
+        self,
+    ) -> None:
+        # IMPL-04: `code-review-report-v11.md` carries `CR-30`…`CR-39`, so `CR-3` is not
+        # one of its 80 declared findings — it zero-pads to `CR-03` — and used to pass
+        # every downstream `assertIn(finding_id, source.read_text(...))` check anyway,
+        # because `"CR-3" in text` is `True`. This is the measured case from `IV-02`.
+        with self.subTest(finding="#CR-3, a prefix of CR-30..CR-39, not a real id"):
+            finding_path, finding_id = waiver_finding_reference(
+                self, "record", "docs/audits/code-review-report-v11.md#CR-3"
+            )
+            with self.assertRaises(AssertionError):
+                assert_finding_identified_uniquely(
+                    self, "record", finding_path, finding_id
+                )
+        with self.subTest(finding="#CR-02, a real, exactly-one-row id"):
+            finding_path, finding_id = waiver_finding_reference(
+                self, "record", "docs/audits/code-review-report-v11.md#CR-02"
+            )
+            text = assert_finding_identified_uniquely(
+                self, "record", finding_path, finding_id
+            )
+            self.assertIn("CR-02", text)
 
 
 class NamedModelInReportsTests(unittest.TestCase):
@@ -711,14 +794,8 @@ class NamedModelInReportsTests(unittest.TestCase):
                 finding_path, finding_id = waiver_finding_reference(
                     self, record, waiver["finding"]
                 )
-                source = ROOT / finding_path
-                self.assertTrue(
-                    source.is_file(), f"{record}: {finding_path} does not exist"
-                )
-                self.assertIn(
-                    finding_id,
-                    source.read_text(encoding="utf-8"),
-                    f"{record}: {finding_path} carries no {finding_id} row",
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
                 )
         for record, waiver in TIER_FIELD_EXCEPTIONS.items():
             with self.subTest(report=record):
@@ -757,22 +834,12 @@ class NamedModelInReportsTests(unittest.TestCase):
                 finding_path, finding_id = waiver_finding_reference(
                     self, record, waiver["finding"]
                 )
-                source = ROOT / finding_path
                 self.assertTrue(
-                    finding_path.startswith("docs/audits/") and source.is_file(),
+                    finding_path.startswith("docs/audits/"),
                     f"{record}: {finding_path} is not a source finding report",
                 )
-                source_text = source.read_text(encoding="utf-8")
-                finding_rows = [
-                    line
-                    for line in section_body(source_text, "## Findings").splitlines()
-                    if re.match(rf"^\|\s*{re.escape(finding_id)}\s*\|", line)
-                ]
-                self.assertEqual(
-                    len(finding_rows),
-                    1,
-                    f"{record}: {waiver['finding']} is not exactly one canonical "
-                    "finding row",
+                source_text = assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
                 )
                 self.assertIn(
                     f"`{waiver['finding']}`",
@@ -3109,14 +3176,8 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
                 finding_path, finding_id = waiver_finding_reference(
                     self, record, waiver["finding"]
                 )
-                source = ROOT / finding_path
-                self.assertTrue(
-                    source.is_file(), f"{record}: {finding_path} does not exist"
-                )
-                self.assertIn(
-                    finding_id,
-                    source.read_text(encoding="utf-8"),
-                    f"{record}: {finding_path} carries no {finding_id} row",
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
                 )
 
     def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
@@ -3544,14 +3605,8 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
                 finding_path, finding_id = waiver_finding_reference(
                     self, record, waiver["finding"]
                 )
-                source = ROOT / finding_path
-                self.assertTrue(
-                    source.is_file(), f"{record}: {finding_path} does not exist"
-                )
-                self.assertIn(
-                    finding_id,
-                    source.read_text(encoding="utf-8"),
-                    f"{record}: {finding_path} carries no {finding_id} row",
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
                 )
 
     def test_the_boundary_commit_is_minimal_and_cannot_drift_forward(self) -> None:
