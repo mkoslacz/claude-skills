@@ -93,30 +93,40 @@ TARGET = "GUARD\nRED\nNOTE: nothing reads this line\n"
 # of wedging the suite that is measuring the revert.
 HANG_SECONDS = 10.0
 # Far below `HANG_SECONDS`, so a probe cut off by the bound is distinguishable
-# from one whose command simply finished. The commands that hang are shell, not
-# Python: at a bound this short a Python interpreter's own start-up is a real
-# fraction of it, and a loaded machine could time out the *baseline* run and
-# report a different — still correct — refusal than the test is asking about.
-TEST_BOUND_SECONDS = 1.0
+# from one whose command simply finished, and far enough above a Python
+# interpreter's start-up that the *baseline* run of a fixture that hangs only
+# when mutated cannot time out on a loaded machine and report a different —
+# still correct — refusal than the test is asking about. That margin used to be
+# bought by writing the hanging commands in `sh`; no probe command is a shell
+# any more (`IV-06`), so it is bought with the bound instead.
+TEST_BOUND_SECONDS = 3.0
 # The slowest full-suite probe this repository has actually measured, at
 # `ran=314`. The shipped bound is sized against it, and must never fall below
 # it, or the runner would refuse the repository's own probes.
 SLOWEST_MEASURED_PROBE_SECONDS = 105.0
 
 # Hangs only once the mutation is on disk, and reports the window is open before
-# it does. `sh` forks `sleep`, so killing this one also exercises the rule that
-# the command's whole process group is what gets killed.
-HANGING_WHEN_MUTATED = f"""if grep -q GUARD target.txt; then
-  echo "Ran 1 test"
-else
-  cp target.txt inside-window
-  sleep {HANG_SECONDS:g}
-  echo "Ran 1 test"
-fi
+# it does. The whole-process-group rule this used to exercise by being `sh` —
+# which forks its `sleep` — is exercised by `CLOBBERING_AFTER_A_DELAY` below,
+# which starts a real grandchild of its own.
+HANGING_WHEN_MUTATED = f"""import pathlib
+import time
+
+text = pathlib.Path("target.txt").read_text()
+if "GUARD" in text:
+    print("Ran 1 test")
+else:
+    pathlib.Path("inside-window").write_text(text)
+    time.sleep({HANG_SECONDS:g})
+    print("Ran 1 test")
 """
-HANGING_COMMAND = "sh fake_suite.sh"
-# The audit's own wedged command, verbatim.
-ALWAYS_HANGING_COMMAND = f"sleep {HANG_SECONDS:g}"
+HANGING_COMMAND = f"{sys.executable} fake_suite.py"
+# The audit's own wedged command (`sleep 10`), spelled the way the argv rule
+# admits: the wedge is what the fixture is for, and `sleep` is not a test runner.
+ALWAYS_HANGING_COMMAND = (
+    f'{sys.executable} -c "import time; time.sleep({HANG_SECONDS:g})"'
+)
+
 
 # Records the inode the target had while each run observed it, so a mutation
 # applied in place is distinguishable from one applied by `os.replace`.
@@ -155,21 +165,34 @@ CLOBBER_DELAY_SECONDS = 0.6
 # that "the process group is gone" is a real observation rather than a race with
 # a command that was about to exit anyway.
 GROUP_LINGER_SECONDS = 5.0
-# `$$` is the script's own shell. Record that PID with the shell's built-in
-# `printf`, then let the parent resolve its actual process group with
-# `os.getpgid`: `shell=True` may or may not exec the script shell, while an
-# external `ps` is not available in every sandbox. The PID is recorded before
-# the marker, so a test that sees the marker can always resolve the live group.
-CLOBBERING_AFTER_A_DELAY = f"""if grep -q GUARD target.txt; then
-  echo "Ran 1 test"
-else
-  printf '%s\\n' "$$" > command-pid
-  cp target.txt inside-window
-  sleep {CLOBBER_DELAY_SECONDS:g}
-  printf 'CLOBBERED BY A SURVIVING CHILD\\n' > target.txt
-  sleep {GROUP_LINGER_SECONDS:g}
-  echo "Ran 1 test"
-fi
+# The command records its own PID and the parent resolves the process group from
+# it with `os.getpgid`, because an external `ps` is not available in every
+# sandbox. The PID is recorded before the marker, so a test that sees the marker
+# can always resolve the live group.
+#
+# It also starts a grandchild that outlives it. That is the half of the rule the
+# shell used to supply for free (`sh` forks its `sleep`): with the command no
+# longer a shell, a `SIGKILL` aimed at the pid the runner holds would still leave
+# this one running, so the group is what has to die.
+CLOBBERING_AFTER_A_DELAY = f"""import os
+import pathlib
+import subprocess
+import sys
+import time
+
+text = pathlib.Path("target.txt").read_text()
+if "GUARD" in text:
+    print("Ran 1 test")
+else:
+    pathlib.Path("command-pid").write_text(str(os.getpid()))
+    subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep({GROUP_LINGER_SECONDS:g})"]
+    )
+    pathlib.Path("inside-window").write_text(text)
+    time.sleep({CLOBBER_DELAY_SECONDS:g})
+    pathlib.Path("target.txt").write_text("CLOBBERED BY A SURVIVING CHILD\\n")
+    time.sleep({GROUP_LINGER_SECONDS:g})
+    print("Ran 1 test")
 """
 
 # The bytes a probe's mutation puts on the target in the in-process tests below.
@@ -192,20 +215,50 @@ print("Ran 1 test")
 # Destroys the directory its own target lives in, on the mutated run only, so the
 # restore has nowhere to write it back to. A real restore failure, caused the way
 # the guide's edge case names — the file went away rather than turning read-only.
-DESTROYS_ITS_DIRECTORY = """if grep -q GUARD sub/target.txt; then
-  echo "Ran 1 test"
-else
-  rm -rf sub
-  echo "FAIL: test_guard_present (fake.Suite.test_guard_present)"
-  echo "Ran 1 test"
-fi
+DESTROYS_ITS_DIRECTORY = """import pathlib
+import shutil
+
+if "GUARD" in pathlib.Path("sub/target.txt").read_text():
+    print("Ran 1 test")
+else:
+    shutil.rmtree("sub")
+    print("FAIL: test_guard_present (fake.Suite.test_guard_present)")
+    print("Ran 1 test")
+"""
+
+# The complement `IV-04` names, and the half that had no coverage at all: the
+# directory goes during the **baseline** run, before any mutation exists. The
+# baseline still collects, so the runner reaches its own write and the write is
+# what fails — `mutation-failed:` measured inside the window, with the target
+# already gone. That refusal used to be returned straight out of the window, so
+# the wreckage was never read back: no `tree-left-mutated:`, and the next probe
+# measured against the corrupted tree and printed as `green-control`.
+DESTROYS_ITS_DIRECTORY_ON_THE_BASELINE = """import pathlib
+import shutil
+
+print("Ran 1 test")
+if "GUARD" in pathlib.Path("sub/target.txt").read_text():
+    shutil.rmtree("sub")
+"""
+
+# The same destruction one step earlier, where the run never reports a suite at
+# all. The refusal measured inside the window is `baseline-uncollected:`, whose
+# message used to assert `carries no probe mutation` about a file it had just
+# watched be deleted.
+DESTROYS_ITS_DIRECTORY_BEFORE_COLLECTING = """import shutil
+
+shutil.rmtree("sub")
 """
 
 # Copies the target out of the tree while the run is in flight. The audit read
 # the escape this way — "copies taken during the window show the out-of-root file
 # was rewritten" — because the runner restores what it mutated, so the file is
-# byte-identical again by the time anyone can look at it.
-COPY_OUT_OF_THE_WINDOW = "cat {path} > escaped-copy"
+# byte-identical again by the time anyone can look at it. It is an admissible
+# command on purpose: what must refuse this probe is containment, and a command
+# the argv rule turned away would prove nothing about the target path.
+COPY_OUT_OF_THE_WINDOW = (
+    sys.executable + " -c \"import shutil; shutil.copyfile('{path}', 'escaped-copy')\""
+)
 
 
 def run_main_in_process(*args: str) -> tuple[int, str, str]:
@@ -555,6 +608,264 @@ class ContainmentTests(unittest.TestCase):
             self.assertIn("target-outside-root", stdout)
             self.assertFalse((root / "escaped-copy").exists())
             self.assertEqual(victim.read_bytes(), before)
+
+
+class CommandAdmissionTests(unittest.TestCase):
+    """`IV-06`: the command field crosses the same boundary the target does.
+
+    The measured escape is the first test, verbatim: `echo owned > <tmp>/escaped
+    ; echo ran` returned no refusal and wrote a file outside `--root`, while the
+    snapshot/restore covers exactly one target path — so nothing the command did
+    elsewhere was recoverable. The rest of the class is the class rather than
+    that one input: a program that needs no metacharacter at all, a command that
+    cannot be lexed, and the two controls without which "refuse everything" would
+    satisfy every assertion above it — the interpreters a probe legitimately
+    starts, and an operator that is quoted and therefore text.
+    """
+
+    def tree(self, root: Path) -> Path:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
+        return target
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def test_the_measured_escape_is_refused_and_writes_nothing(self) -> None:
+        """The finding's own reproduction, at each level it crossed unchecked."""
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            tempfile.TemporaryDirectory() as elsewhere,
+        ):
+            root = Path(directory)
+            target = self.tree(root)
+            before = target.read_bytes()
+            escaped = Path(elsewhere) / "escaped.txt"
+            command = f"echo owned > {escaped} ; echo ran"
+
+            run = probe_runner._run(command, root)
+            reasons = probe_runner.validate(self.probe(command=command), root)
+            result = probe_runner.measure(self.probe(command=command), root)
+
+            self.assertIn("command-refused", run.error)
+            self.assertEqual(run.output, "")
+            self.assertEqual(len(reasons), 1, reasons)
+            self.assertIn("command-refused", reasons[0])
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-refused", result.reasons[0])
+            # The substance of the finding: the write landed outside a root the
+            # target path could never have named, where no restore covers it.
+            self.assertFalse(escaped.exists())
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_program_that_is_not_a_test_runner_is_refused(self) -> None:
+        """No metacharacter is needed for the damage, so none is used here.
+
+        `rm -rf <path>` is an argument list already: dropping the shell without
+        also constraining the first word would have left it running with the
+        integrator's own privileges.
+        """
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            tempfile.TemporaryDirectory() as elsewhere,
+        ):
+            root = Path(directory)
+            self.tree(root)
+            victim = Path(elsewhere) / "victim.txt"
+            victim.write_text("KEEP\n", encoding="utf-8")
+
+            result = probe_runner.measure(self.probe(command=f"rm -rf {victim}"), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-refused", result.reasons[0])
+            self.assertIn("test runners", result.reasons[0])
+            self.assertTrue(victim.is_file())
+
+    def test_a_command_that_cannot_be_lexed_is_refused(self) -> None:
+        """A shell would have failed to parse it; so does the rule that replaced
+        the shell, and without starting anything."""
+        refusal, segments = probe_runner.command_argv(UNTERMINATED_QUOTE)
+
+        self.assertIn("command-refused", refusal)
+        self.assertEqual(segments, ())
+
+    def test_the_interpreters_a_probe_may_start_are_admitted(self) -> None:
+        """The control. Without it, "refuse everything" passes every test above.
+
+        The basename is what is matched, with a trailing version stripped, so a
+        venv's `python`, the `python3` this repository's own probes are written
+        with, and the absolute `sys.executable` every fixture in this file uses
+        are one entry rather than three.
+        """
+        for command in (
+            f"{sys.executable} -m unittest tests.test_probe_runner",
+            "python3 -m unittest tests.test_finding_guard",
+            "/opt/homebrew/bin/python3.14 fake_suite.py",
+            "node --test test/",
+            "npm run test",
+            "npx tsc",
+            "pytest -q",
+        ):
+            with self.subTest(admitted=command):
+                self.assertEqual(probe_runner.command_refusal(command), "")
+
+        for command in ("sh destroy.sh", "bash -c ls", "sleep 10", "true", "cat x"):
+            with self.subTest(refused=command):
+                self.assertIn("command-refused", probe_runner.command_refusal(command))
+
+    def test_an_unquoted_operator_is_refused_from_an_admitted_interpreter_too(
+        self,
+    ) -> None:
+        """The allowlist and the operator rule are two halves, both load-bearing.
+
+        Every command here names a program a probe may legitimately start, and
+        every one of them still does something the argv rule cannot express. The
+        allowlist alone would admit them; argv execution alone would turn the
+        operator into an argument that quietly does nothing at all, which is a
+        probe reporting a measurement of something other than what it says.
+        """
+        for command in (
+            f"{sys.executable} fake_suite.py > escaped",
+            f"{sys.executable} fake_suite.py | tee escaped",
+            f"{sys.executable} fake_suite.py ; rm -rf escaped",
+            f"{sys.executable} -c $(echo pass)",
+        ):
+            with self.subTest(refused=command):
+                self.assertIn("command-refused", probe_runner.command_refusal(command))
+
+    def test_a_quoted_operator_is_an_argument_rather_than_an_operator(self) -> None:
+        """The other control: quoting is respected, so a probe whose command line
+        legitimately contains `;` or `>` inside an argument is not refused for
+        containing text."""
+        command = sys.executable + " -c \"print('a; b > c && d')\""
+
+        refusal, segments = probe_runner.command_argv(command)
+
+        self.assertEqual(refusal, "")
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0][-1], "print('a; b > c && d')")
+
+    def chain(self, root: Path, first_exit: int) -> str:
+        (root / "first.py").write_text(
+            "import pathlib\n"
+            "import sys\n\n"
+            'pathlib.Path("first-ran").write_text("x")\n'
+            'print("Ran 1 test")\n'
+            f"sys.exit({first_exit})\n",
+            encoding="utf-8",
+        )
+        (root / "second.py").write_text(
+            "import pathlib\n\n"
+            'pathlib.Path("second-ran").write_text("x")\n'
+            'print("Ran 2 tests")\n',
+            encoding="utf-8",
+        )
+        return f"{sys.executable} first.py && {sys.executable} second.py"
+
+    def test_an_and_chain_runs_in_order_and_stops_at_the_first_failure(self) -> None:
+        """The one named exception, measured on both of its halves.
+
+        `&&` survives as sequencing rather than as a shell: the second command
+        runs only when the first succeeded, and what the classification reads is
+        the concatenation — which is why `reported_test_count` sums the
+        `Ran N tests` lines instead of reading the first one.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            run = probe_runner._run(self.chain(root, 0), root)
+
+            self.assertEqual(run.error, "")
+            self.assertTrue((root / "first-ran").exists())
+            self.assertTrue((root / "second-ran").exists())
+            self.assertEqual(probe_runner.reported_test_count(run.output), 3)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            run = probe_runner._run(self.chain(root, 1), root)
+
+            self.assertEqual(run.error, "")
+            self.assertTrue((root / "first-ran").exists())
+            self.assertFalse((root / "second-ran").exists())
+            self.assertEqual(probe_runner.reported_test_count(run.output), 1)
+
+    def test_a_chain_is_bounded_as_a_whole_rather_than_per_segment(self) -> None:
+        """The bound bounds the mutation window, so a chain must not renew it.
+
+        Two segments that each fit inside the bound and together do not: a runner
+        handing the full timeout to every segment would report a measurement long
+        after the window's own bound had passed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            half = (
+                f'{sys.executable} -c "import time; time.sleep({TEST_BOUND_SECONDS:g})"'
+            )
+
+            started = time.monotonic()
+            run = probe_runner._run(
+                f"{half} && {half}", root, timeout=TEST_BOUND_SECONDS
+            )
+            elapsed = time.monotonic() - started
+
+            self.assertIn("command-timeout", run.error)
+            self.assertLess(elapsed, TEST_BOUND_SECONDS * 2)
+
+    def test_validate_only_refuses_an_inadmissible_command_without_running_it(
+        self,
+    ) -> None:
+        """The DoD's reachability clause: this is not only an execution refusal.
+
+        A spec whose command may not be started is reported by `--validate-only`,
+        before a snapshot is taken or a byte is written.
+        """
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            tempfile.TemporaryDirectory() as elsewhere,
+        ):
+            root = Path(directory)
+            target = self.tree(root)
+            before = target.read_bytes()
+            escaped = Path(elsewhere) / "escaped.txt"
+            spec = root / "probes.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "probes": [
+                            {
+                                "probe_id": "PROBE-COMMAND",
+                                "target_path": "target.txt",
+                                "payload_old": "GUARD\n",
+                                "payload_new": "",
+                                "command": f"echo owned > {escaped} ; echo ran",
+                                "predicted_reddened_tests": ["test_guard_present"],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            code, stdout, _ = run_main_in_process(
+                "--spec", str(spec), "--root", str(root), "--validate-only"
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("| `PROBE-COMMAND` | refused |", stdout)
+            self.assertIn("command-refused", stdout)
+            self.assertFalse(escaped.exists())
+            self.assertEqual(target.read_bytes(), before)
 
 
 class ExecutionTests(unittest.TestCase):
@@ -1119,14 +1430,14 @@ class BaselineReuseTests(unittest.TestCase):
             (root / "sub").mkdir()
             target = root / "sub" / "target.txt"
             target.write_text(TARGET, encoding="utf-8")
-            (root / "destroy.sh").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
+            (root / "destroy.py").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
             probes: list[dict[str, object]] = [
                 {
                     "probe_id": "P1",
                     "target_path": "sub/target.txt",
                     "payload_old": "GUARD\n",
                     "payload_new": "",
-                    "command": "sh destroy.sh",
+                    "command": f"{sys.executable} destroy.py",
                     "predicted_reddened_tests": ["test_guard_present"],
                 },
                 {
@@ -1134,7 +1445,7 @@ class BaselineReuseTests(unittest.TestCase):
                     "target_path": "sub/target.txt",
                     "payload_old": "GUARD\n",
                     "payload_new": "",
-                    "command": "sh destroy.sh",
+                    "command": f"{sys.executable} destroy.py",
                     "predicted_reddened_tests": ["test_guard_present"],
                 },
             ]
@@ -1187,7 +1498,7 @@ class MutationWindowTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            target = self.tree(root, HANGING_WHEN_MUTATED, "fake_suite.sh")
+            target = self.tree(root, HANGING_WHEN_MUTATED)
             before = target.read_bytes()
 
             started = time.monotonic()
@@ -1439,9 +1750,19 @@ SELECTS_NOTHING = """print("Ran 0 tests")
 #
 # The three causes are commands rather than canned strings, because what is
 # being measured is what a *command* leaves in the output the runner reads.
-ABSENT_INTERPRETER = "definitely-not-an-interpreter-4b1c fake_suite.py"
-# An unterminated quote: `sh` never reaches the command at all.
-SHELL_SYNTAX_ERROR = "echo 'unterminated"
+#
+# One of them moved when the argv rule landed (`IV-06`). An interpreter that does
+# not exist is now refused a step earlier — `Popen` raises `FileNotFoundError`
+# where a shell used to print `command not found` and exit 127 — so its refusal
+# is `command-unrunnable:` and the classification never sees its output at all.
+# That is a strictly better refusal, and it leaves the general case needing a
+# cause of its own, which `PRINTS_NOTHING` is: a command that starts, exits
+# cleanly, and says nothing whatsoever about a suite.
+ABSENT_INTERPRETER = "/definitely-not-an-interpreter-4b1c/python3 fake_suite.py"
+PRINTS_NOTHING = f'{sys.executable} -c "pass"'
+# An unterminated quote: not lexable at all, so the argv rule refuses it without
+# starting anything, exactly as a shell would have failed to parse it.
+UNTERMINATED_QUOTE = "echo 'unterminated"
 # A runner that is not `unittest`, announcing its own completion in its own
 # words. It really did run three tests; this runner cannot read that, and the
 # honest answer to output it cannot read is a refusal rather than a guess.
@@ -1489,8 +1810,8 @@ DISCOVER_COMMAND = f"{sys.executable} -m unittest discover -s tests -t ."
 # input here fails too.
 MEASURED_UNCOLLECTED_OUTPUTS = {
     "nothing at all": "",
-    "a shell that could not find the interpreter": (
-        "sh: definitely-not-an-interpreter-4b1c: command not found\n"
+    "a command that printed only an error line": (
+        "Traceback (most recent call last):\nValueError: nothing ran\n"
     ),
     "a runner that is not unittest": "collected 3 items\n3 passed in 0.04s\n",
     "a pattern that matched nothing": "Ran 0 tests in 0.000s\n\nOK\n",
@@ -1532,9 +1853,11 @@ class UncollectedRunTests(unittest.TestCase):
     It is larger in a third direction that the rule derived from that input
     missed entirely (`IV-04`): a command that prints no completion line at all
     said nothing about a suite, and reading silence as success is the most basic
-    member of the class. The three tests that follow are three causes of it —
-    an interpreter that does not exist, a shell that never reached the command,
-    and a runner whose completion this one cannot read.
+    member of the class. Three of the tests that follow are three causes of it —
+    a command that prints nothing, a runner whose completion this one cannot
+    read, and (before the argv rule moved it one refusal earlier) an interpreter
+    that does not exist, which is now measured as the earlier refusal it has
+    become rather than as output nobody could classify.
 
     The last test is the anchor: an ordinary probe whose baseline carries real
     failures must still be measured. Without it a runner that refused everything
@@ -1682,14 +2005,38 @@ class UncollectedRunTests(unittest.TestCase):
             self.assertEqual(result.verdict, "refused", result.reasons)
             self.assertIn("baseline-uncollected", result.reasons[0])
             self.assertIn("no `Ran N tests` line", result.reasons[0])
+            # The tree really is untouched here, so the refusal is allowed to say
+            # so. `AbandonedRunTests` holds the other half of that pair: the same
+            # refusal over a tree the command destroyed must not say it.
+            self.assertIn("carries no probe mutation", result.reasons[0])
             self.assertEqual(target.read_bytes(), before)
 
     def test_a_baseline_whose_interpreter_does_not_exist_is_refused(self) -> None:
-        """The round's own input, misspelled instead of under-provisioned."""
-        self.refuse_a_run_that_reported_nothing(ABSENT_INTERPRETER, FAKE_SUITE)
+        """The round's own input, misspelled instead of under-provisioned.
 
-    def test_a_baseline_the_shell_never_ran_is_refused(self) -> None:
-        self.refuse_a_run_that_reported_nothing(SHELL_SYNTAX_ERROR, FAKE_SUITE)
+        Without a shell in front of it there is no `command not found` line to
+        classify: the refusal is `command-unrunnable:`, one step earlier and one
+        step more precise. Asserting it here rather than deleting the case keeps
+        the cause covered and records where its refusal moved to.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, FAKE_SUITE)
+            before = target.read_bytes()
+
+            run = probe_runner._run(ABSENT_INTERPRETER, root)
+            result = probe_runner.measure(self.probe(command=ABSENT_INTERPRETER), root)
+
+            self.assertIn("command-unrunnable", run.error)
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-unrunnable", result.reasons[0])
+            self.assertIn("baseline run", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_baseline_that_printed_nothing_is_refused(self) -> None:
+        """Silence is the most basic member of the class, and the one the
+        derivation from two printed shapes missed entirely."""
+        self.refuse_a_run_that_reported_nothing(PRINTS_NOTHING, FAKE_SUITE)
 
     def test_a_baseline_from_a_runner_this_one_cannot_read_is_refused(self) -> None:
         """Tests really ran here — under a runner whose report this one cannot
@@ -1915,7 +2262,7 @@ class SignalledRunTests(unittest.TestCase):
 
     def spec(self, root: Path, suite: str = HANGING_WHEN_MUTATED) -> Path:
         (root / "target.txt").write_text(TARGET, encoding="utf-8")
-        (root / "fake_suite.sh").write_text(suite, encoding="utf-8")
+        (root / "fake_suite.py").write_text(suite, encoding="utf-8")
         path = root / "probes.json"
         path.write_text(
             json.dumps(
@@ -2240,7 +2587,7 @@ class SpecLoadingTests(unittest.TestCase):
                             "target_path": "a",
                             "payload_old": "b",
                             "payload_new": "",
-                            "command": "true",
+                            "command": f'{sys.executable} -c "pass"',
                             "predicted_reddened_tests": "test_x",
                         }
                     ]
@@ -2310,7 +2657,10 @@ class AbandonedRunTests(unittest.TestCase):
             "target_path": "other.txt",
             "payload_old": "KEEP\n",
             "payload_new": "",
-            "command": "cat other.txt > second-ran",
+            "command": (
+                sys.executable
+                + " -c \"import shutil; shutil.copyfile('other.txt', 'second-ran')\""
+            ),
             "predicted_reddened_tests": [],
             "green_control": "nothing reads the other file",
         }
@@ -2338,7 +2688,7 @@ class AbandonedRunTests(unittest.TestCase):
             # `main` resolves the root it is given, so the path in the message is
             # the resolved one — read it while the file is still there to resolve.
             named = target.resolve()
-            (root / "destroy.sh").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
+            (root / "destroy.py").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
             spec = self.spec_file(
                 root,
                 [
@@ -2347,7 +2697,7 @@ class AbandonedRunTests(unittest.TestCase):
                         "target_path": "sub/target.txt",
                         "payload_old": "GUARD\n",
                         "payload_new": "",
-                        "command": "sh destroy.sh",
+                        "command": f"{sys.executable} destroy.py",
                         "predicted_reddened_tests": ["test_guard_present"],
                     },
                     self.second_probe(),
@@ -2379,7 +2729,7 @@ class AbandonedRunTests(unittest.TestCase):
             root = Path(directory)
             target = self.tree(root)
             named = target.resolve()
-            (root / "quiet.sh").write_text('echo "Ran 1 test"\n', encoding="utf-8")
+            (root / "quiet.py").write_text('print("Ran 1 test")\n', encoding="utf-8")
             spec = self.spec_file(
                 root,
                 [
@@ -2388,7 +2738,7 @@ class AbandonedRunTests(unittest.TestCase):
                         "target_path": "sub/target.txt",
                         "payload_old": "GUARD\n",
                         "payload_new": "",
-                        "command": "sh quiet.sh",
+                        "command": f"{sys.executable} quiet.py",
                         "predicted_reddened_tests": ["test_guard_present"],
                     },
                     self.second_probe(),
@@ -2445,7 +2795,7 @@ class AbandonedRunTests(unittest.TestCase):
                             "target_path": "sub/target.txt",
                             "payload_old": "GUARD\n",
                             "payload_new": "",
-                            "command": "true",
+                            "command": f'{sys.executable} -c "pass"',
                             "predicted_reddened_tests": ["test_guard_present"],
                         },
                         self.second_probe(),
@@ -2471,6 +2821,88 @@ class AbandonedRunTests(unittest.TestCase):
             # The second probe was measured, not abandoned.
             self.assertEqual(results[1].verdict, "green-control")
             self.assertEqual(target.read_bytes(), before)
+
+    def destroyed_by(self, fixture: str) -> tuple[int, str, Path, Path]:
+        """Drive a two-probe spec whose first command destroys its own target.
+
+        Both callers below differ only in *where inside the mutation window* the
+        destruction lands, which is the whole subject: the refusal measured in
+        there used to be returned straight out of it, so nothing ever read the
+        tree back.
+        """
+        directory = tempfile.mkdtemp()
+        root = Path(directory)
+        target = self.tree(root)
+        # `main` resolves the root it is given, so the path in the message is the
+        # resolved one — read it while the file is still there to resolve.
+        named = target.resolve()
+        (root / "destroy.py").write_text(fixture, encoding="utf-8")
+        spec = self.spec_file(
+            root,
+            [
+                {
+                    "probe_id": "P1",
+                    "target_path": "sub/target.txt",
+                    "payload_old": "GUARD\n",
+                    "payload_new": "",
+                    "command": f"{sys.executable} destroy.py",
+                    "predicted_reddened_tests": ["test_guard_present"],
+                },
+                self.second_probe(),
+            ],
+        )
+
+        code, stdout, _ = run_main_in_process("--spec", str(spec), "--root", str(root))
+        return code, stdout, root, named
+
+    def test_a_baseline_that_destroys_the_tree_is_read_back_and_abandons_the_rest(
+        self,
+    ) -> None:
+        """`IV-04`: every exit from the mutation window passes the same read-back.
+
+        The destruction happens on the BASELINE run, so the refusal the probe
+        measures is `mutation-failed:` — the runner reaches its own write and the
+        directory is already gone. That refusal returned from inside the window,
+        which is why the corrupted tree was never noticed: measured, P1 printed
+        `refused / mutation-failed`, the target stayed deleted, no
+        `tree-left-mutated:` reason was emitted, and P2 was measured against the
+        wreckage and printed `green-control`.
+        """
+        code, stdout, root, named = self.destroyed_by(
+            DESTROYS_ITS_DIRECTORY_ON_THE_BASELINE
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("| `P1` | restore-failed |", stdout)
+        self.assertIn(f"working tree left mutated at {named}", stdout)
+        # The in-window reason rides along rather than being replaced by the
+        # tree verdict: both are true and the probe author needs both.
+        self.assertIn("mutation-failed", stdout)
+        self.assertIn("| `P2` | abandoned |", stdout)
+        self.assertIn("run-abandoned", stdout)
+        self.assertFalse((root / "second-ran").exists())
+        self.assertFalse((root / "sub" / "target.txt").exists())
+
+    def test_a_refusal_never_claims_a_tree_nothing_read_back(self) -> None:
+        """The sibling one step earlier, and the false assertion it printed.
+
+        Here the command destroys the tree and reports nothing, so the refusal
+        measured inside the window is `baseline-uncollected:` — whose message
+        asserted, verbatim, that the target `carries no probe mutation`, about a
+        file it had just watched be deleted. The claim is now made only by the
+        read-back that can support it.
+        """
+        code, stdout, root, named = self.destroyed_by(
+            DESTROYS_ITS_DIRECTORY_BEFORE_COLLECTING
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("| `P1` | restore-failed |", stdout)
+        self.assertIn(f"working tree left mutated at {named}", stdout)
+        self.assertIn("baseline-uncollected", stdout)
+        self.assertNotIn("carries no probe mutation", stdout)
+        self.assertIn("| `P2` | abandoned |", stdout)
+        self.assertFalse((root / "second-ran").exists())
 
 
 class RefusalVocabularyTests(unittest.TestCase):
@@ -2719,7 +3151,7 @@ class InProcessCommandLineTests(unittest.TestCase):
             target_path=GUARD_FILE,
             payload_old="x",
             payload_new="y",
-            command="true",
+            command=f'{sys.executable} -c "pass"',
             predicted=("test_a",),
         )
         with contextlib.redirect_stdout(out):
@@ -2751,7 +3183,7 @@ class InProcessCommandLineTests(unittest.TestCase):
             target_path=GUARD_FILE,
             payload_old="x",
             payload_new="y",
-            command="true",
+            command=f'{sys.executable} -c "pass"',
             predicted=("test_a",),
         )
         with contextlib.redirect_stdout(out):

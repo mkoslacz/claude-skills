@@ -52,12 +52,37 @@ legitimately symlinked or relative root from reading as an escape. This is a
 cross-agent trust boundary, not a typo check: the spec is authored by whoever
 implements a card and executed by whoever integrates the round.
 
+The `command` of that same spec object crosses that boundary too, and for two
+rounds it crossed unchecked: it was handed verbatim to `sh -c` in the root, so
+everything the containment rule bought was void one field to the right.
+Measured: `echo owned > <tmp>/escaped.txt ; echo ran` returned no refusal and
+wrote a file the snapshot/restore does not cover, outside the root
+(`docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301.md#IV-06`).
+So a command no longer reaches a shell. It is lexed the way a shell lexes —
+quoting respected, so `-c "import x; x.y()"` stays one argument — and then
+started from that argument list. Two things are refused rather than silently
+demoted to literal arguments (`command-refused:`): an unquoted shell operator,
+because `> file` as an argument does not do what it reads like; and a first word
+that is not one of the test runners a probe legitimately starts, because `rm -rf
+~` needs no metacharacter at all and argv alone would still run it.
+
+`&&` is the single named exception, and it is sequencing rather than a shell:
+the runner executes each `&&`-separated argument list in turn and stops at the
+first non-zero exit. Its measurement is in the tree —
+`tests/test_managed_probe_entrypoint_contract.py` drives two live specs that
+chain a `-c` write to the checkout and the suite that reads it, and
+`reported_test_count` has summed the `Ran N tests` lines of a chained command
+since the day it was written. No redirection, pipeline, expansion, substitution
+or second statement survives, so the exception costs one operator with no I/O of
+its own rather than the whole surface.
+
 Execution refuses after validation too, and those refusals carry codes as well:
-a command that will not start (`command-unrunnable:`), one that outlives the
-bound (`command-timeout:`), a mutation that cannot be written
-(`mutation-failed:`), a payload inert in the bytes on disk rather than in the
-decoded text (`payload-inert:` again), and a run that started but never executed
-the suite — before the mutation (`baseline-uncollected:`) or under it
+a command that may not be started at all (`command-refused:`), one that will not
+start (`command-unrunnable:`), one that outlives the bound
+(`command-timeout:`), a mutation that cannot be written (`mutation-failed:`), a
+payload inert in the bytes on disk rather than in the decoded text
+(`payload-inert:` again), and a run that started but never executed the suite —
+before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
 That last pair is the difference between a result and the absence of one. A set
@@ -184,6 +209,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import signal
 import stat
 import subprocess
@@ -219,6 +245,32 @@ RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 COLLECTION_FAILURE = re.compile(
     r"^(?:FAIL|ERROR):\s+\S+\s+\(unittest\.loader\._FailedTest", re.MULTILINE
 )
+
+COMMAND_PUNCTUATION = "();<>|&"
+"""The characters `shlex` lexes as shell operators rather than as word text.
+
+`shlex`'s own default for `punctuation_chars=True`, named here so the rule below
+reads against a constant rather than against a `True` whose meaning lives in
+another library's documentation. Quoting still wins: `-c "a; b"` is one
+argument, and only an *unquoted* operator becomes a token of its own.
+"""
+
+COMMAND_SEPARATOR = "&&"
+"""The one shell operator a probe command may carry — see the module docstring."""
+
+ALLOWED_COMMAND_NAMES = frozenset({"python", "node", "npm", "npx", "pytest"})
+"""The programs a probe may start, matched on the first word's basename.
+
+A probe measures a test suite, so this is the list of things that run one. It is
+matched after a trailing version is stripped (`python3`, `python3.14` and a
+venv's `python` are one entry) and on the basename alone, because
+`sys.executable` is an absolute path in every spec this repository writes. It is
+reviewed rather than derived: adding an entry admits every program of that name
+on the integrator's `PATH`, with the integrator's privileges.
+"""
+
+_VERSION_SUFFIX = re.compile(r"\d+(?:\.\d+)*$")
+_SHELL_OPERATOR = re.compile(f"^[{re.escape(COMMAND_PUNCTUATION)}]+$")
 
 COMMAND_TIMEOUT_SECONDS = 900.0
 """Seconds a probe's command may run before it is killed and the probe refused.
@@ -551,6 +603,72 @@ def containment_refusal(target: Path, root: Path) -> str:
     )
 
 
+def _runner_name(word: str) -> str:
+    """The allowlist key of a command word: its basename, without a version."""
+    name = Path(word).name
+    return _VERSION_SUFFIX.sub("", name) or name
+
+
+def command_argv(command: str) -> tuple[str, tuple[tuple[str, ...], ...]]:
+    """The argument lists `command` names, or the refusal that stops it running.
+
+    Exactly one of the two is ever non-empty. The refusal is what `validate`
+    reports and what `_run` returns instead of starting anything; the argument
+    lists are what `_run` starts, in order, stopping at the first non-zero exit
+    (`&&`). Both come from one function because a command admitted by one rule
+    and executed by another is the shape that produced `IV-06`: the containment
+    the docstring declared was checked in one place and the command was started
+    in another, with nothing in between.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=COMMAND_PUNCTUATION)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError as error:
+        return (
+            f"command-refused: {command!r} cannot be read as an argument list "
+            f"({error}); the runner starts a command without a shell, so a command "
+            "it cannot lex is one it cannot run",
+            (),
+        )
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token == COMMAND_SEPARATOR:
+            segments.append([])
+            continue
+        if _SHELL_OPERATOR.match(token):
+            return (
+                f"command-refused: {command!r} carries the shell operator {token!r}, "
+                "and the runner starts a command without a shell — a redirection, a "
+                "pipeline or a second statement would become a literal argument "
+                f"rather than doing what it reads like. Only {COMMAND_SEPARATOR!r} "
+                "is sequenced; quote an operator that is meant as text",
+                (),
+            )
+        segments[-1].append(token)
+    for segment in segments:
+        if not segment:
+            return (
+                f"command-refused: {command!r} has an empty command; every "
+                f"{COMMAND_SEPARATOR!r} segment must name a program to run",
+                (),
+            )
+        if _runner_name(segment[0]) not in ALLOWED_COMMAND_NAMES:
+            return (
+                f"command-refused: {segment[0]!r} is not one of the test runners a "
+                f"probe may start ({', '.join(sorted(ALLOWED_COMMAND_NAMES))}); a "
+                "probe measures a suite, and every other program a spec can name "
+                "would run here with the integrator's own privileges",
+                (),
+            )
+    return "", tuple(tuple(segment) for segment in segments)
+
+
+def command_refusal(command: str) -> str:
+    """Empty when `command` may be started, the refusal reason otherwise."""
+    return command_argv(command)[0]
+
+
 def validate(probe: Probe, root: Path) -> list[str]:
     """Every refusal that must happen before the tree is touched."""
     target = root / probe.target_path
@@ -577,6 +695,14 @@ def validate_probe_content(
 ) -> list[str]:
     """Pure semantic checks shared by filesystem execution and virtual preflight."""
     reasons: list[str] = []
+    # Asked first, and asked here rather than only at execution, for the reason
+    # the DoD names: a spec whose command may not be started must be refused by
+    # `--validate-only` too, before a snapshot is taken or a byte is written.
+    # This is also the one check the virtual preflight can make about the
+    # command — it needs no filesystem, only the spec.
+    inadmissible = command_refusal(probe.command)
+    if inadmissible:
+        reasons.append(inadmissible)
     occurrences = content.count(probe.payload_old)
     if occurrences == 0:
         reasons.append(
@@ -951,7 +1077,9 @@ class _MutationWindow:
         os.kill(os.getpid(), number)
 
 
-def _left_mutated(probe: Probe, target: Path, detail: str) -> Result:
+def _left_mutated(
+    probe: Probe, target: Path, detail: str, carried: tuple[str, ...] = ()
+) -> Result:
     """The verdict for a tree the runner could not put back the way it found it.
 
     The path is in the message because the whole point of the verdict is that
@@ -959,6 +1087,12 @@ def _left_mutated(probe: Probe, target: Path, detail: str) -> Result:
     a raw traceback that named the exception and not the target, on a round
     whose content existed nowhere else, since the snapshot is of the *working
     tree*.
+
+    `carried` is the reason the probe had already measured inside the window —
+    a timeout, a collapse, a failed write. It is carried *alongside* the mutated
+    tree rather than replacing it, and never the other way round: the probe's own
+    refusal is still true and still worth printing, but the tree is what stops
+    the rest of the run (`IV-04`), so it leads.
     """
     return Result(
         probe.probe_id,
@@ -966,8 +1100,57 @@ def _left_mutated(probe: Probe, target: Path, detail: str) -> Result:
         (
             f"tree-left-mutated: working tree left mutated at {target}: {detail}; "
             "restore that file before measuring anything else",
+            *carried,
         ),
     )
+
+
+def _restore_divergence(target: Path, snapshot: bytes, mode: int) -> str:
+    """Empty when the tree is what the runner found, the difference otherwise.
+
+    The one read-back `measure` performs, for every way its mutation window can
+    end. Two answers rather than `matches_snapshot`'s boolean, because the
+    verdict has to name what happened to the file someone now has to restore,
+    and "gone" and "different" are different errands.
+    """
+    try:
+        restored = target.read_bytes()
+        restored_mode = stat.S_IMODE(target.stat().st_mode)
+    except OSError as error:
+        return f"it is no longer readable ({error})"
+    if restored != snapshot or restored_mode != mode:
+        return (
+            "the bytes or mode on disk differ from the snapshot the runner took "
+            "before it mutated anything"
+        )
+    return ""
+
+
+@dataclass(frozen=True)
+class _Windowed:
+    """What one probe's mutation window produced, before the tree is re-read.
+
+    Nothing in here is a verdict yet, and that is the whole point. Returning a
+    `Result` from inside the window is what let five exits skip the read-back
+    below it: a probe whose command destroyed its own target reported
+    `refused / mutation-failed`, the tree stayed destroyed, no
+    `tree-left-mutated:` reason was emitted, and the next probe was measured
+    against the corrupted tree and printed as `green-control`
+    (`docs/impl-guides/operator-findings-20260805-0802-impl-guide-20260805-0805-verify-report-20260805-1024.md#IV-04`).
+
+    So `refusal` is the reason as measured *inside* the window, and it says
+    nothing about the tree. `clean_tail` is the claim about the tree that only a
+    read-back may add — the old messages asserted `carries no probe mutation`
+    unconditionally, and asserted it in the very case where the file had been
+    deleted.
+    """
+
+    refusal: str = ""
+    clean_tail: str = ""
+    run: Run | None = None
+    baseline: frozenset[str] = frozenset()
+    baseline_count: int = 0
+    baseline_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -1053,124 +1236,167 @@ def measure(
     uses to decide what the probe after this one may inherit.
     """
     target = root / probe.target_path
-    # `execute` validates first, so this is the second answer to the same
-    # question — kept because containment belongs where the write happens, and
-    # `measure` is called directly by every caller that skips the CLI.
+    # `execute` validates first, so these are the second answer to the same two
+    # questions — kept because containment and the command boundary both belong
+    # where the write and the execution actually happen, and `measure` is called
+    # directly by every caller that skips the CLI.
     outside = containment_refusal(target, root)
     if outside:
         return Result(probe.probe_id, "refused", (outside,))
+    inadmissible = command_refusal(probe.command)
+    if inadmissible:
+        return Result(probe.probe_id, "refused", (inadmissible,))
     snapshot = target.read_bytes()
     mode = stat.S_IMODE(target.stat().st_mode)
-    reusable = _reuse_eligible(probe, carried)
-    # The window opens before the baseline run, not just around the mutation: the
-    # baseline runs the same command, and a command that writes to the target is
-    # the one case where even an unmutated run can leave the tree changed. When
-    # `reusable`, that run never happens for this probe at all, so there is
-    # nothing before the mutation below for the window to guard here.
     with _MutationWindow(target, snapshot, mode) as window:
-        baseline_count: int
-        if reusable:
-            assert carried is not None  # `_reuse_eligible` just confirmed this
-            baseline_count = carried.count
-            baseline = set(carried.failing)
-            baseline_source = "inherited"
-        else:
-            baseline_run = _run(probe.command, root, timeout, window)
-            if baseline_run.error:
-                return Result(
-                    probe.probe_id,
-                    "refused",
-                    (
-                        f"{baseline_run.error}; this was the baseline run, so "
-                        f"{probe.target_path} carries no probe mutation",
-                    ),
-                )
-            uncollected = uncollected_reason(baseline_run.output)
-            if uncollected:
-                return Result(
-                    probe.probe_id,
-                    "refused",
-                    (
-                        f"baseline-uncollected: {uncollected}, so this command cannot "
-                        "ground a set difference; "
-                        f"{probe.target_path} carries no probe mutation",
-                    ),
-                )
-            measured_count = reported_test_count(baseline_run.output)
-            # `uncollected_reason` above already returned "" for this output, which
-            # only happens once `reported_test_count` came back neither `None` nor
-            # zero — carried forward so the probed run below has something to be
-            # measured against, per `LCR-12`.
-            assert measured_count is not None
-            baseline_count = measured_count
-            baseline = failing_tests(baseline_run.output)
-            baseline_source = "measured"
-        # The replacement is done on bytes, not on decoded text. `validate` reads
-        # the target with universal newlines, so on a CRLF file a multi-line
-        # payload can match there and match nothing at all in the bytes actually
-        # on disk; writing the decoded text back would then either rewrite every
-        # line ending or apply no change while still reporting a measurement.
-        # Refusing here keeps the inert-payload rule true of what is written
-        # rather than of what was read.
-        mutated = snapshot.replace(
-            probe.payload_old.encode("utf-8"), probe.payload_new.encode("utf-8"), 1
+        windowed = _inside_the_window(
+            probe, root, target, snapshot, mode, timeout, carried, window
         )
-        if mutated == snapshot:
-            return Result(
-                probe.probe_id,
-                "refused",
-                (
-                    "payload-inert: applying this payload leaves "
-                    f"{probe.target_path} byte-identical on disk, so the probe "
-                    "exercises neither the old rule nor the new one",
-                ),
-                # The baseline above was already reached — measured or
-                # inherited — so it is visible here too, per the invariant on
-                # the field itself: a refusal after the baseline is in hand
-                # still says where the number came from. `restore_verified`
-                # stays `False` regardless: no mutation was ever attempted, so
-                # there is nothing for an independent read-back to confirm,
-                # and `_carry_forward` must not let a successor inherit a
-                # restore this probe never checked.
-                baseline_source=baseline_source,
-                restore_verified=False,
-            )
-        try:
-            _atomic_write(target, mutated, mode, window)
-        except OSError as error:
-            return Result(
-                probe.probe_id,
-                "refused",
-                (
-                    f"mutation-failed: {probe.target_path} could not be rewritten ({error})",
-                ),
-                # Same reasoning as `payload-inert:` above: the baseline was
-                # already reached, but the write into the target failed
-                # before this probe's own restore could be independently
-                # confirmed, so `restore_verified` stays `False` and nothing
-                # carries forward.
-                baseline_source=baseline_source,
-                restore_verified=False,
-            )
-        run = _run(probe.command, root, timeout, window)
-    try:
-        restored = target.read_bytes()
-        restored_mode = stat.S_IMODE(target.stat().st_mode)
-    except OSError as error:
-        return _left_mutated(probe, target, f"it is no longer readable ({error})")
-    if restored != snapshot or restored_mode != mode:
+    # ONE read-back, on every path out of the window — the refusals included.
+    # `IV-04`: five of them used to return straight from inside it, so a command
+    # that destroyed its own target was reported as a plain refusal, the tree
+    # stayed destroyed, and the next probe was measured against it.
+    divergence = _restore_divergence(target, snapshot, mode)
+    if divergence:
         return _left_mutated(
-            probe,
-            target,
-            "the bytes or mode on disk differ from the snapshot the runner took "
-            "before it mutated anything",
+            probe, target, divergence, (windowed.refusal,) if windowed.refusal else ()
         )
-    # From here the restore is independently verified byte-for-byte, so every
-    # return below carries `restore_verified=True` and the baseline this probe
-    # used — measured fresh or inherited, `baseline_source` says which —
-    # whatever this probe's own mutated run turns out to report.
-    # `_carry_forward` is what turns that into the next probe's option to
-    # reuse it; this function only ever reports its own truth.
+    if windowed.refusal:
+        # Only now may the reason say what it says about the tree. And
+        # `restore_verified` stays `False` whatever the read-back found: a
+        # refusal that never wrote a mutation has no restore of its own for it to
+        # confirm, so `_carry_forward` must not let a successor inherit one.
+        return Result(
+            probe.probe_id,
+            "refused",
+            (windowed.refusal + windowed.clean_tail,),
+            baseline_source=windowed.baseline_source,
+            restore_verified=False,
+        )
+    run = windowed.run
+    assert run is not None  # no refusal means the mutated run happened
+    baseline_count = windowed.baseline_count
+    baseline = windowed.baseline
+    baseline_source = windowed.baseline_source
+    return _measured(probe, run, baseline, baseline_count, baseline_source)
+
+
+def _inside_the_window(
+    probe: Probe,
+    root: Path,
+    target: Path,
+    snapshot: bytes,
+    mode: int,
+    timeout: float,
+    carried: _CarriedBaseline | None,
+    window: _MutationWindow,
+) -> _Windowed:
+    """Everything that happens while the target may be carrying the runner's bytes.
+
+    Split out of `measure` so that leaving the window has exactly one exit and
+    the read-back below it cannot be skipped — the defect `IV-04` measured was
+    five `return`s, not a missing check. Nothing here reads the tree back or
+    decides a verdict; it reports what it did and lets `measure` measure.
+    """
+    reusable = _reuse_eligible(probe, carried)
+    # The window opened before the baseline run, not just around the mutation:
+    # the baseline runs the same command, and a command that writes to the target
+    # is the one case where even an unmutated run can leave the tree changed.
+    # When `reusable`, that run never happens for this probe at all.
+    baseline_count: int
+    if reusable:
+        assert carried is not None  # `_reuse_eligible` just confirmed this
+        baseline_count = carried.count
+        baseline = set(carried.failing)
+        baseline_source = "inherited"
+    else:
+        baseline_run = _run(probe.command, root, timeout, window)
+        if baseline_run.error:
+            return _Windowed(
+                refusal=f"{baseline_run.error}; this was the baseline run",
+                clean_tail=f", so {probe.target_path} carries no probe mutation",
+            )
+        uncollected = uncollected_reason(baseline_run.output)
+        if uncollected:
+            return _Windowed(
+                refusal=(
+                    f"baseline-uncollected: {uncollected}, so this command cannot "
+                    "ground a set difference"
+                ),
+                clean_tail=f"; {probe.target_path} carries no probe mutation",
+            )
+        measured_count = reported_test_count(baseline_run.output)
+        # `uncollected_reason` above already returned "" for this output, which
+        # only happens once `reported_test_count` came back neither `None` nor
+        # zero — carried forward so the probed run below has something to be
+        # measured against, per `LCR-12`.
+        assert measured_count is not None
+        baseline_count = measured_count
+        baseline = failing_tests(baseline_run.output)
+        baseline_source = "measured"
+    # The replacement is done on bytes, not on decoded text. `validate` reads
+    # the target with universal newlines, so on a CRLF file a multi-line
+    # payload can match there and match nothing at all in the bytes actually
+    # on disk; writing the decoded text back would then either rewrite every
+    # line ending or apply no change while still reporting a measurement.
+    # Refusing here keeps the inert-payload rule true of what is written
+    # rather than of what was read.
+    mutated = snapshot.replace(
+        probe.payload_old.encode("utf-8"), probe.payload_new.encode("utf-8"), 1
+    )
+    if mutated == snapshot:
+        # The baseline above was already reached — measured or inherited — so it
+        # is visible on the refusal too, per the invariant on the field itself: a
+        # refusal after the baseline is in hand still says where the number came
+        # from. No tree claim rides along: nothing was written here, but "nothing
+        # was written" is not the same statement as "the tree is as we found it",
+        # and only `measure`'s read-back can make the second one.
+        return _Windowed(
+            refusal=(
+                "payload-inert: applying this payload leaves "
+                f"{probe.target_path} byte-identical on disk, so the probe "
+                "exercises neither the old rule nor the new one"
+            ),
+            baseline_source=baseline_source,
+        )
+    try:
+        _atomic_write(target, mutated, mode, window)
+    except OSError as error:
+        # Same reasoning as `payload-inert:` above, and one degree worse: the
+        # write into the target failed part-way for all this frame knows, so the
+        # read-back is the only thing that can say whether the tree survived it.
+        return _Windowed(
+            refusal=(
+                f"mutation-failed: {probe.target_path} could not be rewritten ({error})"
+            ),
+            baseline_source=baseline_source,
+        )
+    run = _run(probe.command, root, timeout, window)
+    return _Windowed(
+        run=run,
+        baseline=frozenset(baseline),
+        baseline_count=baseline_count,
+        baseline_source=baseline_source,
+    )
+
+
+def _measured(
+    probe: Probe,
+    run: Run,
+    baseline: frozenset[str],
+    baseline_count: int,
+    baseline_source: str,
+) -> Result:
+    """The verdict for a probe whose restore `measure` has just confirmed.
+
+    Reached only after the read-back came back clean, which is what makes every
+    `was restored byte-for-byte` below a measured statement rather than a claim.
+    Every return carries `restore_verified=True` and the baseline this probe
+    used — measured fresh or inherited, `baseline_source` says which — whatever
+    this probe's own mutated run turns out to report. `_carry_forward` is what
+    turns that into the next probe's option to reuse it; this function only ever
+    reports its own truth.
+    """
     baseline_ran_str = str(baseline_count)
     baseline_tuple = tuple(sorted(baseline))
     if run.error:
@@ -1248,40 +1474,75 @@ def _run(
 ) -> Run:
     """Run one probe command under a bound, reporting failure rather than raising.
 
-    The command gets its own session so a wedged pipeline can be killed as a
-    group: with `shell=True` the direct child is a shell, and killing only that
-    leaves whatever it spawned running — still able to write to a target the
-    runner has already restored.
+    The command is started from an argument list and never through a shell
+    (`command_argv`), so a metacharacter in the spec is an argument rather than a
+    second statement, and `--root` bounds what the probe can write in fact and
+    not only in the docstring.
+
+    It still gets its own session, and the rationale is no longer the shell. The
+    direct child is a test runner, and a test runner forks: `unittest` starts
+    subprocesses, an `npm` script starts node, a fixture starts whatever it
+    measures. Killing only the pid this function holds would leave those alive —
+    still able to write to a target the runner has already restored — so
+    `_terminate` and `_MutationWindow._stop_command` signal the whole group. The
+    fixture that clobbers its target from a surviving grandchild is what measures
+    it.
+
+    Each `&&` segment is run in turn under one shared deadline, because the
+    bound exists to bound the *window*, not one process inside it, and a chain
+    that renewed the bound per segment would be unbounded in the only sense that
+    matters. Their outputs are concatenated: `reported_test_count` already sums
+    the `Ran N tests` lines of a chained command.
     """
-    try:
-        process = subprocess.Popen(
-            command,
-            shell=True,
-            cwd=str(root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
-    except OSError as error:
-        return Run(
-            "", f"command-unrunnable: {command!r} could not be started ({error})"
-        )
-    if window is not None:
-        window.track(process)
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        stdout, stderr = _terminate(process)
-        return Run(
-            f"{stdout}\n{stderr}",
-            f"command-timeout: {command!r} did not finish within the "
-            f"{timeout:g}s bound and was killed, so no measurement was taken",
-        )
-    finally:
+    refusal, segments = command_argv(command)
+    if refusal:
+        return Run("", refusal)
+    deadline = time.monotonic() + timeout
+    outputs: list[str] = []
+    for argv in segments:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return Run(
+                "\n".join(outputs),
+                f"command-timeout: {command!r} did not finish within the "
+                f"{timeout:g}s bound and was killed, so no measurement was taken",
+            )
+        try:
+            process = subprocess.Popen(
+                argv,
+                cwd=str(root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+        except OSError as error:
+            return Run(
+                "\n".join(outputs),
+                f"command-unrunnable: {command!r} could not be started ({error})",
+            )
         if window is not None:
-            window.release()
-    return Run(f"{stdout}\n{stderr}")
+            window.track(process)
+        try:
+            stdout, stderr = process.communicate(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = _terminate(process)
+            outputs.append(f"{stdout}\n{stderr}")
+            return Run(
+                "\n".join(outputs),
+                f"command-timeout: {command!r} did not finish within the "
+                f"{timeout:g}s bound and was killed, so no measurement was taken",
+            )
+        finally:
+            if window is not None:
+                window.release()
+        outputs.append(f"{stdout}\n{stderr}")
+        # `&&`, and the only place a segment's exit status is read at all: a
+        # chain whose first half failed never ran its second, so the output the
+        # caller classifies must not contain the second half's completion line.
+        if process.returncode != 0:
+            break
+    return Run("\n".join(outputs))
 
 
 def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
