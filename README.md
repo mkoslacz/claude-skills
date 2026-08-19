@@ -198,6 +198,10 @@ npm run format:check
 npm run lint
 ```
 
+This block answers whether a line executed, never whether anything would notice if it stopped
+working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
+none of them and a green run does not prove the assertion is alive.
+
 The skill-body target is 33,000 bytes — raised from 30,000 by `IMPL-28`, with the measurement
 that justified it recorded beside `TARGET_BYTES` — and the hard cap is 50,000 bytes. The hard cap is
 waiver-free; the target's reviewed exemptions are recorded with their measurement in
