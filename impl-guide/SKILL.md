@@ -317,6 +317,7 @@ that goal-doc says so.
 **Reasoning tier:** {high OR standard OR economy}
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
+**Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
@@ -453,11 +454,11 @@ another agent.
 
 ## GUIDELINES
 
-- **Direction > code.** The agent is competent. Point to directories, modules, patterns. Don't write the code for them.
-- **Small fix = short card.** Don't turn a one-liner into an epic.
-- **Workstreams must be TRULY independent.** Same file = same workstream. Merge conflicts between agents are a disaster.
+- **Direction > code.** Point to files and patterns, not code.
+- **Small fix = short card.**
+- **Workstreams must be TRULY independent.** Same file = same workstream.
 - **Estimate complexity, not time.** S/M/L/XL.
-- **DoD must be verifiable.** "Code is cleaner" is not a DoD. "All endpoints return consistent error format" is.
+- **DoD must be verifiable.** Not "cleaner code" — "consistent error format across endpoints."
 - **A DoD bullet that compresses a finding's recommendation must keep the recommendation's qualifier.** The DoD is what the implementer is measured against, not the finding's prose — dropping a qualifier like "for the before-unavailable cases" turned a narrow, correct fix into an instruction to apply it everywhere, and the implementer who built to the DoD literally shipped the regression that had to be backed out at integration.
 
 ## NEXT STEP

@@ -10,15 +10,32 @@ generated receipt is persisted.
 
 ## Skills
 
-| Group | Skills |
-|---|---|
-| Project setup | `kickstart`, `learn-project` |
-| Code review | `extended-code-review`, `redo-code-review`, `latest-changes-review` |
-| Product review | `product-review`, `ux-review`, `conversion-review`, `legal-review`, `vault-review` |
-| Design | `design-prototype` |
-| Consolidation | `merge-reviews`, `open-threads` |
-| Delivery | `impl-guide`, `start-impl`, `impl-verify`, `outcome-review`, `review-cycle` |
-| Context | `session-wrap-up`, `brain-memory` |
+One row per skill — which one to reach for, not just what order to run them in. The same
+responsibility clauses live in [CLAUDE.md](CLAUDE.md)'s `## Skill map`; this table exists so a
+newcomer does not have to open that file first.
+
+| Group | Skill | Purpose |
+|---|---|---|
+| Project setup | `kickstart` | bootstrap a new/empty project with structure and conventions ready for review-driven development |
+| Project setup | `learn-project` | deep-discover an existing project and configure Claude's memory/context around it |
+| Code review | `extended-code-review` | full, multi-area code review of the whole project |
+| Code review | `redo-code-review` | delta re-audit compared against the previous review |
+| Code review | `latest-changes-review` | fast review of just the latest changes, not the whole project |
+| Product review | `product-review` | capability and roadmap gaps |
+| Product review | `ux-review` | operability, recovery, accessibility, responsive behavior |
+| Product review | `conversion-review` | funnel and revenue mechanics |
+| Product review | `legal-review` | regulatory exposure and counsel handoff |
+| Product review | `vault-review` | Obsidian-vault quality and bot root causes |
+| Design | `design-prototype` | clickable, brand-accurate prototype and editable `.fig` export |
+| Consolidation | `merge-reviews` | presentation-only consolidation of explicit reports |
+| Consolidation | `open-threads` | derived snapshot of work still open in text artifacts |
+| Delivery | `impl-guide` | turn a review report or findings into an implementation guide |
+| Delivery | `start-impl` | execute a guide — implement its cards |
+| Delivery | `impl-verify` | independently verify an implementation against its guide |
+| Delivery | `outcome-review` | verify that a closed finding's expected effect actually landed |
+| Delivery | `review-cycle` | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
+| Context | `session-wrap-up` | end-of-session context preservation, memory routing, CLAUDE.md handoff |
+| Context | `brain-memory` | read from and write to the shared operational memory (Obsidian vault) |
 
 `design-prototype` is a build skill with its own tested HTML ↔ editable `.fig` tooling. The
 review skills are Markdown procedures and load detailed area checklists only when those areas run.
