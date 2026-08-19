@@ -211,6 +211,17 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
    - a reusable lesson → the procedure or document it should change
    An item that genuinely belongs nowhere is `session-only` **with the reason written down**.
 3. **Record one session note** under `AI/Sessions/`, per the manifest. It is append-only: never edit an existing session file, and correct an earlier conclusion by writing a new note that names the old one in `supersedes:`.
+4. **Check it with the read-only note linter, in this same phase, before moving on.** Resolve
+   `<skill-dir>` the same way Phase 1b does (this file's real path → skill dir), then run:
+
+   ```bash
+   bash "<skill-dir>/../brain-memory/setup/doctor.sh" --session-quality
+   ```
+
+   Report the result inline — pass, or the exact failure line. **A failure blocks finishing this
+   phase**: fix the note against the manifest's contract and re-run the check before moving on; a
+   failure caught here is something to fix now, not a finding to file. If the checker itself is
+   absent on this machine, say so and continue — it is a check on the note, not a gate on the vault.
 
 **Hard rules.**
 
@@ -220,7 +231,25 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 - **The vault may be watched.** An assistant bot can be triggered by file changes there, so write deliberately: the routed updates plus one session note, nothing exploratory.
 - Prefer portable artifact identifiers (`repo:project/file.md`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
 
-Report what you routed and where, in one line each, so the user can see the note before it is buried in the log.
+Report what you routed, where, and the linter result, in one line each, so the user can see the note before it is buried in the log.
+
+## Phase 3d: Session Learnings (only if the skill is installed)
+
+`session-learnings` is a planned skill, documented but not yet built
+(`docs/audits/operator-findings-20260819-1440-session-learnings-skills.md#OP-01`). Never point at a
+skill that is not installed — check first, and treat absence as the normal case until it lands.
+
+**Detection — skip this phase silently when it does not apply.** Resolve `<skill-dir>` the same way
+Phase 1b does (this file's real path → skill dir), then check whether
+`<skill-dir>/../session-learnings/SKILL.md` exists. Absent → say nothing and move to Phase 4,
+exactly as Phase 3c skips silently on an unconfigured vault. No dangling reference either way: this
+phase never runs `/session-learnings` unless that file is actually there.
+
+**Present → invoke it once, terminal and unlooped.** Run it a single time as one subordinate call
+folded back into this phase — not a loop this skill drives, and not a second delivery cycle. Report
+inline, one line, what it routed, in the same style as Phase 3c's own report line. If it wrote a
+path inside this working tree, add that exact path to Phase 4's exact-path staging list alongside
+CLAUDE.md and the memory/vault artifacts.
 
 ## Phase 4: Allowlist & Finalize
 
@@ -263,20 +292,33 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 
 ### Commit & Verify
 
+**Stage exact paths, never a directory.** Enumerate every file this session's own steps actually
+wrote or touched — `CLAUDE.md`, the specific `docs/audits/*.md` / `docs/impl-guides/*.md` files just
+created or edited in this phase, `.claude/settings.json` if the Allowlist step above changed it,
+plus any exact path Phase 3d's session-learnings artifact named. A long list is correct; a directory
+glob is not. **Never stage a path this session did not write** — in a shared working tree a
+directory stage sweeps in another session's uncommitted work, and this step then publishes it.
+
 ```bash
-git add CLAUDE.md docs/ .claude/settings.json
+git add CLAUDE.md docs/audits/{exact-file}.md docs/impl-guides/{exact-file}.md .claude/settings.json  # only exact paths this session wrote or touched — list every one
 git commit -m "chore: session wrap-up [session-wrap-up]"
-git push
 git status  # should be clean
 ```
+
+**Push only on explicit request — never unconditionally.** `references/review-lifecycle.md` says
+"Do not push, merge, tag, or stage unrelated work unless the user asked", and
+`references/baseline-allowlist.md` excludes `git push*` from every tier as "visible to others". If
+the user asked for a push — earlier this session or right now — run `git push` and say exactly what
+was pushed; otherwise leave the commit local and say so in the summary below.
 
 Print a brief summary:
 ```
 Session wrap-up complete:
-  N commits pushed
+  N commits committed [+ pushed / left local — no push requested]
   CLAUDE.md updated: [which sections]
   Memory: [N new / N updated / no changes]
   Brain memory: [routed to N canonical files + 1 session note / 1 session note, nothing routed / not configured]
+  Session learnings: [routed to <path> / skill not installed, skipped]
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
   Open review work: [N open — exact path#ID refs / none / not applicable]
