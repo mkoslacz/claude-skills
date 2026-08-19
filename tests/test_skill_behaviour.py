@@ -199,11 +199,24 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # families at once — one paragraph in `references/review-lifecycle.md` moves
     # review, delivery, experience and memory by exactly the same 375 B and moves
     # design by nothing at all.
-    "latest": {
+    "IMPL-06": {
         "previous_measured_max_bytes": 100_252,
         "current_measured_max_bytes": 100_627,
         "delta_bytes": 375,
         "component_deltas": {"references/review-lifecycle.md": 375},
+    },
+    # Wave 2 of the falsifiable card contract: the maximum changes hands a second
+    # time, impl-guide -> impl-verify. Only the new maximum's own growth and the gap
+    # it had to close appear; impl-guide's +779 B and start-impl's +2,000 B land in
+    # neither, because a maximum-to-maximum delta measures the maximum.
+    "latest": {
+        "previous_measured_max_bytes": 100_627,
+        "current_measured_max_bytes": 102_358,
+        "delta_bytes": 1_731,
+        "component_deltas": {
+            "impl-verify/SKILL.md": 2_422,
+            "the delivery maximum changing hands from impl-guide to impl-verify": -691,
+        },
     },
 }
 
@@ -1174,6 +1187,7 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "IMPL-06": delivery["impl_06_remeasurement"],
             "IMPL-29": delivery["impl_29_remeasurement"],
             "CR-33/CR-16": delivery["cr_33_cr_16_remeasurement"],
             "post-LCR runtime/resume": delivery[
@@ -1196,7 +1210,20 @@ class ContextCostTests(unittest.TestCase):
             delivery["measured_max_bytes"],
             DELIVERY_REMEASUREMENT_HISTORY["latest"]["current_measured_max_bytes"],
         )
-        self.assertEqual(delivery["measured_max_skill"], "impl-guide")
+        # IV-02's rule applied to the *skill* half of the record: a hardcoded name is
+        # the same regression smell as a hardcoded count. The delivery maximum has now
+        # changed hands twice in three rounds — review-cycle -> impl-guide (IMPL-29),
+        # then impl-guide -> impl-verify (falsifiable card contract, wave 2) — and a
+        # literal fails on the stale name rather than on the thing it exists to check.
+        # Derived, it names the handover in its own message.
+        live_max = max(self.families["delivery"]["skills"], key=invocation_bytes)
+        self.assertEqual(
+            delivery["measured_max_skill"],
+            live_max,
+            f"the live delivery maximum is {live_max} at "
+            f"{invocation_bytes(live_max)} B, while the fixture records "
+            f"{delivery['measured_max_skill']}; record the handover with its arithmetic",
+        )
         self.assertEqual(
             invocation_bytes(delivery["measured_max_skill"]),
             delivery["measured_max_bytes"],
