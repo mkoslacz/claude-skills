@@ -60,17 +60,17 @@ class ResolveNode22Tests(unittest.TestCase):
         ):
             resolve_node_22()
 
-    def test_skips_off_major_22_naming_the_resolved_major(self) -> None:
+    def test_fails_off_major_22_naming_the_resolved_major(self) -> None:
         with mock.patch(
             "tests.node_runtime.shutil.which", return_value="/usr/bin/node"
         ):
             try:
                 resolve_node_22(version_output="v26.0.0")
-            except unittest.SkipTest as skip:
-                self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(skip))
-                self.assertIn("26", str(skip))
+            except AssertionError as failure:
+                self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(failure))
+                self.assertIn("26", str(failure))
             else:
-                self.fail("resolve_node_22 did not skip off major 22")
+                self.fail("resolve_node_22 did not fail off major 22")
 
     def test_returns_the_executable_on_major_22(self) -> None:
         with mock.patch(
@@ -86,19 +86,20 @@ class ResolveNode22Tests(unittest.TestCase):
             which.assert_not_called()
         self.assertEqual(resolved, "/custom/node")
 
-    def test_a_real_node_on_path_resolves_or_skips_but_never_raises_outright(
+    def test_a_real_node_on_path_resolves_skips_or_fails_but_never_an_unrelated_exception(
         self,
     ) -> None:
         # Non-vacuity in the live-tree direction: the un-injected path (a real
-        # `subprocess.run(["node", "--version"], ...)`) must reach one of the two
-        # documented outcomes, never an unrelated exception.
+        # `subprocess.run(["node", "--version"], ...)`) must reach exactly one of the
+        # three documented outcomes — a returned executable, a skip when `node` is
+        # altogether absent, or a failure naming the wrong major — never an unrelated
+        # exception.
         try:
             executable = resolve_node_22()
         except unittest.SkipTest as skip:
-            self.assertTrue(
-                str(skip).startswith("NODE_RUNTIME_ABSENT")
-                or str(skip).startswith("NODE_RUNTIME_WRONG_MAJOR")
-            )
+            self.assertTrue(str(skip).startswith("NODE_RUNTIME_ABSENT"))
+        except AssertionError as failure:
+            self.assertTrue(str(failure).startswith("NODE_RUNTIME_WRONG_MAJOR"))
         else:
             self.assertTrue(Path(executable).name.startswith("node"))
 
