@@ -239,11 +239,21 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    suite, the full quality-gate block, and the holistic regression audit run whole, every time.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
-9. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
-   sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
-   byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
-   payload. Confirm it is present verbatim before handoff.
-10. **Use the sole generic managed-probe CLI.** Resolve `<resolved-toolkit>` from the real active
+9. **Walk every point of both card lists, and measure the walk.** Nothing makes this conditional.
+   For each bullet under the card's `#### Edge cases` and its scenarios heading, record the assertion
+   that holds it (module and name), the exact product change that makes it redden, and **what
+   applying that change actually did** — apply, run that assertion, restore. A predicted redden is
+   not a measured one, and an assertion inherited green still owes its applied result. Neither
+   disposal is silent: a bullet whose falsifying change you cannot name goes to `## Deviations from
+   plan`, never into the walk table as satisfied; a bullet two independent mechanisms hold, which no
+   single change can redden, is recorded `cited, not covered` naming both. One row per bullet in the
+   report's `## Card walk` table — empty when the card has no bullets, so a missing row reads as a
+   skipped walk, not as nothing to walk.
+10. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
+    sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
+    byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
+    payload. Confirm it is present verbatim before handoff.
+11. **Use the sole generic managed-probe CLI.** Resolve `<resolved-toolkit>` from the real active
     installed skill path, never from the target repository or current directory. Every parallel
     agent gets a unique `worker:<identity>`; specs and overlays are target-repository-relative and
     the ref is the exact 40-character target commit:
@@ -258,7 +268,7 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
     checkout route. Follow `references/review-lifecycle.md`'s complete safety boundary. The
     managed child boundary is macOS-only; on another host the route refuses before allocation, and
     the card records that refusal.
-11. **Integrate only after every agent has joined or reached a terminal state.** A worker self-check
+12. **Integrate only after every agent has joined or reached a terminal state.** A worker self-check
     is not independent evidence. On the integrated exact commit, use the same grammar with a
     distinct `integrator:<identity>` for every `## Probe results` row. After its owner-local
     closeout, prove source status, tracked/untracked bytes, index, local/shared Git configuration,
@@ -326,6 +336,7 @@ IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
   Root cause/Fix: no shared layer → one validator, 5 consumers migrated
   DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
   Warning: same separate two-occurrence pattern at exact paths
+  Walk: 5 bullets → 5 rows (4 match, 1 green-control) | 0 unnameable → deviations
 
 Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
 ✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7
@@ -429,6 +440,20 @@ In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the packag
 report never reconstructs identity.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
+
+## Card walk
+
+| Point | Card | Test | Change applied (old → new) | Applied result |
+|-------|------|------|-----------------------------|----------------|
+| `edge 1` | `docs/impl-guides/{guide}.md#IMPL-01` | `tests.test_x.Klass.test_name` | `old` → `new` | `match` — that one went red, restore byte-identical |
+
+One row per bullet of every attempted card's `#### Edge cases` and `#### Test scenarios` lists — an
+**empty table** when a card has no bullets, never a missing section, or "nothing to walk" and "walk
+not done" read alike. `Applied result` is what the change did when it ran, never a prediction: a
+probe verdict — `match`, `mismatch`, `green-control`, `refused`, `restore-failed` — naming what
+actually went red, and owed even by a `Test` that was green before the card. `green-control` reads
+`cited, not covered` and names the two mechanisms; a bullet whose falsifying change cannot be named
+gets no row and is listed under `## Deviations from plan`.
 
 ## Probe results
 
