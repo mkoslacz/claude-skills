@@ -31,7 +31,7 @@ Check every guide card and the holistic audit.
 
 ## FRESH SESSION REQUIREMENT
 
-**This skill must be run in a fresh session** — not in the same session where implementation was done. A fresh context window is the only reliable way to get unbiased verification. If running in the same session, warn the user that results may be influenced by prior context.
+**This skill must be run in a fresh session**, not the one implementation used — the only reliable way to get unbiased verification. Standalone, warn the user of same-session bias risk. Under an active Review Cycle `run`, same-session refuses instead: warn-and-proceed would weaken the independence it needs.
 
 ## MUTATION-PROBE WORKSPACE
 
@@ -113,15 +113,14 @@ a replacement guide.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
 
-**Re-measurement of an original guide, a second time, is a first-class mode here.** When the
-argument names a guide this skill has already verified, and a prior round's card sits at
-`partial` only because a later commit is believed to have repaired it, run this same procedure
-again against that **original** guide and re-measure the card's own DoD against the current tree
-— do not treat the repeat invocation as an error, and do not ask for a different guide. Write a
-new minute-stamped report per `## REPORT FORMAT` below; never edit or overwrite the earlier one,
-and never write a `## Finding decisions` row — `discharged` does not authorise a card that can
-still converge. A card still `partial` after re-measurement says so in the new report; a second
-`partial` is not a licence to re-measure a third time hoping the answer changes.
+**Re-measurement of an original guide, a second time, is a first-class mode.** When the argument
+names an already-verified guide and a prior `partial` card is believed repaired, re-run this
+procedure against that **original** guide and re-measure the card's DoD against the current tree —
+not an error, and no request for a different guide. Write a new minute-stamped report per
+`## REPORT FORMAT`; never edit or overwrite the earlier one, and never write a
+`## Finding decisions` row — `discharged` does not authorise a card that can still converge. Still
+`partial` after re-measurement says so in the new report; a second `partial` is not licence for a
+third attempt.
 
 **Scope of the pass — this is what resolves Step 2's "EVERY" for this mode.** A re-measurement
 pass does not repeat Step 2's per-card walk for every card in the guide; that reading is this
@@ -268,6 +267,10 @@ exact `Previous verification-chain head` path, or `none` on the first pass. Two 
 same minute collide and fail closed on the immutability guard; write the second in the next minute.
 On every repeat, `Previous verification-chain head` is the previous attempt's exact path; it never
 means a discovered or merely latest report.
+
+**No short form.** Report length is deliberate: the per-card narrative is the audit trail a reader
+checks without re-running the work — the reasoning `outcome-review` used to keep its full report
+for an empty run too.
 
 ```markdown
 # Implementation Verification Report

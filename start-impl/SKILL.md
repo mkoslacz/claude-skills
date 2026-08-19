@@ -150,8 +150,8 @@ For each guide execution wave in the execution plan:
 
 1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
-   their card IDs. A wave can run for tens of minutes behind one agent; without this the operator
-   cannot tell a working wave from a stuck one, and asks.
+   their card IDs. A wave can run for tens of minutes; without this the operator cannot tell working
+   from stuck.
 2. **Launch one agent per workstream** at its tier/profile in the resolved mode. Missing tier means
    `high`; `standard` uses the mandatory guide profile, while high/economy retain that global
    identity. A disagreeing projection, tier range, or mixed profile is a plan defect. Resolve a
@@ -502,5 +502,6 @@ Implementation complete: X/Y cards done
 
 ## NEXT STEP
 
-Suggest the report's `/impl-verify` handoff in a **fresh session**: `/impl-verify {guide}
-{latest-impl-report}`, naming its exact implementation report.
+Under an active Review Cycle `run`, return the handoff to the parent, which dispatches it;
+standalone, suggest it in a **fresh session**: `/impl-verify {guide} {latest-impl-report}`,
+naming its exact implementation report.
