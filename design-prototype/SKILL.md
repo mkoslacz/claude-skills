@@ -412,7 +412,10 @@ is not a source design export, so it does not weaken the rule above.
 One push runs one chain: check out, install the tools, regenerate the derived
 artifacts, assemble the published package from an explicit include list, upload
 it, deploy it. The workflow publishes; it never pushes. It holds `contents: read`
-and writes nothing back, so **one round is one deployment**. The generated `.fig`
+and writes nothing back, so **one round is one deployment**. Its regenerate step
+carries `REFRESH_ALLOW_PACKAGE_SCRIPTS: '1'`: the prototype's own CI is the
+operator granting the preview opt-in, and without it a declared
+`refresh:previews` regenerates nothing while the job still exits 0. The generated `.fig`
 is one of those include entries, so it lands at a stable URL beside the hub from
 the same run — never a second commit, never an expiring workflow artifact.
 

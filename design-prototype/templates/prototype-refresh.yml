@@ -64,6 +64,9 @@ jobs:
         env:
           # ubuntu-latest supplies this Chrome binary for puppeteer-core.
           CHROME_PATH: /usr/bin/google-chrome
+          # This prototype's own CI is the operator granting the preview opt-in;
+          # without it a declared refresh:previews is skipped and the job exits 0.
+          REFRESH_ALLOW_PACKAGE_SCRIPTS: '1'
         run: node tools/refresh.js
 
       - name: Assemble the published package

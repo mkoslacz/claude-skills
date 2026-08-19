@@ -29,6 +29,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.contract_support import section_body
+from tools.skill_payload_budget import TARGET_EXEMPTIONS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,49 @@ SKILL_INVENTORY_REGIONS = {
     "AGENTS.md": "## Skills",
     "CLAUDE.md": "## Skill map",
 }
+
+# IV-14: the same "one fact, several copies" shape for the payload budget. All three gate
+# documents described the target's exemption list in prose; the round that added a second
+# entry updated two of them and left AGENTS.md asserting "one reviewed exemption
+# (`design-prototype`)" while the dict held two, and nothing noticed — `GATE_DOCS` above
+# pins the bash fence only, and `tests/test_skill_payload_budget.py` opens no document.
+# The region is read with `section_body` for the reason CR-37 measured: a whole-file
+# search on AGENTS.md finds `vault-review` in its `## Skills` table, so a whole-file guard
+# passes on exactly the defect this exists to catch.
+BUDGET_REGIONS = {
+    "CLAUDE.md": "## Quality gates",
+    "AGENTS.md": "## Quality gates",
+    "README.md": "## Development",
+}
+EXEMPTION_SOURCE_OF_TRUTH = "TARGET_EXEMPTIONS"
+
+
+def read_budget_region(root: Path, document: str) -> str:
+    text = (root / document).read_text(encoding="utf-8")
+    return section_body(text, BUDGET_REGIONS[document])
+
+
+def budget_region_defects(root: Path, exemptions: set[str]) -> dict[str, str]:
+    """One message per gate document whose budget region is neither complete nor deferring.
+
+    Two ways to be right, because both are honest: name every live exemption, or name the
+    dict that holds them and stop restating the list. The subject set is derived from
+    `TARGET_EXEMPTIONS` itself, so an entry added or removed later moves this guard with
+    it — never a literal count, which is the regression smell that produced IV-14.
+    """
+    defects: dict[str, str] = {}
+    for document in BUDGET_REGIONS:
+        region = read_budget_region(root, document)
+        if EXEMPTION_SOURCE_OF_TRUTH in region:
+            continue
+        missing = sorted(name for name in exemptions if name not in region)
+        if missing:
+            defects[document] = (
+                f"{document}: its budget region neither names "
+                f"{EXEMPTION_SOURCE_OF_TRUTH} as the source of truth nor names the live "
+                f"exemption(s) {missing}"
+            )
+    return defects
 
 
 def read_discovered_skills(root: Path) -> set[str]:
@@ -335,6 +379,63 @@ class VersionConsistencyTests(unittest.TestCase):
                 region = read_skill_inventory_region(root, divergent)
                 missing = {name for name in skills if name not in region}
                 self.assertEqual(missing, {omitted})
+
+    def test_every_gate_document_budget_region_is_current(self) -> None:
+        # IV-14: AGENTS.md said "one reviewed exemption (`design-prototype`)" while the
+        # dict held two. The subject is derived from `TARGET_EXEMPTIONS`, so this cannot
+        # be satisfied by a count that happens to be right today.
+        exemptions = set(TARGET_EXEMPTIONS)
+        self.assertTrue(exemptions, "no exemption entry; the sweep is vacuous")
+        self.assertEqual(
+            budget_region_defects(ROOT, exemptions),
+            {},
+            "a gate document's budget region is stale against TARGET_EXEMPTIONS",
+        )
+
+    def test_a_live_entry_missing_from_one_documents_budget_region_is_detected(
+        self,
+    ) -> None:
+        # Paired non-vacuity: each document in turn drops one live entry from a region
+        # that does not defer, and exactly that document must be reported.
+        exemptions = set(TARGET_EXEMPTIONS)
+        omitted = sorted(exemptions)[0]
+        for divergent in BUDGET_REGIONS:
+            with self.subTest(divergent=divergent), TemporaryDirectory() as directory:
+                root = Path(directory)
+                for document, heading in BUDGET_REGIONS.items():
+                    present = exemptions - (
+                        {omitted} if document == divergent else set()
+                    )
+                    body = ", ".join(f"`{name}`" for name in sorted(present))
+                    (root / document).write_text(
+                        f"# doc\n\n{heading}\n\nexempt: {body}\n\n## Next\n\nmore\n",
+                        encoding="utf-8",
+                    )
+                self.assertEqual(
+                    sorted(budget_region_defects(root, exemptions)), [divergent]
+                )
+
+    def test_an_entry_named_only_outside_the_budget_region_is_not_credited(
+        self,
+    ) -> None:
+        # The false negative this card exists to close, reproduced: on the real AGENTS.md
+        # a whole-file search finds every live entry, because `## Skills` names the review
+        # skills. Only the region may satisfy the check.
+        exemptions = set(TARGET_EXEMPTIONS)
+        named = sorted(exemptions)[0]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for document, heading in BUDGET_REGIONS.items():
+                (root / document).write_text(
+                    f"# doc\n\n## Skills\n\n`{named}`\n\n{heading}\n\n"
+                    "the target has exemptions\n",
+                    encoding="utf-8",
+                )
+            self.assertEqual(
+                sorted(budget_region_defects(root, exemptions)),
+                sorted(BUDGET_REGIONS),
+                "a name outside the budget region must not satisfy the check",
+            )
 
     def test_tools_readme_separates_general_support_from_native_coverage(self) -> None:
         text = TOOLS_README.read_text(encoding="utf-8")

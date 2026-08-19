@@ -102,6 +102,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from tests.support import load_guard
+from tools.skill_payload_budget import TARGET_BYTES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1578,6 +1579,10 @@ AREA_HEADING_ANY_DEPTH = re.compile(r"^(#{3,4}) (\d{1,2})\.", re.MULTILINE)
 # immediately before it never is.
 DECLARED_AREA_RANGE = re.compile(r"\b(\d{1,2})[-–](\d{1,2})\b(?!\.md)")
 FRONTMATTER_AREA_COUNT = re.compile(r"Defaults to all (\d+) areas")
+# A family name `REVIEW_AREA_FAMILY_FILE` can express is one lowercase token, so this
+# is the same derivation read from the skill side: `ux-review` -> `ux`, while
+# `extended-code-review` and `redo-code-review` do not match and are not subjects.
+SINGLE_TOKEN_REVIEW_SKILL = re.compile(r"^([a-z]+)-review$")
 
 
 def review_area_families() -> dict[str, list[Path]]:
@@ -1749,43 +1754,95 @@ class ReviewAreaFamilyFileTests(unittest.TestCase):
                 self.assertNotEqual(narrowed_ranges, ranges)
 
 
-class ReviewAreaInlineFamilyExclusionTests(unittest.TestCase):
-    """CR-19: `vault-review`'s 20-area agent split (`agent 1 → areas 1-6 …`) is
-    inline in its own SKILL.md, not split across `references/vault-review-areas-*.md`
-    files, so `review_area_families()` never finds it — a boundary decision, not an
-    oversight, and this class measures the stated reason rather than leaving it as an
-    unchecked claim: unlike the three file-split families above, each of which uses
-    one heading depth consistently, vault-review's own report template repeats the
-    numbered-heading shape at a *second* depth — its checklist heading for area 1 is
-    `#### 1. …` while its Findings-per-area template heading is `### 1. …` — so the
-    single-depth-per-family derivation `file_heading_numbers` relies on cannot tell
-    inventory from template here without first knowing which heading is which, the
-    way it can for a family split across separate files.
+class ReviewAreaSplitCompletenessTests(unittest.TestCase):
+    """IV-15: a multi-area review skill keeps its per-area checklist in its family's
+    `references/{family}-review-areas-{NN}-{NN}.md` files, never inline in SKILL.md.
+
+    This replaces the exclusion class that recorded `vault-review` as the one family
+    deliberately left inline. That reason had stopped being true: the skill carried
+    12,023 B of checklist — 40% of its SKILL.md — on every invocation, four other
+    multi-area review skills had already split theirs, and the exemption entry that
+    covered the overflow claimed there was "no equivalent restatement left to cut".
+    Both assertions below derive their subject set, so the family that splits next is
+    covered the moment its files exist and no skill is named here at all.
     """
 
-    def test_vault_review_is_not_a_derived_family(self) -> None:
-        self.assertNotIn("vault-review", review_area_families())
-        self.assertEqual(
-            list(REFERENCES.glob("vault-review-areas-*.md")),
-            [],
-            "vault-review now has family area files; wire it into "
-            "review_area_families() instead of excluding it here",
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.families = review_area_families()
+        # A single-token family name is what `REVIEW_AREA_FAMILY_FILE` can express, and
+        # a frontmatter area count is what makes a skill multi-area. `extended-code-review`
+        # and `redo-code-review` state an area count too and are excluded by the name
+        # shape alone — correctly: their inventory is the shared
+        # `references/review-areas.md`, which is a different mechanism with its own
+        # guard in `AreaClusterTests`.
+        cls.multi_area = {
+            match.group(1): skill
+            for skill, path in skill_files().items()
+            if (match := SINGLE_TOKEN_REVIEW_SKILL.match(skill))
+            and FRONTMATTER_AREA_COUNT.search(read(path))
+        }
+
+    def test_the_multi_area_subject_set_is_actually_derived(self) -> None:
+        """Vacuity guard: an empty subject set makes both assertions below silent."""
+        self.assertTrue(
+            self.multi_area,
+            "no `{family}-review` skill states a frontmatter area count; the "
+            "derivation below measures nothing",
         )
 
-    def test_the_stated_exclusion_reason_is_true(self) -> None:
-        text = read(skill_files()["vault-review"])
-        depths_for_area_one = {
-            marker
-            for marker, number in AREA_HEADING_ANY_DEPTH.findall(text)
-            if number == "1"
-        }
-        self.assertGreaterEqual(
-            len(depths_for_area_one),
-            2,
-            "vault-review/SKILL.md no longer carries area 1's numbered heading at "
-            f"more than one depth (found {sorted(depths_for_area_one)}); re-check "
-            "whether the inline-split exclusion above is still warranted",
-        )
+    def test_every_multi_area_review_skill_is_a_derived_family(self) -> None:
+        for family, skill in sorted(self.multi_area.items()):
+            with self.subTest(family=family, skill=skill):
+                self.assertIn(
+                    family,
+                    self.families,
+                    f"{skill} states a frontmatter area count but has no "
+                    f"references/{family}-review-areas-*.md files; its per-area "
+                    "checklist is inline on every invocation",
+                )
+
+    def test_no_multi_area_skill_restates_its_checklist_inline(self) -> None:
+        for family, skill in sorted(self.multi_area.items()):
+            paths = self.families.get(family, [])
+            if not paths:
+                continue
+            area_count = max(
+                number
+                for path in paths
+                for number in file_heading_numbers(read(path))[1]
+            )
+            inline = AREA_HEADING_ANY_DEPTH.findall(read(skill_files()[skill]))
+            with self.subTest(family=family, skill=skill):
+                self.assertLess(
+                    len(inline),
+                    area_count,
+                    f"{skill}/SKILL.md carries {len(inline)} numbered area headings "
+                    f"against a family of {area_count} areas — the checklist the area "
+                    "files hold is restated inline, which is what IV-15 measured",
+                )
+
+    def test_re_inlining_a_familys_checklist_reddens_the_inline_guard(self) -> None:
+        """Non-vacuity, run against the real files rather than a fixture: appending a
+        family's own area files back into its SKILL.md text must break the assertion
+        above for that family."""
+        for family, skill in sorted(self.multi_area.items()):
+            paths = self.families.get(family, [])
+            if not paths:
+                continue
+            area_count = max(
+                number
+                for path in paths
+                for number in file_heading_numbers(read(path))[1]
+            )
+            re_inlined = "\n".join(
+                [read(skill_files()[skill])] + [read(path) for path in paths]
+            )
+            with self.subTest(family=family, skill=skill):
+                self.assertGreaterEqual(
+                    len(AREA_HEADING_ANY_DEPTH.findall(re_inlined)),
+                    area_count,
+                )
 
 
 class OmissionTests(unittest.TestCase):
@@ -4225,6 +4282,96 @@ class ImplementationPackageAdmissionBehaviourTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.prose)
+
+
+# IV-11: this fixture measures ONE invocation's mandatory-path cost per family. The
+# per-file `SKILL.md` target is a different budget with a different tool
+# (`tools/skill_payload_budget.py`) and its own tests, and every time a family rationale
+# restated a skill's standing against it the restatement went stale unread — measured:
+# `families.memory.rationale` claimed for months that vault-review/SKILL.md "is now
+# 29,947 B against the 30,000 B per-file target" and "holds no TARGET_EXEMPTIONS entry",
+# while the file measured 30,264 B and the entry existed. Nothing failed, because nothing
+# read the sentence. The target figure is derived from the tool rather than spelled here,
+# so raising the target moves this guard with it.
+PER_FILE_TARGET_CLAIM = re.compile(
+    rf"\b(?:{TARGET_BYTES:,}|{TARGET_BYTES}|{TARGET_BYTES // 1000}\s?kB)\b"
+)
+EXEMPTION_CLAIM = "TARGET_EXEMPTIONS"
+
+
+def per_file_claim_defects(budget: dict[str, Any], skills: set[str]) -> dict[str, str]:
+    """One message per family rationale that restates the per-file budget.
+
+    The subject is every `families.*.rationale` in the fixture, never the one family
+    that was measured wrong, and a claim counts only where a discovered skill is named
+    in the same sentence as the target figure — a family maximum that happens to equal
+    the per-file target is this fixture's own business and stays legal.
+    """
+    defects: dict[str, str] = {}
+    for family, spec in sorted(budget["families"].items()):
+        rationale = spec["rationale"]
+        if EXEMPTION_CLAIM in rationale:
+            defects[family] = (
+                f"{family}'s rationale names {EXEMPTION_CLAIM}; exemption membership is "
+                "tools/skill_payload_budget.py's measurement and this fixture asserts it "
+                "unread"
+            )
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", rationale):
+            named = sorted(skill for skill in skills if skill in sentence)
+            if named and PER_FILE_TARGET_CLAIM.search(sentence):
+                defects[family] = (
+                    f"{family}'s rationale states the per-file target figure for "
+                    f"{named[0]}: {sentence.strip()[:120]!r}"
+                )
+                break
+    return defects
+
+
+class PerFileClaimInContextBudgetTests(unittest.TestCase):
+    """IV-11's surviving third artifact: the fixture stops carrying per-file claims."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.budget = load_fixture("context-budget.json")
+        cls.skills = set(skill_files())
+
+    def test_the_subject_set_is_derived_and_non_empty(self) -> None:
+        self.assertTrue(self.budget["families"], "the fixture records no family")
+        self.assertTrue(self.skills, "no skill discovered; the sweep is vacuous")
+        for family, spec in self.budget["families"].items():
+            with self.subTest(family=family):
+                self.assertTrue(
+                    spec["rationale"].strip(), f"{family} carries no rationale to read"
+                )
+
+    def test_no_family_rationale_restates_the_per_file_budget(self) -> None:
+        self.assertEqual(
+            per_file_claim_defects(self.budget, self.skills),
+            {},
+            "a family rationale asserts a per-file target figure or exemption "
+            "membership again — IV-11's exact staleness",
+        )
+
+    def test_re_inserting_the_measured_claims_reddens_the_real_check(self) -> None:
+        """Non-vacuity against the live strings, not a synthetic fixture: each sentence
+        IV-11 measured, appended to the real rationale it was removed from, must be
+        caught."""
+        measured = (
+            "vault-review/SKILL.md is now 29,947 B against the 30,000 B per-file "
+            "target.",
+            "It holds no TARGET_EXEMPTIONS entry.",
+            "conversion-review passes the 30 kB SKILL.md target with room to spare.",
+        )
+        for claim in measured:
+            with self.subTest(claim=claim):
+                probed = json.loads(json.dumps(self.budget))
+                probed["families"]["memory"]["rationale"] += " " + claim
+                self.assertIn(
+                    "memory",
+                    per_file_claim_defects(probed, self.skills),
+                    f"re-inserting {claim!r} must redden the check above",
+                )
 
 
 class ContextBudgetGotchaTests(unittest.TestCase):

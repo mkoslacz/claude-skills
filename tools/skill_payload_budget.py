@@ -30,7 +30,10 @@ _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 # a review, mirroring the npm-audit policy.
 TARGET_EXEMPTIONS: dict[str, str] = {
     "design-prototype": (
-        "43,714 B measured 2026-08-07 (docs/audits/operator-findings-20260806-2119.md"
+        "43,942 B re-measured 2026-08-19 (IMPL-11 of docs/impl-guides/"
+        "delivery-chain-live-impl-guide-20260819-1109.md added PHASE 9's "
+        "REFRESH_ALLOW_PACKAGE_SCRIPTS disclosure, +228 B); 43,714 B measured "
+        "2026-08-07 (docs/audits/operator-findings-20260806-2119.md"
         "#OP-01/#OP-03/#OP-05 and docs/audits/operator-findings-20260807-1423-"
         "design-prototype-comment-controls.md#OP-01/#OP-02): the toolkit's one "
         "build skill carries its whole "
@@ -45,23 +48,6 @@ TARGET_EXEMPTIONS: dict[str, str] = {
         "expandable rollout, field bounds, Rules boundary, and restoration "
         "detail are conditionally loaded from "
         "references/design-prototype-review-pages.md"
-    ),
-    "vault-review": (
-        "30,264 B measured 2026-08-18 (docs/audits/code-review-report-v11.md#CR-33, IMPL-08 of "
-        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235.md): a conditional citation "
-        "of references/runtime-execution.md, +98 B, so the agent-launching skill resolves a tier "
-        "without pulling that 19.7 KB file onto the mandatory path. Was 30,166 B measured "
-        "2026-08-05 (docs/audits/code-review-report-v12.md#CR-05): "
-        "the five-field `## Handoff` block this skill's documented report template was "
-        "missing is what made a report written verbatim from it an INACTIVE artifact — "
-        "its findings never entered the graph and `check` exited 0. A report template "
-        "cannot move to an on-demand reference, because the skill emits the template it "
-        "documents; that is the same constraint design-prototype's entry records. This "
-        "skill already took the shrink rather than an exemption once (29,979 -> 29,554 B, "
-        "cutting `## TIPS FOR THE REVIEWER` as a third restatement of rules that survive "
-        "at their canonical homes), and what remains is procedure and citations with no "
-        "equivalent restatement left to cut — so the second option is the honest one here. "
-        "166 B over; the hard cap is untouched and unwaivable"
     ),
 }
 

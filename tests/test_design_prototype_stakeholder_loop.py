@@ -491,8 +491,16 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
     ) -> None:
         """DoD 6 (IMPL-3): the template and PHASE 9 must not describe two
         different architectures after OP-01/OP-02/OP-03 land in one file and
-        OP-04's documentation half lands in another — three paired facts,
+        OP-04's documentation half lands in another — four paired facts,
         each read structurally off the template and textually off PHASE 9.
+
+        The fourth pair is IV-03's: the shipped template runs `refresh.js`, whose
+        project-supplied preview routes require an explicit operator opt-in, and a
+        prototype declaring `refresh:previews` without it silently regenerates no hub
+        previews while the job exits 0. The env key is read off the step that actually
+        invokes `refresh.js`, so moving the opt-in to a different step, or to a
+        workflow-level `env:` the step does not inherit in the reader's mind, is not
+        credited.
         """
         data = yaml.safe_load(self.workflow)
         jobs = data.get("jobs", {})
@@ -540,6 +548,33 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             "lands at a stable URL beside the hub",
             phase,
         )
+
+        # 4. The step that runs refresh.js grants the package-scripts opt-in, and
+        #    PHASE 9 names it.
+        refresh_steps = [
+            step
+            for job in jobs.values()
+            for step in (job.get("steps", []) if isinstance(job, dict) else [])
+            if isinstance(step, dict) and "refresh.js" in str(step.get("run", ""))
+        ]
+        self.assertTrue(
+            refresh_steps, "the template no longer runs tools/refresh.js at all"
+        )
+        for step in refresh_steps:
+            env = step.get("env")
+            self.assertIsInstance(
+                env,
+                dict,
+                f"the {step.get('name')!r} step runs refresh.js with no env: block",
+            )
+            self.assertIn(
+                "REFRESH_ALLOW_PACKAGE_SCRIPTS",
+                env,
+                f"the {step.get('name')!r} step runs refresh.js without granting the "
+                "package-scripts opt-in, so a prototype declaring refresh:previews "
+                "regenerates nothing and the job still exits 0",
+            )
+        self.assertIn("REFRESH_ALLOW_PACKAGE_SCRIPTS", phase)
 
 
 if __name__ == "__main__":  # pragma: no cover - convenience entry point

@@ -35,6 +35,20 @@ class SkillPayloadBudgetTests(unittest.TestCase):
         self.assertEqual(len(path.read_bytes()), measure(path).bytes)
 
 
+# `stale_exemptions` is per entry, never all-or-nothing, and proving that needs two
+# entries at once. The live dict holds one, so the second is synthetic and injected with
+# `mock.patch.dict` instead of borrowed from whichever real skill happens to be exempt
+# today. IV-15 is why: these assertions used `vault-review` as their second subject, so
+# splitting its 20-area checklist into `references/vault-review-areas-*.md` — a change
+# about that skill's payload, not about this tool — turned four of them red. A synthetic
+# entry cannot go stale for a reason outside this module.
+SYNTHETIC_EXEMPT_SKILL = "synthetic-exempt-skill"
+SYNTHETIC_EXEMPT_REASON = (
+    "31,000 B measured 2026-08-19: a fixture entry for the per-entry pairing below, "
+    "never a real waiver — nothing on disk is named this"
+)
+
+
 class TargetExemptionTests(unittest.TestCase):
     """OP-03: the 30,000 B target has exactly one reviewed waiver mechanism.
 
@@ -46,6 +60,12 @@ class TargetExemptionTests(unittest.TestCase):
     a silent one in the tool.
     """
 
+    def synthetic_pair(self) -> object:
+        """Patch a second, synthetic entry in for the per-entry assertions below."""
+        return mock.patch.dict(
+            TARGET_EXEMPTIONS, {SYNTHETIC_EXEMPT_SKILL: SYNTHETIC_EXEMPT_REASON}
+        )
+
     def probe(self, scratch: str, name: str, size: int) -> Path:
         skill_dir = Path(scratch) / name
         skill_dir.mkdir(exist_ok=True)
@@ -54,19 +74,18 @@ class TargetExemptionTests(unittest.TestCase):
         return path
 
     def test_the_exemption_list_holds_only_reviewed_entries(self) -> None:
-        """Two entries, each carrying the measurement that justified it.
+        """One entry, carrying the measurement that justified it.
 
-        `vault-review` was added on 2026-08-05 for `code-review-report-v12.md#CR-05`:
-        its documented report template was missing the five-field `## Handoff`, which
-        made a report written verbatim from it an inactive artifact whose findings
-        never entered the graph. A report template cannot move to an on-demand
-        reference — the skill emits the template it documents — which is the same
-        constraint `design-prototype`'s entry records. This test failing is the pin
-        working: the list grows only by a reviewed edit here.
+        `design-prototype` is the toolkit's one build skill: two contract-test suites
+        slice and pin named phase sections of its SKILL.md, so that material cannot
+        move to an on-demand reference. `vault-review` was the second entry from
+        2026-08-05 until IV-15 measured what its own reason denied — 12,023 B of
+        inline 20-area checklist that four other multi-area review skills had already
+        moved to `references/{skill}-areas-{NN}-{NN}.md` — and the split put it back
+        under the target with no waiver. This test failing is the pin working: the
+        list changes only by a reviewed edit here.
         """
-        self.assertEqual(
-            ["design-prototype", "vault-review"], sorted(TARGET_EXEMPTIONS)
-        )
+        self.assertEqual(["design-prototype"], sorted(TARGET_EXEMPTIONS))
         for skill, reason in TARGET_EXEMPTIONS.items():
             with self.subTest(skill=skill):
                 self.assertTrue(
@@ -112,24 +131,33 @@ class TargetExemptionTests(unittest.TestCase):
             self.assertIn("target breach: unlisted-skill", err.getvalue())
 
     def test_a_shrunk_or_absent_exempted_skill_is_stale(self) -> None:
-        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
-        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
-        shrunk = Measurement("design-prototype", TARGET_BYTES, "ok")
-        justified = Measurement("vault-review", vault_bytes, "exempt-over-target")
-        # Per entry, not all-or-nothing: one shrunk entry goes stale while a still
-        # justified sibling does not. Without this pair the assertion would pass on a
-        # `stale_exemptions` that simply returned every key it was given. The
-        # "justified" sizes are each entry's own recorded figure, not an arbitrary
-        # over-target value — the drift check below would otherwise flag them too.
-        exempt_design = Measurement(
-            "design-prototype", design_bytes, "exempt-over-target"
-        )
-        shrunk_vault = Measurement("vault-review", TARGET_BYTES, "ok")
-        self.assertEqual(["design-prototype"], stale_exemptions([shrunk, justified]))
-        self.assertEqual(
-            ["vault-review"], stale_exemptions([exempt_design, shrunk_vault])
-        )
-        self.assertEqual(["design-prototype", "vault-review"], stale_exemptions([]))
+        with self.synthetic_pair():
+            design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+            other_bytes = recorded_bytes(TARGET_EXEMPTIONS[SYNTHETIC_EXEMPT_SKILL])
+            shrunk = Measurement("design-prototype", TARGET_BYTES, "ok")
+            justified = Measurement(
+                SYNTHETIC_EXEMPT_SKILL, other_bytes, "exempt-over-target"
+            )
+            # Per entry, not all-or-nothing: one shrunk entry goes stale while a still
+            # justified sibling does not. Without this pair the assertion would pass on
+            # a `stale_exemptions` that simply returned every key it was given. The
+            # "justified" sizes are each entry's own recorded figure, not an arbitrary
+            # over-target value — the drift check below would otherwise flag them too.
+            exempt_design = Measurement(
+                "design-prototype", design_bytes, "exempt-over-target"
+            )
+            shrunk_other = Measurement(SYNTHETIC_EXEMPT_SKILL, TARGET_BYTES, "ok")
+            self.assertEqual(
+                ["design-prototype"], stale_exemptions([shrunk, justified])
+            )
+            self.assertEqual(
+                [SYNTHETIC_EXEMPT_SKILL],
+                stale_exemptions([exempt_design, shrunk_other]),
+            )
+            self.assertEqual(
+                sorted(["design-prototype", SYNTHETIC_EXEMPT_SKILL]),
+                stale_exemptions([]),
+            )
 
     def test_a_drifted_figure_is_stale_even_while_still_over_target(self) -> None:
         """The drift half of IV-06: over target is necessary but no longer sufficient.
@@ -137,22 +165,28 @@ class TargetExemptionTests(unittest.TestCase):
         Before this card, `stale_exemptions` only asked "is it still over target?" —
         a recorded figure could drift by any amount above that and never be caught.
         """
-        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
-        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
-        drifted = Measurement(
-            "design-prototype", design_bytes + 1, "exempt-over-target"
-        )
-        matching = Measurement("vault-review", vault_bytes, "exempt-over-target")
-        self.assertEqual(["design-prototype"], stale_exemptions([drifted, matching]))
+        with self.synthetic_pair():
+            design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+            other_bytes = recorded_bytes(TARGET_EXEMPTIONS[SYNTHETIC_EXEMPT_SKILL])
+            drifted = Measurement(
+                "design-prototype", design_bytes + 1, "exempt-over-target"
+            )
+            matching = Measurement(
+                SYNTHETIC_EXEMPT_SKILL, other_bytes, "exempt-over-target"
+            )
+            self.assertEqual(
+                ["design-prototype"], stale_exemptions([drifted, matching])
+            )
 
     def test_a_figure_matching_the_live_measurement_is_not_stale(self) -> None:
-        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
-        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
-        matching = [
-            Measurement("design-prototype", design_bytes, "exempt-over-target"),
-            Measurement("vault-review", vault_bytes, "exempt-over-target"),
-        ]
-        self.assertEqual([], stale_exemptions(matching))
+        with self.synthetic_pair():
+            design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+            other_bytes = recorded_bytes(TARGET_EXEMPTIONS[SYNTHETIC_EXEMPT_SKILL])
+            matching = [
+                Measurement("design-prototype", design_bytes, "exempt-over-target"),
+                Measurement(SYNTHETIC_EXEMPT_SKILL, other_bytes, "exempt-over-target"),
+            ]
+            self.assertEqual([], stale_exemptions(matching))
 
     def test_recorded_bytes_parses_the_thousands_separated_figure(self) -> None:
         self.assertEqual(39_579, recorded_bytes("39,579 B measured 2026-08-03: reason"))

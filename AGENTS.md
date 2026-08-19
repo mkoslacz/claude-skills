@@ -90,9 +90,11 @@ npm run format:check
 npm run lint
 ```
 
-`SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. The target's one reviewed
-exemption (`design-prototype`) is recorded in `tools/skill_payload_budget.py`. Put detailed
-multi-area checklists in on-demand shared references.
+`SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. The target's reviewed
+exemptions are recorded with their measurement in `tools/skill_payload_budget.py`
+(`TARGET_EXEMPTIONS`), which is the source of truth for which skills are exempt and their current
+byte counts — the tool fails when a recorded exemption goes stale. Put detailed multi-area
+checklists in on-demand shared references.
 
 Current version: see `version.txt` — this file never repeats the number. Active skills do not
 read or write the retired graph archive.
