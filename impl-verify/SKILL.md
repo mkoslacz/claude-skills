@@ -484,11 +484,11 @@ originating card's Definition of Done, which `## Card verification` already cove
   target IV — `/impl-guide {this exact report path} {floor}{PROFILE}` in-package or `... low` outside
 ```
 
-Stage this report (`git add`) and run the full test suite once, with it staged — the staged state
-is the measurement state, so a content-level gate reading `git ls-files` never misses a defect an
-unstaged report would hide. On a red staged run, unstage the report and re-run the suite to separate
-a defect in the report from a defect in the tree — that cost is paid on failure, not on every
-success.
+Stage this report (`git add`) and run, once staged, the modules `grep -l
+tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
+can't collect it) — the staged state is the measurement state a content-level gate must see. On a
+red staged run, unstage the report and re-run those modules to isolate a report defect from a tree
+defect.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.

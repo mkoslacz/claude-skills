@@ -212,9 +212,10 @@ Local vault availability never implies MCP/network health.
   never only before they exist on disk: `tracked_markdown_records()` reads `git ls-files`, so an
   unstaged report is invisible to a content-level gate and a defect inside the report itself would
   ship uncaught. `start-impl/SKILL.md` and `impl-verify/SKILL.md` both state this at their report
-  step — stage the report (`git add`) and re-run the full test suite with it staged before it is
-  committed — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-` alike, so
-  both report kinds are equally a subject of `NamedModelInReportsTests`.
+  step — stage the report (`git add`) and run, once staged, the modules `grep -l
+  tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
+  can't collect it) — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-`
+  alike, so both report kinds are equally a subject of `NamedModelInReportsTests`.
 
 ## Quality gates
 
@@ -374,11 +375,24 @@ guard.
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
 - **CI is red on every push and has been since at least 2026-08-07** (v7.1.1, v7.2.0, v7.3.0,
-  v8.0.0). The run ends in 0 s, no job is created, and `check-runs` is empty. The workflow parses
-  and uses standard actions on `ubuntu-latest`, so it is not a workflow-file defect — the signature
-  is Actions billing on a private repo. Confirming it needs `gh auth refresh -h github.com -s user`,
-  which has not been run. **Green local gates therefore do not imply green CI**; run the documented
-  block locally before trusting a merge.
+  v8.0.0, v9.0.0). Every recorded `tests.yml` run concludes `failure` in the same second it
+  started, with jobs `total_count: 0` and the check suite's `latest_check_runs_count: 0`;
+  check-runs for HEAD is 0. Workflow-scoped, 0 of the newest 40 `tests.yml` runs concluded
+  success. **Actions billing on this private repo is a still-unconfirmed hypothesis, not a
+  measured cause.** Confirming it needs `gh api /users/mkoslacz/settings/billing/actions`, which
+  returns `404` with `needs the "user" scope` under the active token's `gist, read:org, repo,
+  workflow` scopes; unblocking it needs an operator running `gh auth refresh -h github.com -s
+  user`, which has not been run. What the current token DOES reach: Actions is `enabled: true`
+  with `allowed_actions: all`, the workflow's own record is `state: active` (so neither Actions
+  nor the workflow is disabled), and `Dependabot Updates` concludes `success` on this same repo
+  while every `tests.yml` run concludes `failure`. The `tests.yml` workflow record's `name` is its
+  own path (`.github/workflows/tests.yml`) even though the file declares `name: tests`, while
+  `Dependabot Updates`'s record carries a real name — evidence GitHub has never parsed this
+  workflow's `name:` at all. Re-read CI with the workflow-scoped `gh api
+  repos/:owner/:repo/actions/workflows/tests.yml/runs`, never the whole-account `gh run list
+  --limit 40 --json conclusion` — that command counts `Dependabot Updates` successes alongside
+  `tests.yml` failures and reads 6 successes when `tests.yml` itself has 0. **Green local gates
+  therefore do not imply green CI**; run the documented block locally before trusting a merge.
 - Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
   allowlist is constrained and tested.
 

@@ -205,6 +205,42 @@ def verifier_whole_tree_claim(text: str) -> str:
     return collapsed[collapsed.rfind(":", 0, starts[0]) + 1 : end].strip()
 
 
+# IV-01 (…-2037 verify report): CLAUDE.md's report-staging bullet drifted from what the
+# delivery skills actually say once IMPL-07 changed them, and nothing caught it. The
+# claim is read out of `start-impl/SKILL.md` by this marker and required verbatim,
+# whitespace-collapsed, in `impl-verify/SKILL.md` and in `CLAUDE.md` — an agreement
+# across three independently-edited files, never a sentence copied into this module.
+CLAUDE_MD = ROOT / "CLAUDE.md"
+REPORT_STAGING_ANCHOR = "(`git add`)"
+REPORT_STAGING_MARKER = "can't collect it)"
+
+
+def report_staging_claim(text: str) -> str:
+    """The report-staging paragraph's own claim, located by anchor and marker.
+
+    Neither skill's exact sentence opener survives into `CLAUDE.md` verbatim (the
+    skills say "Stage this report", the convention bullet says "stage the report"), so
+    the claim is bounded to the stable span both wordings actually share: from the
+    `git add` parenthetical through the `unittest discover` exclusion.
+    """
+    collapsed = " ".join(text.split())
+    starts = [
+        match.start()
+        for match in re.finditer(re.escape(REPORT_STAGING_MARKER), collapsed)
+    ]
+    if len(starts) != 1:
+        raise ValueError(
+            f"expected exactly one {REPORT_STAGING_MARKER!r} claim, found {len(starts)}"
+        )
+    anchor_pos = collapsed.rfind(REPORT_STAGING_ANCHOR, 0, starts[0])
+    if anchor_pos == -1:
+        raise ValueError(
+            f"found {REPORT_STAGING_MARKER!r} without its {REPORT_STAGING_ANCHOR!r} opener"
+        )
+    end = starts[0] + len(REPORT_STAGING_MARKER)
+    return collapsed[anchor_pos:end]
+
+
 # --- tier-resolution invariants ------------------------------------------------------
 #
 # IV-01 (…-2106) and IV-02 (…-2104) measured nine deletions across the adapter's tier
@@ -2102,13 +2138,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Stage this report (`git add`) and run the full test suite once, with it "
-            "staged — the staged state is the measurement state",
+            "Stage this report (`git add`) and run, once staged, the modules `grep -l "
+            "tracked_markdown_records tests/*.py` names",
             executor,
         )
         self.assertIn(
-            "On a red staged run, unstage the report and re-run the suite to "
-            "separate a defect in the report from a defect in the tree",
+            "On a red staged run, unstage the report and re-run those modules to "
+            "isolate a report defect from a tree defect",
             executor,
         )
 
@@ -2124,14 +2160,47 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Stage this report (`git add`) and run the full test suite once, with it "
-            "staged — the staged state is the measurement state",
+            "Stage this report (`git add`) and run, once staged, the modules `grep -l "
+            "tracked_markdown_records tests/*.py` names",
             verifier,
         )
         self.assertIn(
-            "On a red staged run, unstage the report and re-run the suite to "
-            "separate a defect in the report from a defect in the tree",
+            "On a red staged run, unstage the report and re-run those modules to "
+            "isolate a report defect from a tree defect",
             verifier,
+        )
+
+    def test_the_three_report_staging_copies_agree(self) -> None:
+        """CLAUDE.md's convention bullet must not drift from what the delivery
+        skills actually say.
+
+        IV-01 (…-2037 verify report): the previous round's bullet still attributed a
+        sentence to `start-impl/SKILL.md` and `impl-verify/SKILL.md` that neither one
+        carried any more, because nothing pinned the three copies against each other.
+        The claim is read out of `start-impl/SKILL.md` and required verbatim in
+        `impl-verify/SKILL.md` and in `CLAUDE.md`, so any one of the three drifting
+        reddens this test rather than only a future manual reading catching it.
+        """
+        claim = report_staging_claim(EXECUTOR_SKILL.read_text(encoding="utf-8"))
+        self.assertGreater(
+            claim.count(","),
+            1,
+            f"the report-staging claim collapsed to {claim!r}; an agreement on a "
+            "fragment this short would hold for almost any wording",
+        )
+        verifier = " ".join(VERIFIER_SKILL.read_text(encoding="utf-8").split())
+        self.assertIn(
+            claim,
+            verifier,
+            "start-impl and impl-verify disagree about the report-staging rule: "
+            f"start-impl says {claim!r}",
+        )
+        claude_md = " ".join(CLAUDE_MD.read_text(encoding="utf-8").split())
+        self.assertIn(
+            claim,
+            claude_md,
+            "CLAUDE.md's convention bullet has drifted from what the delivery "
+            f"skills actually say: {claim!r}",
         )
 
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
