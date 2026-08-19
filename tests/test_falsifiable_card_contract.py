@@ -1,0 +1,958 @@
+"""One derived guard per obligation the falsifiable-card-contract round added.
+
+Five prose cards landed obligations into five files
+(`docs/impl-guides/operator-findings-20260819-2009-falsifiable-card-contract-impl-guide-20260819-2017.md`,
+`IMPL-01` … `IMPL-06`, from
+`docs/audits/operator-findings-20260819-2009-falsifiable-card-contract.md`,
+`OP-01` … `OP-06`). Without a guard, each obligation is a sentence that cannot
+fail — which is the defect the round exists to end, reproduced one level up. The
+source report states the constraint in its own `## Boundary`: *the rule against
+assertions that cannot fail must not itself be a rule that cannot fail.* This
+module is where that stops being an intention.
+
+Every subject set below is **derived**, never listed: the documents carrying the
+mirrored quality-gate block are found by the fence that runs coverage, the skills
+suggesting a test command by the command they suggest, the card points by the
+template's own list regions, and the verification bullets by the heading above
+them. A skill or a document added later is covered the moment it exists, and a
+literal count over any of those sets would be the regression smell `CLAUDE.md`
+names. Where a floor is used it is non-emptiness, because each corpus can grow.
+
+Two shapes recur and are deliberate:
+
+* **Cross-reference resolution.** Several obligations name a report section —
+  `## Card walk`, `## Falsifiability samples`, `## Deviations from plan`. The
+  guard extracts those references from the prose that makes the obligation and
+  resolves each against the headings the skill actually documents, so deleting
+  either half reddens. A pointer nobody resolves is the same class of defect as
+  an assertion nobody can fail.
+* **Truth conditions, not recitals.** Where prose makes a checkable claim, the
+  guard checks the claim and not only its presence: the coverage sentence is
+  paired with a sweep proving no documented floor includes a test path, and the
+  batched-probe rule is paired with proof that the managed CLI still batches, so
+  neither is left asserting something about a world that has moved on.
+
+Markdown soft-wraps, so every phrase-level assertion runs against whitespace-
+normalized text; a rule split across two source lines is the same rule.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import unittest
+from pathlib import Path
+
+from tests.contract_support import (
+    ROOT,
+    TEMPLATE_MARKERS,
+    active_instruction_markdown,
+    markdown_blocks,
+    tracked_markdown_records,
+    tracked_records,
+)
+
+FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
+HEADING = re.compile(r"^(#{1,6}) +(\S.*?)\s*$")
+BULLET = re.compile(r"^\s*[-*] +")
+BACKTICKED_HEADING = re.compile(r"`(#{2,6} [^`]+)`")
+BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
+COVERAGE_FLOOR = re.compile(r"coverage report[^\n]*--fail-under")
+COVERAGE_INCLUDE = re.compile(r"--include=(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
+TEST_PATH = re.compile(r"(?i)(^|/)tests?(/|$)|(^|/)test_")
+
+
+def normalized(text: str) -> str:
+    """Whitespace-collapsed text, so a soft-wrapped rule reads as one rule."""
+    return " ".join(text.split())
+
+
+def fenced_line_indices(lines: list[str]) -> set[int]:
+    """Indices of every line inside a fenced code block, fence lines included.
+
+    Both this repository's instruction files put headings inside fenced report
+    templates, so an unmasked `^## ` search finds a heading no reader treats as a
+    section of the document.
+    """
+    fenced: set[int] = set()
+    marker: str | None = None
+    for index, line in enumerate(lines):
+        opener = FENCE_OPENER.match(line.strip())
+        if marker is None:
+            if opener:
+                marker = opener.group(1)[0] * 3
+                fenced.add(index)
+            continue
+        fenced.add(index)
+        if opener and opener.group(1).startswith(marker):
+            marker = None
+    return fenced
+
+
+def unfenced_headings(text: str) -> set[str]:
+    """Every heading a reader sees as a section of *text*."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    return {
+        line.strip()
+        for index, line in enumerate(lines)
+        if index not in fenced and HEADING.match(line.strip())
+    }
+
+
+def section_outside_fences(text: str, heading: str) -> str:
+    """The body under *heading*, bounded by the next heading of the same depth."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    depth = len(heading) - len(heading.lstrip("#"))
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == heading and index not in fenced
+    ]
+    if len(starts) != 1:
+        raise AssertionError(
+            f"expected exactly one unfenced {heading!r}, found {len(starts)}"
+        )
+    start = starts[0]
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if index in fenced:
+            continue
+        match = HEADING.match(lines[index].strip())
+        if match and len(match.group(1)) <= depth:
+            end = index
+            break
+    return "\n".join(lines[start + 1 : end])
+
+
+def section_of_block(block: str, heading: str) -> str:
+    """The body under *heading* inside an already-extracted template block."""
+    lines = block.splitlines()
+    depth = len(heading) - len(heading.lstrip("#"))
+    start = lines.index(heading)
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        match = HEADING.match(lines[index].strip())
+        if match and len(match.group(1)) <= depth:
+            end = index
+            break
+    return "\n".join(lines[start + 1 : end])
+
+
+def joined_bullets(section: str) -> list[str]:
+    """Bullets of *section*, soft-wrapped continuations joined, fences skipped."""
+    lines = section.splitlines()
+    fenced = fenced_line_indices(lines)
+    bullets: list[str] = []
+    current: list[str] | None = None
+
+    def flush() -> None:
+        nonlocal current
+        if current is not None:
+            bullets.append(" ".join(current))
+            current = None
+
+    for index, line in enumerate(lines):
+        if index in fenced:
+            flush()
+            continue
+        if BULLET.match(line):
+            flush()
+            current = [line.strip()]
+        elif current is not None:
+            if line.strip():
+                current.append(line.strip())
+            else:
+                flush()
+    flush()
+    return bullets
+
+
+def numbered_steps(section: str) -> list[str]:
+    """Every numbered step of *section*, ended by the next step or sub-heading.
+
+    The card procedure interleaves numbered lists with `###` sub-headings, so a
+    naive split on the next number swallows whatever prose follows the last item
+    of a list and reads it as part of that step.
+    """
+    lines = section.splitlines()
+    fenced = fenced_line_indices(lines)
+    steps: list[str] = []
+    current: list[str] | None = None
+    for index, line in enumerate(lines):
+        if index in fenced:
+            if current is not None:
+                current.append(line)
+            continue
+        if re.match(r"^\d+\. ", line):
+            if current is not None:
+                steps.append("\n".join(current))
+            current = [line]
+        elif HEADING.match(line.strip()):
+            if current is not None:
+                steps.append("\n".join(current))
+                current = None
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        steps.append("\n".join(current))
+    return [step.strip() for step in steps if step.strip()]
+
+
+def sections_with_headings(text: str) -> list[tuple[str, str]]:
+    """(heading, chunk) for every section of *text*, preamble included."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if index not in fenced and HEADING.match(line.strip())
+    ]
+    bounds = [0, *starts, len(lines)]
+    chunks: list[tuple[str, str]] = []
+    for first, last in zip(bounds, bounds[1:], strict=False):
+        if first == last:
+            continue
+        chunk = "\n".join(lines[first:last])
+        head = lines[first].strip() if HEADING.match(lines[first].strip()) else ""
+        chunks.append((head, chunk))
+    return chunks
+
+
+def skill_text(skill: str) -> str:
+    return (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+def template_block(skill: str, role: str) -> str:
+    """The single documented template of *role* carried by *skill*."""
+    marker = TEMPLATE_MARKERS[role]
+    blocks = [
+        block for block in markdown_blocks(ROOT / skill / "SKILL.md") if marker in block
+    ]
+    if len(blocks) != 1:
+        raise AssertionError(
+            f"{skill}/SKILL.md: expected exactly one {role} template, "
+            f"found {len(blocks)}"
+        )
+    return blocks[0]
+
+
+def block_headings(block: str) -> set[str]:
+    return {line.strip() for line in block.splitlines() if HEADING.match(line.strip())}
+
+
+def table_header_cells(section: str) -> list[str]:
+    """The header cells of the first GFM table in *section*."""
+    rows = [
+        line.strip() for line in section.splitlines() if line.strip().startswith("|")
+    ]
+    if not rows:
+        return []
+    return [cell.strip() for cell in rows[0].strip("|").split("|")]
+
+
+def gate_documents() -> dict[str, str]:
+    """{document: quality-gate fence} for every active instruction document.
+
+    Derived by content — the fence that runs a coverage floor — over the tracked
+    active-instruction Markdown, so a fourth copy is in scope the day it lands
+    and the immutable `docs/` corpus, which quotes older copies verbatim, is not.
+    """
+    records = tracked_markdown_records()
+    if records is None:
+        raise AssertionError("no Git work tree: the gate documents cannot be derived")
+    documents: dict[str, str] = {}
+    for path in active_instruction_markdown(records):
+        fences = [
+            fence
+            for fence in BASH_FENCE.findall(path.read_text(encoding="utf-8"))
+            if COVERAGE_FLOOR.search(fence)
+        ]
+        if not fences:
+            continue
+        if len(fences) != 1:
+            raise AssertionError(
+                f"{path}: expected exactly one quality-gate fence, found {len(fences)}"
+            )
+        documents[path.relative_to(ROOT).as_posix()] = fences[0]
+    return documents
+
+
+def prose_beside_gate_fence(path: Path) -> str:
+    """The document's own prose from the end of its gate fence to the next section."""
+    text = path.read_text(encoding="utf-8")
+    matches = [
+        match
+        for match in BASH_FENCE.finditer(text)
+        if COVERAGE_FLOOR.search(match.group(1))
+    ]
+    if len(matches) != 1:
+        raise AssertionError(f"{path}: expected exactly one quality-gate fence")
+    lines = text[matches[0].end() :].splitlines()
+    fenced = fenced_line_indices(lines)
+    kept: list[str] = []
+    for index, line in enumerate(lines):
+        if index not in fenced and re.match(r"^#{1,2} ", line):
+            break
+        kept.append(line)
+    return "\n".join(kept)
+
+
+class CardPointStatesAClaimTests(unittest.TestCase):
+    """IMPL-01 / OP-01 — the card template asks for a claim, not a circumstance.
+
+    The defect this covers is minted in `impl-guide/SKILL.md`: `#### Edge cases`
+    prompted `- [What happens when...]` and `#### Test scenarios` prompted
+    `- **Unit:** [inputs, expected outputs]`. Neither asks for anything that can
+    be contradicted, so every downstream skill inherited a point no test could
+    die on. The subject set is the bullets of the template's two list regions —
+    derived from the template, so a fourth placeholder added later is checked
+    too.
+    """
+
+    # The word family a bullet must reach for a reader to be able to construct a
+    # failing test from it. It is the source report's own observable for `OP-01`
+    # (`Value at emission`: `[]`), applied here to every bullet rather than to a
+    # sample, so a single circumstance-shaped placeholder reddens.
+    FALSIFIABLE = re.compile(r"(?i)falsif|redden|fail|claim|contradict|must be true")
+    OWNER_REFERENCE = re.compile(r"`([a-z][a-z0-9-]*)`'s `(#{2,6} [^`]+)`")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.template = template_block("impl-guide", "card")
+        cls.region = cls.template.split("#### Edge cases", 1)[1].split(
+            "#### Dependencies", 1
+        )[0]
+        cls.points = joined_bullets(cls.region)
+
+    def test_both_card_lists_survive_as_headings_of_the_template(self) -> None:
+        # Heading lines, not substrings. The rule paragraph this card added also
+        # *mentions* `#### Test scenarios` inside the region, so a substring check
+        # stays green with the heading renamed away — measured: `PROBE-04` of this
+        # card reddened nothing until this assertion was rewritten.
+        headings = block_headings(self.template)
+        for heading in ("#### Edge cases", "#### Test scenarios", "#### Dependencies"):
+            with self.subTest(heading=heading):
+                self.assertIn(
+                    heading,
+                    headings,
+                    "the card template lost a heading the point regions are sliced "
+                    "between; every other assertion here would then read a runaway "
+                    "or empty span",
+                )
+
+    def test_every_card_point_placeholder_asks_for_something_a_test_can_fail_on(
+        self,
+    ) -> None:
+        self.assertTrue(self.points, "the card template lists no point placeholders")
+        for point in self.points:
+            with self.subTest(point=point):
+                self.assertRegex(
+                    normalized(point),
+                    self.FALSIFIABLE,
+                    "a card point placeholder asks for a circumstance; it must ask "
+                    "for a claim a test can be contradicted by",
+                )
+
+    def test_the_template_admits_the_untestable_point_as_its_own_declared_shape(
+        self,
+    ) -> None:
+        # The honest case needs a spelling, or a planner disguises it as a claim
+        # to satisfy the rule — which is the defect wearing the cure's clothes.
+        self.assertIn("not testable, and why", normalized(self.region))
+
+    def test_a_point_in_neither_shape_is_a_defect_of_the_plan_with_a_named_owner(
+        self,
+    ) -> None:
+        prose = normalized(self.region)
+        self.assertRegex(
+            prose,
+            r"(?i)defect of (?:this|the) \*\*plan\*\*",
+            "the template must call an unfalsifiable point a defect of the plan",
+        )
+        self.assertRegex(prose, r"(?i)not of the implementation")
+        owners = self.OWNER_REFERENCE.findall(prose)
+        self.assertTrue(
+            owners,
+            "the template names no skill and section where an unfalsifiable point "
+            "is reported, so the obligation has no owner",
+        )
+        for skill, heading in owners:
+            with self.subTest(skill=skill, heading=heading):
+                path = ROOT / skill / "SKILL.md"
+                self.assertTrue(path.is_file(), f"{skill} is not a skill in this tree")
+                text = path.read_text(encoding="utf-8")
+                reachable = unfenced_headings(text) | block_headings(text)
+                self.assertIn(
+                    heading,
+                    reachable,
+                    f"{skill}/SKILL.md documents no {heading!r} for the report",
+                )
+
+
+class MandatoryCardWalkTests(unittest.TestCase):
+    """IMPL-02 / OP-02 — the card walk is unconditional, and it is a measurement.
+
+    `redden` used to occur once in the whole of `## HOW TO IMPLEMENT A CARD`,
+    inside a step that fired only "where a DoD names a revert probe": whether
+    falsifiability was ever checked was a property of the planner, and the
+    measurement in `OP-02` says planners did not. The subject set here is the
+    numbered steps of that procedure, derived from the section itself.
+    """
+
+    FALSIFIABILITY = re.compile(r"(?i)redden")
+    CONDITIONAL_LEAD = re.compile(r"(?i)^\*\*(?:where|if|when|unless)\b")
+    UNIVERSAL = re.compile(r"(?i)\b(?:every|each)\b")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = skill_text("start-impl")
+        # The slice is `OP-02`'s own observable: `## HOW TO IMPLEMENT A CARD`
+        # through the next section. It carries several numbered lists across its
+        # `### Step` sub-headings, and every one of them is a step this procedure
+        # makes mandatory, so none is narrowed away here.
+        procedure = section_outside_fences(cls.text, "## HOW TO IMPLEMENT A CARD")
+        cls.steps = numbered_steps(procedure)
+        cls.report = template_block("start-impl", "implementation-report")
+
+    @staticmethod
+    def lead(step: str) -> str:
+        return normalized(re.sub(r"^\d+\. ", "", step))
+
+    def test_a_falsifiability_obligation_in_the_card_procedure_is_unconditional(
+        self,
+    ) -> None:
+        obliging = [step for step in self.steps if self.FALSIFIABILITY.search(step)]
+        self.assertTrue(
+            obliging,
+            "the mandatory card procedure names no falsifiability obligation at all",
+        )
+        unconditional = [
+            step
+            for step in obliging
+            if not self.CONDITIONAL_LEAD.match(self.lead(step))
+            and self.UNIVERSAL.search(self.lead(step).split(".")[0])
+        ]
+        self.assertTrue(
+            unconditional,
+            "every falsifiability obligation in the card procedure is scoped by a "
+            "condition, so whether it fires is a property of the planner — the "
+            "state OP-02 measured",
+        )
+
+    def test_the_walk_step_demands_an_applied_result_rather_than_a_prediction(
+        self,
+    ) -> None:
+        walking = [
+            normalized(step)
+            for step in self.steps
+            if self.FALSIFIABILITY.search(step) and "walk" in step.lower()
+        ]
+        self.assertTrue(walking, "no step walks the card's points")
+        self.assertTrue(
+            any(
+                re.search(r"(?i)what applying that change actually did", step)
+                and re.search(r"(?i)predicted redden is not a measured one", step)
+                for step in walking
+            ),
+            "the walk step must demand the result of applying the change, and say "
+            "in words a skimmer cannot misread that a prediction is not that",
+        )
+
+    def test_the_walk_step_names_both_disposals(self) -> None:
+        walking = " ".join(
+            normalized(step)
+            for step in self.steps
+            if self.FALSIFIABILITY.search(step) and "walk" in step.lower()
+        )
+        self.assertTrue(walking)
+        self.assertIn(
+            "cited, not covered",
+            walking,
+            "a point no single change can redden needs its named disposal",
+        )
+        self.assertRegex(
+            walking,
+            r"(?i)cannot name goes to `## Deviations from plan`",
+            "a point whose falsifying change cannot be named must leave the walk "
+            "table rather than enter it as satisfied",
+        )
+
+    def test_every_section_the_walk_step_names_is_documented_somewhere(self) -> None:
+        # The step points in two directions at once: at the card lists the walk
+        # reads (`impl-guide`'s card template, IMPL-01) and at the report table
+        # its rows land in. Both halves are resolved, so renaming either end
+        # reddens rather than leaving a pointer nobody follows.
+        walking = " ".join(
+            normalized(step)
+            for step in self.steps
+            if self.FALSIFIABILITY.search(step) and "walk" in step.lower()
+        )
+        referenced = set(BACKTICKED_HEADING.findall(walking))
+        self.assertTrue(
+            referenced,
+            "the walk step names neither a card list nor a report section, so its "
+            "rows have neither a subject nor anywhere to go",
+        )
+        documented = (
+            block_headings(self.report)
+            | unfenced_headings(self.text)
+            | block_headings(template_block("impl-guide", "card"))
+        )
+        for heading in sorted(referenced):
+            with self.subTest(heading=heading):
+                self.assertIn(
+                    heading,
+                    documented,
+                    f"the walk step names {heading!r}, which neither the card "
+                    "template nor the report format documents",
+                )
+
+    def test_the_card_walk_table_records_a_measured_result_per_point(self) -> None:
+        self.assertIn("## Card walk", block_headings(self.report))
+        section = section_of_block(self.report, "## Card walk")
+        cells = table_header_cells(section)
+        self.assertTrue(cells, "the card walk section carries no table")
+        joined = " | ".join(cells).lower()
+        for column in ("test", "applied"):
+            with self.subTest(column=column):
+                self.assertIn(
+                    column,
+                    joined,
+                    f"the card walk table has no column naming the {column}",
+                )
+        prose = normalized(section)
+        self.assertRegex(
+            prose,
+            r"(?i)what the change did when it ran, never a prediction",
+            "the applied result must be stated as a measurement",
+        )
+
+    def test_an_empty_card_walk_table_is_distinguishable_from_a_missing_one(
+        self,
+    ) -> None:
+        prose = normalized(section_of_block(self.report, "## Card walk"))
+        self.assertRegex(
+            prose,
+            r"(?i)\*\*empty table\*\* when a card has no bullets, never a missing "
+            r"section",
+            'without this, "nothing to walk" and "walk not done" read alike — the '
+            "defect this round exists to end, one level up",
+        )
+
+
+class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
+    """IMPL-03 / OP-03 — 2c asks whether a test can fail, and samples to find out.
+
+    All four bullets of `#### 2c. Tests` used to check presence or a passing run,
+    which a test that exists, passes and cannot be reddened satisfies in full.
+    The subject set is the bullets under that heading, derived from the heading.
+    """
+
+    # Narrow on purpose. A bare `redden` also matches the two disposal bullets
+    # below the sample paragraph, which say what an inert assertion means rather
+    # than asking the question 2c exists to ask — so the wide family would keep
+    # this guard green with the question deleted.
+    ASKS_WHETHER_IT_CAN_FAIL = re.compile(
+        r"(?i)can they fail|cannot be reddened|can be reddened"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = skill_text("impl-verify")
+        cls.region = section_outside_fences(cls.text, "#### 2c. Tests")
+        cls.bullets = joined_bullets(cls.region)
+        cls.report = template_block("impl-verify", "verification-report")
+
+    def test_at_least_one_2c_bullet_asks_whether_a_test_can_fail(self) -> None:
+        self.assertTrue(self.bullets, "section 2c lists no check at all")
+        asking = [
+            bullet
+            for bullet in self.bullets
+            if self.ASKS_WHETHER_IT_CAN_FAIL.search(normalized(bullet))
+        ]
+        self.assertTrue(
+            asking,
+            "every bullet of 2c is an existence or pass check — the control that "
+            "already failed four consecutive verification rounds (OP-03)",
+        )
+
+    def test_the_falsifiability_sample_records_four_parts_and_a_measured_set(
+        self,
+    ) -> None:
+        prose = normalized(self.region)
+        emphasised = {
+            normalized(match).lower() for match in re.findall(r"\*\*([^*]+)\*\*", prose)
+        }
+        for part in ("sample", "mutation", "reddened set", "restoration"):
+            with self.subTest(part=part):
+                self.assertIn(
+                    part,
+                    emphasised,
+                    f"2c does not name the {part!r} as a recorded part of the sample",
+                )
+        self.assertRegex(
+            prose,
+            r"(?i)measured set difference, never a\s*prediction",
+            "the reddened set must be this run's own measurement, not a prediction",
+        )
+
+    def test_the_sample_size_is_computed_from_the_assertion_count(self) -> None:
+        prose = normalized(self.region)
+        computed = [
+            span
+            for span in re.findall(r"`([^`]+)`", prose)
+            if re.search(r"\bA\b", span) and "(" in span
+        ]
+        self.assertTrue(
+            computed,
+            "2c states no sample size derived from the card's assertion count, so "
+            "a sample of one satisfies a card of any size",
+        )
+        self.assertRegex(
+            prose,
+            r"(?i)never fewer than 1 while `A > 0`",
+            "the sample needs a floor, or `A > 0` admits a sample of zero",
+        )
+
+    def test_a_zero_sample_is_written_and_a_missing_row_is_a_skipped_sample(
+        self,
+    ) -> None:
+        prose = normalized(self.region)
+        self.assertRegex(
+            prose,
+            r"(?i)`A = 0`.{0,120}\*\*recorded zero\*\*",
+            "a card with nothing to mutate must record a zero, not omit the row",
+        )
+        self.assertRegex(
+            prose,
+            r"(?i)\*\*no row\*\* is a \*skipped\* sample, never a passed one",
+            "an unrecorded sample must read as skipped, or absence reads as benign",
+        )
+
+    def test_an_inert_sampled_assertion_has_a_legal_outcome(self) -> None:
+        self.assertRegex(
+            normalized(self.region),
+            r"(?i)reddens nothing is a finding \*\*about that test\*\*, not a failed "
+            r"verification step",
+            "a verifier facing an inert guard with no legal outcome rounds it up to "
+            "a pass",
+        )
+
+    def test_every_section_2c_names_is_documented_by_the_skill(self) -> None:
+        referenced = set(BACKTICKED_HEADING.findall(normalized(self.region)))
+        self.assertTrue(
+            referenced,
+            "2c names no report section and no probe CLI, so the sample it demands "
+            "has neither a driver nor a place to be recorded",
+        )
+        documented = unfenced_headings(self.text) | block_headings(self.report)
+        for heading in sorted(referenced):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, documented, f"2c names undocumented {heading!r}")
+
+    def test_the_sample_table_derives_its_row_set_from_another_table(self) -> None:
+        self.assertIn("## Falsifiability samples", block_headings(self.report))
+        section = section_of_block(self.report, "## Falsifiability samples")
+        cells = [cell.lower() for cell in table_header_cells(section)]
+        self.assertTrue(cells, "the falsifiability-sample section carries no table")
+        joined = " | ".join(cells)
+        for column in ("card", "sampled", "mutation", "reddened", "restored"):
+            with self.subTest(column=column):
+                self.assertIn(column, joined)
+        prose = normalized(section)
+        self.assertRegex(
+            prose,
+            r"(?i)one row per card whose `## Card verification` outcome is not "
+            r"`not checked`",
+            "the expected row set must derive from another table in the same "
+            "report, or a third party cannot see a skipped sample",
+        )
+        self.assertRegex(
+            prose,
+            r"(?i)\*\*missing row reads as a skipped sample, not a passed one\*\*",
+        )
+
+
+class CoverageFloorLimitTests(unittest.TestCase):
+    """IMPL-04 / OP-04 — every gate document states what its floors cannot see.
+
+    A coverage floor scoped to a source path cannot see a dead assertion in a
+    test body, so a green ratchet is not evidence that a test checks anything.
+    The subject set is every active instruction document carrying the mirrored
+    quality-gate fence, derived by the fence's content rather than by name.
+    """
+
+    EXECUTION = re.compile(r"(?i)\bexecut(?:ed|es|ion)\b")
+    NOT_A_LIVE_ASSERTION = re.compile(
+        r"(?i)dead assertion|inside a test body|"
+        r"does not prove the assertion|would notice if it stopped working"
+    )
+
+    def test_every_gate_document_states_what_its_coverage_floors_cannot_see(
+        self,
+    ) -> None:
+        documents = gate_documents()
+        self.assertTrue(
+            documents,
+            "no active instruction document carries the quality-gate fence, so the "
+            "sweep below would pass over an empty subject set",
+        )
+        for name in sorted(documents):
+            with self.subTest(document=name):
+                prose = normalized(prose_beside_gate_fence(ROOT / name))
+                self.assertRegex(
+                    prose,
+                    self.EXECUTION,
+                    f"{name} never says what coverage does answer",
+                )
+                self.assertRegex(
+                    prose,
+                    self.NOT_A_LIVE_ASSERTION,
+                    f"{name} lets a green ratchet be read as evidence that an "
+                    "assertion is alive",
+                )
+
+    def test_the_limit_is_stated_outside_the_mirrored_block(self) -> None:
+        # The fence is byte-identical across every copy and a test requires that,
+        # so the sentence belongs in the surrounding prose, which already differs.
+        for name, fence in sorted(gate_documents().items()):
+            with self.subTest(document=name):
+                self.assertNotRegex(
+                    fence,
+                    self.NOT_A_LIVE_ASSERTION,
+                    f"{name}'s mirrored gate block carries the prose; the block "
+                    "must stay the commands and nothing else",
+                )
+
+    def test_no_documented_coverage_floor_includes_a_test_path(self) -> None:
+        # The truth condition of the sentence above. If a floor ever did include
+        # a test path the documents would be stating something false, and the
+        # number would be worse rather than better — test files are executed by
+        # definition.
+        includes: set[str] = set()
+        for name, fence in sorted(gate_documents().items()):
+            for match in COVERAGE_INCLUDE.finditer(fence):
+                value = next(group for group in match.groups() if group is not None)
+                includes.add(value)
+                with self.subTest(document=name, include=value):
+                    self.assertNotRegex(
+                        value,
+                        TEST_PATH,
+                        "a coverage floor including a test path contradicts the "
+                        "documented limit beside it",
+                    )
+        self.assertTrue(includes, "no documented coverage floor scopes an include")
+
+
+class TestCommandOutputReadingTests(unittest.TestCase):
+    """IMPL-05 / OP-05 — a suggested test command carries the rule for reading it.
+
+    Reading a run from a live pipe interleaves stdout and splits result lines
+    mid-token, so a grep for a failure marker reports a clean run that failed —
+    recorded producing a false negative on a falsifiability probe, which is the
+    worst place for it. The subject set is every tracked skill that suggests a
+    test command, derived from the suggestion itself.
+    """
+
+    SUGGESTS = re.compile(r"`npm test`|`pytest`|`go test|`cargo test`|run if possible")
+    LIVE_PIPE = re.compile(r"(?i)live pipe")
+    EXIT_CODE = re.compile(r"(?i)exit code")
+    FAILURE_BLOCK = re.compile(r"(?i)failure block")
+    RUN_INSTRUCTION = re.compile(
+        r"(?i)\brun\b[^\n]{0,120}\b(?:commands?|tests?|suite|runner)\b"
+    )
+    RULE_WORDING = re.compile(r"(?i)live pipe|redirect|exit code|failure block")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        records = tracked_records("*/SKILL.md")
+        if records is None:
+            raise AssertionError("no Git work tree: the skill corpus cannot be derived")
+        cls.skills = {
+            record: (ROOT / record).read_text(encoding="utf-8") for record in records
+        }
+        cls.suggesting = sorted(
+            record for record, text in cls.skills.items() if cls.SUGGESTS.search(text)
+        )
+
+    def test_every_skill_suggesting_a_test_command_states_the_reading_rule(
+        self,
+    ) -> None:
+        self.assertTrue(
+            self.suggesting,
+            "no skill suggests a test command, so this obligation has no subject",
+        )
+        stating = sorted(
+            record
+            for record in self.suggesting
+            if self.LIVE_PIPE.search(self.skills[record])
+            and self.EXIT_CODE.search(self.skills[record])
+            and self.FAILURE_BLOCK.search(self.skills[record])
+        )
+        self.assertEqual(
+            stating,
+            self.suggesting,
+            "a skill suggests a test command without saying how to read its "
+            "output; the failure only reaches whoever follows the suggestion",
+        )
+
+    def test_the_rule_names_what_to_read_and_forbids_grepping_a_live_pipe(
+        self,
+    ) -> None:
+        for record in self.suggesting:
+            with self.subTest(skill=record):
+                prose = normalized(self.skills[record])
+                self.assertRegex(
+                    prose,
+                    r"(?i)never grep\w*\b[^.]{0,40}live pipe",
+                    "the rule must forbid grepping a live pipe by name",
+                )
+                self.assertRegex(
+                    prose,
+                    r"(?i)\*\*exit code\*\*[^.]{0,80}\*\*failure block\*\*",
+                    "the rule must name the exit code and the failure block as "
+                    "what to read, not a marker to grep",
+                )
+
+    @classmethod
+    def instructs_execution(cls, chunk: str) -> bool:
+        """Whether *chunk* tells the reader to execute something, rule aside.
+
+        The exclusion is the whole point. The rule's own wording contains "…
+        reports a clean run that in fact failed. A runner that already writes a
+        results file …", which satisfies a naive run-instruction search on its
+        own — so the section carried the rule *because* it carried the rule.
+        Measured: `PROBE-23` of this card reddened nothing until the rule's own
+        sentences stopped counting as evidence for its placement.
+        """
+        if cls.SUGGESTS.search(chunk):
+            return True
+        return any(
+            not cls.RULE_WORDING.search(sentence)
+            and cls.RUN_INSTRUCTION.search(sentence)
+            for sentence in re.split(r"(?<=[.!?;])\s+", normalized(chunk))
+        )
+
+    def test_the_rule_sits_in_a_section_that_instructs_running_something(
+        self,
+    ) -> None:
+        # "Beside the suggestion" measured as adjacency to an execution
+        # instruction rather than to a mention: `learn-project` names `npm test`
+        # in a writing-style example and executes commands in `1i`, and the rule
+        # belongs at the second.
+        for record in self.suggesting:
+            with self.subTest(skill=record):
+                carrying = [
+                    (heading, chunk)
+                    for heading, chunk in sections_with_headings(self.skills[record])
+                    if self.LIVE_PIPE.search(chunk)
+                ]
+                self.assertTrue(carrying, f"{record} states the rule in no section")
+                for heading, chunk in carrying:
+                    with self.subTest(section=heading):
+                        self.assertTrue(
+                            self.instructs_execution(chunk),
+                            "the rule sits in a distant note rather than beside an "
+                            "instruction to run something",
+                        )
+
+
+class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
+    """IMPL-06 / OP-06 — batched mutations must target disjoint assertions.
+
+    `tools/probe_runner.py` runs specs in batches by design, and a batch whose
+    two mutations redden the same test returns a confident verdict about the
+    wrong mutation. The subject set is the bullets of the section where the
+    revert probe is specified, derived from that section.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        cls.region = section_outside_fences(cls.text, "## Expected effects")
+        cls.bullets = [normalized(bullet) for bullet in joined_bullets(cls.region)]
+
+    def test_the_probe_specification_section_still_specifies_a_probe(self) -> None:
+        specifying = [
+            bullet
+            for bullet in self.bullets
+            if "byte-exact payload" in bullet
+            and "predicted reddened test set" in bullet
+        ]
+        self.assertTrue(
+            specifying,
+            "the expected-effects section no longer specifies the revert probe, so "
+            "the selection rule below has drifted away from what it selects for",
+        )
+
+    def test_batched_specs_must_target_disjoint_assertions(self) -> None:
+        batching = [bullet for bullet in self.bullets if "batch" in bullet.lower()]
+        self.assertTrue(
+            batching,
+            "nothing where probes are specified warns that two mutations in one "
+            "batch can hit the same test",
+        )
+        joined = " ".join(batching)
+        self.assertRegex(
+            joined,
+            r"(?i)disjoint assertions",
+            "the selection rule must state disjointness",
+        )
+        self.assertRegex(
+            joined,
+            r"(?i)no two specs in the same invocation may predict the same reddened "
+            r"test",
+            "disjointness needs an operational reading, or it is a sentiment",
+        )
+
+    def test_an_ambiguous_attribution_is_settled_by_an_isolated_re_run(self) -> None:
+        batching = " ".join(
+            bullet for bullet in self.bullets if "batch" in bullet.lower()
+        )
+        self.assertTrue(batching)
+        self.assertRegex(
+            batching,
+            r"(?i)re-running each mutation alone",
+            "an ambiguous attribution needs a resolution that is a measurement",
+        )
+        self.assertRegex(
+            batching,
+            r"(?i)never by reasoning about which one caused it",
+            "reasoning about which mutation must have caused a red is exactly the "
+            "confident wrong verdict this rule exists to prevent",
+        )
+
+    def test_the_managed_probe_cli_still_batches_so_the_rule_has_a_subject(
+        self,
+    ) -> None:
+        # A rule about batches is vacuous if one invocation can only carry one
+        # spec. `--spec` being repeatable is what makes the rule live.
+        source = (ROOT / "references" / "scratch_workspace.py").read_text(
+            encoding="utf-8"
+        )
+        actions = [
+            keyword.value.value
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "--spec"
+            for keyword in node.keywords
+            if keyword.arg == "action" and isinstance(keyword.value, ast.Constant)
+        ]
+        self.assertEqual(
+            actions,
+            ["append"],
+            "the managed probe CLI no longer accepts several specs per invocation; "
+            "either the batching rule lost its subject or the CLI lost a feature",
+        )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
