@@ -37,10 +37,11 @@ from tests.contract_support import (
     active_instruction_markdown,
     markdown_blocks,
     tracked_markdown_records,
+    tracked_records,
 )
 from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
-from tests.test_skill_behaviour import findings_emitters, skill_texts
+from tests.test_skill_behaviour import findings_emitters, invocation_text, skill_texts
 from tests.test_version_consistency import read_gate_blocks
 
 GUARD = load_guard("finding_guard_contract")
@@ -91,10 +92,48 @@ REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {}
 
 
 def cited_reference_names(paths: list[Path]) -> set[str]:
+    """The references `paths` cite, never counting a reference's citation of itself.
+
+    `IV-02`: the sweep's own subject list includes `references/*.md`, so a reference that
+    named its own path satisfied the check that asks whether anything cites it —
+    measured green on a committed fixture whose only content was a line holding its own
+    path, which is an entirely natural shape for a documentation file to carry.
+    """
     cited: set[str] = set()
     for path in paths:
-        cited.update(REFERENCE_PATTERN.findall(path.read_text(encoding="utf-8")))
+        names = set(REFERENCE_PATTERN.findall(path.read_text(encoding="utf-8")))
+        if path.parent.name == "references":
+            names.discard(path.name)
+        cited |= names
     return cited
+
+
+def reachable_reference_names(paths: list[Path], references: Path) -> set[str]:
+    """The references reachable from the non-reference instructions among `paths`.
+
+    The other half of `IV-02`, and the half the self-exclusion above cannot reach: two
+    dead references citing each other keep each other alive under any one-hop reading,
+    self-citation or not. So reachability is a closure — seeded only from the roots
+    (`*/SKILL.md`, `CLAUDE.md`, `README.md`, `AGENTS.md`, and the rest of what
+    `active_instruction_markdown` returns), then followed through the references
+    themselves until it stops growing.
+
+    Roots-only would be the wrong repair in the opposite direction: measured, one live
+    reference is cited by no root at all and is reachable only through
+    `references/review-lifecycle.md`, so a one-hop sweep would redden on a file that is
+    correct.
+    """
+    reached = cited_reference_names([p for p in paths if p.parent.name != "references"])
+    queue = sorted(reached)
+    while queue:
+        target = references / queue.pop()
+        if not target.is_file():
+            continue
+        for name in cited_reference_names([target]):
+            if name not in reached:
+                reached.add(name)
+                queue.append(name)
+    return reached
 
 
 # --- guard-emission fidelity (IMPL-03 repair) -----------------------------------------
@@ -314,6 +353,48 @@ def report_template_skills() -> tuple[str, ...]:
 TEMPLATE_SKILLS = tuple(
     sorted(set(DELIVERY_TEMPLATE_SKILLS) | set(report_template_skills()))
 )
+
+# v12 `IV-17`: every set above keys on the `## Findings` heading a template documents,
+# and two skills document a report template that mints no findings of its own.
+# `merge-reviews` heads its projection `## Finding projection` and `open-threads` its
+# snapshot the same way, so both fell through `report_template_skills()`, through
+# `TEMPLATE_SKILLS`, and through every template-scoped assertion — while emitting a
+# real, active report carrying the complete five-field Handoff. Their only cover was
+# `test_each_family_carries_the_five_field_handoff_in_its_own_file`, which deliberately
+# does not strip fences and does not care where in the file the block sits: the precise
+# weakness CR-15 was written against, surviving in two skills.
+#
+# So this is a second derived set, not a widening of the first. Widening was measured
+# and is wrong twice over: `report_template_skills()` would then include `impl-guide`,
+# whose exclusion `test_template_skills_unions_the_emitters_with_the_delivery_chain`
+# asserts, and adding the two skills to `TEMPLATE_SKILLS` reddens the lossless-check
+# sweep, because a projection materialized alone names findings its own report does not
+# emit. The Handoff is the property that *is* shared, and it is what this set sweeps.
+
+
+def handoff_template_blocks(text: str) -> list[str]:
+    """The fenced blocks in one `SKILL.md` that document a `## Handoff` line.
+
+    Keyed on the Handoff line itself rather than on `findings_emitters()[skill]`, which
+    raises `KeyError` for exactly the two skills this exists to reach.
+    """
+    return [
+        block
+        for block in ANY_FENCED_BLOCK.findall(text)
+        if any(line.strip() == "## Handoff" for line in block.splitlines())
+    ]
+
+
+def handoff_template_skills() -> tuple[str, ...]:
+    """Every skill documenting a fenced report template with a Handoff — discovered."""
+    return tuple(
+        sorted(
+            skill
+            for skill, text in skill_texts().items()
+            if handoff_template_blocks(text)
+        )
+    )
+
 
 FIXTURE_REVIEW_PATH = "docs/audits/review.md"
 FIXTURE_GUIDE_PATH = "docs/impl-guides/guide.md"
@@ -580,7 +661,7 @@ def fill(template: str) -> str:
 
 
 def handoff_fields(document: str) -> set[str]:
-    """The Handoff fields a document carries, read the way the graph reads it.
+    """The Handoff fields a document carries, read by the parser that reads them.
 
     `_visible_lines` takes the **document**, so the split is the parser's. It
     used to take a line list, and this gate was the caller that made that a
@@ -588,6 +669,29 @@ def handoff_fields(document: str) -> set[str]:
     joined by U+2028 reported all five fields here while `parse_artifact` read
     one field and the artifact was INACTIVE — verbatim the failure the gate's
     own message says it exists to prevent, passing the gate.
+
+    Owning the split was not enough (v12 `IV-09`). This function still re-implemented
+    the *selection* as a strip-then-match over every visible line, and that stayed
+    strictly weaker than `_parse_handoff`, which requires an exact `## Handoff` heading,
+    reads only the block after the last one, stops at the next `## `, and matches on the
+    RAW line. So a template whose heading read `**Handoff**`, or whose bullets were
+    indented two columns, reported five fields to this gate and none to the graph —
+    the same class of disagreement one level in. The parser now owns the selection too;
+    `_naive_handoff_fields` below keeps the retired predicate as a control, so the
+    strength this buys is asserted rather than assumed.
+    """
+    artifact = GUARD.Artifact("<documented template>")
+    GUARD._parse_handoff(GUARD._visible_lines(document), artifact)
+    return set(artifact.handoff)
+
+
+def _naive_handoff_fields(document: str) -> set[str]:
+    """The retired strip-then-match reader, kept only as `handoff_fields`' control.
+
+    It is deliberately never used as a gate: it is here so
+    `test_the_handoff_gate_reads_what_the_graph_reads` can assert that the gate now
+    *refuses* shapes this predicate accepts. Delegating `handoff_fields` back to this
+    shape reddens that test by name.
     """
     return {
         match.group(1)
@@ -950,6 +1054,13 @@ class LightweightContractTests(unittest.TestCase):
         hatch for a reference that is deliberately uncited (a template fragment
         included by tooling rather than prose, say); it must be empty or every
         entry must carry a stated reason, never a silent name-only skip.
+
+        `IV-02` replaced "is this name mentioned anywhere in the corpus" with
+        reachability from the non-reference roots, which is the invariant CR-19 was
+        about: the mention test counted a reference's own self-citation, and counted a
+        pair of dead references citing each other. See `reachable_reference_names`, and
+        `test_a_self_citing_reference_cluster_is_reported_uncited` for the two fixtures
+        this test could not fail on before.
         """
         records = tracked_markdown_records()
         if records is None:
@@ -958,7 +1069,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertGreater(
             len(active_paths), 20, "the sweep found suspiciously few active files"
         )
-        cited = cited_reference_names(active_paths)
+        cited = reachable_reference_names(active_paths, ROOT / "references")
         all_references = sorted(p.name for p in (ROOT / "references").glob("*.md"))
         self.assertTrue(all_references, "no references discovered; sweep is vacuous")
         for name, reason in REFERENCE_CITATION_EXEMPTIONS.items():
@@ -972,11 +1083,71 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertIn(
                     name,
                     cited,
-                    f"references/{name} is cited by no tracked active instruction "
-                    "(a SKILL.md, CLAUDE.md, README.md, or another reference) and "
-                    "carries no REFERENCE_CITATION_EXEMPTIONS entry; cite it or "
-                    "name the exemption",
+                    f"references/{name} is reachable from no tracked active instruction "
+                    "(a SKILL.md, CLAUDE.md, README.md, or a reference that is itself "
+                    "reachable) and carries no REFERENCE_CITATION_EXEMPTIONS entry; "
+                    "cite it or name the exemption",
                 )
+
+    def test_a_self_citing_reference_cluster_is_reported_uncited(self) -> None:
+        """The two cases `IV-02` measured green, as fixtures the sweep above can fail on.
+
+        Neither is hypothetical: a reference whose prose names its own path is ordinary
+        documentation, and the finding's own probe was a committed file whose only
+        content was one such line. Both shapes reported themselves cited, so CR-19's
+        invariant — reachable from an active instruction — was satisfied by a file
+        reachable from nothing.
+
+        The third fixture is the control. Without it, "uncited" would also be the answer
+        for a fixture that simply never parses, and the two assertions above would prove
+        nothing about the exclusion or the closure.
+        """
+        with TemporaryDirectory() as directory:
+            references = Path(directory) / "references"
+            references.mkdir()
+            alone = references / "zz-alone.md"
+            first = references / "zz-first.md"
+            second = references / "zz-second.md"
+            root_instruction = Path(directory) / "SKILL.md"
+            alone.write_text("see references/zz-alone.md\n", encoding="utf-8")
+            first.write_text("see references/zz-second.md\n", encoding="utf-8")
+            second.write_text("see references/zz-first.md\n", encoding="utf-8")
+            root_instruction.write_text("nothing cited here\n", encoding="utf-8")
+
+            paths = [root_instruction, alone, first, second]
+            reached = reachable_reference_names(paths, references)
+
+            self.assertNotIn(
+                "zz-alone.md",
+                reached,
+                "a reference that names its own path counts as citing itself; that is "
+                "the shape `IV-02` measured green",
+            )
+            # Asserted on the citation reader directly as well as through the closure.
+            # Measured: deleting the self-exclusion alone reddens nothing through
+            # `reachable_reference_names`, because a reference is never a seed there —
+            # so without this line the exclusion the finding asked for is a rule with
+            # no test, which is what `IV-02` says the sweep already had.
+            self.assertNotIn(
+                "zz-alone.md",
+                cited_reference_names([alone]),
+                "a reference's own filename still counts as a citation of itself",
+            )
+            self.assertFalse(
+                {"zz-first.md", "zz-second.md"} & reached,
+                "a mutually-citing pair with no root entry point keeps itself alive; "
+                "reachability has to be a closure from the roots, not a mention test",
+            )
+
+            root_instruction.write_text(
+                "see references/zz-first.md\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                reachable_reference_names(paths, references),
+                {"zz-first.md", "zz-second.md"},
+                "one root citation must reach the pair transitively; otherwise the two "
+                "assertions above hold for a fixture that is simply unreadable",
+            )
 
     def test_every_reference_citation_inside_a_reference_resolves(self) -> None:
         """IMPL-03 repair: the forward direction, one hop further than
@@ -1421,6 +1592,55 @@ class DocumentedTemplateTests(unittest.TestCase):
                     [],
                 )
 
+    def test_every_delivery_template_table_has_a_separator_row(self) -> None:
+        """`IV-07`: the separator predicate ran over the emitters only.
+
+        `DocumentedReportTemplateTests.test_every_findings_and_effects_table_has_a
+        _separator_row` sweeps `report_skills()` — `TEMPLATE_SKILLS` minus the
+        delivery chain — so the `verification-report` template was outside it, even
+        though it carries both obligated tables and is the template every `IV-nn`
+        verification report in this repository is written from. Measured at the time:
+        deleting either GFM separator inside it left the whole suite green, which is
+        byte-for-byte the malformation `IV-22` was filed for, in the one template
+        whose breakage propagates into every verification report the toolkit produces.
+
+        The skip is derived from the heading, never from a list of role names: a block
+        that documents neither obligated heading has no table to malform, while a
+        block that documents one and carries no `|`-led header row under it fails
+        here. Skipping on `header_row_and_separator(...) is None` instead would let
+        exactly that second case pass silently — the same shape as the gap this
+        assertion closes, one level down.
+        """
+        swept = 0
+        for role, block in self.collect_templates().items():
+            content = fill(block)
+            lines = content.splitlines()
+            for heading in REPORT_TABLE_HEADINGS:
+                if not any(heading.match(line.strip()) for line in lines):
+                    continue
+                swept += 1
+                with self.subTest(role=role, heading=heading.pattern):
+                    found = header_row_and_separator(content, heading)
+                    self.assertIsNotNone(
+                        found,
+                        f"the {role} template documents {heading.pattern!r} but "
+                        "carries no `|`-led header row under it; a report written "
+                        "verbatim from it documents a table it never shows",
+                    )
+                    assert found is not None
+                    header, separator = found
+                    self.assertTrue(
+                        is_gfm_separator_row(separator),
+                        f"the {role} template's table under {heading.pattern!r} has "
+                        f"no GFM separator row immediately after its header row "
+                        f"{header!r}; it renders as pipe-delimited text, not a table",
+                    )
+        self.assertTrue(
+            swept,
+            "no delivery-chain template was swept for either obligated heading; "
+            "the subject set emptied and this assertion measures nothing",
+        )
+
 
 class DocumentedReportTemplateTests(unittest.TestCase):
     """CR-05 — a template a skill documents must pass the check that same skill mandates.
@@ -1436,6 +1656,21 @@ class DocumentedReportTemplateTests(unittest.TestCase):
     def report_skills(self) -> tuple[str, ...]:
         return tuple(
             skill for skill in TEMPLATE_SKILLS if skill not in DELIVERY_TEMPLATE_SKILLS
+        )
+
+    def report_fixture_path(self, skill: str) -> str:
+        """Where `skill`'s own template is materialized.
+
+        A review skill saves under `docs/audits/`, and `impl-verify` under
+        `docs/impl-guides/` — its template's `## Expected effects` rows name that path,
+        so materializing it anywhere else makes every row read as an effect claimed for
+        another report's finding. `DocumentedTemplateTests.materialize` already writes it
+        there; this is the same path, not a second one.
+        """
+        return (
+            "docs/impl-guides/verify-report.md"
+            if skill == "impl-verify"
+            else FIXTURE_REPORT_PATH
         )
 
     def report_template(self, skill: str) -> str:
@@ -1463,7 +1698,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         artifact the graph does not contain — which is the finding, not a nuisance.
         """
         content = self.report_template(skill)
-        write(root, FIXTURE_REPORT_PATH, content)
+        write(root, self.report_fixture_path(skill), content)
         return content
 
     def report_errors(self, skill: str, mutate: object = None) -> list[str]:
@@ -1471,7 +1706,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             root = Path(directory)
             content = self.materialize_report(root, skill)
             if callable(mutate):
-                write(root, FIXTURE_REPORT_PATH, mutate(content))
+                write(root, self.report_fixture_path(skill), mutate(content))
             return list(GUARD.analyze(root).errors)
 
     def test_template_skills_unions_the_emitters_with_the_delivery_chain(self) -> None:
@@ -1541,12 +1776,19 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         by U+2028, while the parser saw one field and the artifact was INACTIVE. The
         gate passed the exact input its own message describes.
 
-        So the assertion is the agreement, per separator, not a restatement of the
-        expected field set: `handoff_fields` and `parse_artifact` must return the same
-        fields for the same bytes. The newline control is what makes the eight
-        subTests evidence rather than an accident — the byte-identical block joined by
-        a real newline is active and carries all five, so the empty answers below come
-        from the separator and not from a fixture that never parses.
+        v12 `IV-09` took the second half: the gate now calls `_parse_handoff` itself, so
+        "the two readers agree" became true by construction and an assertion that cannot
+        fail is not a guard. What replaces it is the per-separator *verdict* — the graph's
+        own `active`, and the gate's own answer to the only question it is asked, "are all
+        five fields here" — plus a control that is not tautological in either direction:
+        `_naive_handoff_fields`, the strip-then-match predicate this gate used to be,
+        must **accept** shapes the gate now refuses. Reverting `handoff_fields` to that
+        shape reddens this test by name, which is what keeps the delegation honest.
+
+        The newline control is what makes the eight separator subTests evidence rather
+        than an accident — the byte-identical block joined by a real newline is active and
+        carries all five, so the empty answers below come from the separator and not from
+        a fixture that never parses.
         """
         bullets = [f"- {field}: `x`" for field in sorted(GUARD.HANDOFF_FIELDS)]
 
@@ -1563,10 +1805,11 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                 fields = handoff_fields(document)
 
                 self.assertEqual(
-                    fields,
-                    set(artifact.handoff),
-                    "the documented-template gate and the graph disagree about the "
-                    "same bytes; the gate is reading a line model the parser does not",
+                    fields == GUARD.HANDOFF_FIELDS,
+                    artifact.active,
+                    "the documented-template gate and the graph reach opposite verdicts "
+                    "on the same bytes; the gate is reading a document model the parser "
+                    "does not",
                 )
                 if separator == "\n":
                     self.assertEqual(fields, GUARD.HANDOFF_FIELDS)
@@ -1580,6 +1823,45 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     )
                     self.assertFalse(artifact.active)
 
+        # The independent second reader, kept in the direction that can still fail: two
+        # ordinary edits to a template — a bold heading instead of the lifecycle one, and
+        # bullets indented under it — are invisible to the retired predicate and fatal to
+        # the graph. Before `IV-09` the gate answered like the first column here.
+        weaker = {
+            "**Handoff** instead of the `## Handoff` heading": (
+                "# Report\n\n**Handoff**\n" + "\n".join(bullets) + "\n"
+            ),
+            "the five bullets indented two columns": (
+                "# Report\n\n## Handoff\n"
+                + "\n".join(f"  {bullet}" for bullet in bullets)
+                + "\n"
+            ),
+        }
+        for shape, document in weaker.items():
+            with self.subTest(shape=shape), TemporaryDirectory() as directory:
+                root = Path(directory)
+                write(root, FIXTURE_REPORT_PATH, document)
+                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+
+                self.assertEqual(
+                    _naive_handoff_fields(document),
+                    GUARD.HANDOFF_FIELDS,
+                    f"the control predicate no longer accepts {shape}; it exists to be "
+                    "the weaker reader, so the comparison below proves nothing",
+                )
+                self.assertFalse(
+                    artifact.active,
+                    f"the graph accepted {shape}; the fixture no longer reproduces the "
+                    "disagreement this assertion measures",
+                )
+                self.assertNotEqual(
+                    handoff_fields(document),
+                    GUARD.HANDOFF_FIELDS,
+                    f"the gate accepted {shape} while the graph refused it; "
+                    "`handoff_fields` is re-implementing the parser's selection again "
+                    "instead of calling it",
+                )
+
     def test_every_materialized_report_template_is_an_active_artifact(self) -> None:
         """The property `SYNTHESIZED_HANDOFF` used to manufacture, now measured.
 
@@ -1588,12 +1870,25 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         a Handoff from a template would make the whole sweep quieter rather than louder.
         Asserted on `active` directly, per template, so the failure names the template
         instead of surfacing as an empty error list somewhere downstream.
+
+        v12 `IV-09`: the subject set is `report_template_skills()` — every emitter —
+        rather than `report_skills()`, which hands `impl-verify` to the delivery chain
+        and so excluded the one template every `IV-nn` verification report in this
+        repository is written from. It was the subject the guide's own revert probe
+        singled out, and the only assertion that reached it was the text predicate.
+        The rest of this class keeps `report_skills()`: materializing `impl-verify`'s
+        template alone yields real lossless-check errors that belong to the composed
+        delivery chain `DocumentedTemplateTests` materializes, not to a report checked
+        on its own. `active` has no such dependency — it is the Handoff and nothing
+        else — which is why this one assertion can take the wider set today.
         """
-        for skill in self.report_skills():
+        for skill in report_template_skills():
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.materialize_report(root, skill)
-                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+                artifact = GUARD.parse_artifact(
+                    root, root / self.report_fixture_path(skill)
+                )
                 self.assertTrue(
                     artifact.active,
                     f"a report written verbatim from {skill}'s template is inactive "
@@ -1618,7 +1913,8 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.materialize_report(root, skill)
-                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+                fixture = self.report_fixture_path(skill)
+                artifact = GUARD.parse_artifact(root, root / fixture)
                 self.assertTrue(
                     artifact.findings,
                     f"{skill}'s template documents no finding row; the worked pair "
@@ -1626,10 +1922,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     sorted(artifact.effects),
-                    sorted(
-                        f"{FIXTURE_REPORT_PATH}#{finding}"
-                        for finding in artifact.findings
-                    ),
+                    sorted(f"{fixture}#{finding}" for finding in artifact.findings),
                 )
 
     def test_every_findings_and_effects_table_has_a_separator_row(self) -> None:
@@ -1688,6 +1981,285 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                 root = Path(directory)
                 self.materialize_report(root, skill)
                 self.assertEqual(GUARD.analyze(root).cards, {})
+
+
+# --- what an observable may not be (`OP-01`) ------------------------------------------
+#
+# Four rules, each produced by its own measured failure, lived in `CLAUDE.md`'s Gotchas or
+# nowhere at all — while thirteen skills author a `## Expected effects` table and none of
+# them stated any of the four. `CLAUDE.md` is repository memory: it reaches a session that
+# reads it, not a skill that is invoked, so every dispatch was re-deriving the rules by
+# hand and three of the four were violated in one cycle's own artifacts before anything
+# downstream caught them.
+#
+# Both halves of this sweep are derived. The authors are the skills whose own `SKILL.md`
+# documents the table, and the reach is `invocation_text` — the SKILL.md plus the
+# references it names unconditionally — so a skill that stops reading the contract fails
+# here rather than quietly authoring tables against rules it can no longer see. The
+# tokens are the concept names, not whole sentences: the text may be rewritten, and a
+# soft wrap must not decide whether a rule counts, which is why the path is
+# whitespace-joined before the search.
+OBSERVABLE_PROHIBITIONS = {
+    "an absolute line range in a file the fix edits": "absolute line range",
+    "one spelling of a call where the behaviour is the subject": (
+        "one spelling of a call"
+    ),
+    "a whole-graph count that moves with other work": "whole-graph count",
+    "a literal pipe, which splits the row": "&#124;",
+}
+
+
+class TriageVerdictDecayContractTests(unittest.TestCase):
+    """`OP-02` — a triage verdict carries the moment it was measured.
+
+    Nothing in the toolkit said so, and `review-cycle` owns triage: it derives the open
+    set and picks the subset that becomes cards. One cycle measured 66% of one backlog
+    and 29% of another already dead by the time they were read, and the dispatch that
+    caught it had to say so by hand.
+
+    The subject is located by what the section *does* — the numbered termination element
+    that derives the carding subset — rather than by a line number or a heading spelled
+    out here, and the assertions read the obligation and its evidence rather than the
+    sentence, so the wording stays free to change.
+    """
+
+    def open_set_element(self) -> str:
+        text = (ROOT / "review-cycle" / "SKILL.md").read_text(encoding="utf-8")
+        lines = text.splitlines()
+        starts = [i for i, line in enumerate(lines) if line.startswith("### ")]
+        matching = [i for i in starts if "open set" in lines[i].lower()]
+        self.assertEqual(
+            len(matching),
+            1,
+            "review-cycle names no single termination element for the open set; the "
+            f"triage subject cannot be located (found {[lines[i] for i in matching]})",
+        )
+        start = matching[0]
+        end = next(
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if lines[i].startswith(("### ", "## "))
+            ),
+            len(lines),
+        )
+        return " ".join("\n".join(lines[start + 1 : end]).split())
+
+    def test_the_triage_step_says_a_verdict_is_a_timestamped_measurement(self) -> None:
+        element = self.open_set_element()
+        self.assertRegex(
+            element,
+            r"(?i)re-confirm|reconfirm|re-measure",
+            "the element that derives the carding subset states no obligation to "
+            "re-confirm a ref before a card is written from it; a verdict read there "
+            "is being treated as a durable fact",
+        )
+        self.assertRegex(
+            element,
+            r"(?i)\bcard",
+            "the re-confirmation obligation is not tied to carding, which is the "
+            "moment a stale verdict becomes a card nobody can withdraw",
+        )
+        self.assertGreaterEqual(
+            len(re.findall(r"\d{1,3}%", element)),
+            2,
+            "the obligation carries no measured decay figures; both were measured in "
+            "one cycle and are the reason the rule is not advice",
+        )
+
+
+class ObservableProhibitionContractTests(unittest.TestCase):
+    """`OP-01` — the four rules reach every skill that authors the table."""
+
+    def test_every_expected_effects_author_reaches_all_four_prohibitions(self) -> None:
+        authors = sorted(
+            skill
+            for skill, text in skill_texts().items()
+            if "## Expected effects" in text
+        )
+        self.assertGreaterEqual(
+            len(authors),
+            13,
+            "the set of skills authoring a `## Expected effects` table shrank; a sweep "
+            "with fewer subjects than `OP-01` measured is a parser that stopped "
+            "matching, not a corpus that got smaller",
+        )
+        for skill in authors:
+            reachable = " ".join(invocation_text(skill).split())
+            for rule, token in OBSERVABLE_PROHIBITIONS.items():
+                with self.subTest(skill=skill, rule=rule):
+                    self.assertIn(
+                        token,
+                        reachable,
+                        f"{skill} authors a `## Expected effects` table, and nothing on "
+                        f"its mandatory invocation path says that {rule} is "
+                        "inadmissible; the rule is being re-derived per dispatch again",
+                    )
+
+
+class HandoffTemplateContractTests(unittest.TestCase):
+    """v12 `IV-17` — the two-skill hole in CR-15's fix, closed by its own derived set.
+
+    `DocumentedReportTemplateTests` above sweeps the findings emitters. This class
+    sweeps every skill that documents a fenced report template carrying a `## Handoff`,
+    which is a strictly larger set: an evidence skill can emit an active artifact
+    without minting a finding of its own, and two of them do.
+    """
+
+    def test_every_documented_handoff_template_carries_all_five_fields(self) -> None:
+        skills = handoff_template_skills()
+        self.assertGreaterEqual(
+            len(skills),
+            15,
+            "the set of skills documenting a Handoff-bearing template shrank; a sweep "
+            "with fewer subjects than `IV-17` measured is a parser that stopped "
+            "matching, not a corpus that got smaller",
+        )
+        self.assertLessEqual(
+            set(TEMPLATE_SKILLS),
+            set(skills),
+            "a skill whose template is materialized by the findings-keyed sweeps "
+            "documents no Handoff-bearing fenced block; the two sets have drifted and "
+            "this one no longer covers what it is the superset of",
+        )
+        self.assertGreater(
+            len(skills),
+            len(TEMPLATE_SKILLS),
+            "this set is the findings-keyed one again; the hole `IV-17` measured is a "
+            "skill that emits an active report without minting a finding, so a set "
+            "that adds none of them proves nothing the sweeps above do not",
+        )
+        texts = skill_texts()
+        for skill in skills:
+            with self.subTest(skill=skill):
+                blocks = handoff_template_blocks(texts[skill])
+                self.assertEqual(
+                    len(blocks),
+                    1,
+                    f"{skill}/SKILL.md carries {len(blocks)} fenced blocks documenting "
+                    "a `## Handoff`; exactly one is the report template, and a second "
+                    "one silently decides which this sweep reads",
+                )
+                fields = handoff_fields(fill(blocks[0]))
+                self.assertEqual(
+                    fields,
+                    GUARD.HANDOFF_FIELDS,
+                    f"{skill}'s own documented report template carries "
+                    f"{sorted(fields)} of the five Handoff fields. A report written "
+                    "verbatim from it is an inactive artifact: its findings never "
+                    "enter the graph, `open` reports 0 and `check` exits 0",
+                )
+
+
+# --- the filesystem's own ceiling on a chained artifact name (v12 `IV-01`) ------------
+#
+# The chained naming scheme reached what the filesystem will store: this repository's
+# longest tracked path component is 237 bytes and the *next* hop on that chain computes
+# to 259, which no write can create. The limit is `NAME_MAX`, and the write path does not
+# get all of it — an editor writes through a `<name>.tmp.<pid>.<hash>` sibling, measured
+# at 26 bytes longer than the name it is writing, so a 237-byte name already failed with
+# `ENAMETOOLONG` and had to be composed elsewhere and moved into place.
+#
+# The ceiling is therefore the sibling's limit, not the name's: 255 − 26 = 229. Half the
+# finding's remedy landed as practice (CLAUDE.md's Gotchas, and rounds now start from a
+# short `operator-findings` stem); the half asked for as a test did not, so until now
+# nothing turned the limit into a red suite — it was only ever a failed write.
+NAME_MAX_BYTES = 255
+# `.tmp.<pid>.<hash>`, measured against the 237-byte name that failed: the sibling was
+# 263 bytes.
+EDITOR_SIBLING_BYTES = 26
+PATH_COMPONENT_CEILING_BYTES = NAME_MAX_BYTES - EDITOR_SIBLING_BYTES
+# The two components already over the ceiling (237 and 235 bytes) are immutable
+# committed artifacts that 11 tracked Markdown files reference by name, so the card that
+# added this guard could not rename them and did not try. They are exempted by Git
+# ancestry against this boundary rather than by a hand-typed list — a list would also
+# exempt a *new* artifact that happened to be spelled the same way, while ancestry
+# cannot: anything added after the boundary, including a file staged but not yet
+# committed, is in scope. The boundary is the commit this guard was written against.
+PATH_COMPONENT_BOUNDARY_COMMIT = "8847c121ac2706509dbbdfe126057811151d4b02"
+# A floor, not an equality, and the only thing standing between this guard and a
+# vacuous pass: if the enumeration or the component split silently stopped matching,
+# every breach count would fall to zero and the assertion above it would pass by
+# measuring nothing. Two tracked components exceed the ceiling today and both are
+# immutable, so the set cannot legitimately shrink.
+EXEMPT_LONG_COMPONENT_FLOOR = 2
+
+
+def tracked_paths_added_before(boundary: str) -> set[str] | None:
+    """Tracked paths whose adding commit is `boundary` or an ancestor of it.
+
+    The `paths_added_before` shape from `tests/test_report_content_contract.py`, widened
+    from that module's `docs/impl-guides` subtree to the whole tree, because a path
+    component is not a property of the report corpus. It lives here rather than in
+    `tests/contract_support.py` for the reason that module's own docstring gives: only
+    this file reads the whole-tree form, and moving it would relocate the reading cost
+    without buying any sharing.
+
+    Two Git calls, not one per path: a per-path `git log` costs ~120 ms here and the
+    corpus grows every round. `None` when there is no work tree or `boundary` does not
+    resolve (a shallow clone), so the caller can skip rather than invent an answer.
+    """
+    ancestors = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-list", boundary],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    log = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "log",
+            "--diff-filter=A",
+            "--format=%H",
+            "--name-only",
+            "-z",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if ancestors.returncode or log.returncode:
+        return None
+    ancestor_commits = set(ancestors.stdout.split())
+    added: dict[str, str] = {}
+    commit: str | None = None
+    for token in log.stdout.split("\0"):
+        record = token.strip("\n")
+        if not record:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}", record):
+            commit = record
+        elif commit is not None:
+            # Newest commit first, so the last write for a path is its earliest add.
+            added[record] = commit
+    return {record for record, sha in added.items() if sha in ancestor_commits}
+
+
+def over_ceiling_components(records: list[str], exempt: set[str]) -> list[str]:
+    """One line per tracked path component longer than the ceiling, `exempt` aside.
+
+    Split on `/` rather than measured whole: the limit is `NAME_MAX`, a per-component
+    limit, and a path of many short components is not the failure this reads for.
+    Measured in bytes rather than characters, because that is what the filesystem
+    counts — a non-ASCII name is longer than it looks.
+    """
+    breaches = []
+    for record in sorted(records):
+        if record in exempt:
+            continue
+        for component in record.split("/"):
+            size = len(component.encode("utf-8"))
+            if size > PATH_COMPONENT_CEILING_BYTES:
+                breaches.append(
+                    f"{record}: the component {component!r} is {size} bytes, over the "
+                    f"{PATH_COMPONENT_CEILING_BYTES}-byte ceiling "
+                    f"({NAME_MAX_BYTES}-byte NAME_MAX minus the "
+                    f"{EDITOR_SIBLING_BYTES}-byte `.tmp.<pid>.<hash>` sibling the write "
+                    "path creates)"
+                )
+    return breaches
 
 
 class RepeatableArtifactTests(unittest.TestCase):
@@ -1784,6 +2356,82 @@ class RepeatableArtifactTests(unittest.TestCase):
                         f"{relative} names the fixed output path {name!r}; "
                         "repeatable artifacts are minute-stamped",
                     )
+
+    def tracked_path_records(self) -> list[str]:
+        """Every tracked path, not just the Markdown ones — see `tracked_records`."""
+        records = tracked_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked paths")
+        return records
+
+    def exempt_long_paths(self) -> set[str]:
+        exempt = tracked_paths_added_before(PATH_COMPONENT_BOUNDARY_COMMIT)
+        if exempt is None:
+            self.skipTest(
+                "no Git work tree, or the recorded boundary commit does not resolve "
+                "(a shallow clone); the ancestry exemption cannot be derived"
+            )
+        return exempt
+
+    def test_no_tracked_path_component_exceeds_the_write_path_ceiling(self) -> None:
+        """v12 `IV-01`: the naming chain outgrew what the filesystem will store.
+
+        The finding asked for exactly this — "a test that fails when any tracked path
+        component exceeds a recorded ceiling, so the limit is a red suite rather than a
+        failed write". Until it existed the only signal was `ENAMETOOLONG` at the moment
+        an artifact was being saved, by which point the lifecycle had already deadlocked:
+        the name is the artifact's identity, so the round could neither write it nor
+        rename its way out.
+
+        The exemption is Git ancestry rather than a path list, and the two exempt
+        components stay exempt because they are immutable and referenced by name from 11
+        tracked files. Everything added after the boundary — this repository's next
+        chained name included — is in scope.
+        """
+        records = self.tracked_path_records()
+        breaches = over_ceiling_components(records, self.exempt_long_paths())
+        self.assertEqual(
+            breaches,
+            [],
+            "a tracked path component is longer than the write path can create:\n"
+            + "\n".join(breaches)
+            + "\n\nStart the artifact from a short `operator-findings` stem and record "
+            "the full ancestry in its `Source:` field, which carries exact paths and "
+            "has no length limit (CLAUDE.md, Gotchas).",
+        )
+
+    def test_the_path_component_ceiling_is_measuring_something(self) -> None:
+        """Non-vacuity, both directions.
+
+        The floor is the one that matters on a tree that passes: with the exemption
+        removed, the same predicate over the same records must still find the two
+        components the finding measured. If the enumeration or the `/` split quietly
+        stopped matching, both counts would fall to zero and the assertion above would
+        pass by reading nothing at all.
+
+        The injected record is the other direction — the predicate must actually fire on
+        an over-ceiling component it has never seen, rather than only recognising the two
+        it is told about.
+        """
+        records = self.tracked_path_records()
+        exempt = self.exempt_long_paths()
+
+        unexempted = over_ceiling_components(records, set())
+        self.assertGreaterEqual(
+            len(unexempted),
+            EXEMPT_LONG_COMPONENT_FLOOR,
+            "the ceiling predicate no longer finds the tracked components the finding "
+            f"measured (found {len(unexempted)}); a sweep with fewer subjects than that "
+            "is a parser that stopped matching, not a corpus that got shorter",
+        )
+
+        synthetic = "docs/audits/" + "a" * (PATH_COMPONENT_CEILING_BYTES + 1) + ".md"
+        injected = over_ceiling_components([*records, synthetic], exempt)
+        self.assertTrue(
+            any(synthetic in breach for breach in injected),
+            "an injected over-ceiling component was not reported; the guard is vacuous "
+            "on a tree that currently passes",
+        )
 
 
 class AllowlistContractTests(unittest.TestCase):

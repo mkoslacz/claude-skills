@@ -69,8 +69,7 @@ ambiguity, never for a dedicated restatement of a complete request.
 
 ## The four pipelines
 
-The lists below are both persisted plan and executable procedure. `run` performs them; `plan-only`
-creates their planning/Goal package and stops before the first `/start-impl`.
+The lists below are both persisted plan and executable procedure.
 
 ### `full` — opt-in, from a review to a re-audit
 
@@ -200,7 +199,9 @@ Each observation (the `n` in `O(n)`, never a delivery round) runs
 
 Print exact identities in `O(n)`, `left(n)`, `entered(n)`, and the target subset; counts never replace
 them. Derive the subset from source rows and card-linked `IV-nn`; only `accept_full_reaudit` may add
-`full`'s at-or-above-floor CRs. Every other entered ref fires the scope gate before carding.
+`full`'s at-or-above-floor CRs. Every other entered ref fires the scope gate before carding. A verdict
+is a measurement with a timestamp: re-confirm each open ref before carding it — one backlog decayed
+66% over two weeks, another 29%.
 
 ### 2. Stall condition
 
@@ -290,7 +291,7 @@ sessions(full) = sessions + 2 # opening review and fresh re-review
 ```
 
 `guide_sessions` counts initial and IV/EFF replans; `outcome_sessions` counts clean outcomes. All
-waves stay in one attempt; dirty repair gets another. `full` needs current-turn opt-in. Defer only a
+waves stay in one attempt; dirty repair gets another. Defer only a
 change entry's first agent count until its guide exists.
 
 ## Procedure

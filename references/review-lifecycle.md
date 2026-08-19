@@ -155,9 +155,7 @@ python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <ta
 Resolve `<resolved-toolkit>` from the real path of the active installed skill, independently of
 the target repository and current working directory. `--repo` names that target; specs and overlays
 are validated target-repository-relative paths. Callers never construct the workspace, open its
-low-level context, execute the child runner directly, or own a probe subprocess. The wrapper pins
-the full commit SHA before allocation, launches the argv-only child through the native write
-boundary, and serially reuses one lazy detached checkout for repeated specs in the same owner.
+low-level context, execute the child runner directly, or own a probe subprocess.
 
 - Give every parallel agent a unique role-qualified `worker:<identity>` owner. Use a distinct
   `integrator:<identity>` for integrated-wave evidence and `verifier:<identity>` for fresh
@@ -190,12 +188,10 @@ boundary, and serially reuses one lazy detached checkout for repeated specs in t
   python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json
   ```
 
-  That post-join audit proves zero managed registrations, paths, logical/allocated bytes, private
-  object stores, and violations without scanning foreign temporary data. A fresh verifier first
-  establishes exclusive ownership, closes its verifier batch, repeats the source-integrity proof,
-  and repeats this global gate. Implementation and verification reports retain the capacity inputs,
-  estimate/method, observed bytes, concurrency, owner-local closeouts, refusal evidence if exercised,
-  source-integrity proof, and final post-join audit.
+  A fresh verifier first establishes exclusive ownership, closes its verifier batch, repeats the
+  source-integrity proof, and repeats this global gate. Implementation and verification reports
+  retain the capacity inputs, estimate/method, observed bytes, concurrency, owner-local closeouts,
+  refusal evidence if exercised, source-integrity proof, and final post-join audit.
 
 ## Expected effects
 
@@ -219,8 +215,13 @@ carries a worked findings row and its matching effects row.
   prose**, follow `Read how`, get a value comparable to `Value at emission`, and decide from the two
   alone whether the effect landed. `"the code is correct"`, `"the issue is fixed"`, and any
   restatement of the recommendation are inadmissible: they name no observable, so there is no reading
-  now and no comparison later. `Value at emission` is what makes this structural rather than
-  exhortative: a sentence of judgement cannot produce one.
+  now and no comparison later.
+- Four shapes are inadmissible whatever else they satisfy: an **absolute line range** in a file
+  the fix edits, because the round's own edits move the code and the reader then returns a
+  stale-but-identical value — a false pass indistinguishable from a real one; **one spelling of a
+  call**, where the behaviour and not the spelling is the subject; a **whole-graph count** such as
+  `open findings: N / M`, which moves with other work; and a literal `|` in any cell, which
+  splits the row the reader sees — write `&#124;`.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
   emission` `no such test exists`.
@@ -298,6 +299,6 @@ when needed, import their actionable rows into a new `OP-nn` Findings report fir
   only when one candidate is unambiguous. `latest` and file time are never authority.
 - Merge reports and open-thread snapshots are presentation only. Cards reference original finding
   identities, not presentation row numbers.
-- Do not persist the derived graph. Do not add a daemon, package dependency, repository-local state
-  directory, Git ref namespace, transaction protocol, or generated artifact. Add machinery only
-  after measuring a concrete failure this checker cannot expose.
+- Do not add a daemon, package dependency, repository-local state directory, Git ref namespace,
+  transaction protocol, or generated artifact. Add machinery only after measuring a concrete
+  failure this checker cannot expose.

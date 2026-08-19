@@ -137,17 +137,23 @@ def markdown_blocks(path: Path) -> list[str]:
     return MARKDOWN_BLOCK.findall(path.read_text(encoding="utf-8"))
 
 
-def tracked_markdown_records() -> list[str] | None:
-    """Tracked `*.md` paths as NUL records, or None when there is no Git work tree.
+def tracked_records(*pathspec: str) -> list[str] | None:
+    """Tracked paths as NUL records, or None when there is no Git work tree.
 
     Read as `-z` records for the reason CLAUDE.md documents: line splitting mangles
     paths holding a space or a non-ASCII character, and here that decides whether a
     file is inspected at all. A filesystem walk would also reach ignored agent
     worktrees under `.claude/`, whose stale copies of these same skills still carry
     retired wording.
+
+    `pathspec` is the narrowing, and omitting it is a deliberate choice rather than an
+    oversight: `tracked_markdown_records` below wants `*.md`, while the path-component
+    ceiling (v12 `IV-01`) is a property of *every* tracked path — a `*.md` narrowing
+    there would exempt exactly the tooling and fixture names a chained artifact name is
+    about to collide with. One home for the `-z` reading either way.
     """
     listed = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"],
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", *pathspec],
         check=False,
         capture_output=True,
         text=True,
@@ -155,6 +161,11 @@ def tracked_markdown_records() -> list[str] | None:
     if listed.returncode:
         return None
     return [record for record in listed.stdout.split("\0") if record]
+
+
+def tracked_markdown_records() -> list[str] | None:
+    """Tracked `*.md` paths as NUL records, or None when there is no Git work tree."""
+    return tracked_records("*.md")
 
 
 def active_instruction_markdown(records: list[str]) -> list[Path]:
