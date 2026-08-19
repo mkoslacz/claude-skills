@@ -283,10 +283,10 @@ This is the **fast tier** run — unit tests + coverage on changed files. Target
 ### Step 6: Commit
 
 **Who commits depends on the workspace mode** (`references/runtime-execution.md`). In an isolated
-workspace you MUST commit all your changes before finishing — uncommitted work is lost to worktree
-cleanup — and tag the commit so the orchestrator can recover it. In a shared working directory you
-must NOT commit, stash, checkout, branch, or reset; you edit only the files you own and the
-orchestrator integrates serially.
+workspace you MUST commit before finishing — uncommitted work is lost to worktree cleanup — and
+follow that reference's commit rule verbatim: clean `git status`, note the hash, tag it, report it.
+In a shared working directory you must NOT commit, stash, checkout, branch, or reset; you edit only
+the files you own and the orchestrator integrates serially.
 
 Commit message reflects the actual scope, not just the card title:
 
@@ -296,9 +296,7 @@ Commit message reflects the actual scope, not just the card title:
 
 If multiple cards were merged because of shared root cause — reference all of them.
 
-When you did commit, follow the isolated-workspace commit rule in `references/runtime-execution.md`
-verbatim — clean `git status`, note the hash, tag it, and report the hash. When you did not, say so
-in the workstream report and list the files you changed.
+When you did not commit, say so in the workstream report and list the files you changed.
 
 ### Step 7: If the root cause is massive
 
@@ -437,9 +435,12 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 | `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
 One row per probe a card specified; omit the whole section when no card specified one — most do
-not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Record the
-**set difference** against that same command's baseline, never a raw failure total, and report a
-mismatch rather than rounding it up. Record each probe's exact command, not only `ran=`.
+not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole
+command above, never a hand-written driver: `Command` is that `run-probes` invocation, not the
+inner test command, and `Reddened` is its own measured output, never the spec's
+`predicted_reddened_tests`. Record the **set difference** against its baseline, never a raw total;
+report a mismatch rather than rounding it up. A set read from staged or untracked artifacts moves
+with the index, so name what was staged — one payload measured two, three and four.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Architectural changes

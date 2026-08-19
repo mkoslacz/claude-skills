@@ -3379,6 +3379,87 @@ class ProbeResultsReportTests(unittest.TestCase):
                 self.assertTrue(table[1], "the template shows no worked probe row")
                 self.assertEqual(rows_recording_a_count(*table), [])
 
+    def start_impl_probe_template(self) -> tuple[str, list[str], list[list[str]]]:
+        """The report template's own `## Probe results` section and its worked row.
+
+        Anchored on the **last** heading of that name, not the first. `start-impl` carries
+        two — Step 4's managed-probe prose names one inline, and the report template opens
+        the real one — and a forward split reads the prose and answers a different
+        question about a different text. That is not a hypothetical: it was measured while
+        this card was written, and it inverted two of the three readings. The table this
+        returns is the anchor's own proof: only the template section carries a worked row,
+        so a section chosen the other way fails here rather than passing quietly.
+
+        The prose is returned with the table's own lines removed. Without that the worked
+        row satisfies every token check by itself — it carries the full invocation — and a
+        caller asserting the section *states* a rule would be reading the example instead.
+        """
+        text = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertGreater(text.count(PROBE_RESULTS_HEADING), 1)
+        tail = text.rsplit(PROBE_RESULTS_HEADING, 1)[1].split("\n## ", 1)[0]
+        table = probe_table(f"{PROBE_RESULTS_HEADING}{tail}")
+        assert table is not None
+        self.assertTrue(table[1], "the last section carries no worked probe row")
+        prose = "\n".join(
+            line for line in tail.splitlines() if not line.startswith("|")
+        )
+        return prose, table[0], table[1]
+
+    def test_the_probe_row_names_the_run_probes_invocation_that_produced_it(
+        self,
+    ) -> None:
+        """`IV-01` of `…-verify-report-20260819-0450.md` — a row nobody could re-run.
+
+        Every `Command` cell in the first table the previous round made mandatory named
+        the inner `python3 -m unittest …` command instead of the `run-probes` invocation
+        the template's own worked row shows, and the `Reddened` cell carried a set derived
+        by hand. Re-executed under the mandated CLI with that exact payload the measured
+        set was three tests, not the two recorded, and the runner returned `mismatch`.
+
+        Both halves are derived rather than spelled out here. The route comes from the
+        managed command this module already pins and is checked against the worked row, so
+        prose and row cannot drift apart; the field a `Reddened` cell may not carry comes
+        from `tools/probe_runner.py`'s own spec contract, so renaming it fails here instead
+        of leaving the skill quietly stale.
+        """
+        prose, header, rows = self.start_impl_probe_template()
+        collapsed = " ".join(prose.split())
+        route = MANAGED_PROBE_COMMAND.split("scratch_workspace.py ", 1)[1].split()[0]
+        command = next(
+            index
+            for index, cell in enumerate(header)
+            if cell.lower().startswith("command")
+        )
+        self.assertIn(route, rows[0][command])
+        self.assertIn(route, collapsed)
+        predicted = next(
+            field
+            for field in probe_runner.REQUIRED_FIELDS
+            if field.startswith("predicted")
+        )
+        self.assertIn(f"`{predicted}`", collapsed)
+        for clause in ("never the spec's", "not the inner test command"):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, collapsed)
+
+    def test_a_probe_row_whose_set_moves_with_the_index_records_the_tree_state(
+        self,
+    ) -> None:
+        """`IV-01`'s second half: the same payload measured two, three and four.
+
+        A probe whose command reads staged or untracked artifacts has a reddened set that
+        is a function of the index as well as of the payload, so a row that does not say
+        what was staged reproduces nowhere. The three readings asserted here are the
+        card's own, measured `True`/`False`/`False` before the edit — pinning the
+        measurement rather than a paraphrase of it is what keeps this from drifting into
+        a check on wording.
+        """
+        prose, _, _ = self.start_impl_probe_template()
+        collapsed = " ".join(prose.split()).lower()
+        for reading in ("run-probes", "predicted", "staged", "index"):
+            with self.subTest(reading=reading):
+                self.assertIn(reading, collapsed)
+
     def committed_probe_tables(self) -> list[tuple[str, list[str], list[list[str]]]]:
         records = git_lines("ls-files", "-z", "--", "docs/*.md")
         if records is None:
