@@ -341,11 +341,18 @@ Follow the pattern in: [existing code that does something similar, if any]
 - [ ] Linting / CI passes
 
 #### Edge cases
-- [What happens when...]
+Both this list and `#### Test scenarios` state claims that can be contradicted, never situations to
+consider. "What happens when the list is empty" is a circumstance; "an empty list renders a sentence
+instead of blank space" is a claim a test can die on. A point with genuinely no test is written
+"not testable, and why" — the second legal shape, not a reason to drop the point. A bullet in
+neither shape is a defect of this **plan**, not of the implementation: you cannot name the
+falsifying change yet, but you must word the point so whoever implements it can, and the ones you
+did not are reported against this guide in `start-impl`'s `## Deviations from plan`.
+- [What must be true, worded so a test could fail on it]
 
 #### Test scenarios
-- **Unit:** [inputs, expected outputs]
-- **Integration:** [module interactions to verify]
+- **Unit:** [the claim the test would fail on — inputs, and the output that falsifies it]
+- **Integration:** [the cross-module claim, worded so a failing run names it]
 
 #### Dependencies
 - Blocked by: [IMPL-X] OR none
