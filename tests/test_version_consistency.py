@@ -89,11 +89,21 @@ BUDGET_REGIONS = {
     "README.md": "## Development",
 }
 EXEMPTION_SOURCE_OF_TRUTH = "TARGET_EXEMPTIONS"
+FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 
 
 def read_budget_region(root: Path, document: str) -> str:
+    """The budget region's PROSE — the section body with its fenced blocks removed.
+
+    Measured by `PROBE-C4b`: `## Quality gates` contains the gate command block, and that
+    block runs `cd design-prototype/tools`. A region search that keeps the fence therefore
+    finds the skill name `design-prototype` in every one of these documents whatever their
+    prose says, so a document naming the wrong exemption passed. That is CR-37's
+    whole-file false negative one level down — the mention is inside the right heading and
+    still nowhere near the claim.
+    """
     text = (root / document).read_text(encoding="utf-8")
-    return section_body(text, BUDGET_REGIONS[document])
+    return FENCED_BLOCK.sub("", section_body(text, BUDGET_REGIONS[document]))
 
 
 def budget_region_defects(root: Path, exemptions: set[str]) -> dict[str, str]:
