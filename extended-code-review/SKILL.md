@@ -46,6 +46,12 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Area 17 (Quality Feedback Loop) — apply proportionally per tier guidance in `references/quality-feedback-loop.md`
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
+**Pragmatic pillar (optional, off by default):** the 24 areas never name removal as a remedy, so
+when the operator asks the subtractive question — is the repository circling its own machinery, does
+this deserve to exist at all — only then read `references/pragmatic-review-areas.md` (relative to
+this skill), apply its admission gate, and fold what survives into ordinary `CR-nn` rows. Skip it
+otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and its report.
+
 **Execution strategy:**
 - **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the full codebase context, `references/untrusted-content.md` (it inherits none of your context and is the process reading the third-party tree), its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format. When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
