@@ -392,6 +392,32 @@ def paths_added_before(
     return {record for record, sha in added.items() if sha in ancestor_commits}
 
 
+def waiver_finding_reference(
+    test: unittest.TestCase, record: str, finding: str
+) -> tuple[str, str]:
+    """Parse a waiver's `finding` value into `(finding_path, finding_id)` and assert the
+    shape every downstream check in this module depends on: a `#`-id half that is not
+    blank.
+
+    IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`): `finding.partition("#")` on
+    a value carrying no `#` at all yields `finding_id == ""`, and `"" in text` is `True`
+    for every file — so a waiver naming a report and no finding passed every downstream
+    `assertIn(finding_id, source.read_text(...))` check vacuously. Three guards each
+    inlined this exact partition — `NamedModelInReportsTests` (twice, once for
+    `TIER_ROW_EXCEPTIONS` and once for `TIER_FIELD_EXCEPTIONS`),
+    `ProbeResultsTableInImplementationReportsTests`, and
+    `GoalTupleLabelsInImplementationReportsTests` — so the gap was one fix away from
+    surviving into a fourth copy. Extracted here so the next copy of this guard inherits
+    the fix rather than the gap.
+    """
+    finding_path, _, finding_id = finding.partition("#")
+    test.assertTrue(
+        finding_id.strip(),
+        f"{record}: {finding!r} names no #-id — a waiver must name a finding",
+    )
+    return finding_path, finding_id
+
+
 def tier_field_block(text: str) -> list[str] | None:
     """The whole `Reasoning tier applied` field, or None when the report carries none.
 
@@ -484,6 +510,29 @@ class VendorModelMatcherTests(unittest.TestCase):
         self.assertTrue(names_a_model("tier `high` -> **Sol** at `ultra`"))
         self.assertFalse(names_a_model("tier `high` -> resolve the live setting"))
         self.assertFalse(names_a_model("console output contains no model name"))
+
+
+class WaiverFindingReferenceShapeTests(unittest.TestCase):
+    """IMPL-02 (`…-0528.md#IMPL-02`, source `…-0450.md#IV-02`): the shared waiver-shape
+    helper every waiver loop in this module now calls, tested directly against both
+    halves of its contract."""
+
+    def test_a_finding_with_no_hash_id_is_rejected_and_a_well_formed_one_is_accepted(
+        self,
+    ) -> None:
+        with (
+            self.subTest(finding="no #-id at all"),
+            self.assertRaises(AssertionError),
+        ):
+            waiver_finding_reference(
+                self, "record", "docs/audits/code-review-report-v11.md"
+            )
+        with self.subTest(finding="well-formed report#id reference"):
+            finding_path, finding_id = waiver_finding_reference(
+                self, "record", "docs/audits/code-review-report-v11.md#CR-999"
+            )
+            self.assertEqual(finding_path, "docs/audits/code-review-report-v11.md")
+            self.assertEqual(finding_id, "CR-999")
 
 
 class NamedModelInReportsTests(unittest.TestCase):
@@ -659,7 +708,9 @@ class NamedModelInReportsTests(unittest.TestCase):
                     f"row, never a file ({unwaived})",
                 )
                 self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, _, finding_id = waiver["finding"].partition("#")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
                 source = ROOT / finding_path
                 self.assertTrue(
                     source.is_file(), f"{record}: {finding_path} does not exist"
@@ -703,7 +754,9 @@ class NamedModelInReportsTests(unittest.TestCase):
                     f"{record}: whole-field exception has no defective resolved row",
                 )
                 self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, _, finding_id = waiver["finding"].partition("#")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
                 source = ROOT / finding_path
                 self.assertTrue(
                     finding_path.startswith("docs/audits/") and source.is_file(),
@@ -3053,7 +3106,9 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
                     f"`{PROBE_RESULTS_HEADING}` header exactly",
                 )
                 self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, _, finding_id = waiver["finding"].partition("#")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
                 source = ROOT / finding_path
                 self.assertTrue(
                     source.is_file(), f"{record}: {finding_path} does not exist"
@@ -3486,7 +3541,9 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
                     "exactly, so it would widen as the report gained or lost one",
                 )
                 self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
-                finding_path, _, finding_id = waiver["finding"].partition("#")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
                 source = ROOT / finding_path
                 self.assertTrue(
                     source.is_file(), f"{record}: {finding_path} does not exist"
