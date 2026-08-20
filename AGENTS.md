@@ -1,4 +1,4 @@
-# Codex Skills
+# plumbrule
 
 This is the Codex entry point for a 27-skill, Markdown-first review toolkit. Read
 [`CLAUDE.md`](CLAUDE.md) for full project intelligence.
@@ -22,13 +22,12 @@ second state store.
 
 | Group | Skills |
 |---|---|
-| Setup | kickstart, learn-project |
-| Review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, product-review, ux-review, conversion-review, legal-review, vault-review |
-| Design | design-prototype |
-| Consolidation | merge-reviews, open-threads |
-| Delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, progress-status |
-| Operator | toolkit-help, guide-me |
-| Context | session-wrap-up, handover, brain-memory, memory-curate |
+| unassigned | kickstart, learn-project, toolkit-help |
+| review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, merge-reviews, open-threads |
+| delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, guide-me, progress-status |
+| experience | product-review, ux-review, conversion-review, legal-review |
+| design | design-prototype |
+| memory | brain-memory, session-wrap-up, vault-review, handover, memory-curate |
 
 ## Working conventions
 

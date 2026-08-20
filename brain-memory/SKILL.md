@@ -18,7 +18,7 @@ description: >
 
 Shared operational memory for every AI assistant working with Mateusz — Claude Code, Codex, ChatGPT Work (with local vault access), and the OpenClaw agent. One write, everyone reads.
 
-**Version display:** follow `references/version-display.md`; display target: `*claude-skills v{version}*` at the start of output.
+**Version display:** follow `references/version-display.md`; display target: `*plumbrule v{version}*` at the start of output.
 
 ## Resolve the local vault first
 

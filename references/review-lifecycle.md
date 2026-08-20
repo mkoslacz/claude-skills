@@ -27,17 +27,18 @@ and an unmet effect opens a new finding rather than mutating an earlier outcome.
 
 ## Canonical rows
 
-Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
-stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, `OP-nn`,
-or `EFF-nn`. The table expands each, derived from `FINDING_TOKEN` (`references/finding_guard.py`)
-and not retyped; details may follow elsewhere, but only this table creates finding identity.
-`IMPL-nn` and two look-alikes are listed for contrast — none of the three is a finding class.
+Every actionable source item occurs exactly once in one `## Findings` table. First cell is a
+stable ID: `CR-nn`, `LCR-nn`, `PROD-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`,
+`OP-nn`, or `EFF-nn`. The table derives these expansions from `FINDING_TOKEN`
+(`references/finding_guard.py`); details elsewhere create no identity. `IMPL-nn` and two
+look-alikes below are not finding classes.
 
 | Prefix | Expansion | Emitting skill | Guard-tracked |
 |---|---|---|---|
 | `CR-nn` | Code review | `extended-code-review`; `redo-code-review` reuses the same IDs | yes |
 | `LCR-nn` | Latest-changes review | `latest-changes-review` | yes |
-| `PR-nn` | Product review | `product-review` | yes |
+| `PROD-nn` | Product review | `product-review` | yes |
+| `PR-nn` | Product review (legacy) | `product-review` | yes — permanent |
 | `UX-nn` | UX review | `ux-review` | yes |
 | `CONV-nn` | Conversion review | `conversion-review` | yes |
 | `LEG-nn` | Legal review | `legal-review` | yes |

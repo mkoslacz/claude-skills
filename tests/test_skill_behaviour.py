@@ -4262,7 +4262,67 @@ class ImplVerifyInvocationContractTests(unittest.TestCase):
 
 
 class FindingVocabularyTests(unittest.TestCase):
-    """CR-30 — `EFF-nn` belongs in the shared contract's stable-ID vocabulary."""
+    """CR-30 / OP-02 — one guard vocabulary from which reader documents derive."""
+
+    def test_product_prefix_migration_retains_the_legacy_prefix_permanently(
+        self,
+    ) -> None:
+        prefixes = guard_finding_prefixes()
+        for prefix in ("PROD", "PR"):
+            with self.subTest(prefix=prefix):
+                self.assertIn(
+                    prefix,
+                    prefixes,
+                    "new product reports need PROD while old and external PR rows remain readable",
+                )
+        for identifier in ("PROD-01", "PR-01"):
+            with self.subTest(identifier=identifier):
+                self.assertIsNotNone(
+                    GUARD.FINDING_ID.fullmatch(identifier),
+                    f"the shipped guard no longer parses {identifier}",
+                )
+        lines = read(REFERENCES / "finding_guard.py").splitlines()
+        token_line = next(
+            index
+            for index, line in enumerate(lines)
+            if line.startswith("FINDING_TOKEN =")
+        )
+        adjacent_rationale = " ".join(lines[max(0, token_line - 4) : token_line])
+        for required in (
+            "`PR` remains permanent",
+            "target repositories",
+            "superset of every class",
+            "ever emitted",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, adjacent_rationale)
+
+    def test_a_legacy_product_ref_resolves_through_a_target_lifecycle_chain(
+        self,
+    ) -> None:
+        source_root = FIXTURES / "lifecycle-chain"
+        legacy_ref = "docs/audits/code-review-20260802-1200.md#PR-01"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for source in sorted(source_root.rglob("*.md")):
+                target = root / source.relative_to(source_root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(
+                    read(source).replace("CR-01", "PR-01"), encoding="utf-8"
+                )
+
+            analysis = GUARD.analyze(root)
+
+        self.assertEqual(analysis.errors, [])
+        self.assertIn(legacy_ref, analysis.findings)
+        self.assertTrue(
+            any(
+                legacy_ref in card.sources
+                for artifact in analysis.artifacts
+                for card in artifact.cards
+            ),
+            "the target guide no longer resolves its legacy product-review source",
+        )
 
     def test_review_lifecycle_enumerates_every_guard_accepted_prefix(self) -> None:
         text = read(REFERENCES / "review-lifecycle.md")

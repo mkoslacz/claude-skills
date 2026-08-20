@@ -23,6 +23,7 @@ of a wrong instruction.
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -74,6 +75,9 @@ SKILL_INVENTORY_REGIONS = {
     "AGENTS.md": "## Skills",
     "CLAUDE.md": "## Skill map",
 }
+FAMILIES_FIXTURE = ROOT / "tests" / "fixtures" / "skill-behaviour" / "families.json"
+PACKAGE_NAME = "plumbrule"
+PROJECT_NAME = re.compile(r'^name = "([^"]+)"$', re.MULTILINE)
 
 # IV-14: the same "one fact, several copies" shape for the payload budget. All three gate
 # documents described the target's exemption list in prose; the round that added a second
@@ -138,6 +142,59 @@ def read_discovered_skills(root: Path) -> set[str]:
 def read_skill_inventory_region(root: Path, document: str) -> str:
     text = (root / document).read_text(encoding="utf-8")
     return section_body(text, SKILL_INVENTORY_REGIONS[document])
+
+
+def fixture_group_labels() -> frozenset[str]:
+    """The public inventory vocabulary, derived from the one family fixture."""
+    fixture = json.loads(FAMILIES_FIXTURE.read_text(encoding="utf-8"))
+    return frozenset({*fixture["families"], "unassigned"})
+
+
+def documented_group_labels(root: Path, document: str) -> frozenset[str]:
+    """Read a document inventory's Group column without looking outside its region."""
+    lines = read_skill_inventory_region(root, document).splitlines()
+    try:
+        start = next(
+            index for index, line in enumerate(lines) if line.startswith("| Group |")
+        )
+    except StopIteration:
+        return frozenset()
+    labels: set[str] = set()
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.split("|")[1:-1]]
+        if cells:
+            labels.add(cells[0])
+    return frozenset(labels)
+
+
+def group_label_defects(
+    root: Path, expected: frozenset[str]
+) -> dict[str, frozenset[str]]:
+    """Return every inventory whose shown group set drifts from the fixture."""
+    return {
+        document: documented_group_labels(root, document)
+        for document in SKILL_INVENTORY_REGIONS
+        if documented_group_labels(root, document) != expected
+    }
+
+
+def package_identities(root: Path) -> dict[str, str]:
+    """Read the three public H1s and the distribution identity as one observable."""
+    identities = {
+        document: (root / document)
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+        .lstrip("# ")
+        .strip()
+        for document in ("README.md", "AGENTS.md", "CLAUDE.md")
+    }
+    match = PROJECT_NAME.search((root / "pyproject.toml").read_text(encoding="utf-8"))
+    if match is None:
+        raise AssertionError("pyproject.toml has no [project] name")
+    identities["pyproject.toml"] = match.group(1)
+    return identities
 
 
 def read_documented_test_names(root: Path) -> set[str]:
@@ -288,6 +345,14 @@ class VersionConsistencyTests(unittest.TestCase):
         text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertNotRegex(text, SEMVER)
 
+    def test_documents_and_project_have_one_package_identity(self) -> None:
+        identities = package_identities(ROOT)
+        self.assertEqual(
+            set(identities.values()),
+            {PACKAGE_NAME},
+            f"package identities diverge: {identities}",
+        )
+
     def test_a_drifted_copy_fails_naming_the_divergent_file(self) -> None:
         baseline = {
             "version_txt": "1.2.3",
@@ -349,6 +414,46 @@ class VersionConsistencyTests(unittest.TestCase):
                     set(),
                     f"{document}: {sorted(missing)} missing from its skill-inventory "
                     "region",
+                )
+
+    def test_every_documented_skill_group_is_derived_from_families_fixture(
+        self,
+    ) -> None:
+        expected = fixture_group_labels()
+        self.assertTrue(expected, "families fixture exposes no group labels")
+        self.assertEqual(
+            group_label_defects(ROOT, expected),
+            {},
+            "documented skill groups drift from tests/fixtures/skill-behaviour/families.json",
+        )
+
+    def test_a_drifted_document_group_label_is_detected(self) -> None:
+        expected = fixture_group_labels()
+        removed = sorted(expected)[0]
+        for divergent in SKILL_INVENTORY_REGIONS:
+            with self.subTest(divergent=divergent), TemporaryDirectory() as directory:
+                root = Path(directory)
+                for document, heading in SKILL_INVENTORY_REGIONS.items():
+                    labels = set(expected)
+                    if document == divergent:
+                        labels.remove(removed)
+                        labels.add("not-a-fixture-group")
+                    rows = "\n".join(
+                        f"| {label} | `example-{index}` | purpose |"
+                        for index, label in enumerate(sorted(labels), start=1)
+                    )
+                    (root / document).write_text(
+                        "# doc\n\n"
+                        f"{heading}\n\n"
+                        "| Group | Skill | Purpose |\n"
+                        "|---|---|---|\n"
+                        f"{rows}\n\n## Next\n\nmore\n",
+                        encoding="utf-8",
+                    )
+                self.assertEqual(
+                    set(group_label_defects(root, expected)),
+                    {divergent},
+                    f"{divergent} group drift was not isolated",
                 )
 
     def test_a_name_only_outside_the_inventory_region_is_not_credited(self) -> None:

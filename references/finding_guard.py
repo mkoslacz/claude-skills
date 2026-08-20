@@ -75,7 +75,10 @@ LANDED_FIELDS = ("delivery commit", "read how", "value at decision")
 COMMIT_TOKEN = re.compile(r"^[0-9a-f]{7,40}$")
 DISCHARGE_FIELD = "convergence evidence"
 EFFECT_FIELDS = ("observable", "read how", "value at emission")
-FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
+# `PR` remains permanent: product-review parses target repositories that may
+# still carry `PR-nn` rows, so this vocabulary stays a superset of every class
+# ever emitted rather than only the classes emitted by the current toolkit.
+FINDING_TOKEN = r"(?:CR|LCR|PROD|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
 CARD_TOKEN = r"IMPL-\d+"
 FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
 # The same shape, read case-blind. Identity stays case-SENSITIVE — this pattern

@@ -965,7 +965,7 @@ class LightweightContractTests(unittest.TestCase):
             "extended-code-review": "CR-nn",
             "redo-code-review": "CR-nn",
             "latest-changes-review": "LCR-nn",
-            "product-review": "PR-nn",
+            "product-review": "PROD-nn",
             "ux-review": "UX-nn",
             "conversion-review": "CONV-nn",
             "legal-review": "LEG-nn",
@@ -977,6 +977,19 @@ class LightweightContractTests(unittest.TestCase):
                 text = (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
                 self.assertIn(prefix, text)
                 self.assertIn("lossless check", text)
+
+    def test_product_review_emits_only_the_current_product_prefix(self) -> None:
+        text = (ROOT / "product-review" / "SKILL.md").read_text(encoding="utf-8")
+        producer_directive = text.split("Read `references/untrusted-content.md`", 1)[0]
+        report_template = text.split("## REPORT FORMAT", 1)[1].split("```", 2)[1]
+        emitter_contract = f"{producer_directive}\n{report_template}"
+        self.assertIn("PROD-nn", emitter_contract)
+        self.assertRegex(emitter_contract, r"\bPROD-\d{2}\b")
+        self.assertNotRegex(
+            emitter_contract,
+            r"\bPR-(?:nn|\d+)\b",
+            "product-review must not teach legacy PR IDs in a new-report template",
+        )
 
     def test_session_wrap_up_derives_the_open_set_before_closing(self) -> None:
         # OP-01: the wrap-up is the mandated checkpoint that keeps open findings

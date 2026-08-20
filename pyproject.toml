@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "claude-skills"
+name = "plumbrule"
 description = "A lightweight, Markdown-first review and implementation toolkit."
 readme = "README.md"
 dynamic = ["version"]

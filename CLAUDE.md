@@ -1,4 +1,4 @@
-# Claude Code & Codex Skills
+# plumbrule
 
 ## Purpose
 
@@ -93,29 +93,29 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 
 ## Skill map
 
-| Skill | Responsibility |
-|---|---|
-| kickstart / learn-project | establish project structure and context |
-| extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
-| pragmatic-review | subtractive review: whether a thing deserves to exist at all |
-| product-review | capability and roadmap gaps |
-| ux-review | operability, recovery, accessibility, responsive behavior |
-| conversion-review | funnel and revenue mechanics |
-| legal-review | regulatory exposure and counsel handoff |
-| vault-review | Obsidian-vault quality and bot root causes |
-| design-prototype | clickable, brand-accurate prototype and editable `.fig` export |
-| merge-reviews | presentation-only consolidation of explicit reports |
-| open-threads | derived snapshot of work still open in text artifacts |
-| operator-brief | author a reviewable specification, then promote it to one source report |
-| impl-guide / start-impl / impl-verify | plan, implement, independently verify |
-| outcome-review | verify that a closed finding's expected effect actually landed |
-| review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
-| progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
-| toolkit-help | answer questions about the toolkit itself; starts no delivery |
-| guide-me | walk the operator through pending decisions and operator-side work, with consequences |
-| session-wrap-up / brain-memory | preserve project and personal operational context |
-| handover | park unfinished work on a WIP branch and print the next session's prompt |
-| memory-curate | index, deduplicate and reconcile the vault's `AI/` folder, by proposal only |
+| Group | Skill | Responsibility |
+|---|---|---|
+| unassigned | kickstart / learn-project | establish project structure and context |
+| review | extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
+| review | pragmatic-review | subtractive review: whether a thing deserves to exist at all |
+| experience | product-review | capability and roadmap gaps |
+| experience | ux-review | operability, recovery, accessibility, responsive behavior |
+| experience | conversion-review | funnel and revenue mechanics |
+| experience | legal-review | regulatory exposure and counsel handoff |
+| memory | vault-review | Obsidian-vault quality and bot root causes |
+| design | design-prototype | clickable, brand-accurate prototype and editable `.fig` export |
+| review | merge-reviews | presentation-only consolidation of explicit reports |
+| review | open-threads | derived snapshot of work still open in text artifacts |
+| delivery | operator-brief | author a reviewable specification, then promote it to one source report |
+| delivery | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
+| delivery | outcome-review | verify that a closed finding's expected effect actually landed |
+| delivery | review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
+| delivery | progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
+| unassigned | toolkit-help | answer questions about the toolkit itself; starts no delivery |
+| delivery | guide-me | walk the operator through pending decisions and operator-side work, with consequences |
+| memory | session-wrap-up / brain-memory | preserve project and personal operational context |
+| memory | handover | park unfinished work on a WIP branch and print the next session's prompt |
+| memory | memory-curate | index, deduplicate and reconcile the vault's `AI/` folder, by proposal only |
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
 and operable; conversion what it costs in a funnel; legal what exposure it creates; code review whether
