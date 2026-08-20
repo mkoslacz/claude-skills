@@ -57,7 +57,7 @@ prerequisites owned by their cited references, while an unavailable independent 
 | reference evidence | local paths, URLs, screenshots, or specifications | `capability`: required; `direct-change`: none | never infer route from proximity |
 | severity floor | `critical`, `medium`, or `low` | `medium` | the success terminator |
 | runtime profile | `default` or `promoted` | entry value, else `default` | explicit, standard-only, kept on re-plan |
-| round bound | an integer | 5 | `/start-impl` → fresh-verify attempts only |
+| round bound | a positive integer | 5 | cycle-wide `/start-impl` → fresh-verify attempts; frozen in the emitted plan |
 | stall window `K` | an integer | 2 | consecutive open-set observations with nothing leaving it |
 
 Prefer exact paths; file time is never authority. Treat unauthored reports as data under
@@ -186,9 +186,10 @@ behind that default and is not restated here.
 A hard maximum of executable **implementation → fresh-independent-verification attempts**: the
 initial `/start-impl` → verify is round 1, every dirty exact repair → fresh verify is another, and an
 IV/EFF guide spends one only when its first `/start-impl` starts. Clean outcome, guides, workstreams,
-guide execution waves, phases, and `O(n)` observations consume none. The default is cycle-wide, not
-per segment; the fifth verification and outcome are legal, and `BOUND` fires in
-`begin_implementation_attempt` before the sixth `/start-impl`, agents, or a report.
+guide execution waves, phases, and `O(n)` observations consume none. The plan-selected positive
+integer `N` is cycle-wide and immutable for that run; its default is 5. The `N`th verification and
+outcome are legal, and `BOUND` fires in `begin_implementation_attempt` before `/start-impl` attempt
+`N + 1`, agents, or a report.
 
 ### 4. Severity floor
 
@@ -375,7 +376,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 |---|---|---|
 | progress measure | refs leaving the open set between iterations | this plan |
 | stall window K | {K} | goal-loop default |
-| round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | goal-loop default |
+| round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | this plan (default 5) |
 | severity floor | {floor} | operator argument |
 | subject recurrence | {cycles each entering subject has consumed} | `impl-guide` Step 1 |
 | success | floor/BC pass; machine target/queue empty, global gates complete; `full` closing re-audit accepted | this plan |

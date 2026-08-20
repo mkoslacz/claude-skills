@@ -55,7 +55,7 @@ entered(n): [{all exact globally entering refs}]
 target_subset: [{exact open refs in this cycle's fixed lineage}]
 entering_ref_accounting: [{ref, subject, prior_cycle_count, current_cycle_cost}]
 severity_floor: {critical | medium | low | none outside `full`}
-delivery_round: {n}/5
+delivery_round: {n}/{N}
 ```
 
 `O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
@@ -74,7 +74,8 @@ exception is `full`'s exact fresh code re-audit: its `CR-nn` rows enter through 
 never through ordinary repair or `record_iteration`.
 
 The machine constructor likewise accepts only an exact `PhasePointers` value and rebuilds it before
-storing open-set or severity evidence, so a caller cannot alter those fields after admission.
+storing open-set, severity, or round-bound evidence; every later pointer transition preserves that
+captured plan value, so a caller cannot alter those fields after admission.
 
 ## Delivery-round boundary
 
@@ -86,9 +87,10 @@ accepts evidence only for that pending attempt and never increments the counter.
 prepares round 1; all waves stay inside it. Every dirty exact repair starts the next round, unless an
 open target IV requires its separate replan first. A clean verify may then run outcome, which does not
 increment the counter. A target-IV or EFF guide resets its guide/cards/chain but spends a round only
-when its first implementation attempt is admitted. Thus the fifth verification and legitimate outcome
-remain allowed; the bound fires before a sixth implementation attempt, before agents or an
-implementation report exist.
+when its first implementation attempt is admitted. Thus the plan-selected `N`th verification and
+legitimate outcome remain allowed; the bound fires before implementation attempt `N + 1`, before
+agents or an implementation report exist. `N` defaults to 5 only when the cycle plan does not select
+another positive bound.
 
 ## Conformance phases
 
@@ -146,7 +148,7 @@ stored floor. The supplied snapshot must name that derived set exactly.
 Only exact CR refs belonging to that one fresh report receive this declared scope exception. A
 simultaneous outside ref still stops at the scope gate; a missing report row, partially planned target
 set, missing/duplicate/malformed severity evidence, reused old guide, skipped immutable report version,
-or nested five-round counter fails closed.
+or nested delivery-round accounting fails closed.
 Legal recurrence and stall observations are committed before their immutable blocked handovers are
 frozen; rejected non-terminal evidence leaves the report, snapshot, counters, and pointers reusable
 for one corrected atomic retry.
@@ -272,12 +274,13 @@ Documentation or passing tests without independent card verification never open 
 
 ## Blocked ledger
 
-The cycle-wide bound is five executable **implementation → fresh-verification attempts**, not five
-guides, guide execution waves, workstreams, phases, outcomes, or `O(n)` observations. Initial
-implementation → verify is round 1; every dirty repair → fresh verify is another round. A target-IV
-or EFF guide itself does not consume one; its first implementation attempt does. The fifth verify and
-its legitimate cumulative-clean outcome are allowed; only a sixth `/start-impl` attempt stops on the
-bound. Two consecutive open-set ledger observations with globally empty `left(n)`, subject recurrence,
+The cycle-wide plan-selected bound `N` (default 5) is executable **implementation →
+fresh-verification attempts**, not guides, guide execution waves, workstreams, phases, outcomes, or
+`O(n)` observations. Initial implementation → verify is round 1; every dirty repair → fresh verify is
+another round. A target-IV or EFF guide itself does not consume one; its first implementation attempt
+does. The `N`th verify and its legitimate cumulative-clean outcome are allowed; only `/start-impl`
+attempt `N + 1` stops on the bound. Two consecutive open-set ledger observations with globally empty
+`left(n)`, subject recurrence,
 a scope or operator gate, a material unresolved decision, or any incomplete regression, quality-gate,
 or consistency-audit result immediately ends the current run as `blocked`. Once a stop fires, do not
 implement, verify, measure outcome, or declare success.

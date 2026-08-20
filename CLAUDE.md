@@ -467,7 +467,8 @@ guard.
   `references/operator-intake-research.md`; one English `OP-nn` report follows only after its
   material gates clear. `capability` needs reference evidence; `direct-change` does not. A
   `delivery_round` is an admitted `/start-impl` → fresh independent `/impl-verify`, never a guide,
-  wave, phase, outcome, or `O(n)` observation; the phase machine enforces the five-attempt bound.
+  wave, phase, outcome, or `O(n)` observation; the phase machine enforces the plan-selected bound
+  (default five attempts).
   The second exception orchestrates nothing: `session-wrap-up`'s Phase 3d calls `session-learnings`
   once, **terminally and unlooped**, when that skill is installed, and skips silently when it is
   not. It starts no cycle, drives no loop and returns to its own finalize step, which is why it

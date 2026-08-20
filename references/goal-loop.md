@@ -203,9 +203,10 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - Test count (must not drop vs previous iteration).
 
 ## Guardrails
-- Max delivery rounds: 5 executable implementation → fresh-verification attempts. The fifth may
-  reach its cumulative-clean outcome; a sixth `begin_implementation_attempt` is `BLOCKED` before
-  agents or an implementation report.
+- Max delivery rounds: the plan-selected positive bound `N` (default 5) of executable
+  implementation → fresh-verification attempts. The `N`th may reach its cumulative-clean outcome;
+  `begin_implementation_attempt` for attempt `N + 1` is `BLOCKED` before agents or an implementation
+  report.
 - Stall: two consecutive open-set ledger observations with globally empty `left(n)` is `BLOCKED`.
 - Regression: incomplete full regression, quality gates, or holistic audit is `BLOCKED`.
 - No-progress: `/start-impl` implemented 0 cards → stop.
@@ -220,9 +221,9 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 
 ## Condition-string template
 
-Fill the placeholders, keep it under 4000 chars, and display it in a fenced block. Standalone
-impl-guide leaves it copyable; parent Review Cycle `run` also submits it directly. The condition
-string is Polish operator-facing output under
+Fill the placeholders, including the selected numeric `N` and its numeric `N + 1`, keep it under
+4000 chars, and display it in a fenced block. Standalone impl-guide leaves it copyable; parent
+Review Cycle `run` also submits it directly. The condition string is Polish operator-facing output under
 `references/polish-output-profile.md`: idiomatic Polish prose around verbatim machine tokens
 (commands, paths, IDs, field names, exact states).
 
@@ -264,8 +265,8 @@ zapisać closing re-review i dopiero wtedy state=success. SUKCES wyłącznie gdy
 zmierzone, effect_queue pusta, latest outcome każdej gałęzi nie emituje EFF, global
 gates i wszystkie BC zielone. delivery_round to wyłącznie jedna próba /start-impl→świeży niezależny
 verify: pierwsza po guide, każda repair→fresh verify po dirty i pierwsza po IV/EFF guide. Outcome,
-guide execution waves, workstreams, fazy ani O(n) nie zużywają rundy. Dopiero szósta preflight
-begin_implementation_attempt po piątym verify, dwa kolejne globalnie puste left(n), proposed
+guide execution waves, workstreams, fazy ani O(n) nie zużywają rundy. Dopiero preflight
+begin_implementation_attempt dla próby {N + 1} po {N}-tym verify, dwa kolejne globalnie puste left(n), proposed
 decision (rejected/discharged/landed), version bump, scope change, decision-needed card, recurrence/non-convergence,
 niezielony global gate albo zero
 wdrożonych kart kończy state=BLOCKED z nowym immutable handoverem; BLOCKED nigdy nie
@@ -276,9 +277,9 @@ The success branch and every stop branch are all "condition met" — that is wha
 
 ## Guardrail defaults — rationale (challenge these per project)
 
-- **Max delivery rounds = 5:** each is one implementation → fresh-verification attempt; repair
-  attempts count separately, while a clean outcome does not. Only a sixth `/start-impl` needs a new
-  operator-bounded run.
+- **Max delivery rounds = the plan-selected `N` (default 5):** each is one implementation →
+  fresh-verification attempt; repair attempts count separately, while a clean outcome does not. Only
+  `/start-impl` attempt `N + 1` needs a new operator-bounded run.
 - **Global-empty-left stall = 2 observations:** the executable phase contract measures identity
   movement, not a derived count.
 - **Success is the phase machine's success state:** global legacy remains reported but does not block;

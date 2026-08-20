@@ -107,7 +107,7 @@ FORWARD_INTERFACE_CARDS = frozenset(
 )
 
 
-def machine() -> object:
+def machine(*, round_bound: int = 5) -> object:
     return CONTRACT.DeliveryPhaseMachine(
         pointers=CONTRACT.PhasePointers(
             entry_projection=None,
@@ -121,6 +121,7 @@ def machine() -> object:
             target_open_refs=frozenset({SOURCE_OP_01}),
             global_open_set=frozenset({SOURCE_OP_01}),
             target_subset=frozenset({SOURCE_OP_01}),
+            round_bound=round_bound,
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
@@ -963,6 +964,161 @@ class CumulativeClosureTests(unittest.TestCase):
         )
         self.assertIsNone(handover.snapshot.pending_implementation_attempt)
 
+    def test_nondefault_round_bound_admits_twelve_attempts_then_blocks_thirteenth(
+        self,
+    ) -> None:
+        subject = machine(round_bound=12)
+        self.assertIn("delivery_round: 0/12", subject.pointers.render())
+        previous_verification: str | None = None
+
+        for delivery_round in range(1, 13):
+            implementation_report = (
+                "docs/impl-guides/guide-impl-report-20260808-"
+                f"{1400 + delivery_round}.md"
+            )
+            verification_report = (
+                "docs/impl-guides/guide-verify-report-20260808-"
+                f"{1400 + delivery_round}.md"
+            )
+            attempted = CARDS if delivery_round == 1 else frozenset({CARD_B})
+            self.assertIsNone(
+                admit_and_accept_implementation(
+                    subject,
+                    implementation(
+                        implementation_report,
+                        delivery_round,
+                        attempted,
+                        previous_verification,
+                    ),
+                )
+            )
+            subject.accept_verification(
+                verification(
+                    report=verification_report,
+                    implementation_report=implementation_report,
+                    implementation_order=delivery_round,
+                    previous=previous_verification,
+                    outcomes=(
+                        {CARD_A: "verified", CARD_B: "partial"}
+                        if delivery_round == 1
+                        else {CARD_A: "not checked", CARD_B: "partial"}
+                    ),
+                )
+            )
+            self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+            self.assertEqual(subject.pointers.delivery_round, delivery_round)
+            previous_verification = verification_report
+
+        handover = subject.begin_implementation_attempt(
+            guide="not-a-guide",
+            attempted_cards=frozenset(),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.snapshot.round_bound, 12)
+        self.assertIn("delivery_round: 12/12", handover.render())
+        self.assertIn("12 completed implementation", handover.triggering_evidence)
+        self.assertIn("would start delivery round 13", handover.triggering_evidence)
+
+    def test_internal_pointer_mutation_cannot_expand_the_admitted_round_bound(
+        self,
+    ) -> None:
+        subject = machine()
+        object.__setattr__(subject.pointers, "round_bound", 12)
+        previous_verification: str | None = None
+
+        for delivery_round in range(1, 6):
+            implementation_report = (
+                "docs/impl-guides/guide-impl-report-20260808-"
+                f"{1500 + delivery_round}.md"
+            )
+            verification_report = (
+                "docs/impl-guides/guide-verify-report-20260808-"
+                f"{1500 + delivery_round}.md"
+            )
+            attempted = CARDS if delivery_round == 1 else frozenset({CARD_B})
+            self.assertIsNone(
+                admit_and_accept_implementation(
+                    subject,
+                    implementation(
+                        implementation_report,
+                        delivery_round,
+                        attempted,
+                        previous_verification,
+                    ),
+                )
+            )
+            subject.accept_verification(
+                verification(
+                    report=verification_report,
+                    implementation_report=implementation_report,
+                    implementation_order=delivery_round,
+                    previous=previous_verification,
+                    outcomes=(
+                        {CARD_A: "verified", CARD_B: "partial"}
+                        if delivery_round == 1
+                        else {CARD_A: "not checked", CARD_B: "partial"}
+                    ),
+                )
+            )
+            previous_verification = verification_report
+
+        object.__setattr__(subject.pointers, "round_bound", 12)
+        handover = subject.begin_implementation_attempt(
+            guide="not-a-guide",
+            attempted_cards=frozenset(),
+        )
+        self.assertIsNotNone(handover)
+        assert handover is not None
+        self.assertEqual(handover.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertEqual(handover.snapshot.round_bound, CONTRACT.DEFAULT_ROUND_BOUND)
+        self.assertIn("5 completed implementation", handover.triggering_evidence)
+        self.assertIn("would start delivery round 6", handover.triggering_evidence)
+
+    def test_pending_admission_carries_and_cannot_cross_the_round_bound(self) -> None:
+        subject = machine(round_bound=12)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+            )
+        )
+        pending = subject.pointers.pending_implementation_attempt
+        self.assertIsNotNone(pending)
+        assert pending is not None
+        self.assertEqual(pending.round_bound, 12)
+        copied = CONTRACT._normalise_phase_pointers(
+            subject.pointers,
+            boundary="round-bound test",
+        )
+        assert copied.pending_implementation_attempt is not None
+        self.assertEqual(copied.pending_implementation_attempt.round_bound, 12)
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "must not exceed its round bound"
+        ):
+            CONTRACT.ImplementationAttemptAdmission(
+                guide=GUIDE,
+                delivery_round=13,
+                attempted_cards=CARDS,
+                verification_feedback=None,
+                round_bound=12,
+            )
+
+        mismatched = CONTRACT.ImplementationAttemptAdmission(
+            guide=GUIDE,
+            delivery_round=1,
+            attempted_cards=CARDS,
+            verification_feedback=None,
+            round_bound=5,
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "match round bound"):
+            CONTRACT.replace(
+                subject.pointers,
+                pending_implementation_attempt=mismatched,
+            )
+
     def test_repair_selection_is_dirty_outcomes_plus_changed_declared_scope(
         self,
     ) -> None:
@@ -1013,15 +1169,23 @@ class ContractShapeTests(unittest.TestCase):
         review_cycle = " ".join(REVIEW_CYCLE_SKILL.read_text(encoding="utf-8").split())
         goal_loop = " ".join(GOAL_LOOP_REFERENCE.read_text(encoding="utf-8").split())
 
-        self.assertEqual(CONTRACT.DeliveryPhaseMachine.MAX_DELIVERY_ROUNDS, 5)
+        self.assertEqual(CONTRACT.DEFAULT_ROUND_BOUND, 5)
+        self.assertEqual(
+            CONTRACT.DeliveryPhaseMachine.MAX_DELIVERY_ROUNDS,
+            CONTRACT.DEFAULT_ROUND_BOUND,
+        )
         self.assertIn("## Delivery-round boundary", phase_reference)
         self.assertIn(
             "counts one executable `/start-impl` attempt ending in its fresh independent",
             phase_reference,
         )
         self.assertIn(
-            "the bound fires before a sixth implementation attempt",
+            "the bound fires before implementation attempt `N + 1`",
             phase_reference,
+        )
+        self.assertIn(
+            "plan-selected positive integer `N` is cycle-wide",
+            review_cycle,
         )
         self.assertIn(
             "each dirty exact repair `/start-impl` → verify",
@@ -1031,6 +1195,12 @@ class ContractShapeTests(unittest.TestCase):
             "every dirty exact repair → fresh verify is the next",
             goal_loop,
         )
+        self.assertIn("plan-selected positive bound `N`", goal_loop)
+        self.assertIn(
+            "selected numeric `N` and its numeric `N + 1`",
+            goal_loop,
+        )
+        self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
 
     def test_target_iv_replan_gate_is_wired_through_operator_docs(self) -> None:
         documents = (

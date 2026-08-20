@@ -15,7 +15,7 @@ from pathlib import PurePosixPath
 import re
 import unicodedata
 from types import MappingProxyType
-from typing import cast
+from typing import Any, cast
 
 
 class ContractViolation(ValueError):
@@ -99,6 +99,7 @@ SEVERITY_FLOOR_RANK = MappingProxyType(
 LIFECYCLE_ID = re.compile(r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d+")
 CODE_REVIEW_REPORT = re.compile(r"^code-review-report-v(\d+)\.md$")
 MAPPING_PROXY_TYPE: type[object] = type(MappingProxyType({}))
+DEFAULT_ROUND_BOUND = 5
 
 
 def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) -> str:
@@ -539,12 +540,19 @@ class ImplementationAttemptAdmission:
     delivery_round: int
     attempted_cards: frozenset[str]
     verification_feedback: str | None
+    round_bound: int = DEFAULT_ROUND_BOUND
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.guide, kind="implementation-attempt guide")
-        if type(self.delivery_round) is not int or not 1 <= self.delivery_round <= 5:
+        if type(self.delivery_round) is not int or self.delivery_round < 1:
+            raise EvidenceViolation("implementation-attempt round must be positive")
+        if type(self.round_bound) is not int or self.round_bound < 1:
             raise EvidenceViolation(
-                "implementation-attempt round must be between one and five"
+                "implementation-attempt round bound must be positive"
+            )
+        if self.delivery_round > self.round_bound:
+            raise EvidenceViolation(
+                "implementation-attempt round must not exceed its round bound"
             )
         object.__setattr__(
             self,
@@ -736,6 +744,7 @@ class PhasePointers:
     entering_ref_accounting: tuple[EnteringRefAccounting, ...] = ()
     severity_floor: SeverityFloor | None = None
     delivery_round: int = 0
+    round_bound: int = DEFAULT_ROUND_BOUND
 
     def __post_init__(self) -> None:
         if self.entry_projection is not None:
@@ -758,6 +767,8 @@ class PhasePointers:
                 raise EvidenceViolation("an entry projection is never an effect source")
         _exact_markdown_path(self.closure_guide, kind="closure guide")
         _exact_markdown_path(self.current_guide, kind="current guide")
+        if type(self.round_bound) is not int or self.round_bound < 1:
+            raise EvidenceViolation("delivery round bound must be a positive int")
         if self.pending_implementation_attempt is not None:
             pending = self.pending_implementation_attempt
             if pending.guide != self.current_guide:
@@ -767,6 +778,10 @@ class PhasePointers:
             if pending.delivery_round != self.delivery_round:
                 raise EvidenceViolation(
                     "pending implementation attempt must match delivery round"
+                )
+            if pending.round_bound != self.round_bound:
+                raise EvidenceViolation(
+                    "pending implementation attempt must match round bound"
                 )
             if pending.verification_feedback != self.verification_chain_head:
                 raise EvidenceViolation(
@@ -846,8 +861,14 @@ class PhasePointers:
             raise EvidenceViolation(
                 "every globally entering ref requires exactly one accounting row"
             )
-        if self.delivery_round < 0 or self.delivery_round > 5:
-            raise EvidenceViolation("delivery round must be between zero and five")
+        if (
+            type(self.delivery_round) is not int
+            or self.delivery_round < 0
+            or self.delivery_round > self.round_bound
+        ):
+            raise EvidenceViolation(
+                "delivery round must be between zero and the configured round bound"
+            )
 
     def render(self) -> str:
         def shown(values: object) -> str:
@@ -899,7 +920,7 @@ class PhasePointers:
             ("target_subset", self.target_subset),
             ("entering_ref_accounting", accounting),
             ("severity_floor", self.severity_floor),
-            ("delivery_round", f"{self.delivery_round}/5"),
+            ("delivery_round", f"{self.delivery_round}/{self.round_bound}"),
         )
         return "\n".join(f"{label}: {shown(value)}" for label, value in rows)
 
@@ -1730,6 +1751,7 @@ def _normalise_phase_pointers(
     entering_ref_accounting = pointers.entering_ref_accounting
     severity_floor = pointers.severity_floor
     delivery_round = pointers.delivery_round
+    round_bound = pointers.round_bound
 
     def exact_path(value: object, *, label: str, marker: str | None = None) -> str:
         if type(value) is not str:
@@ -1797,6 +1819,7 @@ def _normalise_phase_pointers(
                 label="pending implementation verification feedback",
                 marker="-verify-report-",
             ),
+            round_bound=pending_attempt.round_bound,
         )
     exact_latest_implementation_report = optional_path(
         latest_implementation_report,
@@ -1856,6 +1879,8 @@ def _normalise_phase_pointers(
         raise EvidenceViolation(f"{boundary} severity floor must be exact")
     if type(delivery_round) is not int:
         raise EvidenceViolation(f"{boundary} delivery round must be an int")
+    if type(round_bound) is not int:
+        raise EvidenceViolation(f"{boundary} round bound must be an int")
     return PhasePointers(
         entry_projection=exact_entry_projection,
         root_sources=exact_root_sources,
@@ -1879,6 +1904,7 @@ def _normalise_phase_pointers(
         entering_ref_accounting=exact_accounting,
         severity_floor=severity_floor,
         delivery_round=delivery_round,
+        round_bound=round_bound,
     )
 
 
@@ -2012,7 +2038,10 @@ class DeliveryPhaseMachine:
     measurement never advances ``delivery_round``.
     """
 
-    MAX_DELIVERY_ROUNDS = 5
+    # Compatibility alias for callers that need the default. The machine snapshots
+    # its plan-selected bound at construction; PhasePointers carries that value in
+    # every rendered state transition.
+    MAX_DELIVERY_ROUNDS = DEFAULT_ROUND_BOUND
     GLOBAL_STALL_WINDOW = 2
 
     @staticmethod
@@ -2089,6 +2118,7 @@ class DeliveryPhaseMachine:
             )
         # A guide is admitted before its first executable attempt.  Round one begins
         # only when that guide's /start-impl evidence is accepted.
+        self._round_bound = pointers.round_bound
         self.pointers = pointers
         self.target_cards = target_cards
         self.target_findings = target_findings
@@ -2130,9 +2160,19 @@ class DeliveryPhaseMachine:
         # even after a replan replaces the visible pointers.
         self._used_artifact_paths = self._active_artifact_role_paths()
 
-    def _sync_outcome_pointers(self) -> None:
+    def _replace_pointers(self, **changes: Any) -> None:
+        """Carry the construction-time bound through every pointer transition."""
+
+        if "round_bound" in changes:
+            raise EvidenceViolation("a delivery machine cannot replace its round bound")
         self.pointers = replace(
             self.pointers,
+            round_bound=self._round_bound,
+            **changes,
+        )
+
+    def _sync_outcome_pointers(self) -> None:
+        self._replace_pointers(
             outcome_pending=tuple(self.outcomes.root_pending),
             effect_queue=tuple(self.outcomes.effect_pending),
             current_effect_source=(
@@ -2249,21 +2289,24 @@ class DeliveryPhaseMachine:
         """Admit `/start-impl` before agents or an implementation report exist.
 
         The round limit is intentionally checked before guide/card validation: at the
-        bound, a prospective sixth command is blocked without requiring a hypothetical
-        report or allowing malformed prospective evidence to hide the terminal gate.
+        configured bound, a prospective next command is blocked without requiring a
+        hypothetical report or allowing malformed prospective evidence to hide the
+        terminal gate.
         """
 
         if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
             raise TransitionViolation(f"cannot begin implementation from {self.phase}")
         if self.pointers.pending_implementation_attempt is not None:
             raise TransitionViolation("an implementation attempt is already admitted")
-        if self.pointers.delivery_round >= self.MAX_DELIVERY_ROUNDS:
+        if self.pointers.delivery_round >= self._round_bound:
+            next_round = self.pointers.delivery_round + 1
             return self.stop(
                 StopReason.BOUND,
                 triggering_evidence=(
-                    "delivery round bound reached: 5 completed implementation → "
+                    "delivery round bound reached: "
+                    f"{self._round_bound} completed implementation → "
                     "fresh-verification attempts; the next /start-impl attempt "
-                    "would start delivery round 6 before agents or an "
+                    f"would start delivery round {next_round} before agents or an "
                     "implementation report are created"
                 ),
                 next_action=(
@@ -2305,9 +2348,9 @@ class DeliveryPhaseMachine:
             delivery_round=self.pointers.delivery_round + 1,
             attempted_cards=exact_attempted_cards,
             verification_feedback=self.pointers.verification_chain_head,
+            round_bound=self._round_bound,
         )
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             delivery_round=admission.delivery_round,
             pending_implementation_attempt=admission,
         )
@@ -2375,8 +2418,7 @@ class DeliveryPhaseMachine:
         self._last_verified_implementation_order = 0
         self._last_global_checks = None
         self._outcome_closing_head = None
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             work_source=work_source,
             effect_source=effect_source,
             current_effect_source=current_effect_source,
@@ -2441,8 +2483,7 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation(
                 "recurrence refs must be entering refs in this iteration"
             )
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             repair_cards=exact_repair_cards,
             target_open_refs=snapshot.target_subset,
             global_open_set=snapshot.open_set,
@@ -2925,8 +2966,7 @@ class DeliveryPhaseMachine:
             evidence.report, kind="implementation evidence"
         )
         self._latest_implementation = evidence
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             pending_implementation_attempt=None,
             latest_implementation_report=evidence.report,
             repair_cards=(
@@ -3039,7 +3079,7 @@ class DeliveryPhaseMachine:
         self.open_target_ivs = dict(target_open_ivs)
         self._last_verified_implementation_order = evidence.implementation_order
         self._last_global_checks = evidence.global_checks
-        self.pointers = replace(self.pointers, verification_chain_head=evidence.report)
+        self._replace_pointers(verification_chain_head=evidence.report)
         clean_cards = all(
             self.cumulative_outcomes.get(card) is CardOutcome.VERIFIED
             for card in self.target_cards
@@ -3151,8 +3191,7 @@ class DeliveryPhaseMachine:
         global_open = (
             self.pointers.global_open_set - old_effect_refs
         ) | new_effect_refs
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             target_open_refs=frozenset(target_open),
             global_open_set=frozenset(global_open),
             global_left=old_effect_refs,
@@ -3162,8 +3201,7 @@ class DeliveryPhaseMachine:
         )
         if not self.outcomes.root_pending and self.outcomes.effect_pending:
             next_batch = self.outcomes.effect_pending[0]
-            self.pointers = replace(
-                self.pointers,
+            self._replace_pointers(
                 work_source=next_batch.source_report,
                 effect_source=next_batch.source_report,
                 current_effect_source=next_batch.source_report,
@@ -3198,7 +3236,7 @@ class DeliveryPhaseMachine:
         root and guide while preserving the cycle-wide round, stall, and recurrence
         counters.  The stored floor and complete typed fresh-row classifications,
         not caller-selected refs, derive that target.  No second state store or
-        nested five-round budget is created.
+        nested round budget is created.
         """
 
         if not self.requires_closing_reaudit:
@@ -3304,8 +3342,7 @@ class DeliveryPhaseMachine:
         if snapshot.entered != exact_report_refs:
             unexpected = snapshot.entered - exact_report_refs
             if unexpected:
-                self.pointers = replace(
-                    self.pointers,
+                self._replace_pointers(
                     global_open_set=snapshot.open_set,
                     global_left=snapshot.left,
                     global_entered=snapshot.entered,
@@ -3333,8 +3370,7 @@ class DeliveryPhaseMachine:
         next_empty_left_streak = self._empty_left_streak + 1 if not snapshot.left else 0
 
         def commit_snapshot() -> None:
-            self.pointers = replace(
-                self.pointers,
+            self._replace_pointers(
                 global_open_set=snapshot.open_set,
                 global_left=snapshot.left,
                 global_entered=snapshot.entered,
@@ -3559,8 +3595,7 @@ class DeliveryPhaseMachine:
         self._remember_artifact_path(exact_guide)
         self.closing_reaudit_report = None
         self.outcomes = OutcomeQueue.from_roots((exact_report,))
-        self.pointers = replace(
-            self.pointers,
+        self._replace_pointers(
             root_sources=(exact_report,),
             work_source=exact_report,
             effect_source=None,
@@ -3591,6 +3626,7 @@ class DeliveryPhaseMachine:
     ) -> BlockedHandover:
         if self.phase in {Phase.BLOCKED, Phase.SUCCESS}:
             raise TransitionViolation(f"delivery is already terminal: {self.phase}")
+        self._replace_pointers()
         phase_at_stop = self.phase
         self.terminal_reason = reason
         self.phase = Phase.BLOCKED

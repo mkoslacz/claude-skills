@@ -28,9 +28,9 @@ launching agents, call `begin_implementation_attempt` with the exact guide and s
 checks phase and bound, records the pending attempt. The admitted attempt starts a Review Cycle
 `delivery_round` and its fresh independent `/impl-verify` ends it. Only then may agents run.
 `accept_implementation` attaches the later report to that admission and never increments again. The guide's first
-invocation is one round; every dirty exact-repair invocation is the next. A sixth preflight is
-`BLOCKED` before agents or an implementation report exist. Waves, commits, retries, and clean outcome
-do not create another round.
+invocation is one round; every dirty exact-repair invocation is the next. The plan-selected bound
+`N` (default 5) blocks preflight attempt `N + 1` before agents or an implementation report exist.
+Waves, commits, retries, and clean outcome do not create another round.
 
 ## INPUT
 
@@ -62,7 +62,8 @@ feedback argument is rejected. It must be one exact committed repository-relativ
 Only for a repair invocation, before editing, launching, or writing a report, read
 `references/prototype-delivery-phase-machine.md` in full. For every initial or repair invocation,
 run the current in-memory `begin_implementation_attempt` admission with the exact guide and
-selected cards before any work begins. It checks phase, selection, and the five-round bound; on
+selected cards before any work begins. It checks phase, selection, and the plan-selected round bound;
+on
 `BLOCKED`, stop without attempting cards or emitting a lifecycle report; do not launch agents.
 `accept_implementation` is only the post-work attachment of the resulting report to that pending
 admission.
@@ -117,8 +118,8 @@ argument, which a validator reads instead of a caller printing it.
 5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
    merged-card note, not parallel symptom patches.
 6. Run and print `begin_implementation_attempt` after the exact card selection is known and before
-   any agent launch. A returned `BOUND` ends the run with its blocked handover; do not create a sixth
-   implementation report to test the limit.
+   any agent launch. A returned `BOUND` ends the run with its blocked handover; do not create an
+   implementation report for attempt `N + 1` to test the limit.
 
 ## PARALLEL EXECUTION
 
