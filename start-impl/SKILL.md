@@ -466,15 +466,15 @@ verdict. A missing row is a skipped walk.
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
-One row per probe a card specified; omit the whole section when none did.
-Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole
-command above, never a hand-written driver: `Command` is that `run-probes` invocation, not the
-inner test command, and `Reddened` is its own measured output, never the spec's
-`predicted_reddened_tests`. Record the **set difference** against its baseline, never a raw total;
-report a mismatch rather than rounding it up. A set read from staged or untracked artifacts moves
-with the index, so name what was staged — one payload measured two, three and four.
+Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
+Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
+Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`.
+`Command` is only that `run-probes` call, not the inner test command.
+`Reddened` is its baseline **set difference**, never the spec's
+`predicted_reddened_tests` or a raw total; report mismatches. Name staged inputs because they
+alter the exact index state.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Architectural changes

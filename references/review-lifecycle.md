@@ -244,13 +244,13 @@ carries a worked findings row and its matching effects row.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
   emission` `no such test exists`.
-- A revert probe is *specified*, never prose: the target path, a byte-exact payload (`old` → `new`,
-  an empty `new` deleting it), the command, and the predicted reddened test set. Prose inside a
-  payload, a payload not present verbatim in the target, and a mutation leaving the file
-  byte-identical are each a defect of the spec — all three were measured. `tools/probe_runner.py`
-  refuses all three before measuring anything, restores the working tree from a pre-run snapshot,
-  and reports the reddened set as a difference against that same command's baseline. The author
-  specifies; whoever integrates the round runs it.
+- Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
+  columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
+  entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys
+  `after`, `before`, `new`, `old`, `target`. Target=decoded `target`; old/new=
+  `before + old/new + after`. At commit: regular UTF-8 target; old unique in normalized text/bytes;
+  change non-inert. Newlines and `|` round-trip. Prose/ellipses/flattening/ambiguity/
+  spec/overlay refs fail. Runner restores; reports baseline difference.
 - Specs batched into one probe run must target disjoint assertions: no two specs in the same
   invocation may predict the same reddened test. An attribution a batch leaves ambiguous — two
   specs' predicted sets overlap, or the reddened set does not resolve to a single spec — is settled

@@ -362,16 +362,16 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner verifier:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner verifier:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
-One row per independently re-executed probe; omit the section when none was specified. Verdicts:
-`match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Use the sole command above, never
-a hand-written driver: `Command` is that `run-probes` invocation, not the inner test command, and
-`Reddened` is this re-execution's own measured output, never the spec's `predicted_reddened_tests`
-and never the set the row under test recorded. Record the **set difference** against that command's
-baseline and its exact invocation, not only `ran=`. A set read from staged or untracked artifacts
-moves with the index, so name what was staged — staging this report changes the tree the row was
-measured on.
+Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
+Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
+Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`.
+`Command` is only that `run-probes` call, not the inner test command.
+`Reddened` is this run's baseline **set difference**, never the spec's
+`predicted_reddened_tests` or the tested row; keep the exact invocation, not only `ran=`.
+Staged/untracked sets move with the index; name staged inputs because this report changes the
+measured tree.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Falsifiability samples

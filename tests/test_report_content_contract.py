@@ -16,10 +16,23 @@ than one artifact class — and each carries its own docstring below.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import functools
+import html
+import json
+import os
 import re
 import subprocess
+import tempfile
+import unicodedata
 import unittest
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from markdown_it.rules_block.table import escapedSplit
 
 from tests.contract_support import (
     ROOT,
@@ -36,6 +49,9 @@ from tests.test_runtime_execution_contract import (
 from tests.test_runtime_execution_contract import (
     probe_table as runtime_probe_table,
 )
+from tools.probe_runner import Probe as RunnerProbe
+from tools.probe_runner import validate as runner_validate
+from tools.probe_runner import validate_probe_content as runner_validate_probe_content
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -44,6 +60,7 @@ from tests.test_runtime_execution_contract import (
 # `tests/test_lightweight_contract.py:41,46` and `tests/test_finding_guard.py:26` already
 # use.
 GUARD = load_guard("report_content_contract")
+TABLE_MARKDOWN = GUARD.MarkdownIt(GUARD.PRESET).enable("table")
 
 # --- review-cycle termination contract -----------------------------------------------
 #
@@ -350,19 +367,31 @@ DESCRIBED_MODEL_ROW = (
 )
 
 
-def git_output(*args: str) -> str | None:
+def git_output(*args: str, root: Path = ROOT) -> str | None:
     """`git` stdout, or None when the command fails (no work tree, unknown commit)."""
     done = subprocess.run(
-        ["git", "-C", str(ROOT), *args],
+        ["git", "--no-replace-objects", "-C", str(root), *args],
         check=False,
         capture_output=True,
         text=True,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
+    )
+    return None if done.returncode else done.stdout
+
+
+def git_bytes(*args: str, root: Path = ROOT) -> bytes | None:
+    """Binary Git stdout with replacement objects disabled, or ``None``."""
+    done = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(root), *args],
+        check=False,
+        capture_output=True,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
     )
     return None if done.returncode else done.stdout
 
 
 def paths_added_before(
-    boundary: str, subtree: str = "docs/impl-guides"
+    boundary: str, subtree: str = "docs/impl-guides", *, root: Path = ROOT
 ) -> set[str] | None:
     """Paths under `subtree` whose adding commit is `boundary` or an ancestor.
 
@@ -380,7 +409,7 @@ def paths_added_before(
     `AbsoluteLineRangeInExpectedEffectsTests` passes `docs` instead, because its
     subject — an `## Expected effects` table — lives in `docs/audits/` reports too.
     """
-    ancestors = git_output("rev-list", boundary)
+    ancestors = git_output("rev-list", boundary, root=root)
     log = git_output(
         "log",
         "--diff-filter=A",
@@ -389,6 +418,7 @@ def paths_added_before(
         "-z",
         "--",
         subtree,
+        root=root,
     )
     if ancestors is None or log is None:
         return None
@@ -405,6 +435,231 @@ def paths_added_before(
             # Newest commit first, so the last write for a path is its earliest add.
             added[record] = commit
     return {record for record, sha in added.items() if sha in ancestor_commits}
+
+
+def partition_report_corpus(
+    records: list[str],
+    before: set[str],
+    *,
+    prefix: str,
+    role: re.Pattern[str] | None,
+    read_text: Callable[[str], str | None],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Partition an index inventory around a committed-addition set.
+
+    An index-visible record absent from ``before`` is deliberately post-rule.  Keeping
+    this pure seam makes that staged-artifact property testable without changing the
+    caller's real index.
+    """
+    post: list[tuple[str, str]] = []
+    pre: list[tuple[str, str]] = []
+    for record in records:
+        if not record.startswith(prefix):
+            continue
+        if role is not None and not role.search(record):
+            continue
+        text = read_text(record)
+        if text is None:
+            continue
+        (pre if record in before else post).append((record, text))
+    return post, pre
+
+
+@dataclass(frozen=True)
+class IndexEntry:
+    mode: str
+    oid: str
+    stage: int
+    path: str
+
+
+def parse_index_entries(raw: bytes) -> dict[str, list[IndexEntry]]:
+    """Parse `git ls-files --stage -z`; malformed records fail closed."""
+    entries: dict[str, list[IndexEntry]] = {}
+    for record in (item for item in raw.split(b"\0") if item):
+        if b"\t" not in record:
+            raise AssertionError("git index emitted a stage record without a path")
+        metadata, raw_path = record.split(b"\t", 1)
+        fields = metadata.split()
+        if len(fields) != 3:
+            raise AssertionError("git index emitted malformed stage metadata")
+        try:
+            path = raw_path.decode("utf-8")
+            stage = int(fields[2])
+            mode = fields[0].decode("ascii")
+            oid = fields[1].decode("ascii")
+        except (UnicodeDecodeError, ValueError) as error:
+            raise AssertionError("git index stage record is not decodable") from error
+        entries.setdefault(path, []).append(IndexEntry(mode, oid, stage, path))
+    return entries
+
+
+def indexed_report_texts(
+    subjects: list[str],
+    entries: dict[str, list[IndexEntry]],
+    read_blob: Callable[[str], bytes],
+) -> dict[str, str]:
+    """UTF-8 report text from one regular stage-0 blob per subject.
+
+    The working tree is intentionally absent from this interface: overwriting,
+    deleting, or replacing a staged report with a symlink cannot change the bytes the
+    contract audits.
+    """
+    texts: dict[str, str] = {}
+    for subject in subjects:
+        candidates = entries.get(subject, [])
+        if (
+            len(candidates) != 1
+            or candidates[0].stage != 0
+            or candidates[0].mode not in ("100644", "100755")
+        ):
+            raise AssertionError(
+                f"{subject}: report must have exactly one regular stage-0 index blob"
+            )
+        entry = candidates[0]
+        try:
+            texts[subject] = read_blob(entry.oid).decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise AssertionError(f"{subject}: staged report is not UTF-8") from error
+    return texts
+
+
+def git_blob_batch(oids: tuple[str, ...], *, root: Path) -> dict[str, bytes]:
+    """Read exact Git blobs in one replacement-disabled object transaction."""
+    unique = tuple(dict.fromkeys(oids))
+    if not unique:
+        return {}
+    done = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(root), "cat-file", "--batch"],
+        input="".join(f"{oid}\n" for oid in unique).encode("ascii"),
+        check=False,
+        capture_output=True,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
+    )
+    if done.returncode:
+        raise AssertionError("Git could not read the staged report blob batch")
+    output = done.stdout
+    offset = 0
+    blobs: dict[str, bytes] = {}
+    for expected in unique:
+        line_end = output.find(b"\n", offset)
+        if line_end < 0:
+            raise AssertionError("Git emitted a truncated staged-blob header")
+        fields = output[offset:line_end].split()
+        if len(fields) != 3:
+            raise AssertionError(f"index object {expected} is not a readable blob")
+        try:
+            actual = fields[0].decode("ascii")
+            object_type = fields[1].decode("ascii")
+            size = int(fields[2])
+        except (UnicodeDecodeError, ValueError) as error:
+            raise AssertionError(
+                "Git emitted malformed staged-blob metadata"
+            ) from error
+        content_at = line_end + 1
+        content_end = content_at + size
+        if (
+            actual != expected
+            or object_type != "blob"
+            or content_end >= len(output)
+            or output[content_end : content_end + 1] != b"\n"
+        ):
+            raise AssertionError(f"index object {expected} is not a readable blob")
+        blobs[expected] = output[content_at:content_end]
+        offset = content_end + 1
+    if offset != len(output):
+        raise AssertionError("Git emitted trailing staged-blob batch data")
+    return blobs
+
+
+@functools.lru_cache(maxsize=16)
+def _indexed_text_snapshot(
+    root: str, subjects: tuple[str, ...], staged: bytes
+) -> tuple[tuple[str, str], ...]:
+    """Reusable report text keyed by the exact authoritative index snapshot."""
+    entries = parse_index_entries(staged)
+    selected: list[IndexEntry] = []
+    for subject in subjects:
+        candidates = entries.get(subject, [])
+        if (
+            len(candidates) != 1
+            or candidates[0].stage != 0
+            or candidates[0].mode not in ("100644", "100755")
+        ):
+            raise AssertionError(
+                f"{subject}: report must have exactly one regular stage-0 index blob"
+            )
+        selected.append(candidates[0])
+    blobs = git_blob_batch(tuple(entry.oid for entry in selected), root=Path(root))
+    texts = indexed_report_texts(
+        subjects=list(subjects), entries=entries, read_blob=blobs.__getitem__
+    )
+    return tuple((subject, texts[subject]) for subject in subjects)
+
+
+def indexed_report_inventory(
+    *,
+    prefix: str,
+    role: re.Pattern[str] | None,
+    subtree: str,
+    root: Path,
+) -> tuple[list[str], dict[str, str]] | None:
+    """HEAD/index subject union plus authoritative stage-0 blob text."""
+    staged = git_bytes("ls-files", "--stage", "-z", "--", subtree, root=root)
+    committed = git_bytes(
+        "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", subtree, root=root
+    )
+    if staged is None or committed is None:
+        return None
+    entries = parse_index_entries(staged)
+    try:
+        head_paths = {path.decode("utf-8") for path in committed.split(b"\0") if path}
+    except UnicodeDecodeError as error:
+        raise AssertionError("HEAD contains an undecodable report path") from error
+    subjects = sorted(
+        path
+        for path in head_paths | set(entries)
+        if path.startswith(prefix) and (role is None or role.search(path))
+    )
+
+    snapshot = _indexed_text_snapshot(str(root.resolve()), tuple(subjects), staged)
+    return subjects, dict(snapshot)
+
+
+def tracked_report_corpus(
+    boundary: str,
+    *,
+    prefix: str = "docs/impl-guides/",
+    role: re.Pattern[str] | None = REPORT_ROLE_NAME,
+    subtree: str = "docs/impl-guides",
+    root: Path = ROOT,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """Post-boundary and pre-boundary tracked reports as ``(path, text)``.
+
+    The HEAD/index union is inventory authority, each subject's regular stage-0 blob is
+    content authority, and history supplies the boundary. A newly staged report is
+    therefore post-rule; worktree copies, deletions and symlinks cannot hide its bytes.
+
+    ``None`` means either the tracked inventory or the boundary cannot be derived; a
+    caller turns that into its own appropriately worded ``skipTest`` rather than
+    inventing a corpus.  Predicates and projections stay with callers so this helper has
+    one job and cannot silently narrow a rule's subject class.
+    """
+    inventory = indexed_report_inventory(
+        prefix=prefix, role=role, subtree=subtree, root=root
+    )
+    before = paths_added_before(boundary, subtree=subtree, root=root)
+    if inventory is None or before is None:
+        return None
+    records, texts = inventory
+
+    return partition_report_corpus(
+        records,
+        before,
+        prefix=prefix,
+        role=role,
+        read_text=texts.get,
+    )
 
 
 def waiver_finding_reference(
@@ -674,29 +929,19 @@ class NamedModelInReportsTests(unittest.TestCase):
         self,
     ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
         """Post-rule and pre-rule reports, each as `(path, rows)`."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(TIER_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve here; "
                 "the pre-rule boundary cannot be derived"
             )
         post: list[tuple[str, list[str]]] = []
         pre: list[tuple[str, list[str]]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not REPORT_ROLE_NAME.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            block = tier_field_block(path.read_text(encoding="utf-8"))
-            if block is None:
-                continue
-            (pre if record in before else post).append((record, tier_rows(block)))
+        for source, target in zip(corpus, (post, pre), strict=True):
+            for record, text in source:
+                block = tier_field_block(text)
+                if block is not None:
+                    target.append((record, tier_rows(block)))
         return post, pre
 
     def test_every_post_rule_report_names_the_model_its_tier_resolved_to(self) -> None:
@@ -1321,30 +1566,17 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
 
     def reports(self) -> tuple[list[str], list[str]]:
         """Post-rule and pre-rule report paths carrying the confirmation-claim vocabulary."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(CONFIRMATION_EVIDENCE_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(CONFIRMATION_EVIDENCE_RULE_COMMIT)
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CONFIRMATION_EVIDENCE_RULE_COMMIT} does not "
                 "resolve here; the pre-rule boundary cannot be derived"
             )
-        post: list[str] = []
-        pre: list[str] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not REPORT_ROLE_NAME.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            text = path.read_text(encoding="utf-8")
-            if not CONFIRMATION_CLAIM.search(text):
-                continue
-            (pre if record in before else post).append(record)
-        return post, pre
+        post, pre = corpus
+        return (
+            [record for record, text in post if CONFIRMATION_CLAIM.search(text)],
+            [record for record, text in pre if CONFIRMATION_CLAIM.search(text)],
+        )
 
     def test_every_post_rule_confirmation_claim_carries_checkable_evidence(
         self,
@@ -1643,27 +1875,21 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
         self,
     ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
         """Post-rule and pre-rule reports, each as `(path, [Read how cell, ...])`."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(LINE_RANGE_RULE_COMMIT, subtree="docs")
-        if before is None:
+        corpus = tracked_report_corpus(
+            LINE_RANGE_RULE_COMMIT, prefix="docs/", role=None, subtree="docs"
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {LINE_RANGE_RULE_COMMIT} does not resolve "
                 "here; the pre-rule boundary cannot be derived"
             )
         post: list[tuple[str, list[str]]] = []
         pre: list[tuple[str, list[str]]] = []
-        for record in records:
-            if not record.startswith("docs/"):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            cells = expected_effects_read_how_cells(path.read_text(encoding="utf-8"))
-            if not cells:
-                continue
-            (pre if record in before else post).append((record, cells))
+        for source, target in zip(corpus, (post, pre), strict=True):
+            for record, text in source:
+                cells = expected_effects_read_how_cells(text)
+                if cells:
+                    target.append((record, cells))
         return post, pre
 
     def test_no_post_rule_read_how_cell_pins_an_absolute_line_range(self) -> None:
@@ -1955,32 +2181,23 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         value)`, for every tracked implementation report carrying a chain-head
         bullet. A report with no such bullet is skipped, never failed.
         """
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(CHAIN_HEAD_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(
+            CHAIN_HEAD_RULE_COMMIT, role=CHAIN_HEAD_REPORT_ROLE
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {CHAIN_HEAD_RULE_COMMIT} does not resolve "
                 "here; the pre-rule boundary cannot be derived"
             )
         post: list[tuple[str, str, str]] = []
         pre: list[tuple[str, str, str]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not CHAIN_HEAD_REPORT_ROLE.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            text = path.read_text(encoding="utf-8")
-            head_value = _first_field_value(text, CHAIN_HEAD_FIELD)
-            if head_value is None:
-                continue  # no chain-head bullet at all: a different rule owns this
-            guide_value = _first_field_value(text, SOURCE_GUIDE_FIELD) or ""
-            entry = (record, head_value, guide_value)
-            (pre if record in before else post).append(entry)
+        for source, target in zip(corpus, (post, pre), strict=True):
+            for record, text in source:
+                head_value = _first_field_value(text, CHAIN_HEAD_FIELD)
+                if head_value is None:
+                    continue  # no chain-head bullet: a different rule owns this
+                guide_value = _first_field_value(text, SOURCE_GUIDE_FIELD) or ""
+                target.append((record, head_value, guide_value))
         return post, pre
 
     def test_no_post_rule_report_violates_the_chain_head_rule(self) -> None:
@@ -2268,31 +2485,21 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
         tracked implementation report carrying a `Source-integrity evidence` bullet. A
         report with no such bullet is skipped, never failed.
         """
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(SOURCE_INTEGRITY_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(
+            SOURCE_INTEGRITY_RULE_COMMIT, role=SOURCE_INTEGRITY_REPORT_ROLE
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {SOURCE_INTEGRITY_RULE_COMMIT} does not "
                 "resolve here; the pre-rule boundary cannot be derived"
             )
         post: list[tuple[str, str]] = []
         pre: list[tuple[str, str]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not SOURCE_INTEGRITY_REPORT_ROLE.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            text = path.read_text(encoding="utf-8")
-            cell = source_integrity_cell(text)
-            if cell is None:
-                continue  # no such bullet at all: a different rule owns this
-            entry = (record, cell)
-            (pre if record in before else post).append(entry)
+        for source, target in zip(corpus, (post, pre), strict=True):
+            for record, text in source:
+                cell = source_integrity_cell(text)
+                if cell is not None:
+                    target.append((record, cell))
         return post, pre
 
     def test_no_post_rule_report_violates_the_source_integrity_rule(self) -> None:
@@ -2739,31 +2946,19 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
         """Post-rule and pre-rule reports, each as `(path, full report text)`, for
         every tracked implementation report carrying a `Total cards` bullet with a
         leading number. A report without one is skipped, never failed."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(TOTAL_CARDS_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(
+            TOTAL_CARDS_RULE_COMMIT, role=TOTAL_CARDS_REPORT_ROLE
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {TOTAL_CARDS_RULE_COMMIT} does not resolve "
                 "here; the pre-rule boundary cannot be derived"
             )
-        post: list[tuple[str, str]] = []
-        pre: list[tuple[str, str]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not TOTAL_CARDS_REPORT_ROLE.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            text = path.read_text(encoding="utf-8")
-            if total_cards_value(text) is None:
-                continue  # no bullet, or no leading number: a different rule's subject
-            entry = (record, text)
-            (pre if record in before else post).append(entry)
-        return post, pre
+        post, pre = corpus
+        return (
+            [entry for entry in post if total_cards_value(entry[1]) is not None],
+            [entry for entry in pre if total_cards_value(entry[1]) is not None],
+        )
 
     def test_no_post_rule_report_disagrees_with_its_own_card_results_count(
         self,
@@ -2892,10 +3087,10 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
 #   subject set  Derived from `tracked_markdown_records()`, narrowed by the same
 #                `-impl-report-\d{8}-\d{4}\.md$` role shape and `docs/impl-guides/`
 #                prefix, then narrowed again to the reports that **claim** probe
-#                evidence. A report that ran no probe owes no table and is not a
-#                subject — the template says so itself ("omit the whole section when no
-#                card specified one — most do not"), so the claim is what creates the
-#                obligation. Never a literal list of report paths.
+#                evidence. This historical boundary stays claim-triggered because its
+#                immutable predecessors followed the old conditional-table protocol.
+#                The later canonical guard enforces today's always-present empty table.
+#                Never a literal list of report paths.
 #   boundary     `PROBE_TABLE_RULE_COMMIT` is `25eeead`, the commit that added the one
 #                report `IV-02` measured, not this round's own base. It is an ancestor of
 #                HEAD, and `test_the_boundary_commit_is_minimal_and_cannot_drift_forward`
@@ -2915,8 +3110,9 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
 #                `paths_added_before` does not. Once committed the report is immutable and
 #                only a finding plus a waiver entry are legal.
 #
-# What "claims probe evidence" means, and why every leg of it is derived rather than
-# typed here. A claim has three admitted shapes:
+# What "claims probe evidence" means, and why every leg is derived rather than typed
+# here. Any Probe-table data row is a claim, including a malformed row. Outside that
+# table, a claim has three admitted vocabulary shapes:
 #
 #   1. an **identity** — a `PROBE-<id>` token, whose prefix is read out of the first cell
 #      of the template's own example row. A probe identifier exists only because probe
@@ -2948,7 +3144,7 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
 PROBE_TABLE_RULE_COMMIT = "25eeead"
 PROBE_TABLE_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
 PROBE_RESULTS_HEADING = "## Probe results"
-START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
+IMPL_VERIFY_SKILL = ROOT / "impl-verify" / "SKILL.md"
 LIFECYCLE_CONTRACT = ROOT / "references" / "review-lifecycle.md"
 GOAL_LOOP_CONTRACT = ROOT / "references" / "goal-loop.md"
 # The fenced implementation-report template, located by its own first line. Anchoring
@@ -2963,15 +3159,17 @@ PROBE_TEMPLATE_ROW = re.compile(r"^\|\s*`([A-Za-z][A-Za-z0-9]*)-[0-9A-Za-z]+`\s*
 LIFECYCLE_PROBE_TERM = re.compile(r"the admissible form is the ([a-z]+ probe):")
 LIFECYCLE_REDDENED_TERM = re.compile(r"the predicted ([a-z]+) test set")
 
-# Measured at `ea3989d` with the functions below: of 71 tracked implementation reports,
-# 47 claim probe evidence and 26 of those 47 do not carry every mandated column — 15 with
-# no `## Probe results` section at all, 11 with a narrower table. All 26 predate
-# `PROBE_TABLE_RULE_COMMIT`. Floors, not equalities, for the reason
+# Reader-visible remeasure at the delivery base: 46 pre-rule implementation reports
+# claim probe evidence and 25 do not carry every mandated column — 15 with no
+# `## Probe results` section, 10 with a narrower table. The former 26th violation claimed
+# only through code-literal PROBE IDs. All 25 predate `PROBE_TABLE_RULE_COMMIT`; exact
+# Probe/Falsifiability/Card-walk protocol tables carry no prose claim. Floors, not
+# equalities, for the reason
 # `PRE_RULE_TOTAL_CARDS_REPORT_FLOOR` records above: the pre-rule set is frozen (a commit
 # made today can never be an ancestor of `25eeead`), so what a floor still catches is a
 # parser — here, a *derivation* — that quietly stops matching.
-PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 47
-PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 26
+PRE_RULE_PROBE_CLAIM_REPORT_FLOOR = 46
+PRE_RULE_PROBE_TABLE_VIOLATION_FLOOR = 25
 PROBE_TABLE_MEASURED_REPORT = (
     "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-"
     "impl-report-20260819-0109.md"
@@ -2988,26 +3186,255 @@ PROBE_TABLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 
 @functools.cache
+def report_template_block(skill: Path, anchor: str) -> str:
+    """The one fenced report template in ``skill`` carrying ``anchor``."""
+    blocks = [block for block in markdown_blocks(skill) if anchor in block]
+    if len(blocks) != 1:
+        raise AssertionError(
+            f"{skill}: expected one report template carrying {anchor!r}, got "
+            f"{len(blocks)}"
+        )
+    return blocks[0]
+
+
+def exact_h2_section_bounds(
+    lines: Sequence[str], heading: str
+) -> tuple[int, int] | None:
+    """Bounds of one exact level-two section, or ``None`` unless it is unique."""
+    starts = [index for index, line in enumerate(lines) if line == heading]
+    if len(starts) != 1:
+        return None
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return start, end
+
+
+def report_template_section(skill: Path, anchor: str, heading: str) -> str:
+    """One exact level-two section from a fenced report template."""
+    lines = report_template_block(skill, anchor).splitlines()
+    bounds = exact_h2_section_bounds(lines, heading)
+    if bounds is None:
+        raise AssertionError(
+            f"{skill}: expected one {heading!r} in its report template, got "
+            f"{sum(line == heading for line in lines)}"
+        )
+    start, end = bounds
+    return "\n".join(lines[start:end])
+
+
+@functools.cache
 def probe_results_template_section() -> str:
     """The `## Probe results` block of `start-impl/SKILL.md`'s report template."""
-    text = START_IMPL_SKILL.read_text(encoding="utf-8")
-    template_at = text.index(REPORT_TEMPLATE_ANCHOR)
-    section_at = text.index(PROBE_RESULTS_HEADING, template_at)
-    end_at = text.index("\n## ", section_at + 1)
-    return text[section_at:end_at]
+    return report_template_section(
+        START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR, PROBE_RESULTS_HEADING
+    )
 
 
-def _header_cells(row: str) -> tuple[str, ...]:
-    """The cells of one Markdown table row, stripped of the outer pipes."""
-    return tuple(cell.strip() for cell in row.strip().strip("|").split("|"))
+@dataclass(frozen=True)
+class ReportTable:
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
+class MarkdownTableMatch:
+    """One parser-recognized table and its absolute span in the visible lines."""
+
+    start: int
+    end: int
+    table: ReportTable
+
+
+@dataclass(frozen=True)
+class ReaderVisibleMarkdown:
+    """Guard-decided Markdown lines with quoted blocks retained as blank barriers."""
+
+    visible: tuple[str, ...]
+    quoted: frozenset[int]
+
+
+@functools.lru_cache(maxsize=512)
+def reader_visible_markdown(text: str) -> ReaderVisibleMarkdown:
+    """One position-preserving reader source for every report-table consumer."""
+    _source, visible, quoted = GUARD._reader_visible(text)
+    return ReaderVisibleMarkdown(
+        visible=tuple(visible),
+        quoted=frozenset(quoted),
+    )
+
+
+def markdown_table_cells(row: str) -> tuple[str, ...]:
+    """Raw logical cells using markdown-it's splitter without losing ``\\|``."""
+    marker = "\0"
+    while marker in row:
+        marker += "\0"
+    protected = row.replace(r"\|", marker)
+    cells = escapedSplit(protected.strip())
+    if cells and not cells[0]:
+        cells.pop(0)
+    if cells and not cells[-1]:
+        cells.pop()
+    return tuple(cell.replace(marker, r"\|").strip() for cell in cells)
+
+
+def markdown_table_matches(
+    document: ReaderVisibleMarkdown, section_start: int, section_end: int
+) -> tuple[MarkdownTableMatch, ...]:
+    """Every top-level Markdown table in one exact section.
+
+    The table block rule is the recognizer: it admits optional outer pipes and one to
+    three leading spaces, rejects code indentation and prose without a delimiter, and
+    supplies the exact consumed row span. Raw source rows are split separately with
+    that rule's own splitter so short/extra cells are not hidden by renderer padding or
+    truncation and entity spellings remain available to payload/path decoders.
+    """
+    section_lines = document.visible[section_start + 1 : section_end]
+    tokens = TABLE_MARKDOWN.parse("\n".join(section_lines))
+    blockquote_depth = 0
+    matches: list[MarkdownTableMatch] = []
+    for token in tokens:
+        if token.type == "blockquote_open":
+            blockquote_depth += 1
+            continue
+        if token.type == "blockquote_close":
+            blockquote_depth -= 1
+            continue
+        if (
+            token.type != "table_open"
+            or token.level != 0
+            or blockquote_depth
+            or token.map is None
+        ):
+            continue
+        relative_start, relative_end = token.map
+        if relative_start + 1 >= relative_end:
+            continue
+        start = section_start + 1 + relative_start
+        end = section_start + 1 + relative_end
+        table_lines = document.visible[start:end]
+        matches.append(
+            MarkdownTableMatch(
+                start=start,
+                end=end,
+                table=ReportTable(
+                    columns=markdown_table_cells(table_lines[0]),
+                    rows=tuple(markdown_table_cells(row) for row in table_lines[2:]),
+                ),
+            )
+        )
+    return tuple(matches)
+
+
+def markdown_table_match(
+    document: ReaderVisibleMarkdown, section_start: int, section_end: int
+) -> MarkdownTableMatch | None:
+    """The sole top-level Markdown table in one exact section, else ``None``."""
+    matches = markdown_table_matches(document, section_start, section_end)
+    return matches[0] if len(matches) == 1 else None
+
+
+@functools.lru_cache(maxsize=1024)
+def report_table_match(
+    text: str, heading: str
+) -> tuple[ReaderVisibleMarkdown, int, int, MarkdownTableMatch] | None:
+    """One exact report section and its sole parser-recognized table."""
+    document = reader_visible_markdown(text)
+    bounds = exact_h2_section_bounds(document.visible, heading)
+    if bounds is None:
+        return None
+    start, end = bounds
+    match = markdown_table_match(document, start, end)
+    if match is None:
+        return None
+    return document, start, end, match
+
+
+def _pipe_outside_inline_code_or_escape(line: str) -> bool:
+    r"""Whether ``line`` has a raw table pipe, excluding code spans and ``\|``."""
+    index = 0
+    while index < len(line):
+        if line[index] == "`":
+            fence_end = index + 1
+            while fence_end < len(line) and line[fence_end] == "`":
+                fence_end += 1
+            fence = line[index:fence_end]
+            search = fence_end
+            closing = -1
+            while (candidate := line.find(fence, search)) != -1:
+                after = candidate + len(fence)
+                if (candidate == 0 or line[candidate - 1] != "`") and (
+                    after == len(line) or line[after] != "`"
+                ):
+                    closing = after
+                    break
+                search = after
+            if closing != -1:
+                index = closing
+                continue
+            index = fence_end
+            continue
+        if line[index] == "|" and (index == 0 or line[index - 1] != "\\"):
+            return True
+        index += 1
+    return False
+
+
+def detached_table_row_cells(line: str) -> tuple[str, ...] | None:
+    """Raw cells for a 0–3-space detached row fragment, not ordinary prose."""
+    if not re.fullmatch(r" {0,3}\S(?:.*\S)?[ \t]*", line):
+        return None
+    if not _pipe_outside_inline_code_or_escape(line):
+        return None
+    return markdown_table_cells(line)
+
+
+def has_detached_table_fragment(
+    document: ReaderVisibleMarkdown,
+    match: MarkdownTableMatch,
+    section_end: int,
+) -> bool:
+    """Whether any unconsumed visible line is a row-shaped table fragment."""
+    return any(
+        index not in document.quoted and detached_table_row_cells(line) is not None
+        for index, line in enumerate(
+            document.visible[match.end : section_end], start=match.end
+        )
+    )
+
+
+def validated_report_table(match: MarkdownTableMatch | None) -> ReportTable | None:
+    """A parser-recognized table whose raw cells retain exact valid cardinality."""
+    if match is None:
+        return None
+    table = match.table
+    if not table.columns or any(
+        rendered_table_cell_is_blank(cell) for cell in table.columns
+    ):
+        return None
+    if any(
+        len(row) != len(table.columns)
+        or any(rendered_table_cell_is_blank(cell) for cell in row)
+        for row in table.rows
+    ):
+        return None
+    return table
 
 
 @functools.cache
 def mandated_probe_columns() -> tuple[str, ...]:
     """The column labels the report template's `## Probe results` table mandates."""
-    for line in probe_results_template_section().splitlines():
-        if line.startswith("|"):
-            return _header_cells(line)
+    table = report_section_table(
+        probe_results_template_section(), PROBE_RESULTS_HEADING
+    )
+    if table is not None:
+        return table.columns
     raise AssertionError(
         f"{START_IMPL_SKILL}: the `## Probe results` template carries no table header; "
         "the mandated columns cannot be derived and this guard has no subject"
@@ -3062,16 +3489,151 @@ def probe_claim_patterns() -> tuple[re.Pattern[str], ...]:
     )
 
 
+def _inline_reader_text(children: list[Any], *, include_code: bool) -> str:
+    """Rendered inline text, with code admitted only for structural cell content."""
+    parts: list[str] = []
+    for child in children:
+        if child.type == "text" or (include_code and child.type == "code_inline"):
+            parts.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            parts.append("\n")
+        elif child.type == "image":
+            parts.append(
+                _inline_reader_text(child.children or [], include_code=include_code)
+            )
+    return "".join(parts)
+
+
+def without_non_probe_table_text(document: ReaderVisibleMarkdown) -> list[str]:
+    """Blank fully valid direct-evidence tables and structurally claimed Probe rows."""
+    visible = list(document.visible)
+    sections = (
+        (PROBE_RESULTS_HEADING, mandated_probe_columns(), True),
+        (
+            "## Card walk",
+            mandated_report_columns(
+                START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR, "## Card walk"
+            ),
+            False,
+        ),
+        (
+            "## Falsifiability samples",
+            mandated_report_columns(
+                IMPL_VERIFY_SKILL,
+                VERIFICATION_TEMPLATE_ANCHOR,
+                "## Falsifiability samples",
+            ),
+            False,
+        ),
+    )
+    for heading, expected_columns, probe_rows_claim in sections:
+        bounds = exact_h2_section_bounds(document.visible, heading)
+        if bounds is None:
+            continue
+        start, end = bounds
+        match = markdown_table_match(document, start, end)
+        if match is None:
+            continue
+        if has_detached_table_fragment(document, match, end):
+            continue
+        table = validated_report_table(match)
+        if probe_rows_claim:
+            if match.table.columns != expected_columns:
+                continue
+            table_end = match.end
+        elif (
+            table is None
+            or table.columns != expected_columns
+            or (heading == "## Falsifiability samples" and not table.rows)
+        ):
+            continue
+        else:
+            table_end = match.end
+        for index in range(match.start, table_end):
+            visible[index] = ""
+    return visible
+
+
+def masked_inline_block(content: str) -> str:
+    """Apply the guard's inline visibility rules to one original Markdown block."""
+    for pattern in (GUARD.HTML_COMMENT, GUARD.STRIKETHROUGH):
+        content = pattern.sub(GUARD._mask_reader_invisible, content)
+    return content
+
+
+@functools.lru_cache(maxsize=512)
+def reader_visible_probe_claim_text(text: str) -> str:
+    """Visible prose parsed once per original inline block, never re-blocked."""
+    document = reader_visible_markdown(text)
+    table_masked = without_non_probe_table_text(document)
+    hidden_table_lines = {
+        index
+        for index, (before, after) in enumerate(
+            zip(document.visible, table_masked, strict=True)
+        )
+        if before != after
+    }
+    parts: list[str] = []
+    blockquote_depth = 0
+    environment: dict[str, Any] = {}
+    for token in GUARD._COMMONMARK.parse(text, environment):
+        if token.type == "blockquote_open":
+            blockquote_depth += 1
+            continue
+        if token.type == "blockquote_close":
+            blockquote_depth -= 1
+            continue
+        if token.type != "inline" or blockquote_depth:
+            continue
+        content = token.content
+        if token.map is not None:
+            start, end = token.map
+            indexes = tuple(range(start, end))
+            if any(index in document.quoted for index in indexes):
+                continue
+            content_lines = content.split("\n")
+            if indexes and all(index in hidden_table_lines for index in indexes):
+                continue
+            if len(content_lines) == len(indexes):
+                content = "\n".join(
+                    "" if index in hidden_table_lines else line
+                    for index, line in zip(indexes, content_lines, strict=True)
+                )
+        content = masked_inline_block(content)
+        for inline in GUARD._COMMONMARK.parseInline(content, environment):
+            if inline.type != "inline":
+                continue
+            parts.append(_inline_reader_text(inline.children or [], include_code=False))
+            parts.append("\n")
+    return "".join(parts)
+
+
+def probe_results_has_data_row(text: str) -> bool:
+    """Whether the one Probe table has any row after its header and delimiter."""
+    section = report_table_match(text, PROBE_RESULTS_HEADING)
+    return section is not None and bool(section[3].table.rows)
+
+
 def probe_evidence_claims(text: str) -> list[str]:
     """Every span by which `text` claims revert-probe evidence of its own run."""
     found: list[str] = []
+    claim_text = reader_visible_probe_claim_text(text)
     for pattern in probe_claim_patterns():
-        found.extend(pattern.findall(text))
+        found.extend(pattern.findall(claim_text))
     return found
 
 
 def claims_probe_evidence(text: str) -> bool:
-    return bool(probe_evidence_claims(text))
+    """A data row or one derived prose/identity claim; table scaffolding is neither."""
+    section = report_table_match(text, PROBE_RESULTS_HEADING)
+    detached_row = section is not None and has_detached_table_fragment(
+        section[0], section[3], section[2]
+    )
+    return (
+        probe_results_has_data_row(text)
+        or detached_row
+        or bool(probe_evidence_claims(text))
+    )
 
 
 def report_probe_columns(text: str) -> tuple[str, ...]:
@@ -3081,30 +3643,16 @@ def report_probe_columns(text: str) -> tuple[str, ...]:
     table, and the scan stops at the next `## ` heading so a later table cannot stand in
     for a section the report never wrote.
     """
-    lines = text.splitlines()
-    start = next(
-        (
-            index
-            for index, line in enumerate(lines)
-            if line.strip() == PROBE_RESULTS_HEADING
-        ),
-        None,
-    )
-    if start is None:
-        return ()
-    for line in lines[start + 1 :]:
-        if line.startswith("## "):
-            break
-        if line.startswith("|"):
-            return _header_cells(line)
-    return ()
+    section = report_table_match(text, PROBE_RESULTS_HEADING)
+    return () if section is None else section[3].table.columns
 
 
 def probe_table_violates(text: str) -> bool:
     """Whether `text` claims probe evidence without carrying every mandated column.
 
-    False for a report that claims none: the template's own rule is that the section is
-    omitted when no card specified a probe, so a report that ran none owes no table.
+    False for a report that claims none: this predicate guards the immutable historical
+    claim-triggered boundary. ``report_payload_violations`` owns the current protocol,
+    where every report carries either an empty seven-column table or valid data rows.
     """
     if not claims_probe_evidence(text):
         return False
@@ -3126,12 +3674,10 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
     What makes a report a subject, and why. The role-name shape
     `-impl-report-YYYYMMDD-HHMM.md` under `docs/impl-guides/` selects the artifact class,
     exactly as `NamedModelInReportsTests` does; a **claim** of probe evidence in that
-    report's own text selects the obligation. Claiming is the right trigger rather than,
-    say, the guide's card set, because the report template makes the section conditional
-    in precisely those words — "omit the whole section when no card specified one" — so a
-    report that ran no probe is not defective for carrying no table, while one that says
-    it ran 43 and shows none has published an unfalsifiable claim, which is the whole of
-    `IV-02`. The claim vocabulary is derived from the two contracts that own it —
+    report's own text selects this historical obligation. The later canonical guard owns
+    the always-present empty-table protocol. Here, a predecessor that says it ran 43 and
+    shows none has published an unfalsifiable claim, which is the whole of `IV-02`. The
+    claim vocabulary is derived from the two contracts that own it —
     `start-impl/SKILL.md` for the probe-identifier shape and the mandated columns,
     `references/review-lifecycle.md` for the term and its outcome word — so this file
     holds no phrase list of its own to go stale. See the module-level comment above
@@ -3143,30 +3689,19 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
         """Post-rule and pre-rule reports, each as `(path, full report text)`, for every
         tracked implementation report that claims probe evidence. A report claiming none
         is skipped, never failed."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(PROBE_TABLE_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(
+            PROBE_TABLE_RULE_COMMIT, role=PROBE_TABLE_REPORT_ROLE
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {PROBE_TABLE_RULE_COMMIT} does not resolve "
                 "here; the pre-rule boundary cannot be derived"
             )
-        post: list[tuple[str, str]] = []
-        pre: list[tuple[str, str]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not PROBE_TABLE_REPORT_ROLE.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            text = path.read_text(encoding="utf-8")
-            if not claims_probe_evidence(text):
-                continue  # claimed nothing, owes nothing: not this rule's subject
-            (pre if record in before else post).append((record, text))
-        return post, pre
+        post, pre = corpus
+        return (
+            [entry for entry in post if claims_probe_evidence(entry[1])],
+            [entry for entry in pre if claims_probe_evidence(entry[1])],
+        )
 
     def test_no_post_rule_report_claims_a_probe_without_the_mandated_table(
         self,
@@ -3590,28 +4125,15 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
 
     def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """Post-rule and pre-rule implementation reports, each as `(path, text)`."""
-        records = tracked_markdown_records()
-        if records is None:
-            self.skipTest("no Git work tree; cannot enumerate committed reports")
-        before = paths_added_before(GOAL_TUPLE_RULE_COMMIT)
-        if before is None:
+        corpus = tracked_report_corpus(
+            GOAL_TUPLE_RULE_COMMIT, role=GOAL_TUPLE_REPORT_ROLE
+        )
+        if corpus is None:
             self.skipTest(
                 f"no Git work tree, or {GOAL_TUPLE_RULE_COMMIT} does not resolve "
                 "here; the pre-rule boundary cannot be derived"
             )
-        post: list[tuple[str, str]] = []
-        pre: list[tuple[str, str]] = []
-        for record in records:
-            if not record.startswith("docs/impl-guides/"):
-                continue
-            if not GOAL_TUPLE_REPORT_ROLE.search(record):
-                continue
-            path = ROOT / record
-            if not path.is_file():
-                continue
-            entry = (record, path.read_text(encoding="utf-8"))
-            (pre if record in before else post).append(entry)
-        return post, pre
+        return corpus
 
     def test_no_post_rule_report_omits_a_goal_tuple_label(self) -> None:
         # Vacuous on the tree committed today, live the moment this round's own
@@ -4212,6 +4734,2061 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         ]
         self.assertEqual(len(rows), 1, "the plan's termination table omits the element")
         self.assertIn("`impl-guide` Step 1", rows[0])
+
+
+# --- IMPL-01/02: replayable probe rows and required produced-report sections ---------
+#
+# `…-verify-report-20260819-2230.md#IV-01/#IV-02`: the report templates taught a human
+# `old -> new` summary but published neither byte-reversible payloads nor a guard over
+# produced Card-walk/Falsifiability tables.  `tracked_report_corpus` above is the one
+# index/Git reader for both repairs.  Immutable predecessors remain measured baseline;
+# an index-visible new report is post-rule before its adding commit exists.
+PAYLOAD_EVIDENCE_PREFIX = "probe-payload:v1:"
+PAYLOAD_EVIDENCE_KEYS = ("after", "before", "new", "old", "target")
+PAYLOAD_EVIDENCE_RULE_COMMIT = "0345360d3c87241aa40aea5886496da4530468e3"
+# Code lands before its first report can exist. Exactly this clean implementation base
+# may therefore have zero post-rule report subjects; after HEAD moves, the stage must
+# supply the first. This floor says nothing about payload rows: an empty Probe table is
+# a valid subject carrying no probe claim and no replay evidence.
+PROBE_CONTRACT_BOOTSTRAP_HEAD = "85b7ff6cc84280f9092f29ecc6ddc139a59c4e8f"
+POST_RULE_PROBE_CONTRACT_REPORT_FLOOR = 1
+PAYLOAD_BOUNDARY_WITNESS = (
+    "docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-"
+    "20260819-1526-verify-report-20260820-0025-impl-guide-20260820-0954-"
+    "verify-report-20260820-1632.md"
+)
+PRE_RULE_PROBE_CONTRACT_REPORT_FLOOR = 169
+# Measured at the delivery base: 56 predecessor reports carry 363 old-form probe rows.
+# Floors make both the immutable subject set and the decoder's rejection set load-bearing.
+PRE_RULE_NONCANONICAL_PAYLOAD_REPORT_FLOOR = 56
+PRE_RULE_NONCANONICAL_PAYLOAD_ROW_FLOOR = 363
+IMPLEMENTATION_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
+VERIFICATION_REPORT_ROLE = re.compile(r"-verify-report-\d{8}-\d{4}\.md$")
+VERIFICATION_TEMPLATE_ANCHOR = "# Implementation Verification Report"
+
+
+def probe_contract_report_floor_error(
+    post_implementation_count: int, head: str
+) -> str | None:
+    """A report-subject floor, deliberately not a payload-row/evidence floor."""
+    if post_implementation_count >= POST_RULE_PROBE_CONTRACT_REPORT_FLOOR:
+        return None
+    if post_implementation_count == 0 and head == PROBE_CONTRACT_BOOTSTRAP_HEAD:
+        return None
+    return (
+        "post-rule implementation report corpus guarded by the probe contract has "
+        f"{post_implementation_count} report(s), below the "
+        f"{POST_RULE_PROBE_CONTRACT_REPORT_FLOOR} report-subject floor after "
+        "bootstrap HEAD moved"
+    )
+
+
+@dataclass(frozen=True)
+class ProbePayloadEvidence:
+    """The five strings encoded by one canonical inline probe payload."""
+
+    target: str
+    before: str
+    old: str
+    new: str
+    after: str
+
+    @property
+    def payload_old(self) -> bytes:
+        return (self.before + self.old + self.after).encode("utf-8")
+
+    @property
+    def payload_new(self) -> bytes:
+        return (self.before + self.new + self.after).encode("utf-8")
+
+
+def _canonical_payload_json(evidence: ProbePayloadEvidence) -> bytes:
+    values = {
+        "after": evidence.after,
+        "before": evidence.before,
+        "new": evidence.new,
+        "old": evidence.old,
+        "target": evidence.target,
+    }
+    return json.dumps(
+        values, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def encode_probe_payload(evidence: ProbePayloadEvidence) -> str:
+    """Canonical report cell: unpadded base64url over canonical UTF-8 JSON."""
+    encoded = base64.urlsafe_b64encode(_canonical_payload_json(evidence)).decode(
+        "ascii"
+    )
+    return PAYLOAD_EVIDENCE_PREFIX + encoded.rstrip("=")
+
+
+def _repo_relative_target(value: str) -> bool:
+    if (
+        not value
+        or value in (".", "..")
+        or "\\" in value
+        or any(ord(character) < 32 or character == "`" for character in value)
+    ):
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and path.as_posix() == value
+        and all(part not in ("", ".", "..") for part in path.parts)
+    )
+
+
+def decode_probe_payload(cell: str) -> ProbePayloadEvidence:
+    """Decode only the lifecycle's exact v1 representation; reject lookalikes."""
+    rendered = cell.strip()
+    if rendered.startswith("`") or rendered.endswith("`"):
+        if not (rendered.startswith("`") and rendered.endswith("`")):
+            raise ValueError("payload has an unmatched Markdown code delimiter")
+        rendered = rendered[1:-1]
+    if not rendered.startswith(PAYLOAD_EVIDENCE_PREFIX):
+        raise ValueError("payload is absent or is not the canonical v1 representation")
+    suffix = rendered.removeprefix(PAYLOAD_EVIDENCE_PREFIX)
+    if not suffix or not re.fullmatch(r"[A-Za-z0-9_-]+", suffix):
+        raise ValueError("payload suffix is not unpadded base64url")
+    if len(suffix) % 4 == 1:
+        raise ValueError("payload suffix has an impossible base64url length")
+    padded = suffix + "=" * (-len(suffix) % 4)
+    try:
+        raw = base64.b64decode(padded, altchars=b"-_", validate=True)
+        decoded_text = raw.decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError) as error:
+        raise ValueError("payload suffix is not canonical UTF-8 base64url") from error
+
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"payload repeats JSON key {key!r}")
+            result[key] = value
+        return result
+
+    try:
+        values = json.loads(decoded_text, object_pairs_hook=unique_object)
+    except (json.JSONDecodeError, ValueError) as error:
+        raise ValueError("payload suffix is not canonical JSON") from error
+    if not isinstance(values, dict) or tuple(values) != PAYLOAD_EVIDENCE_KEYS:
+        raise ValueError(
+            f"payload JSON must carry exactly the ordered keys {PAYLOAD_EVIDENCE_KEYS!r}"
+        )
+    if any(not isinstance(values[key], str) for key in PAYLOAD_EVIDENCE_KEYS):
+        raise ValueError("every payload JSON value must be a string")
+    evidence = ProbePayloadEvidence(
+        target=values["target"],
+        before=values["before"],
+        old=values["old"],
+        new=values["new"],
+        after=values["after"],
+    )
+    try:
+        canonical = _canonical_payload_json(evidence)
+    except UnicodeEncodeError as error:
+        raise ValueError("payload contains a non-UTF-8 Unicode surrogate") from error
+    if raw != canonical or encode_probe_payload(evidence) != rendered:
+        raise ValueError("payload JSON/base64url is not in its one canonical form")
+    if not _repo_relative_target(evidence.target):
+        raise ValueError("payload target is not a safe repository-relative path")
+    if not evidence.payload_old:
+        raise ValueError("derived payload_old is empty")
+    if evidence.payload_old == evidence.payload_new:
+        raise ValueError("the derived replacement does not change bytes")
+    return evidence
+
+
+def replay_payload_errors(
+    evidence: ProbePayloadEvidence, target_bytes: bytes
+) -> list[str]:
+    """Runner text preflight plus the byte replacement it ultimately performs."""
+    try:
+        raw_text = target_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return ["target is not readable UTF-8 text"]
+    content = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    payload_old = evidence.payload_old.decode("utf-8")
+    payload_new = evidence.payload_new.decode("utf-8")
+    text_count = content.count(payload_old)
+    if text_count != 1:
+        return [
+            f"universal-newline payload_old occurs {text_count} times instead of once"
+        ]
+    if content.replace(payload_old, payload_new, 1) == content:
+        return ["universal-newline replacement is inert"]
+    byte_count = target_bytes.count(evidence.payload_old)
+    if byte_count != 1:
+        return [f"byte payload_old occurs {byte_count} times instead of exactly once"]
+    replaced = target_bytes.replace(evidence.payload_old, evidence.payload_new, 1)
+    return (
+        [] if replaced != target_bytes else ["replacement does not change target bytes"]
+    )
+
+
+def rendered_table_cell_is_blank(cell: str) -> bool:
+    """Whether one inline-rendered cell contains only whitespace/format characters.
+
+    Markdown-it performs exactly one context-aware entity decode: entities in prose
+    render once, while code-span entities stay literal. The raw cell remains in
+    ``ReportTable`` for the payload/path decoders.
+    """
+    rendered = "".join(
+        _inline_reader_text(token.children or [], include_code=True)
+        for token in GUARD._COMMONMARK.parseInline(cell)
+        if token.type == "inline"
+    )
+    return all(
+        character.isspace() or unicodedata.category(character) == "Cf"
+        for character in rendered
+    )
+
+
+RENDER_BLANK_CELL_FIXTURES = (
+    "",
+    "&#32;",
+    "&nbsp;",
+    "&#8203;",
+    "&ZeroWidthSpace;",
+    "&#xFEFF;",
+    "&#x200C;",
+    "&shy;",
+    "`\u200b`",
+)
+
+
+def report_section_table(text: str, heading: str) -> ReportTable | None:
+    """A live exact heading followed by one readable Markdown table, or ``None``.
+
+    Reader-invisible code fences, comments, and quotations are discarded through the
+    lifecycle parser before headings are considered.  A prose mention, a later table,
+    a header without its delimiter, or an incomplete row is therefore not a section in
+    the mandated form. Header plus delimiter may carry no data rows; any present data
+    row must have one nonblank value per mandatory column. Each producer decides whether
+    the zero-row form is legal.
+    """
+    section = report_table_match(text, heading)
+    if section is None:
+        return None
+    document, _start, end, match = section
+    if has_detached_table_fragment(document, match, end):
+        return None
+    return validated_report_table(match)
+
+
+@functools.cache
+def mandated_report_columns(skill: Path, anchor: str, heading: str) -> tuple[str, ...]:
+    section = report_template_section(skill, anchor, heading)
+    table = report_section_table(section, heading)
+    if table is None:
+        raise AssertionError(
+            f"{skill}: {heading} has no readable required table in its report template"
+        )
+    return table.columns
+
+
+REPORT_COMMIT_LABEL = {
+    "implementation": "Result commit",
+    "verification": "Commit",
+}
+
+
+def report_result_commit(text: str, role: str) -> str:
+    """The exact full commit the report role declares as its result under test."""
+    label = REPORT_COMMIT_LABEL[role]
+    pattern = re.compile(
+        rf"^\s*(?:[-*]\s+)?\*\*{re.escape(label)}:?\*\*\s*`([0-9a-f]{{40}})`"
+    )
+    matches = [
+        match.group(1)
+        for line in GUARD._visible_lines(text)
+        if (match := pattern.match(line))
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"report must carry exactly one full 40-character {label!r}; got {len(matches)}"
+        )
+    return matches[0]
+
+
+def report_commit_error(record: str, commit: str, *, root: Path = ROOT) -> str | None:
+    """Why a report result commit is not legitimate for that report's history."""
+    object_type = git_output("cat-file", "-t", commit, root=root)
+    if object_type is None or object_type.strip() != "commit":
+        return f"result object {commit} is not an exact commit"
+    head = git_output("rev-parse", "--verify", "HEAD^{commit}", root=root)
+    additions = git_output(
+        "log", "--diff-filter=A", "--format=%H", "--", record, root=root
+    )
+    if head is None or additions is None:
+        return "report history cannot be derived"
+    adding_commits = additions.split()
+    if not adding_commits:
+        if commit != head.strip():
+            return "a staged report must name its clean HEAD as the result commit"
+        return None
+    addition = adding_commits[-1]
+    if git_output("merge-base", "--is-ancestor", addition, "HEAD", root=root) is None:
+        return f"report addition commit {addition} is not reachable from HEAD"
+    if git_output("merge-base", "--is-ancestor", commit, addition, root=root) is None:
+        return (
+            f"result commit {commit} is not an ancestor of report addition {addition}"
+        )
+    return None
+
+
+def git_regular_file_blob(commit: str, target: str, *, root: Path = ROOT) -> bytes:
+    """Read one regular repository file at an exact report result commit."""
+    if git_output("cat-file", "-t", commit, root=root) != "commit\n":
+        raise ValueError(f"result object {commit} is not an exact commit")
+    listed = git_bytes("ls-tree", "-z", commit, "--", f":(literal){target}", root=root)
+    if listed is None:
+        raise ValueError(f"result commit {commit} does not resolve")
+    entries = [entry for entry in listed.split(b"\0") if entry]
+    if len(entries) != 1 or b"\t" not in entries[0]:
+        raise ValueError(f"{target!r} is not one file at result commit {commit}")
+    metadata, raw_path = entries[0].split(b"\t", 1)
+    fields = metadata.split()
+    if (
+        len(fields) != 3
+        or fields[0] not in (b"100644", b"100755")
+        or fields[1] != b"blob"
+    ):
+        raise ValueError(f"{target!r} is not a regular file at result commit {commit}")
+    if raw_path.decode("utf-8") != target:
+        raise ValueError(f"Git resolved a different target path for {target!r}")
+    blob = git_bytes("cat-file", "blob", fields[2].decode("ascii"), root=root)
+    if blob is None:
+        raise ValueError(f"Git could not read {target!r} at result commit {commit}")
+    return blob
+
+
+def _code_cell_value(cell: str) -> str:
+    match = re.fullmatch(r"`([^`\r\n]+)`", cell.strip())
+    if match is None:
+        raise ValueError("Target must be one backtick-quoted repository-relative path")
+    return html.unescape(match.group(1))
+
+
+def report_payload_violations(
+    text: str,
+    role: str,
+    *,
+    record: str | None = None,
+    root: Path = ROOT,
+    blob_reader: Callable[[str, str], bytes] | None = None,
+) -> list[str]:
+    """Every reason a produced report's probe rows are not independently replayable."""
+    skill, anchor = (
+        (START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR)
+        if role == "implementation"
+        else (IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR)
+    )
+    section = report_table_match(text, PROBE_RESULTS_HEADING)
+    table = report_section_table(text, PROBE_RESULTS_HEADING)
+    if table is None:
+        if (
+            section is not None
+            and not section[3].table.rows
+            and has_detached_table_fragment(section[0], section[3], section[2])
+        ):
+            return [
+                "report claims probe evidence but its Probe results table has no row"
+            ]
+        return ["required Probe results table is missing or malformed"]
+    required = mandated_report_columns(skill, anchor, PROBE_RESULTS_HEADING)
+    if table.columns != required:
+        return [
+            "Probe results columns must exactly equal the mandated tuple; "
+            f"expected {required!r}, got {table.columns!r}"
+        ]
+    if not table.rows:
+        if claims_probe_evidence(text):
+            return [
+                "report claims probe evidence but its Probe results table has no row"
+            ]
+        return []
+    target_index = table.columns.index("Target")
+    payload_index = table.columns.index("Payload (old → new)")
+    try:
+        commit = report_result_commit(text, role)
+    except ValueError as error:
+        return [str(error)]
+    if record is not None and (
+        commit_error := report_commit_error(record, commit, root=root)
+    ):
+        return [commit_error]
+    read_blob: Callable[[str, str], bytes]
+    if blob_reader is None:
+
+        def git_blob(sha: str, path: str) -> bytes:
+            return git_regular_file_blob(sha, path, root=root)
+
+        read_blob = git_blob
+    else:
+        read_blob = blob_reader
+    violations: list[str] = []
+    for row_number, row in enumerate(table.rows, start=1):
+        try:
+            target_cell = row[target_index]
+            payload_cell = row[payload_index]
+            if r"\|" in target_cell or r"\|" in payload_cell:
+                raise ValueError(
+                    r"Target/Payload must write a literal pipe as &#124;; \| is forbidden"
+                )
+            target = _code_cell_value(target_cell)
+            evidence = decode_probe_payload(payload_cell)
+            if evidence.target != target:
+                raise ValueError(
+                    f"Target {target!r} does not equal decoded target {evidence.target!r}"
+                )
+            target_bytes = read_blob(commit, target)
+            violations.extend(
+                f"row {row_number}: {error}"
+                for error in replay_payload_errors(evidence, target_bytes)
+            )
+        except ValueError as error:
+            violations.append(f"row {row_number}: {error}")
+    return violations
+
+
+def noncanonical_payload_row_count(text: str) -> int:
+    """Syntactically noncanonical rows, used only to measure immutable baseline."""
+    table = report_section_table(text, PROBE_RESULTS_HEADING)
+    if table is None or "Payload (old → new)" not in table.columns:
+        return 0
+    payload_index = table.columns.index("Payload (old → new)")
+    invalid = 0
+    for row in table.rows:
+        try:
+            decode_probe_payload(row[payload_index])
+        except ValueError:
+            invalid += 1
+    return invalid
+
+
+@dataclass(frozen=True)
+class ProducedSectionContract:
+    role: str
+    pattern: re.Pattern[str]
+    boundary: str
+    heading: str
+    skill: Path
+    anchor: str
+    post_floor: int
+    pre_floor: int
+    pre_violation_floor: int
+
+
+PRODUCED_SECTION_CONTRACTS = (
+    ProducedSectionContract(
+        role="implementation",
+        pattern=IMPLEMENTATION_REPORT_ROLE,
+        boundary="9956742a1028091c56e34ca9a4bcd6b95f1a9c15",
+        heading="## Card walk",
+        skill=START_IMPL_SKILL,
+        anchor=REPORT_TEMPLATE_ANCHOR,
+        post_floor=3,
+        pre_floor=78,
+        pre_violation_floor=78,
+    ),
+    ProducedSectionContract(
+        role="verification",
+        pattern=VERIFICATION_REPORT_ROLE,
+        boundary="4e8deb9ae496a84fd2ce1c55c8105e1f6790d614",
+        heading="## Falsifiability samples",
+        skill=IMPL_VERIFY_SKILL,
+        anchor=VERIFICATION_TEMPLATE_ANCHOR,
+        post_floor=5,
+        pre_floor=83,
+        pre_violation_floor=83,
+    ),
+)
+
+
+TABLE_BARRIER_FIXTURES = (
+    ("comment", "<!-- barrier -->\n"),
+    ("fence", "```text\nbarrier\n```\n"),
+    ("HTML", "<script>\nbarrier\n</script>\n"),
+    ("pre", "<pre>\nbarrier\n</pre>\n"),
+)
+
+DETACHED_TABLE_BARRIER_FIXTURES = (("blank", "\n"), *TABLE_BARRIER_FIXTURES)
+
+
+IMPLEMENTATION_SECTION_BOUNDARY_WITNESS = (
+    "docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-"
+    "20260819-1526-impl-report-20260819-2213.md"
+)
+
+
+def produced_section_violates(text: str, contract: ProducedSectionContract) -> bool:
+    table = report_section_table(text, contract.heading)
+    if table is None:
+        return True
+    required = mandated_report_columns(
+        contract.skill, contract.anchor, contract.heading
+    )
+    if table.columns != required:
+        return True
+    if table.rows:
+        return False
+    return contract.heading != "## Card walk"
+
+
+def _synthetic_probe_report(
+    role: str,
+    payload: str,
+    *,
+    target: str = "src/example.py",
+    commit: str = "a" * 40,
+) -> str:
+    label = REPORT_COMMIT_LABEL[role]
+    return (
+        f"- **{label}:** `{commit}`\n\n"
+        f"{PROBE_RESULTS_HEADING}\n\n"
+        "| Probe | Card | Target | Payload (old → new) | Command | Verdict | "
+        "Reddened (set difference) |\n"
+        "|-------|------|--------|----------------------|---------|---------|"
+        "---------------------------|\n"
+        f"| `PROBE-01` | `g.md#IMPL-01` | `{target}` | `{payload}` | `cmd` | "
+        "match | `test_x` |\n"
+    )
+
+
+def _empty_probe_report() -> str:
+    """The binding no-formal-probe protocol: seven columns and no data row."""
+    return (
+        f"{PROBE_RESULTS_HEADING}\n\n"
+        "| Probe | Card | Target | Payload (old → new) | Command | Verdict | "
+        "Reddened (set difference) |\n"
+        "|-------|------|--------|----------------------|---------|---------|"
+        "---------------------------|\n"
+    )
+
+
+def _test_git(root: Path, *args: str) -> str:
+    """Run Git in a disposable test repository with deterministic identity."""
+    done = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_AUTHOR_NAME": "Report Contract Test",
+            "GIT_AUTHOR_EMAIL": "report-contract@example.invalid",
+            "GIT_COMMITTER_NAME": "Report Contract Test",
+            "GIT_COMMITTER_EMAIL": "report-contract@example.invalid",
+        },
+    )
+    return done.stdout.strip()
+
+
+def _init_test_git_repository(root: Path) -> str:
+    _test_git(root, "init", "-q")
+    (root / "README.md").write_text("fixture\n", encoding="utf-8")
+    _test_git(root, "add", "README.md")
+    _test_git(root, "commit", "-q", "-m", "fixture")
+    return _test_git(root, "rev-parse", "HEAD")
+
+
+class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
+    """IMPL-01: canonical payloads round-trip and every post-rule row replays."""
+
+    def test_policy_and_both_templates_project_one_canonical_representation(
+        self,
+    ) -> None:
+        lifecycle = LIFECYCLE_CONTRACT.read_text(encoding="utf-8")
+        self.assertEqual(lifecycle.count(PAYLOAD_EVIDENCE_PREFIX), 1)
+        self.assertIn("use exact seven", lifecycle)
+        self.assertIn("zero rows = no claim/evidence; prose claim fails", lifecycle)
+        self.assertIn("entity-blank cells fail", lifecycle)
+        for role, skill, anchor in (
+            ("implementation", START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR),
+            ("verification", IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR),
+        ):
+            with self.subTest(role=role):
+                template = report_template_block(skill, anchor)
+                self.assertEqual(template.count(PAYLOAD_EVIDENCE_PREFIX), 1)
+                self.assertIn("exact seven shown columns/order", template)
+                self.assertIn(
+                    "Zero rows mean no claim/evidence; contrary prose fails", template
+                )
+                self.assertIn("entity-blank cells fail", template)
+                table = report_section_table(template, PROBE_RESULTS_HEADING)
+                self.assertIsNotNone(table)
+                assert table is not None
+                target = _code_cell_value(table.rows[0][table.columns.index("Target")])
+                evidence = decode_probe_payload(
+                    table.rows[0][table.columns.index("Payload (old → new)")]
+                )
+                self.assertEqual(evidence.target, target)
+
+    def test_multiline_and_literal_table_delimiter_round_trip_exactly(self) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/example.py",
+            before="alpha\n",
+            old="left|right\nsecond line",
+            new="left\nright|replacement",
+            after="\nomega",
+        )
+        encoded = encode_probe_payload(evidence)
+        self.assertNotIn("|", encoded)
+        self.assertNotIn("\n", encoded)
+        self.assertEqual(decode_probe_payload(f"`{encoded}`"), evidence)
+        self.assertEqual(
+            decode_probe_payload(encoded).payload_old,
+            b"alpha\nleft|right\nsecond line\nomega",
+        )
+
+    def test_duplicate_atomic_old_is_replayable_only_with_unique_context(self) -> None:
+        target = b"one: value\ntwo: value\n"
+        contextual = ProbePayloadEvidence(
+            target="src/example.py",
+            before="one: ",
+            old="value",
+            new="changed",
+            after="\ntwo: value\n",
+        )
+        ambiguous = ProbePayloadEvidence(
+            target="src/example.py", before="", old="value", new="changed", after=""
+        )
+        self.assertEqual(target.count(contextual.old.encode()), 2)
+        self.assertEqual(replay_payload_errors(contextual, target), [])
+        self.assertIn("occurs 2 times", replay_payload_errors(ambiguous, target)[0])
+
+    def test_payload_old_absent_from_the_target_is_a_direct_failure(self) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/example.py", before="", old="missing", new="new", after=""
+        )
+        errors = replay_payload_errors(evidence, b"present only\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("occurs 0 times", errors[0])
+
+    def test_crlf_and_non_utf8_preflight_agrees_with_the_runner(self) -> None:
+        crlf_bytes = b"before\r\nold\r\nafter"
+        crlf_evidence = ProbePayloadEvidence(
+            target="src/example.py",
+            before="before\r\n",
+            old="old",
+            new="new",
+            after="\r\nafter",
+        )
+        crlf_probe = RunnerProbe(
+            probe_id="P-CRLF",
+            target_path=crlf_evidence.target,
+            payload_old=crlf_evidence.payload_old.decode("utf-8"),
+            payload_new=crlf_evidence.payload_new.decode("utf-8"),
+            command="python3 -m unittest",
+            predicted=(),
+            green_control="newline preflight fixture",
+        )
+        normalized = crlf_bytes.decode("utf-8").replace("\r\n", "\n")
+        self.assertNotEqual(
+            runner_validate_probe_content(crlf_probe, normalized, set()), []
+        )
+        self.assertNotEqual(replay_payload_errors(crlf_evidence, crlf_bytes), [])
+
+        lf_evidence = ProbePayloadEvidence(
+            target="src/example.py",
+            before="before\n",
+            old="old",
+            new="new",
+            after="\nafter",
+        )
+        lf_probe = RunnerProbe(
+            probe_id="P-LF",
+            target_path=lf_evidence.target,
+            payload_old=lf_evidence.payload_old.decode("utf-8"),
+            payload_new=lf_evidence.payload_new.decode("utf-8"),
+            command="python3 -m unittest",
+            predicted=(),
+            green_control="newline preflight fixture",
+        )
+        self.assertEqual(runner_validate_probe_content(lf_probe, normalized, set()), [])
+        self.assertEqual(
+            crlf_bytes.replace(lf_evidence.payload_old, lf_evidence.payload_new, 1),
+            crlf_bytes,
+        )
+        self.assertNotEqual(replay_payload_errors(lf_evidence, crlf_bytes), [])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "src" / "example.py"
+            target.parent.mkdir()
+            target.write_bytes(b"\xff")
+            self.assertIn("not readable UTF-8", runner_validate(lf_probe, root)[0])
+            self.assertEqual(
+                replay_payload_errors(lf_evidence, b"\xff"),
+                ["target is not readable UTF-8 text"],
+            )
+
+    def test_target_pipe_entity_decodes_to_the_same_safe_git_path(self) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/a|b.py", before="", old="old", new="new", after=""
+        )
+        report = _synthetic_probe_report(
+            "implementation",
+            encode_probe_payload(evidence),
+            target="src/a&#124;b.py",
+        )
+        table = report_section_table(report, PROBE_RESULTS_HEADING)
+        self.assertIsNotNone(table)
+        assert table is not None
+        self.assertEqual(
+            table.rows[0][table.columns.index("Target")], "`src/a&#124;b.py`"
+        )
+        seen: list[str] = []
+
+        def blob_reader(_commit: str, target: str) -> bytes:
+            seen.append(target)
+            return b"old"
+
+        self.assertEqual(
+            report_payload_violations(
+                report, "implementation", blob_reader=blob_reader
+            ),
+            [],
+        )
+        self.assertEqual(seen, ["src/a|b.py"])
+
+    def test_staged_escaped_pipe_is_rejected_while_entity_target_resolves(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            target = root / "src" / "a|b.py"
+            target.parent.mkdir()
+            target.write_text("old", encoding="utf-8")
+            _test_git(root, "add", "src/a|b.py")
+            _test_git(root, "commit", "-q", "-m", "pipe target")
+            head = _test_git(root, "rev-parse", "HEAD")
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            encoded = encode_probe_payload(
+                ProbePayloadEvidence(
+                    target="src/a|b.py", before="", old="old", new="new", after=""
+                )
+            )
+            variants = (
+                ("entity", "src/a&#124;b.py", encoded, False),
+                ("escaped target", r"src/a\|b.py", encoded, True),
+                ("escaped payload", "src/a&#124;b.py", encoded + r"\|", True),
+            )
+            for shape, rendered_target, rendered_payload, must_fail in variants:
+                report = _synthetic_probe_report(
+                    "implementation",
+                    rendered_payload,
+                    target=rendered_target,
+                    commit=head,
+                )
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(
+                    head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                )
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(shape=shape):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    table = report_section_table(report, PROBE_RESULTS_HEADING)
+                    self.assertIsNotNone(table)
+                    assert table is not None
+                    self.assertEqual(
+                        table.rows[0][table.columns.index("Target")],
+                        f"`{rendered_target}`",
+                    )
+                    violations = report_payload_violations(
+                        post[0][1],
+                        "implementation",
+                        record=record,
+                        root=root,
+                    )
+                    if must_fail:
+                        self.assertIn(r"\| is forbidden", violations[0])
+                    else:
+                        self.assertEqual(violations, [])
+
+    def test_report_subject_floor_is_not_a_payload_row_floor(self) -> None:
+        self.assertIsNone(
+            probe_contract_report_floor_error(0, PROBE_CONTRACT_BOOTSTRAP_HEAD)
+        )
+        self.assertIsNotNone(probe_contract_report_floor_error(0, "b" * 40))
+        self.assertIsNone(probe_contract_report_floor_error(1, "b" * 40))
+
+    def test_empty_probe_table_is_no_claim_but_a_blank_data_row_fails(self) -> None:
+        empty = _empty_probe_report()
+        self.assertFalse(claims_probe_evidence(empty))
+        evidence = ProbePayloadEvidence(
+            target="src/example.py", before="", old="old", new="new", after=""
+        )
+        valid_cells = [
+            "`PROBE-01`",
+            "`g.md#IMPL-01`",
+            "`src/example.py`",
+            f"`{encode_probe_payload(evidence)}`",
+            "`cmd`",
+            "match",
+            "`test_x`",
+        ]
+        for role in REPORT_COMMIT_LABEL:
+            with self.subTest(role=role, shape="empty"):
+                self.assertEqual(report_payload_violations(empty, role), [])
+
+            label = REPORT_COMMIT_LABEL[role]
+            for blank_index in (*range(len(valid_cells)), -1):
+                cells = valid_cells.copy()
+                if blank_index == -1:
+                    cells = [""] * len(cells)
+                else:
+                    cells[blank_index] = ""
+                blank = (
+                    f"- **{label}:** `{'a' * 40}`\n\n"
+                    + empty
+                    + f"| {' | '.join(cells)} |\n"
+                )
+                with self.subTest(role=role, blank_index=blank_index):
+                    self.assertTrue(claims_probe_evidence(blank))
+                    self.assertEqual(
+                        report_payload_violations(
+                            blank,
+                            role,
+                            blob_reader=lambda _commit, _target: b"old",
+                        ),
+                        ["required Probe results table is missing or malformed"],
+                    )
+
+            malformed = empty + "| `PROBE-01` | too few |\n"
+            with self.subTest(role=role, shape="malformed row"):
+                self.assertTrue(claims_probe_evidence(malformed))
+                self.assertEqual(
+                    report_payload_violations(malformed, role),
+                    ["required Probe results table is missing or malformed"],
+                )
+
+        self.assertNotEqual(
+            report_payload_violations("No Probe results section.\n", "implementation"),
+            [],
+        )
+
+    def test_empty_probe_table_rejects_prose_claims_for_both_roles_and_stage(
+        self,
+    ) -> None:
+        expected = [
+            "report claims probe evidence but its Probe results table has no row"
+        ]
+        claims = (
+            "PROBE-77 was recorded.",
+            "~~withdrawn~~ PROBE-77 was recorded.",
+            "`withdrawn\nclaim` PROBE-77 was recorded.",
+            "PROBE&#45;77 was recorded.",
+            "The revert probe was executed.",
+            "The revert **probe** was executed.",
+            "The revert&#32;probe was executed.",
+            "The revert&nbsp;probe was executed.",
+            "The named test reddened.",
+            "The named test redden&#101;d.",
+        )
+        for claim in claims:
+            report = f"{claim}\n\n{_empty_probe_report()}"
+            self.assertTrue(claims_probe_evidence(report))
+            for role in REPORT_COMMIT_LABEL:
+                with self.subTest(claim=claim, role=role):
+                    self.assertEqual(report_payload_violations(report, role), expected)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            report = f"PROBE&#45;77 was recorded.\n\n{_empty_probe_report()}"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            path.write_text(report, encoding="utf-8")
+            _test_git(root, "add", record)
+            corpus = tracked_report_corpus(
+                head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+            )
+            self.assertIsNotNone(corpus)
+            assert corpus is not None
+            post, pre = corpus
+            self.assertEqual(pre, [])
+            self.assertEqual(post, [(record, report)])
+            self.assertEqual(
+                report_payload_violations(
+                    post[0][1], "implementation", record=record, root=root
+                ),
+                expected,
+            )
+
+    def test_claim_detector_ignores_reader_invisible_and_protocol_only_text(
+        self,
+    ) -> None:
+        hidden_claims = (
+            "<!-- PROBE-77 revert probe reddened -->",
+            "~~PROBE-77 revert probe reddened~~",
+            "> PROBE-77 revert probe reddened",
+            "`PROBE-77 revert probe reddened`",
+            "`PROBE&#45;77 revert&#32;probe redden&#101;d`",
+            "`PROBE-77\nstill code`",
+            "`PROBE&#45;77\nstill code`",
+            "```text\nPROBE-77 revert probe reddened\n```",
+            "    PROBE-77 revert probe reddened",
+            '[PROBE-77]: https://example.test "reddened"',
+            '[PROBE&#45;77]: https://example.test "redden&#101;d"',
+            "[visible][PROBE-77]\n\n[PROBE-77]: https://example.test",
+            "PROBE&amp;#45;77 revert&amp;#32;probe redden&amp;#101;d",
+        )
+        for hidden in hidden_claims:
+            report = f"{hidden}\n\n{_empty_probe_report()}"
+            with self.subTest(hidden=hidden):
+                self.assertFalse(claims_probe_evidence(report))
+                for role in REPORT_COMMIT_LABEL:
+                    self.assertEqual(report_payload_violations(report, role), [])
+
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            cells = ["sample"] * len(columns)
+            cells[-1] = "the named test reddened"
+            direct_evidence = (
+                f"{contract.heading}\n\n| {' | '.join(columns)} |\n"
+                f"|{'---|' * len(columns)}\n"
+                f"| {' | '.join(cells)} |\n"
+            )
+            with self.subTest(protocol_table=contract.heading):
+                self.assertFalse(produced_section_violates(direct_evidence, contract))
+                report = f"{_empty_probe_report()}\n{direct_evidence}"
+                self.assertNotIn(
+                    "reddened", reader_visible_probe_claim_text(report).lower()
+                )
+                self.assertFalse(claims_probe_evidence(report))
+                self.assertEqual(report_payload_violations(report, "verification"), [])
+
+        malformed = (
+            "## Falsifiability samples\n\n"
+            "| Not the required columns | Reddened |\n"
+            "|---|---|\n| sample | the named test reddened |\n\n"
+            f"{_empty_probe_report()}"
+        )
+        self.assertTrue(claims_probe_evidence(malformed))
+        self.assertNotEqual(report_payload_violations(malformed, "verification"), [])
+
+    def test_malformed_direct_evidence_tables_do_not_mask_probe_claims(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            valid_cells = ["PROBE-77"] + ["value"] * (len(columns) - 1)
+            variants = {
+                "short": valid_cells[:-1],
+                "blank": valid_cells[:-1] + ["&#32;"],
+                "extra": valid_cells + ["untracked authority"],
+            }
+            for shape, cells in variants.items():
+                direct_evidence = (
+                    f"{contract.heading}\n\n| {' | '.join(columns)} |\n"
+                    f"|{'---|' * len(columns)}\n"
+                    f"| {' | '.join(cells)} |\n"
+                )
+                report = f"{_empty_probe_report()}\n{direct_evidence}"
+                with self.subTest(role=contract.role, shape=shape):
+                    visible = without_non_probe_table_text(
+                        reader_visible_markdown(report)
+                    )
+                    self.assertIn("PROBE-77", "\n".join(visible))
+                    self.assertTrue(produced_section_violates(report, contract))
+                    self.assertTrue(claims_probe_evidence(report))
+                    self.assertEqual(
+                        report_payload_violations(report, contract.role),
+                        [
+                            "report claims probe evidence but its Probe results "
+                            "table has no row"
+                        ],
+                    )
+
+    def test_probe_cells_reject_entity_blank_after_one_decode(self) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/example.py", before="", old="old", new="new", after=""
+        )
+        valid_cells = [
+            "`PROBE-01`",
+            "`g.md#IMPL-01`",
+            "`src/example.py`",
+            f"`{encode_probe_payload(evidence)}`",
+            "`cmd`",
+            "match",
+            "`test_x`",
+        ]
+        for blank in RENDER_BLANK_CELL_FIXTURES:
+            with self.subTest(blank=blank):
+                self.assertTrue(rendered_table_cell_is_blank(blank))
+        for visible in ("&amp;#32;", "&amp;ZeroWidthSpace;", "&#124;"):
+            with self.subTest(visible=visible):
+                self.assertFalse(rendered_table_cell_is_blank(visible))
+        for role, label in REPORT_COMMIT_LABEL.items():
+            for blank in RENDER_BLANK_CELL_FIXTURES:
+                for blank_index in range(len(valid_cells)):
+                    cells = valid_cells.copy()
+                    cells[blank_index] = blank
+                    report = (
+                        f"- **{label}:** `{'a' * 40}`\n\n"
+                        + _empty_probe_report()
+                        + f"| {' | '.join(cells)} |\n"
+                    )
+                    with self.subTest(role=role, blank=blank, blank_index=blank_index):
+                        self.assertEqual(
+                            report_payload_violations(report, role),
+                            ["required Probe results table is missing or malformed"],
+                        )
+
+    def test_named_zero_width_space_flows_through_all_three_report_tables(
+        self,
+    ) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/example.py", before="", old="old", new="new", after=""
+        )
+        cells = [
+            "`PROBE-01`",
+            "`g.md#IMPL-01`",
+            "`src/example.py`",
+            f"`{encode_probe_payload(evidence)}`",
+            "`cmd`",
+            "&ZeroWidthSpace;",
+            "`test_x`",
+        ]
+        for role, label in REPORT_COMMIT_LABEL.items():
+            report = (
+                f"- **{label}:** `{'a' * 40}`\n\n"
+                + _empty_probe_report()
+                + f"| {' | '.join(cells)} |\n"
+            )
+            with self.subTest(role=role):
+                self.assertEqual(
+                    report_payload_violations(report, role),
+                    ["required Probe results table is missing or malformed"],
+                )
+
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            cells = ["value"] * len(columns)
+            cells[0] = "&ZeroWidthSpace;"
+            report = (
+                f"{contract.heading}\n\n| {' | '.join(columns)} |\n"
+                f"|{'---|' * len(columns)}\n"
+                f"| {' | '.join(cells)} |\n"
+            )
+            with self.subTest(role=contract.role):
+                self.assertTrue(produced_section_violates(report, contract))
+
+    def test_summaries_ellipsis_and_flattened_payloads_are_not_canonical(self) -> None:
+        for rendered in (
+            "",
+            "—",
+            "…",
+            "`old` → `new`",
+            "line one line two → replacement",
+            "untracked/probe-spec.json",
+        ):
+            with self.subTest(rendered=rendered), self.assertRaises(ValueError):
+                decode_probe_payload(rendered)
+
+    def test_report_row_uses_its_own_role_commit_and_exact_decoded_target(self) -> None:
+        evidence = ProbePayloadEvidence(
+            target="src/example.py",
+            before="prefix ",
+            old="old",
+            new="new",
+            after=" suffix",
+        )
+        calls: list[tuple[str, str]] = []
+
+        def blob_reader(commit: str, target: str) -> bytes:
+            calls.append((commit, target))
+            return b"prefix old suffix"
+
+        for role in REPORT_COMMIT_LABEL:
+            with self.subTest(role=role):
+                calls.clear()
+                report = _synthetic_probe_report(role, encode_probe_payload(evidence))
+                self.assertEqual(
+                    report_payload_violations(report, role, blob_reader=blob_reader), []
+                )
+                self.assertEqual(calls, [("a" * 40, "src/example.py")])
+
+        mismatch = _synthetic_probe_report(
+            "implementation", encode_probe_payload(evidence), target="src/other.py"
+        )
+        self.assertIn(
+            "does not equal decoded target",
+            report_payload_violations(mismatch, "implementation")[0],
+        )
+
+    def test_omitted_or_ambiguous_representation_fails_a_probe_row(self) -> None:
+        omitted = _synthetic_probe_report("implementation", "…")
+        self.assertIn(
+            "not the canonical", report_payload_violations(omitted, "implementation")[0]
+        )
+        ambiguous = ProbePayloadEvidence(
+            target="src/example.py", before="", old="same", new="new", after=""
+        )
+        report = _synthetic_probe_report(
+            "implementation", encode_probe_payload(ambiguous)
+        )
+        violations = report_payload_violations(
+            report, "implementation", blob_reader=lambda _commit, _target: b"same same"
+        )
+        self.assertIn("occurs 2 times", violations[0])
+
+    def test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit(
+        self,
+    ) -> None:
+        post_reports: list[tuple[str, str, str]] = []
+        pre_reports: list[tuple[str, str]] = []
+        post_implementation_report_count = 0
+        for role, pattern in (
+            ("implementation", IMPLEMENTATION_REPORT_ROLE),
+            ("verification", VERIFICATION_REPORT_ROLE),
+        ):
+            corpus = tracked_report_corpus(PAYLOAD_EVIDENCE_RULE_COMMIT, role=pattern)
+            if corpus is None:
+                self.skipTest("Git report corpus or payload boundary is unavailable")
+            post, pre = corpus
+            if role == "implementation":
+                post_implementation_report_count = len(post)
+            post_reports.extend((record, text, role) for record, text in post)
+            pre_reports.extend(pre)
+        head = git_output("rev-parse", "--verify", "HEAD^{commit}")
+        if head is None:
+            self.skipTest("HEAD cannot be resolved for the payload-report floor")
+        self.assertIsNone(
+            probe_contract_report_floor_error(
+                post_implementation_report_count, head.strip()
+            )
+        )
+        self.assertGreaterEqual(len(pre_reports), PRE_RULE_PROBE_CONTRACT_REPORT_FLOOR)
+        noncanonical = {
+            record
+            for record, text in pre_reports
+            if noncanonical_payload_row_count(text)
+        }
+        self.assertGreaterEqual(
+            len(noncanonical), PRE_RULE_NONCANONICAL_PAYLOAD_REPORT_FLOOR
+        )
+        self.assertGreaterEqual(
+            sum(noncanonical_payload_row_count(text) for _record, text in pre_reports),
+            PRE_RULE_NONCANONICAL_PAYLOAD_ROW_FLOOR,
+        )
+        for record, text, role in post_reports:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    report_payload_violations(text, role, record=record), []
+                )
+
+    def test_payload_boundary_is_ancestral_and_its_witness_would_be_stranded_earlier(
+        self,
+    ) -> None:
+        self.assertIsNotNone(
+            git_output(
+                "merge-base", "--is-ancestor", PAYLOAD_EVIDENCE_RULE_COMMIT, "HEAD"
+            )
+        )
+        at_boundary = paths_added_before(PAYLOAD_EVIDENCE_RULE_COMMIT)
+        before_parent = paths_added_before(f"{PAYLOAD_EVIDENCE_RULE_COMMIT}^")
+        if at_boundary is None or before_parent is None:
+            self.skipTest("payload boundary cannot be resolved from Git")
+        added = at_boundary - before_parent
+        self.assertIn(PAYLOAD_BOUNDARY_WITNESS, added)
+        witness = (ROOT / PAYLOAD_BOUNDARY_WITNESS).read_text(encoding="utf-8")
+        self.assertGreater(noncanonical_payload_row_count(witness), 0)
+
+    def test_index_visible_uncommitted_probe_report_is_post_rule_and_fails_closed(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            target = root / "src" / "example.py"
+            target.parent.mkdir()
+            target.write_text("old", encoding="utf-8")
+            _test_git(root, "add", "src/example.py")
+            _test_git(root, "commit", "-q", "-m", "target")
+            head = _test_git(root, "rev-parse", "HEAD")
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            columns = mandated_probe_columns()
+            cells = (
+                "`PROBE-01`",
+                "`g.md#IMPL-01`",
+                "`src/example.py`",
+                "`…`",
+                "`cmd`",
+                "match",
+                "`test_x`",
+            )
+            variants = {
+                "leading pipe": "| {} |",
+                "three-space indent": "   | {} |",
+                "no leading pipe": "{}",
+            }
+
+            def row(row_format: str, values: tuple[str, ...]) -> str:
+                return row_format.format(" | ".join(values))
+
+            for shape, row_format in variants.items():
+                report = (
+                    f"- **Result commit:** `{head}`\n\n{PROBE_RESULTS_HEADING}\n\n"
+                    f"{row(row_format, columns)}\n"
+                    f"{row(row_format, ('---',) * len(columns))}\n"
+                    f"{row(row_format, cells)}\n"
+                )
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+
+                corpus = tracked_report_corpus(
+                    head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                )
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(shape=shape):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertTrue(probe_results_has_data_row(post[0][1]))
+                    self.assertIsNotNone(
+                        report_section_table(post[0][1], PROBE_RESULTS_HEADING)
+                    )
+                    self.assertNotEqual(
+                        report_payload_violations(
+                            post[0][1],
+                            "implementation",
+                            record=record,
+                            root=root,
+                        ),
+                        [],
+                    )
+
+    def test_staged_reader_barriers_cannot_join_probe_table_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            columns = mandated_probe_columns()
+            header = f"| {' | '.join(columns)} |"
+            delimiter = f"|{'---|' * len(columns)}"
+            payload = encode_probe_payload(
+                ProbePayloadEvidence(
+                    target="src/example.py",
+                    before="",
+                    old="old",
+                    new="new",
+                    after="",
+                )
+            )
+            row = (
+                "| `PROBE-01` | `g.md#IMPL-01` | `src/example.py` | "
+                f"`{payload}` | `cmd` | match | `test_x` |"
+            )
+            expected = {
+                "header/delimiter": [
+                    "required Probe results table is missing or malformed"
+                ],
+                "delimiter/row": [
+                    "report claims probe evidence but its Probe results table has no row"
+                ],
+            }
+            reports: dict[tuple[str, str], str] = {}
+            for barrier_name, barrier in TABLE_BARRIER_FIXTURES:
+                for position in expected:
+                    if position == "header/delimiter":
+                        table = f"{header}\n{barrier}{delimiter}\n{row}\n"
+                    else:
+                        table = f"{header}\n{delimiter}\n{barrier}{row}\n"
+                    report = (
+                        f"- **Result commit:** `{head}`\n\n"
+                        f"{PROBE_RESULTS_HEADING}\n\n{table}"
+                    )
+                    reports[(barrier_name, position)] = report
+                    with self.subTest(barrier=barrier_name, position=position):
+                        self.assertFalse(probe_results_has_data_row(report))
+                        self.assertEqual(
+                            report_payload_violations(report, "implementation"),
+                            expected[position],
+                        )
+            staged_cases = (
+                ("comment", "delimiter/row"),
+                ("fence", "header/delimiter"),
+            )
+            for barrier_name, position in staged_cases:
+                report = reports[(barrier_name, position)]
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(
+                    head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                )
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(staged=barrier_name, position=position):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertEqual(
+                        report_payload_violations(
+                            post[0][1],
+                            "implementation",
+                            record=record,
+                            root=root,
+                        ),
+                        expected[position],
+                    )
+
+    def test_staged_probe_table_rejects_duplicate_or_extra_authority_columns(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            target = root / "src" / "example.py"
+            target.parent.mkdir()
+            target.write_text("old", encoding="utf-8")
+            _test_git(root, "add", "src/example.py")
+            _test_git(root, "commit", "-q", "-m", "target")
+            head = _test_git(root, "rev-parse", "HEAD")
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            (root / "probe-spec.json").write_text("{}\n", encoding="utf-8")
+            self.assertEqual(
+                git_output("ls-files", "--", "probe-spec.json", root=root), ""
+            )
+            required = mandated_report_columns(
+                START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR, PROBE_RESULTS_HEADING
+            )
+            encoded = encode_probe_payload(
+                ProbePayloadEvidence(
+                    target="src/example.py",
+                    before="",
+                    old="old",
+                    new="new",
+                    after="",
+                )
+            )
+            values = {
+                "Probe": "`PROBE-01`",
+                "Card": "`g.md#IMPL-01`",
+                "Target": "`src/example.py`",
+                "Payload (old → new)": f"`{encoded}`",
+                "Command": "`cmd`",
+                "Verdict": "match",
+                "Reddened (set difference)": "`test_x`",
+                "Spec authority": "`probe-spec.json`",
+            }
+            variants = (
+                (
+                    "duplicate payload",
+                    required[:4] + ("Payload (old → new)",) + required[4:],
+                ),
+                ("untracked extra authority", required + ("Spec authority",)),
+            )
+            for shape, columns in variants:
+                report = (
+                    f"- **Result commit:** `{head}`\n\n{PROBE_RESULTS_HEADING}\n\n"
+                    f"| {' | '.join(columns)} |\n"
+                    f"|{'---|' * len(columns)}\n"
+                    f"| {' | '.join(values[column] for column in columns)} |\n"
+                )
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(
+                    head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                )
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(shape=shape):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    violations = report_payload_violations(
+                        post[0][1],
+                        "implementation",
+                        record=record,
+                        root=root,
+                    )
+                    self.assertNotEqual(violations, [])
+                    self.assertIn(
+                        "must exactly equal the mandated tuple",
+                        violations[0],
+                    )
+
+    def test_second_probe_table_is_rejected_for_both_roles_and_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            target = root / "src" / "example.py"
+            target.parent.mkdir()
+            target.write_text("old", encoding="utf-8")
+            _test_git(root, "add", "src/example.py")
+            _test_git(root, "commit", "-q", "-m", "target")
+            head = _test_git(root, "rev-parse", "HEAD")
+            encoded = encode_probe_payload(
+                ProbePayloadEvidence(
+                    target="src/example.py",
+                    before="",
+                    old="old",
+                    new="new",
+                    after="",
+                )
+            )
+            columns = mandated_probe_columns()
+            second_table = (
+                f"| {' | '.join(columns)} |\n"
+                f"|{'---|' * len(columns)}\n"
+                "| `PROBE-02` | `g.md#IMPL-01` | `src/example.py` | `…` | "
+                "`cmd` | match | `test_y` |\n"
+            )
+            roles = (
+                ("implementation", IMPLEMENTATION_REPORT_ROLE, "impl"),
+                ("verification", VERIFICATION_REPORT_ROLE, "verify"),
+            )
+            for role, pattern, suffix in roles:
+                report = (
+                    _synthetic_probe_report(role, encoded, commit=head)
+                    + "\n"
+                    + second_table
+                )
+                document = reader_visible_markdown(report)
+                bounds = exact_h2_section_bounds(
+                    document.visible, PROBE_RESULTS_HEADING
+                )
+                self.assertIsNotNone(bounds)
+                assert bounds is not None
+                record = f"docs/impl-guides/staged-{suffix}-report-20990101-0000.md"
+                path = root / record
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(head, role=pattern, root=root)
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(role=role):
+                    self.assertEqual(len(markdown_table_matches(document, *bounds)), 2)
+                    self.assertIsNone(markdown_table_match(document, *bounds))
+                    self.assertIsNone(
+                        report_section_table(report, PROBE_RESULTS_HEADING)
+                    )
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertEqual(
+                        report_payload_violations(
+                            post[0][1], role, record=record, root=root
+                        ),
+                        ["required Probe results table is missing or malformed"],
+                    )
+
+    def test_detached_probe_fragments_fail_after_empty_or_valid_table_and_stage(
+        self,
+    ) -> None:
+        encoded = encode_probe_payload(
+            ProbePayloadEvidence(
+                target="src/example.py",
+                before="",
+                old="old",
+                new="new",
+                after="",
+            )
+        )
+        required_width = len(mandated_probe_columns())
+        cardinalities = (1, 2, required_width, required_width + 1)
+        roles = (
+            ("implementation", IMPLEMENTATION_REPORT_ROLE, "impl"),
+            ("verification", VERIFICATION_REPORT_ROLE, "verify"),
+        )
+        for role, _pattern, _suffix in roles:
+            label = REPORT_COMMIT_LABEL[role]
+            accepted = (
+                (
+                    "empty",
+                    f"- **{label}:** `{'a' * 40}`\n\n{_empty_probe_report()}",
+                ),
+                ("valid", _synthetic_probe_report(role, encoded)),
+            )
+            for first_shape, base in accepted:
+                expected = (
+                    "report claims probe evidence but its Probe results table has no "
+                    "row"
+                    if first_shape == "empty"
+                    else "required Probe results table is missing or malformed"
+                )
+                for width in cardinalities:
+                    cells = " | ".join(f"value-{index}" for index in range(width))
+                    row_forms = [("outer", f"| {cells} |")]
+                    if width > 1:
+                        row_forms.append(("no outer", cells))
+                    for outer, raw_row in row_forms:
+                        for indentation in range(4):
+                            row = " " * indentation + raw_row
+                            for (
+                                barrier_name,
+                                barrier,
+                            ) in DETACHED_TABLE_BARRIER_FIXTURES:
+                                report = f"{base}\n{barrier}{row}\n"
+                                with self.subTest(
+                                    role=role,
+                                    first=first_shape,
+                                    width=width,
+                                    outer=outer,
+                                    indentation=indentation,
+                                    barrier=barrier_name,
+                                ):
+                                    self.assertIsNone(
+                                        report_section_table(
+                                            report, PROBE_RESULTS_HEADING
+                                        )
+                                    )
+                                    self.assertTrue(claims_probe_evidence(report))
+                                    self.assertEqual(
+                                        report_payload_violations(
+                                            report,
+                                            role,
+                                            blob_reader=lambda _commit, _target: b"old",
+                                        ),
+                                        [expected],
+                                    )
+
+        for role, pattern, suffix in roles:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                head = _init_test_git_repository(root)
+                record = f"docs/impl-guides/staged-{suffix}-report-20990101-0000.md"
+                report = (
+                    f"- **{REPORT_COMMIT_LABEL[role]}:** `{head}`\n\n"
+                    f"{_empty_probe_report()}\n<pre>\nbarrier\n</pre>\n"
+                    "   value-0 | value-1\n"
+                )
+                path = root / record
+                path.parent.mkdir(parents=True)
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(head, role=pattern, root=root)
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(staged_role=role):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertEqual(
+                        report_payload_violations(
+                            post[0][1], role, record=record, root=root
+                        ),
+                        [
+                            "report claims probe evidence but its Probe results table "
+                            "has no row"
+                        ],
+                    )
+
+    def test_non_table_prose_after_probe_scaffold_remains_legal(self) -> None:
+        report = (
+            f"{_empty_probe_report()}\n"
+            "Ordinary explanatory prose remains legal.\n"
+            "A literal `|` and an escaped \\| remain prose, not detached rows.\n"
+            "An entity &#124; remains prose, and so does indented code:\n"
+            "    code | stays code\n"
+        )
+        self.assertIsNotNone(report_section_table(report, PROBE_RESULTS_HEADING))
+        self.assertFalse(claims_probe_evidence(report))
+        for role in REPORT_COMMIT_LABEL:
+            with self.subTest(role=role):
+                self.assertEqual(report_payload_violations(report, role), [])
+
+    def test_one_to_six_backslashes_before_pipe_remain_probe_prose(self) -> None:
+        for slash_count in range(1, 7):
+            slashes = "\\" * slash_count
+            prose = f"slash-run-{slash_count} {slashes}| remains prose."
+            report = f"{_empty_probe_report()}\n{prose}\n"
+            with self.subTest(slash_count=slash_count):
+                self.assertEqual(len(markdown_table_cells(prose)), 1)
+                self.assertIsNone(detached_table_row_cells(prose))
+                self.assertIsNotNone(
+                    report_section_table(report, PROBE_RESULTS_HEADING)
+                )
+                self.assertFalse(claims_probe_evidence(report))
+                for role in REPORT_COMMIT_LABEL:
+                    self.assertEqual(report_payload_violations(report, role), [])
+
+
+class IndexBackedReportCorpusTests(unittest.TestCase):
+    """The stage-0 blob is content authority; worktree surrogates cannot bypass it."""
+
+    def test_malformed_staged_bytes_survive_copy_deletion_and_symlink_surrogates(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            staged_bad = (
+                "Prose mentions `## Card walk`; the actual section is absent.\n"
+            )
+            path.write_text(staged_bad, encoding="utf-8")
+            _test_git(root, "add", record)
+
+            columns = mandated_report_columns(
+                START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR, "## Card walk"
+            )
+            compliant = (
+                "## Card walk\n\n"
+                f"| {' | '.join(columns)} |\n"
+                f"|{'---|' * len(columns)}\n"
+                f"| {' | '.join('value' for _ in columns)} |\n"
+            )
+            contract = PRODUCED_SECTION_CONTRACTS[0]
+            for surrogate in ("compliant copy", "deletion", "symlink"):
+                with self.subTest(surrogate=surrogate):
+                    if path.exists() or path.is_symlink():
+                        path.unlink()
+                    if surrogate == "compliant copy":
+                        path.write_text(compliant, encoding="utf-8")
+                    elif surrogate == "symlink":
+                        path.symlink_to(root / "README.md")
+                    corpus = tracked_report_corpus(
+                        head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                    )
+                    self.assertIsNotNone(corpus)
+                    assert corpus is not None
+                    post, pre = corpus
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, staged_bad)])
+                    self.assertTrue(produced_section_violates(post[0][1], contract))
+
+    def test_index_reader_refuses_missing_unmerged_symlink_gitlink_and_non_utf8(
+        self,
+    ) -> None:
+        record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+        oid = "a" * 40
+        invalid: tuple[dict[str, list[IndexEntry]], ...] = (
+            {},
+            {
+                record: [
+                    IndexEntry("100644", oid, 1, record),
+                    IndexEntry("100644", "b" * 40, 2, record),
+                ]
+            },
+            {record: [IndexEntry("120000", oid, 0, record)]},
+            {record: [IndexEntry("160000", oid, 0, record)]},
+        )
+        for entries in invalid:
+            with self.subTest(entries=entries), self.assertRaises(AssertionError):
+                indexed_report_texts([record], entries, lambda _oid: b"valid")
+        regular = {record: [IndexEntry("100644", oid, 0, record)]}
+        with self.assertRaisesRegex(AssertionError, "not UTF-8"):
+            indexed_report_texts([record], regular, lambda _oid: b"\xff")
+
+    def test_tree_and_unreachable_commit_objects_are_rejected(self) -> None:
+        tree = git_output("rev-parse", "HEAD^{tree}")
+        self.assertIsNotNone(tree)
+        assert tree is not None
+        tree = tree.strip()
+        staged_record = "docs/impl-guides/staged-impl-report-20990101-0000.md"
+        self.assertIn(
+            "not an exact commit", report_commit_error(staged_record, tree) or ""
+        )
+        with self.assertRaisesRegex(ValueError, "not an exact commit"):
+            git_regular_file_blob(tree, "README.md")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            record = "docs/impl-guides/committed-impl-report-20990101-0000.md"
+            report = root / record
+            report.parent.mkdir(parents=True)
+            report.write_text("report\n", encoding="utf-8")
+            _test_git(root, "add", record)
+            _test_git(root, "commit", "-q", "-m", "report")
+            tree = _test_git(root, "write-tree")
+            unrelated = _test_git(root, "commit-tree", tree, "-m", "unrelated")
+            error = report_commit_error(record, unrelated, root=root)
+            self.assertIsNotNone(error)
+            self.assertIn("not an ancestor", error or "")
+            error = report_commit_error(staged_record, unrelated, root=root)
+            self.assertIn("must name its clean HEAD", error or "")
+
+    def test_git_readers_ignore_replacement_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            tree = _test_git(root, "write-tree")
+            replacement = _test_git(root, "commit-tree", tree, "-m", "replacement")
+            _test_git(root, "replace", head, replacement)
+            subject = git_output("show", "-s", "--format=%s", "HEAD", root=root)
+            self.assertEqual(subject, "fixture\n")
+
+
+class ProducedReportSectionContractTests(unittest.TestCase):
+    """IMPL-02: produced reports carry live headings and their mandated tables."""
+
+    def test_parser_rejects_prose_and_incomplete_tables_but_accepts_the_mandated_form(
+        self,
+    ) -> None:
+        contract = PRODUCED_SECTION_CONTRACTS[0]
+        columns = mandated_report_columns(
+            contract.skill, contract.anchor, contract.heading
+        )
+        table = (
+            f"| {' | '.join(columns)} |\n"
+            f"|{'---|' * len(columns)}\n"
+            f"| {' | '.join('value' for _ in columns)} |\n"
+        )
+        prose = f"The report discusses `{contract.heading}` but emits no section.\n\n{table}"
+        heading_only = f"{contract.heading}\n\nNo table was recorded.\n"
+        pipe_prose = f"{contract.heading}\n\nThis | is prose\nnot a delimiter\n"
+        incomplete = f"{contract.heading}\n\n| {columns[0]} |\n|---|\n| value |\n"
+        valid = f"{contract.heading}\n\n{table}"
+        self.assertTrue(produced_section_violates(heading_only, contract))
+        self.assertTrue(produced_section_violates(pipe_prose, contract))
+        self.assertTrue(produced_section_violates(prose, contract))
+        self.assertTrue(produced_section_violates(incomplete, contract))
+        self.assertFalse(produced_section_violates(valid, contract))
+
+    def test_empty_card_walk_is_legal_but_empty_verification_samples_are_not(
+        self,
+    ) -> None:
+        """Only Card walk defines header+delimiter as the explicit zero-bullet form."""
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            empty = (
+                f"{contract.heading}\n\n| {' | '.join(columns)} |\n"
+                f"|{'---|' * len(columns)}\n"
+            )
+            with self.subTest(role=contract.role):
+                self.assertEqual(
+                    produced_section_violates(empty, contract),
+                    contract.role == "verification",
+                )
+
+    def test_every_mandatory_data_cell_rejects_raw_or_entity_blank_for_both_roles(
+        self,
+    ) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            for blank in RENDER_BLANK_CELL_FIXTURES:
+                for blank_index in (*range(len(columns)), -1):
+                    cells = ["value"] * len(columns)
+                    if blank_index == -1:
+                        cells = [blank] * len(columns)
+                    else:
+                        cells[blank_index] = blank
+                    report = (
+                        f"{contract.heading}\n\n| {' | '.join(columns)} |\n"
+                        f"|{'---|' * len(columns)}\n"
+                        f"| {' | '.join(cells)} |\n"
+                    )
+                    with self.subTest(
+                        role=contract.role,
+                        blank=blank,
+                        blank_index=blank_index,
+                    ):
+                        self.assertTrue(produced_section_violates(report, contract))
+
+    def test_indented_entity_blank_rows_are_seen_then_rejected_for_both_roles(
+        self,
+    ) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            cells = ["value"] * len(columns)
+            cells[0] = "&ZeroWidthSpace;"
+            report = (
+                f"{contract.heading}\n\n"
+                f"   | {' | '.join(columns)} |\n"
+                f"   |{'---|' * len(columns)}\n"
+                f"   | {' | '.join(cells)} |\n"
+            )
+            document = reader_visible_markdown(report)
+            bounds = exact_h2_section_bounds(document.visible, contract.heading)
+            self.assertIsNotNone(bounds)
+            assert bounds is not None
+            match = markdown_table_match(document, *bounds)
+            with self.subTest(role=contract.role):
+                self.assertIsNotNone(match)
+                assert match is not None
+                self.assertEqual(len(match.table.rows), 1)
+                self.assertEqual(match.table.rows[0][0], "&ZeroWidthSpace;")
+                self.assertIsNone(report_section_table(report, contract.heading))
+                self.assertTrue(produced_section_violates(report, contract))
+
+    def test_detached_fragments_fail_after_accepted_tables_for_both_roles_and_stage(
+        self,
+    ) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            header = f"| {' | '.join(columns)} |\n|{'---|' * len(columns)}\n"
+            accepted = [("valid", header + f"| {' | '.join(columns)} |\n")]
+            if contract.heading == "## Card walk":
+                accepted.append(("empty", header))
+            for first_shape, table in accepted:
+                for width in (1, 2, len(columns), len(columns) + 1):
+                    cells = " | ".join(f"value-{index}" for index in range(width))
+                    row_forms = [("outer", f"| {cells} |")]
+                    if width > 1:
+                        row_forms.append(("no outer", cells))
+                    for outer, raw_row in row_forms:
+                        for indentation in range(4):
+                            row = " " * indentation + raw_row
+                            for (
+                                barrier_name,
+                                barrier,
+                            ) in DETACHED_TABLE_BARRIER_FIXTURES:
+                                report = (
+                                    f"{contract.heading}\n\n{table}\n{barrier}{row}\n"
+                                )
+                                with self.subTest(
+                                    role=contract.role,
+                                    first=first_shape,
+                                    width=width,
+                                    outer=outer,
+                                    indentation=indentation,
+                                    barrier=barrier_name,
+                                ):
+                                    self.assertIsNone(
+                                        report_section_table(report, contract.heading)
+                                    )
+                                    self.assertTrue(
+                                        produced_section_violates(report, contract)
+                                    )
+
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                head = _init_test_git_repository(root)
+                suffix = "impl" if contract.role == "implementation" else "verify"
+                record = f"docs/impl-guides/staged-{suffix}-report-20990101-0000.md"
+                if contract.role == "implementation":
+                    accepted_table = header
+                    barrier = "<!-- barrier -->\n"
+                    detached = "   value-0 | value-1\n"
+                else:
+                    accepted_table = header + f"| {' | '.join(columns)} |\n"
+                    barrier = "```text\nbarrier\n```\n"
+                    detached = (
+                        "| "
+                        + " | ".join(
+                            f"value-{index}" for index in range(len(columns) + 1)
+                        )
+                        + " |\n"
+                    )
+                report = f"{contract.heading}\n\n{accepted_table}\n{barrier}{detached}"
+                path = root / record
+                path.parent.mkdir(parents=True)
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(head, role=contract.pattern, root=root)
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(staged_role=contract.role):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertTrue(produced_section_violates(post[0][1], contract))
+
+    def test_non_table_prose_after_produced_table_remains_legal(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            table = f"| {' | '.join(columns)} |\n|{'---|' * len(columns)}\n"
+            if contract.role == "verification":
+                table += f"| {' | '.join(columns)} |\n"
+            report = (
+                f"{contract.heading}\n\n{table}\n"
+                "Ordinary explanatory prose remains legal.\n"
+                "A literal `|` and an escaped \\| remain prose, not detached rows.\n"
+                "An entity &#124; remains prose, and so does indented code:\n"
+                "    code | stays code\n"
+            )
+            with self.subTest(role=contract.role):
+                self.assertIsNotNone(report_section_table(report, contract.heading))
+                self.assertFalse(produced_section_violates(report, contract))
+
+    def test_one_to_six_backslashes_before_pipe_remain_produced_prose(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            columns = mandated_report_columns(
+                contract.skill, contract.anchor, contract.heading
+            )
+            table = f"| {' | '.join(columns)} |\n|{'---|' * len(columns)}\n"
+            if contract.role == "verification":
+                table += f"| {' | '.join(columns)} |\n"
+            for slash_count in range(1, 7):
+                slashes = "\\" * slash_count
+                prose = f"slash-run-{slash_count} {slashes}| remains prose."
+                report = f"{contract.heading}\n\n{table}\n{prose}\n"
+                with self.subTest(role=contract.role, slash_count=slash_count):
+                    self.assertEqual(len(markdown_table_cells(prose)), 1)
+                    self.assertIsNone(detached_table_row_cells(prose))
+                    self.assertIsNotNone(report_section_table(report, contract.heading))
+                    self.assertFalse(produced_section_violates(report, contract))
+
+    def test_each_role_has_a_nonvacuous_clean_post_rule_corpus(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            with self.subTest(role=contract.role):
+                corpus = tracked_report_corpus(contract.boundary, role=contract.pattern)
+                if corpus is None:
+                    self.skipTest(f"{contract.role} structure boundary is unavailable")
+                post, _ = corpus
+                self.assertGreaterEqual(len(post), contract.post_floor)
+                violations = {
+                    record
+                    for record, text in post
+                    if produced_section_violates(text, contract)
+                }
+                self.assertEqual(violations, set())
+
+    def test_pre_rule_reports_are_baseline_not_illegal_rewrite_targets(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            with self.subTest(role=contract.role):
+                corpus = tracked_report_corpus(contract.boundary, role=contract.pattern)
+                if corpus is None:
+                    self.skipTest(f"{contract.role} structure boundary is unavailable")
+                post, pre = corpus
+                self.assertGreaterEqual(len(pre), contract.pre_floor)
+                violations = {
+                    record
+                    for record, text in pre
+                    if produced_section_violates(text, contract)
+                }
+                self.assertGreaterEqual(len(violations), contract.pre_violation_floor)
+                self.assertTrue(
+                    all(
+                        not produced_section_violates(text, contract)
+                        for _record, text in post
+                    )
+                )
+
+    def test_implementation_boundary_is_the_commit_adding_the_latest_missing_section(
+        self,
+    ) -> None:
+        contract = PRODUCED_SECTION_CONTRACTS[0]
+        self.assertIsNotNone(
+            git_output("merge-base", "--is-ancestor", contract.boundary, "HEAD")
+        )
+        at_boundary = paths_added_before(contract.boundary)
+        before_parent = paths_added_before(f"{contract.boundary}^")
+        if at_boundary is None or before_parent is None:
+            self.skipTest("implementation structure boundary is unavailable")
+        self.assertIn(
+            IMPLEMENTATION_SECTION_BOUNDARY_WITNESS, at_boundary - before_parent
+        )
+        witness = (ROOT / IMPLEMENTATION_SECTION_BOUNDARY_WITNESS).read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(produced_section_violates(witness, contract))
+
+    def test_verification_boundary_is_the_commit_introducing_its_template_section(
+        self,
+    ) -> None:
+        contract = PRODUCED_SECTION_CONTRACTS[1]
+        self.assertIsNotNone(
+            git_output("merge-base", "--is-ancestor", contract.boundary, "HEAD")
+        )
+        current = git_output("show", f"{contract.boundary}:impl-verify/SKILL.md")
+        parent = git_output("show", f"{contract.boundary}^:impl-verify/SKILL.md")
+        if current is None or parent is None:
+            self.skipTest("verification structure boundary is unavailable")
+        header = "| Card | `A` | Sampled | Mutation (old → new) |"
+        self.assertIn(contract.heading, current)
+        self.assertIn(header, current)
+        self.assertNotIn(contract.heading, parent)
+
+    def test_staged_reader_barriers_cannot_join_produced_report_rows(self) -> None:
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                head = _init_test_git_repository(root)
+                suffix = "impl" if contract.role == "implementation" else "verify"
+                record = f"docs/impl-guides/staged-{suffix}-report-20990101-0000.md"
+                path = root / record
+                path.parent.mkdir(parents=True)
+                columns = mandated_report_columns(
+                    contract.skill, contract.anchor, contract.heading
+                )
+                header = f"| {' | '.join(columns)} |"
+                delimiter = f"|{'---|' * len(columns)}"
+                row = f"| {' | '.join('value' for _ in columns)} |"
+                reports: dict[tuple[str, str], str] = {}
+                for barrier_name, barrier in TABLE_BARRIER_FIXTURES:
+                    for position in ("header/delimiter", "delimiter/row"):
+                        if position == "header/delimiter":
+                            table = f"{header}\n{barrier}{delimiter}\n{row}\n"
+                        else:
+                            table = f"{header}\n{delimiter}\n{barrier}{row}\n"
+                        report = f"{contract.heading}\n\n{table}"
+                        reports[(barrier_name, position)] = report
+                        with self.subTest(
+                            role=contract.role,
+                            barrier=barrier_name,
+                            position=position,
+                        ):
+                            self.assertTrue(produced_section_violates(report, contract))
+                staged_case = (
+                    ("HTML", "delimiter/row")
+                    if contract.role == "implementation"
+                    else ("pre", "header/delimiter")
+                )
+                report = reports[staged_case]
+                path.write_text(report, encoding="utf-8")
+                _test_git(root, "add", record)
+                corpus = tracked_report_corpus(head, role=contract.pattern, root=root)
+                self.assertIsNotNone(corpus)
+                assert corpus is not None
+                post, pre = corpus
+                with self.subTest(role=contract.role, staged=staged_case):
+                    self.assertEqual(pre, [])
+                    self.assertEqual(post, [(record, report)])
+                    self.assertTrue(produced_section_violates(post[0][1], contract))
+
+    def test_index_visible_uncommitted_reports_are_subjects_before_their_commit(
+        self,
+    ) -> None:
+        texts = {
+            "docs/impl-guides/staged-impl-report-20990101-0000.md": (
+                "Prose mentions `## Card walk`, but there is no heading.\n"
+            ),
+            "docs/impl-guides/staged-verify-report-20990101-0000.md": (
+                "## Falsifiability samples\n\nNo table.\n"
+            ),
+        }
+        for contract in PRODUCED_SECTION_CONTRACTS:
+            with self.subTest(role=contract.role):
+                post, pre = partition_report_corpus(
+                    list(texts),
+                    set(),
+                    prefix="docs/impl-guides/",
+                    role=contract.pattern,
+                    read_text=texts.get,
+                )
+                self.assertEqual(pre, [])
+                self.assertEqual(len(post), 1)
+                self.assertTrue(produced_section_violates(post[0][1], contract))
 
 
 if __name__ == "__main__":
