@@ -1168,6 +1168,7 @@ class ContractShapeTests(unittest.TestCase):
         phase_reference = " ".join(REFERENCE.read_text(encoding="utf-8").split())
         review_cycle = " ".join(REVIEW_CYCLE_SKILL.read_text(encoding="utf-8").split())
         goal_loop = " ".join(GOAL_LOOP_REFERENCE.read_text(encoding="utf-8").split())
+        start_impl = " ".join(START_IMPL_SKILL.read_text(encoding="utf-8").split())
 
         self.assertEqual(CONTRACT.DEFAULT_ROUND_BOUND, 5)
         self.assertEqual(
@@ -1201,6 +1202,12 @@ class ContractShapeTests(unittest.TestCase):
             goal_loop,
         )
         self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
+        self.assertIn(
+            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs "
+            "`git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty "
+            "tree stops.",
+            start_impl,
+        )
 
     def test_target_iv_replan_gate_is_wired_through_operator_docs(self) -> None:
         documents = (

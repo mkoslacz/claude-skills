@@ -160,6 +160,7 @@ For each guide execution wave in the execution plan:
    plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Each agent gets:
    - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
+   - The exact recovery rule: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs `git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty tree stops.
    - The exact list of files it owns, and the instruction to create or modify nothing else
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")

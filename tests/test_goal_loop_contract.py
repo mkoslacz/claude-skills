@@ -746,6 +746,10 @@ def _worst_case_substitutions(goal_docs: list[str]) -> dict[str, str]:
     return {
         "{GOAL-DOC PATH}": longest_path,
         "{BC-1..BC-n}": f"BC-1..BC-{max_bc}",
+        # Price a non-default two-digit plan and the literal next attempt rather
+        # than silently reintroducing the old fixed five-round wording.
+        "{N}": "12",
+        "{N + 1}": "13",
     }
 
 
@@ -795,6 +799,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "{GOAL-DOC PATH}": "x" * 200,
             "{BC-1..BC-n}": "BC-1..BC-99",
             "{N}": "5",
+            "{N + 1}": "6",
             "{K}": "2",
         }.items():
             bloated = bloated.replace(placeholder, value)
