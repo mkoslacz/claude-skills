@@ -415,6 +415,25 @@ class MandatoryCardWalkTests(unittest.TestCase):
         procedure = section_outside_fences(cls.text, "## HOW TO IMPLEMENT A CARD")
         cls.steps = numbered_steps(procedure)
         cls.report = template_block("start-impl", "implementation-report")
+        walking = [
+            normalized(step)
+            for step in cls.steps
+            if cls.FALSIFIABILITY.search(step) and "walk" in step.lower()
+        ]
+        if len(walking) != 1:
+            raise AssertionError(
+                f"expected one card-walk step in the procedure, found {len(walking)}"
+            )
+        cls.walk_surfaces = {
+            "card procedure": walking[0],
+            "report format": normalized(section_of_block(cls.report, "## Card walk")),
+        }
+        cls.walk_clauses = {
+            name: tuple(
+                clause for clause in re.split(r"(?<=[.!?])\s+", surface) if clause
+            )
+            for name, surface in cls.walk_surfaces.items()
+        }
 
     @staticmethod
     def lead(step: str) -> str:
@@ -474,9 +493,113 @@ class MandatoryCardWalkTests(unittest.TestCase):
         )
         self.assertRegex(
             walking,
-            r"(?i)cannot name goes to `## Deviations from plan`",
-            "a point whose falsifying change cannot be named must leave the walk "
-            "table rather than enter it as satisfied",
+            r"(?i)no falsifying change can be named.{0,100}visibly non-satisfied "
+            r"`unnameable` row",
+            "a point whose falsifying change cannot be named needs a visible, "
+            "non-satisfied row",
+        )
+
+    def test_step_nine_and_report_format_share_the_unnameable_row_rule(self) -> None:
+        dispositions: dict[str, str] = {}
+        row_rule = re.compile(
+            r"(?i)\b(?:each|every)(?: attempted)? bullet (?:gets|has) exactly one"
+            r"(?: `## Card walk`)? row\b"
+        )
+        unnameable_rule = re.compile(
+            r"(?i)^if no falsifying change can be named, write a visibly non-satisfied "
+            r"`([^`]+)` row and repeat why in `## Deviations from plan`\.$"
+        )
+        for name, surface in self.walk_surfaces.items():
+            with self.subTest(surface=name):
+                self.assertRegex(surface, row_rule)
+                unnameable_clauses = [
+                    clause
+                    for clause in self.walk_clauses[name]
+                    if "`unnameable`" in clause
+                    or "no falsifying change can be named" in clause
+                ]
+                self.assertEqual(
+                    len(unnameable_clauses),
+                    1,
+                    f"{name} must have exactly one unnameable disposition clause, "
+                    f"found {unnameable_clauses!r}",
+                )
+                match = unnameable_rule.fullmatch(unnameable_clauses[0])
+                self.assertIsNotNone(
+                    match,
+                    f"{name} does not keep an unnameable bullet in a visibly "
+                    "non-satisfied row and repeat its reason in deviations",
+                )
+                assert match is not None
+                dispositions[name] = match.group(1)
+        self.assertEqual(
+            len(set(dispositions.values())),
+            1,
+            f"the two authored surfaces name different disposals: {dispositions}",
+        )
+
+    def test_runner_vocabulary_excludes_both_non_runner_dispositions(self) -> None:
+        vocabularies: dict[str, frozenset[str]] = {}
+        for name, surface in self.walk_surfaces.items():
+            with self.subTest(surface=name):
+                match = re.search(
+                    r"runner-derived verdict vocabulary:\s*(.*?)\. ", surface
+                )
+                self.assertIsNotNone(
+                    match, f"{name} does not identify its runner-derived vocabulary"
+                )
+                assert match is not None
+                vocabulary = frozenset(re.findall(r"`([^`]+)`", match.group(1)))
+                self.assertTrue(vocabulary, f"{name} has an empty runner vocabulary")
+                self.assertIn("green-control", vocabulary)
+                self.assertNotIn("cited, not covered", vocabulary)
+                self.assertNotIn("unnameable", vocabulary)
+                green_control_clauses = [
+                    clause
+                    for clause in self.walk_clauses[name]
+                    if "`green-control`" in clause
+                ]
+                cited_not_covered_clauses = [
+                    clause
+                    for clause in self.walk_clauses[name]
+                    if "`cited, not covered`" in clause
+                ]
+                self.assertEqual(
+                    len(green_control_clauses),
+                    2,
+                    f"{name} must have exactly one vocabulary clause and one "
+                    f"meaning clause for `green-control`, found "
+                    f"{green_control_clauses!r}",
+                )
+                self.assertEqual(
+                    len(cited_not_covered_clauses),
+                    1,
+                    f"{name} must have exactly one `cited, not covered` meaning "
+                    f"clause, found {cited_not_covered_clauses!r}",
+                )
+                self.assertFalse(
+                    set(green_control_clauses) & set(cited_not_covered_clauses),
+                    f"{name} puts the runner verdict and dual-mechanism disposal "
+                    "in one clause",
+                )
+                self.assertRegex(
+                    surface,
+                    r"(?i)`green-control` means a named mutation ran from a "
+                    r"collected baseline and the runner recorded an empty reddened set.{0,120}"
+                    r"non-satisfied assertion gap.{0,80}independent verifier "
+                    r"follow-up.{0,40}never a pass",
+                )
+                self.assertRegex(
+                    surface,
+                    r"(?i)two named independent mechanisms hold the bullet.{0,160}"
+                    r"separate non-runner disposition `cited, not covered`.{0,100}"
+                    r"never call it a runner verdict",
+                )
+                vocabularies[name] = vocabulary
+        self.assertEqual(
+            len(set(vocabularies.values())),
+            1,
+            f"runner vocabulary drifted between authored surfaces: {vocabularies}",
         )
 
     def test_every_section_the_walk_step_names_is_documented_somewhere(self) -> None:
@@ -535,11 +658,11 @@ class MandatoryCardWalkTests(unittest.TestCase):
         prose = normalized(section_of_block(self.report, "## Card walk"))
         self.assertRegex(
             prose,
-            r"(?i)\*\*empty table\*\* when a card has no bullets, never a missing "
-            r"section",
+            r"(?i)only a card with zero bullets has an \*\*empty table\*\*",
             'without this, "nothing to walk" and "walk not done" read alike — the '
             "defect this round exists to end, one level up",
         )
+        self.assertRegex(prose, r"(?i)a missing row is a skipped walk")
 
 
 class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):

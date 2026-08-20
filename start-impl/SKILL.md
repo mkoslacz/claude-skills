@@ -245,12 +245,15 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    For each bullet under the card's `#### Edge cases` and its scenarios heading, record the assertion
    that holds it (module and name), the exact product change that makes it redden, and **what
    applying that change actually did** — apply, run that assertion, restore. A predicted redden is
-   not a measured one, and an assertion inherited green still owes its applied result. Neither
-   disposal is silent: a bullet whose falsifying change you cannot name goes to `## Deviations from
-   plan`, never into the walk table as satisfied; a bullet two independent mechanisms hold, which no
-   single change can redden, is recorded `cited, not covered` naming both. One row per bullet in the
-   report's `## Card walk` table — empty when the card has no bullets, so a missing row reads as a
-   skipped walk, not as nothing to walk.
+   not a measured one, and an assertion inherited green still owes its applied result. Each bullet
+   gets exactly one `## Card walk` row; only zero bullets permit an empty table. Runner-executed rows
+   use the runner-derived verdict vocabulary: `match`, `mismatch`, `green-control`, `refused`,
+   `restore-failed`. `green-control` means a named mutation ran from a collected baseline and the
+   runner recorded an empty reddened set: mark a non-satisfied assertion gap for independent verifier
+   follow-up, never a pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and
+   repeat why in `## Deviations from plan`. If two named independent mechanisms hold the bullet so
+   no single change can redden it, write the separate non-runner disposition `cited, not covered`;
+   never call it a runner verdict.
 10. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
     sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
     byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
@@ -338,7 +341,7 @@ IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅
   Root cause/Fix: no shared layer → one validator, 5 consumers migrated
   DoD: 3/3 + 2/2 | Tests: 4 new, all passing | Files: exact paths
   Warning: same separate two-occurrence pattern at exact paths
-  Walk: 5 bullets → 5 rows (4 match, 1 green-control) | 0 unnameable → deviations
+  Walk: 5 bullets → 5 rows (2 match; 1 green-control gap; 1 cited, not covered; 1 unnameable) | 1 unnameable → deviations
 
 Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
 ✅ IMPL-1, IMPL-2, IMPL-4, IMPL-3+7
@@ -449,13 +452,15 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 |-------|------|------|-----------------------------|----------------|
 | `edge 1` | `docs/impl-guides/{guide}.md#IMPL-01` | `tests.test_x.Klass.test_name` | `old` → `new` | `match` — that one went red, restore byte-identical |
 
-One row per bullet of every attempted card's `#### Edge cases` and `#### Test scenarios` lists — an
-**empty table** when a card has no bullets, never a missing section, or "nothing to walk" and "walk
-not done" read alike. `Applied result` is what the change did when it ran, never a prediction: a
-probe verdict — `match`, `mismatch`, `green-control`, `refused`, `restore-failed` — naming what
-actually went red, and owed even by a `Test` that was green before the card. `green-control` reads
-`cited, not covered` and names the two mechanisms; a bullet whose falsifying change cannot be named
-gets no row and is listed under `## Deviations from plan`.
+Each attempted bullet has exactly one row; only a card with zero bullets has an **empty table**.
+`Applied result` says what the change did when it ran, never a prediction. Runner-executed rows use
+the runner-derived verdict vocabulary: `match`, `mismatch`, `green-control`, `refused`,
+`restore-failed`. `green-control` means a named mutation ran from a collected baseline and the
+runner recorded an empty reddened set: it is a non-satisfied assertion gap for independent verifier follow-up, never a
+pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and
+repeat why in `## Deviations from plan`. If two named independent mechanisms hold the bullet, use
+the separate non-runner disposition `cited, not covered`, name both, and never call it a runner
+verdict. A missing row is a skipped walk.
 
 ## Probe results
 
