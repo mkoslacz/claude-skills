@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [10.0.0] - 2026-08-20
+
+### Changed
+
+- **BREAKING — `session-wrap-up` no longer pushes unconditionally.** Phase 1 pushed on every run;
+  it now pushes only on an explicit request and otherwise leaves the commit local and says so.
+  Anyone who relied on the wrap-up publishing their work will find it local. `IMPL-14` of the
+  operator-experience delivery, and the reason this release is major.
+- `impl-verify`'s section 2c asks whether a sampled test *can fail* rather than whether one exists,
+  and samples to find out — the existence check is kept, its sufficiency removed.
+- `start-impl` gains a mandatory card walk over every point of both card lists, recording the test,
+  the falsifying product change, and the result of applying it.
+- The `impl-guide` card template asks each `Edge cases` / `Test scenarios` point for a falsifiable
+  claim rather than a circumstance, with `"not testable, and why"` as the one other legal shape.
+- Both delivery leaf skills branch on an active Review Cycle `run`: `start-impl` returns its handoff
+  to the parent, and `impl-verify` refuses a same-session run instead of warning and proceeding.
+- The per-file `SKILL.md` target rose 30,000 → 33,000 B with its measurement recorded beside the
+  constant. `HARD_CAP_BYTES` is unchanged at 50,000.
+- The `review` and `delivery` context-budget ceilings were re-floored to 79,000 and 111,000 B, and
+  the delivery maximum changed hands twice — `review-cycle` → `impl-guide` → `impl-verify`.
+- `review-cycle` no longer owns the operator-findings template; `operator-brief` does, and
+  `review-cycle` moved to `delivery.gaps` because it emits no source report of its own.
+
+### Added
+
+- Seven skills, taking the toolkit from 20 to 27: `operator-brief`, `toolkit-help`, `guide-me`,
+  `handover`, `pragmatic-review`, `progress-status`, `memory-curate`.
+- `references/goal-loop.md` gains an adopt-in-place continuation for an attempted guide carrying no
+  Goal tuple — the route 56 of 70 committed guides needed and did not have.
+- `tests/test_falsifiable_card_contract.py`: 27 assertions across six classes, each proven
+  non-inert by its own revert probe.
+- A finding-class glossary in `references/review-lifecycle.md`, derived from `FINDING_TOKEN`.
+- The rule that batched revert-probe specs must target disjoint assertions, with an isolated
+  re-run as the resolution for an ambiguous attribution.
+- A statement, beside every documented gate block, that coverage answers whether a line executed
+  and never whether anything would notice if it stopped working.
+- `docs/proposals/` as a proposal-only artifact location outside the lifecycle directories.
+
+### Fixed
+
+- The no-history dispatch is now named where the orchestrator reads it, and the sequential fallback
+  states it never covers `/impl-verify`, `/outcome-review` or `/redo-code-review`.
+- The always-read shared-memory cost figure was re-measured 23 kB → 46 kB and dated.
+- 583 MB of agent-worktree residue reclaimed: 27 worktrees, 27 tags, 27 branches.
+
 ## [9.0.0] - 2026-08-18
 
 ### Added

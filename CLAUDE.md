@@ -278,7 +278,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `9.0.0`.
+- Version: `10.0.0`.
 - The checkout estimator **bounds** what changes materialized size instead of refusing it, for every
   shape it currently reads — no shape is turned away by name any more. A declared checkout filter is not
   bounded but **removed**: the estimate names the drivers every materializing command neutralizes,
@@ -596,3 +596,31 @@ guard.
   `node --test` reporter contract; select `node@22` on PATH before either suite.
 - Use the configured Python venv for `ruff`, `mypy`, `coverage`, `markdown-it-py` and `PyYAML`;
   Homebrew Python is externally managed and missing `yaml` surfaces as import-test failures.
+- **An isolated agent worktree is cut from `origin/main`, never from local `HEAD`.** Git's own
+  reflog says `branch: Created from origin/main`. Since `git push` is excluded from every allowlist
+  tier, local `main` ahead of the remote is this repository's normal state — so every isolated
+  launch starts stale by default, and a guide committed this session does not exist on the agent's
+  disk at all. Put the contract's one authorised recovery in the agent prompt **verbatim**: a clean
+  tree whose HEAD is an ancestor of the expected base runs `git merge --ff-only <base>`, reports the
+  new HEAD and **proceeds**; only a divergent or dirty tree stops. A bare "STOP" is narrower than
+  the contract and burned six agents and 468,184 tokens here — the third recorded instance, after
+  2026-08-02 and 2026-08-17's 547,175.
+- **A report saying no revert probe was specified still trips the probe-claim detector**, which
+  matches the phrase wherever it appears — including in a sentence measuring that none exist and in
+  a quoted `grep` for the heading. Write an **empty** `## Probe results` table carrying the seven
+  mandated columns. That is also the better artifact: an omitted section and a section nobody wrote
+  read identically, and those are the two states a reader must be able to tell apart. Cost three
+  separate fixes in one session before being written down.
+- **Every `## Card results` row needs the full guide path in its ref.** Abbreviating it with an
+  ellipsis makes the guard read the row as recording no outcome, so a report that looks complete
+  registers nothing. Same for `Handoff Scope` in a *source* report, which takes bare IDs instead —
+  the two shapes are opposite and both are checked.
+- **`$?` after a pipe is the exit code of the last pipeline element, not the command you care
+  about.** `ruff format --check . | tail -1` reported a red gate as green here. Redirect to a file
+  and read the exit code from it, or use `${PIPESTATUS[0]}` — and note this is the same rule the
+  skills now state for reading test output, for the same reason.
+- **A defect repaired by an action that produces no commit has no closure word.** `rejected` says
+  the work was declined; `landed` demands a `Delivery commit` the checker resolves; `discharged`
+  demands the finding be planned by an active guide. A reclamation, a `./install.sh`, or a host
+  setting fits none of them. Two such cases in one session. Naming an unrelated commit to fill the
+  cell is exactly what that contract exists to prevent — leave the finding open and say why.
