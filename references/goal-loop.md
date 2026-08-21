@@ -82,6 +82,13 @@ If `Resume artifact` is a verification report, replay its committed implementati
 ancestry through the executable oracle before choosing a phase: clean goes to outcome; dirty or
 target-IV evidence goes to its legal repair/re-plan phase.
 
+## Divergent blocked-ledger continuation
+
+Divergent: `DeliveryPhaseMachine.rehydrate_continuation`, not serial replay; caller-derived
+`ContinuationResumeScope` (tuple/roots/bound/cards/findings) + fresh `O(0)`: cost-only; no head/outcomes/IVs/checks.
+Cycle A's 19-card `docs/impl-guides/session-learnings-impl-guide-20260819-1620.md` is attempt 7/12;
+manual/direct BLOCKED; serial replay; scope/Goal unchanged.
+
 ## Legacy unattempted-package migration
 
 A first guide committed before the five-value tuple landed may name a Goal doc yet omit First guide

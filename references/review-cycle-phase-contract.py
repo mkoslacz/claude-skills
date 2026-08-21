@@ -926,6 +926,375 @@ class PhasePointers:
 
 
 @dataclass(frozen=True)
+class ContinuationPackageIdentity:
+    """The immutable Goal-package tuple copied by a frozen predecessor attempt.
+
+    A divergent history can be adopted only for the cycle that created it.  The
+    tuple deliberately contains paths and the two planning values that the
+    Goal-loop contract keeps stable; it is not a second lifecycle store.
+    """
+
+    goal_doc: str
+    first_guide: str
+    parent_cycle: str
+    severity_floor: SeverityFloor
+    start_profile: str
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.goal_doc, kind="continuation Goal doc")
+        _exact_markdown_path(self.first_guide, kind="continuation first guide")
+        _exact_markdown_path(self.parent_cycle, kind="continuation parent cycle")
+        if type(self.severity_floor) is not SeverityFloor:
+            raise EvidenceViolation(
+                "continuation package severity floor must be an exact SeverityFloor"
+            )
+        if type(self.start_profile) is not str or self.start_profile not in {
+            "default",
+            "promoted",
+        }:
+            raise EvidenceViolation(
+                "continuation package start profile must be default or promoted"
+            )
+
+
+def _normalise_continuation_package_identity(
+    value: object, *, boundary: str
+) -> ContinuationPackageIdentity:
+    """Rebuild one package tuple before evidence adopts it as provenance."""
+
+    if type(value) is not ContinuationPackageIdentity:
+        raise EvidenceViolation(
+            f"{boundary} requires exact ContinuationPackageIdentity"
+        )
+    return ContinuationPackageIdentity(
+        goal_doc=value.goal_doc,
+        first_guide=value.first_guide,
+        parent_cycle=value.parent_cycle,
+        severity_floor=value.severity_floor,
+        start_profile=value.start_profile,
+    )
+
+
+@dataclass(frozen=True)
+class ContinuationResumeScope:
+    """Caller-derived authority for the one branch a continuation may resume.
+
+    The predecessor ledger proves only completed historical cost.  The caller
+    separately derives this current scope from the retained Goal package and
+    current Markdown, then the factory requires the ledger evidence to copy it
+    exactly.  That separation keeps a self-consistent foreign ledger from
+    selecting a new package, bound, cards, or findings by itself.
+    """
+
+    package_identity: ContinuationPackageIdentity
+    resume_guide: str
+    resume_roots: tuple[str, ...]
+    active_round_bound: int
+    resume_cards: frozenset[str] | set[str] | tuple[str, ...]
+    target_findings: frozenset[str] | set[str] | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        package_identity = _normalise_continuation_package_identity(
+            self.package_identity,
+            boundary="continuation resume scope package identity",
+        )
+        _exact_markdown_path(self.resume_guide, kind="continuation resume guide")
+        if type(self.resume_roots) is not tuple or not self.resume_roots:
+            raise EvidenceViolation(
+                "continuation resume roots must be a non-empty ordered tuple"
+            )
+        exact_roots = tuple(
+            _exact_markdown_path(root, kind="continuation resume root")
+            for root in self.resume_roots
+        )
+        if len(set(exact_roots)) != len(exact_roots):
+            raise EvidenceViolation(
+                "continuation resume roots must be ordered and duplicate-free"
+            )
+        if type(self.active_round_bound) is not int or self.active_round_bound < 1:
+            raise EvidenceViolation("continuation active round bound must be positive")
+        exact_cards = _normalise_ref_set(
+            self.resume_cards,
+            boundary="continuation resume scope",
+            label="resume cards",
+            prefix="IMPL-",
+            nonempty=True,
+        )
+        if {card.rpartition("#")[0] for card in exact_cards} != {self.resume_guide}:
+            raise ScopeViolation(
+                "continuation resume cards must belong to the exact resume guide"
+            )
+        exact_findings = _normalise_ref_set(
+            self.target_findings,
+            boundary="continuation resume scope",
+            label="target findings",
+            nonempty=True,
+        )
+        if {finding.rpartition("#")[0] for finding in exact_findings} - set(
+            exact_roots
+        ):
+            raise ScopeViolation(
+                "continuation target findings must belong to the exact resume roots"
+            )
+
+        object.__setattr__(self, "package_identity", package_identity)
+        object.__setattr__(self, "resume_roots", exact_roots)
+        object.__setattr__(self, "resume_cards", exact_cards)
+        object.__setattr__(self, "target_findings", exact_findings)
+
+
+def _normalise_continuation_resume_scope(
+    value: object, *, boundary: str
+) -> ContinuationResumeScope:
+    """Rebuild caller-derived current scope before the factory consumes it."""
+
+    if type(value) is not ContinuationResumeScope:
+        raise EvidenceViolation(f"{boundary} requires exact ContinuationResumeScope")
+    return ContinuationResumeScope(
+        package_identity=value.package_identity,
+        resume_guide=value.resume_guide,
+        resume_roots=value.resume_roots,
+        active_round_bound=value.active_round_bound,
+        resume_cards=value.resume_cards,
+        target_findings=value.target_findings,
+    )
+
+
+@dataclass(frozen=True)
+class FrozenPredecessorAttempt:
+    """One Markdown/Git-derived completed attempt retained only as provenance.
+
+    ``guide`` is the guide that owns both report facts.  The duplicated guide
+    and order fields are deliberate: a caller extracts them from the two
+    reports, and the oracle rejects a pair that merely *looks* associated from
+    its filename.  ``previous_verification_report`` describes the old graph
+    without making it the resumed branch's head.
+    """
+
+    delivery_round: int
+    guide: str
+    implementation_report: str
+    implementation_guide: str
+    implementation_order: int
+    verification_report: str
+    verification_guide: str
+    verification_implementation_order: int
+    verification_report_commit: str
+    previous_verification_report: str | None
+    package_identity: ContinuationPackageIdentity
+
+    def __post_init__(self) -> None:
+        if type(self.delivery_round) is not int or self.delivery_round < 1:
+            raise EvidenceViolation("frozen predecessor round must be positive")
+        _exact_markdown_path(self.guide, kind="frozen predecessor guide")
+        _exact_markdown_path(
+            self.implementation_report,
+            kind="frozen predecessor implementation report",
+            marker="-impl-report-",
+        )
+        _exact_markdown_path(
+            self.implementation_guide,
+            kind="frozen predecessor implementation guide",
+        )
+        if (
+            type(self.implementation_order) is not int
+            or self.implementation_order != self.delivery_round
+        ):
+            raise EvidenceViolation(
+                "frozen predecessor implementation order must equal its round"
+            )
+        _exact_markdown_path(
+            self.verification_report,
+            kind="frozen predecessor verification report",
+            marker="-verify-report-",
+        )
+        _exact_markdown_path(
+            self.verification_guide,
+            kind="frozen predecessor verification guide",
+        )
+        if (
+            type(self.verification_implementation_order) is not int
+            or self.verification_implementation_order != self.delivery_round
+        ):
+            raise EvidenceViolation(
+                "frozen predecessor verification order must equal its round"
+            )
+        if (
+            self.implementation_guide != self.guide
+            or self.verification_guide != self.guide
+        ):
+            raise EvidenceViolation(
+                "frozen predecessor implementation and verification guides must match"
+            )
+        if (
+            type(self.verification_report_commit) is not str
+            or re.fullmatch(r"[0-9a-f]{40}", self.verification_report_commit) is None
+        ):
+            raise EvidenceViolation(
+                "frozen predecessor verification commit must be canonical lowercase 40-hex"
+            )
+        if self.previous_verification_report is not None:
+            _exact_markdown_path(
+                self.previous_verification_report,
+                kind="frozen predecessor previous verification report",
+                marker="-verify-report-",
+            )
+        object.__setattr__(
+            self,
+            "package_identity",
+            _normalise_continuation_package_identity(
+                self.package_identity,
+                boundary="frozen predecessor package identity",
+            ),
+        )
+
+
+def _normalise_frozen_predecessor_attempt(
+    value: object, *, boundary: str
+) -> FrozenPredecessorAttempt:
+    """Rebuild one frozen attempt before a rehydration boundary consumes it."""
+
+    if type(value) is not FrozenPredecessorAttempt:
+        raise EvidenceViolation(f"{boundary} requires exact FrozenPredecessorAttempt")
+    return FrozenPredecessorAttempt(
+        delivery_round=value.delivery_round,
+        guide=value.guide,
+        implementation_report=value.implementation_report,
+        implementation_guide=value.implementation_guide,
+        implementation_order=value.implementation_order,
+        verification_report=value.verification_report,
+        verification_guide=value.verification_guide,
+        verification_implementation_order=value.verification_implementation_order,
+        verification_report_commit=value.verification_report_commit,
+        previous_verification_report=value.previous_verification_report,
+        package_identity=value.package_identity,
+    )
+
+
+@dataclass(frozen=True)
+class ContinuationRehydrationEvidence:
+    """A complete, cost-only adoption proof for a divergent completed history.
+
+    Callers obtain the facts from committed Markdown and Git.  The contract
+    validates the facts in memory and deliberately keeps the predecessor graph
+    out of the resumed verification-chain state.
+    """
+
+    resume_scope: ContinuationResumeScope
+    predecessor_attempts: tuple[FrozenPredecessorAttempt, ...]
+
+    def __post_init__(self) -> None:
+        resume_scope = _normalise_continuation_resume_scope(
+            self.resume_scope,
+            boundary="continuation rehydration resume scope",
+        )
+        if (
+            type(self.predecessor_attempts) is not tuple
+            or not self.predecessor_attempts
+        ):
+            raise EvidenceViolation(
+                "continuation evidence requires a non-empty ordered attempt tuple"
+            )
+        attempts = tuple(
+            _normalise_frozen_predecessor_attempt(
+                attempt,
+                boundary="continuation predecessor attempts",
+            )
+            for attempt in self.predecessor_attempts
+        )
+        expected_rounds = tuple(range(1, len(attempts) + 1))
+        actual_rounds = tuple(attempt.delivery_round for attempt in attempts)
+        if actual_rounds != expected_rounds:
+            raise EvidenceViolation(
+                "continuation predecessor rounds must be exact continuous 1..n order"
+            )
+        if len(attempts) >= resume_scope.active_round_bound:
+            raise EvidenceViolation(
+                "continuation predecessor rounds exhaust the active round bound"
+            )
+        if any(
+            attempt.package_identity != resume_scope.package_identity
+            for attempt in attempts
+        ):
+            raise EvidenceViolation(
+                "every frozen predecessor attempt must copy one continuation package identity"
+            )
+
+        report_paths = tuple(
+            path
+            for attempt in attempts
+            for path in (attempt.implementation_report, attempt.verification_report)
+        )
+        if len(set(report_paths)) != len(report_paths):
+            raise EvidenceViolation(
+                "continuation predecessor report artifacts must be unique"
+            )
+        guide_paths = {attempt.guide for attempt in attempts}
+        if guide_paths & set(report_paths):
+            raise EvidenceViolation(
+                "continuation predecessor guide and report artifact roles must not collide"
+            )
+
+        prior_verification_reports: set[str] = set()
+        for attempt in attempts:
+            previous = attempt.previous_verification_report
+            if previous is not None and previous not in prior_verification_reports:
+                raise EvidenceViolation(
+                    "continuation predecessor verification may name only an earlier predecessor head"
+                )
+            prior_verification_reports.add(attempt.verification_report)
+
+        is_serial_chain = all(
+            attempt.previous_verification_report
+            == (None if index == 0 else attempts[index - 1].verification_report)
+            for index, attempt in enumerate(attempts)
+        )
+        if is_serial_chain:
+            raise EvidenceViolation(
+                "continuation rehydration requires divergent predecessor evidence; "
+                "a serial chain must use ordinary committed-chain replay"
+            )
+
+        object.__setattr__(self, "resume_scope", resume_scope)
+        object.__setattr__(self, "predecessor_attempts", attempts)
+
+    @property
+    def spent_rounds(self) -> int:
+        """The factory derives this count; callers never supply a counter."""
+
+        return len(self.predecessor_attempts)
+
+    @property
+    def predecessor_artifact_paths(self) -> frozenset[str]:
+        """Every historical guide/report path kept unavailable to new evidence."""
+
+        return frozenset(
+            path
+            for attempt in self.predecessor_attempts
+            for path in (
+                attempt.guide,
+                attempt.implementation_report,
+                attempt.verification_report,
+            )
+        )
+
+
+def _normalise_continuation_rehydration_evidence(
+    value: object, *, boundary: str
+) -> ContinuationRehydrationEvidence:
+    """Freeze a full divergent-continuation proof at the factory boundary."""
+
+    if type(value) is not ContinuationRehydrationEvidence:
+        raise EvidenceViolation(
+            f"{boundary} requires exact ContinuationRehydrationEvidence"
+        )
+    return ContinuationRehydrationEvidence(
+        resume_scope=value.resume_scope,
+        predecessor_attempts=value.predecessor_attempts,
+    )
+
+
+@dataclass(frozen=True)
 class ImplementationEvidence:
     report: str
     guide: str
@@ -2074,6 +2443,42 @@ class DeliveryPhaseMachine:
                 + ", ".join(sorted(collisions))
             )
 
+    @property
+    def pointers(self) -> PhasePointers:
+        """Return a reconstructed pointer snapshot with private round authority.
+
+        ``PhasePointers`` stays an inspectable plain value, so callers can
+        accidentally or deliberately bypass its frozen dataclass guard with
+        ``object.__setattr__``.  Returning a canonical snapshot makes that
+        mutation affect only the caller's temporary value; admission, rendered
+        handovers, and future snapshots retain the machine's private count.
+        """
+
+        return replace(
+            self._pointers,
+            delivery_round=self._spent_delivery_round,
+            round_bound=self._round_bound,
+        )
+
+    @pointers.setter
+    def pointers(self, value: PhasePointers) -> None:
+        """Permit test/setup pointer replacement without replacing round state."""
+
+        pointers = _normalise_phase_pointers(
+            value,
+            boundary="DeliveryPhaseMachine pointer assignment",
+        )
+        if pointers.round_bound != self._round_bound:
+            raise EvidenceViolation(
+                "a delivery machine cannot replace its authoritative round bound"
+            )
+        if pointers.delivery_round != self._spent_delivery_round:
+            raise EvidenceViolation(
+                "a delivery machine cannot replace its authoritative delivery round"
+            )
+        self._require_disjoint_source_and_guide_paths(pointers)
+        self._pointers = pointers
+
     def __init__(
         self,
         *,
@@ -2119,7 +2524,8 @@ class DeliveryPhaseMachine:
         # A guide is admitted before its first executable attempt.  Round one begins
         # only when that guide's /start-impl evidence is accepted.
         self._round_bound = pointers.round_bound
-        self.pointers = pointers
+        self._spent_delivery_round = pointers.delivery_round
+        self._pointers = pointers
         self.target_cards = target_cards
         self.target_findings = target_findings
         self.phase = Phase.IMPLEMENT
@@ -2159,17 +2565,190 @@ class DeliveryPhaseMachine:
         # admitted source and guide paths, then retain successful report paths
         # even after a replan replaces the visible pointers.
         self._used_artifact_paths = self._active_artifact_role_paths()
+        self._continuation_predecessor_artifact_paths: frozenset[str] = frozenset()
 
-    def _replace_pointers(self, **changes: Any) -> None:
-        """Carry the construction-time bound through every pointer transition."""
+    @classmethod
+    def rehydrate_continuation(
+        cls,
+        *,
+        bootstrap_pointers: PhasePointers,
+        resume_scope: ContinuationResumeScope,
+        evidence: ContinuationRehydrationEvidence,
+    ) -> DeliveryPhaseMachine:
+        """Adopt divergent completed attempts as cost/provenance only.
 
-        if "round_bound" in changes:
-            raise EvidenceViolation("a delivery machine cannot replace its round bound")
-        self.pointers = replace(
-            self.pointers,
+        The ordinary constructor intentionally accepts a fresh round-zero chain
+        only.  This is the sole nonzero entry: it validates a clean round-zero
+        bootstrap and immutable predecessor facts, builds that ordinary fresh
+        machine, then derives the spent count.  It never imports a predecessor
+        implementation report, verification-chain head, outcome, IV, or global
+        check into the new branch.
+        """
+
+        pointers = _normalise_phase_pointers(
+            bootstrap_pointers,
+            boundary="continuation rehydration bootstrap",
+        )
+        continuation = _normalise_continuation_rehydration_evidence(
+            evidence,
+            boundary="continuation rehydration",
+        )
+        exact_resume_scope = _normalise_continuation_resume_scope(
+            resume_scope,
+            boundary="continuation rehydration caller-derived scope",
+        )
+
+        if continuation.resume_scope != exact_resume_scope:
+            raise EvidenceViolation(
+                "continuation evidence scope must equal the caller-derived resume scope"
+            )
+
+        if pointers.delivery_round != 0:
+            raise EvidenceViolation(
+                "continuation rehydration requires a clean bootstrap at delivery_round zero"
+            )
+        if (
+            pointers.pending_implementation_attempt is not None
+            or pointers.latest_implementation_report is not None
+            or pointers.verification_chain_head is not None
+            or pointers.repair_cards
+        ):
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap must have no inherited implementation or verification chain state"
+            )
+        if (
+            pointers.effect_source is not None
+            or pointers.current_effect_source is not None
+            or pointers.effect_queue
+        ):
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap must not inherit an effect branch"
+            )
+        if pointers.outcome_pending != pointers.root_sources:
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap must have every resume root pending"
+            )
+        if (
+            pointers.global_left
+            or pointers.global_entered
+            or pointers.entering_ref_accounting
+        ):
+            raise EvidenceViolation(
+                "continuation rehydration requires a fresh O(0) without prior deltas"
+            )
+        if pointers.current_guide != exact_resume_scope.resume_guide:
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap guide must equal the resume guide"
+            )
+        if pointers.root_sources != exact_resume_scope.resume_roots:
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap roots must equal the resume roots"
+            )
+        if pointers.closure_guide != exact_resume_scope.package_identity.first_guide:
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap closure guide must equal the package first guide"
+            )
+        if pointers.round_bound != exact_resume_scope.active_round_bound:
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap bound must equal the active bound"
+            )
+        if (
+            pointers.severity_floor
+            != exact_resume_scope.package_identity.severity_floor
+        ):
+            raise EvidenceViolation(
+                "continuation rehydration bootstrap severity floor must equal the package identity"
+            )
+        if pointers.target_open_refs != exact_resume_scope.target_findings:
+            raise ScopeViolation(
+                "continuation rehydration bootstrap target refs must equal the resume target findings"
+            )
+        if not exact_resume_scope.target_findings <= pointers.global_open_set:
+            raise ScopeViolation(
+                "continuation rehydration fresh O(0) must contain every target finding"
+            )
+        predecessor_paths = continuation.predecessor_artifact_paths
+        if exact_resume_scope.resume_guide in predecessor_paths:
+            raise EvidenceViolation(
+                "continuation resume guide must not reuse a predecessor artifact"
+            )
+        bootstrap_source_report_paths = {
+            *pointers.root_sources,
+            pointers.work_source,
+            *pointers.outcome_pending,
+        }
+        for path in (
+            pointers.entry_projection,
+            pointers.effect_source,
+            pointers.current_effect_source,
+            pointers.latest_implementation_report,
+            pointers.verification_chain_head,
+        ):
+            if path is not None:
+                bootstrap_source_report_paths.add(path)
+        if pointers.pending_implementation_attempt is not None:
+            feedback = pointers.pending_implementation_attempt.verification_feedback
+            if feedback is not None:
+                bootstrap_source_report_paths.add(feedback)
+        for batch in pointers.effect_queue:
+            bootstrap_source_report_paths.add(batch.branch_origin)
+            bootstrap_source_report_paths.add(batch.source_report)
+        collisions = predecessor_paths & bootstrap_source_report_paths
+        if collisions:
+            raise EvidenceViolation(
+                "continuation bootstrap source/report roles must not reuse predecessor artifacts: "
+                + ", ".join(sorted(collisions))
+            )
+
+        machine = cls(
+            pointers=pointers,
+            target_cards=cast(frozenset[str], exact_resume_scope.resume_cards),
+            target_findings=cast(frozenset[str], exact_resume_scope.target_findings),
+        )
+        machine._install_delivery_round(continuation.spent_rounds)
+        machine._continuation_predecessor_artifact_paths = (
+            continuation.predecessor_artifact_paths
+        )
+        machine._used_artifact_paths.update(
+            machine._continuation_predecessor_artifact_paths
+        )
+        return machine
+
+    def _install_delivery_round(self, delivery_round: int, **changes: Any) -> None:
+        """Install the only machine-authoritative delivery count and snapshot."""
+
+        if type(delivery_round) is not int:
+            raise EvidenceViolation("authoritative delivery round must be an int")
+        if delivery_round < 0 or delivery_round > self._round_bound:
+            raise EvidenceViolation(
+                "authoritative delivery round must be between zero and the configured round bound"
+            )
+        next_pointers = replace(
+            self._pointers,
+            delivery_round=delivery_round,
             round_bound=self._round_bound,
             **changes,
         )
+        self._spent_delivery_round = delivery_round
+        self._pointers = next_pointers
+
+    def _advance_delivery_round(self, **changes: Any) -> int:
+        """Advance one admitted implementation attempt from private round state."""
+
+        next_round = self._spent_delivery_round + 1
+        self._install_delivery_round(next_round, **changes)
+        return next_round
+
+    def _replace_pointers(self, **changes: Any) -> None:
+        """Carry private round state through every non-advancing transition."""
+
+        if "round_bound" in changes:
+            raise EvidenceViolation("a delivery machine cannot replace its round bound")
+        if "delivery_round" in changes:
+            raise EvidenceViolation(
+                "a delivery machine cannot replace its authoritative delivery round"
+            )
+        self._install_delivery_round(self._spent_delivery_round, **changes)
 
     def _sync_outcome_pointers(self) -> None:
         self._replace_pointers(
@@ -2298,8 +2877,8 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(f"cannot begin implementation from {self.phase}")
         if self.pointers.pending_implementation_attempt is not None:
             raise TransitionViolation("an implementation attempt is already admitted")
-        if self.pointers.delivery_round >= self._round_bound:
-            next_round = self.pointers.delivery_round + 1
+        if self._spent_delivery_round >= self._round_bound:
+            next_round = self._spent_delivery_round + 1
             return self.stop(
                 StopReason.BOUND,
                 triggering_evidence=(
@@ -2345,13 +2924,12 @@ class DeliveryPhaseMachine:
             )
         admission = ImplementationAttemptAdmission(
             guide=guide,
-            delivery_round=self.pointers.delivery_round + 1,
+            delivery_round=self._spent_delivery_round + 1,
             attempted_cards=exact_attempted_cards,
             verification_feedback=self.pointers.verification_chain_head,
             round_bound=self._round_bound,
         )
-        self._replace_pointers(
-            delivery_round=admission.delivery_round,
+        self._advance_delivery_round(
             pending_implementation_attempt=admission,
         )
         return None
@@ -3578,7 +4156,6 @@ class DeliveryPhaseMachine:
 
         assert exact_guide is not None
 
-        carried_round = self.pointers.delivery_round
         self.target_cards = exact_cards
         self.target_findings = exact_targets
         self.latest_measured_outcomes = {}
@@ -3611,7 +4188,6 @@ class DeliveryPhaseMachine:
             invocation_interface_cards=exact_interface_cards,
             target_open_refs=exact_targets,
             target_subset=exact_targets,
-            delivery_round=carried_round,
         )
         self.phase = Phase.IMPLEMENT
         return None

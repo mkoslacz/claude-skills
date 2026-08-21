@@ -107,6 +107,20 @@ The prelude this replaced required printing the verification-report path before 
 printed line proved nothing a fresh process cannot be handed directly. The path is now the third
 argument, which a validator reads instead of a caller printing it.
 
+### Divergent blocked-ledger admission
+
+A divergent ledger has no pointer/serial chain. Before direct
+`/start-impl`, derive immutable Markdown/Git facts, caller-derived `ContinuationResumeScope`
+(Goal tuple/roots/bound/cards/findings), fresh `O(0)`; call
+`DeliveryPhaseMachine.rehydrate_continuation` on a clean round-zero bootstrap.
+It adopts cost/provenance only: derives spent count; the verification-chain head,
+outcomes, target IVs, and global checks remain empty. A manual `delivery_round = 6` or copied head is
+refused; a serial ledger replays normally.
+
+Cycle A's existing 19-card `docs/impl-guides/session-learnings-impl-guide-20260819-1620.md`
+guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snapshot permits usual
+`begin_implementation_attempt` admission.
+
 ## BEFORE YOU START
 
 1. Read the guide **in full**: cards, dependencies, workstreams, and waves. Require its `Start
@@ -206,24 +220,24 @@ If the plan has one workstream, the runtime exposes no agent API, or the user as
 
 ## HOW TO IMPLEMENT A CARD
 
-These rules apply to every card, whether executed by you or by a sub-agent.
+These rules apply to every card, whether you or a sub-agent executes it.
 
 ### Step 1: Diagnose the root cause
 
-The card points at a symptom. Find its source before editing: the missing shared layer, bypassed
-guard, swallowed error, duplicated parser, or validation applied too late.
+Find the source before editing: missing shared layer, bypassed guard, swallowed error, duplicate
+parser, or late validation.
 
 ### Step 2: Find all occurrences
 
-Grep the codebase for the same problem class. Don't stop at the file the card mentions. Collect all locations.
+Grep the class beyond the named file; collect all locations.
 
 ### Step 3: Choose the fix level
 
 - **1 occurrence** — fix inline.
-- **2 occurrences** — fix inline, flag a WARNING in the report ("same pattern in 2 places — watch for a third").
-- **3+ occurrences** — STOP. Extract a shared mechanism first, then fix ONCE in the shared code and migrate all callsites.
+- **2 occurrences** — fix inline; flag a two-occurrence WARNING.
+- **3+ occurrences** — STOP: extract a shared mechanism, fix it once, migrate all callsites.
 
-If the pattern doesn't exist yet, create it. That's the actual fix.
+If the pattern is absent, create it — that is the fix.
 
 ### Step 4: Implement
 
@@ -315,12 +329,13 @@ When you did not commit, say so in the workstream report and list the files you 
 
 ### Step 7: If the root cause is massive
 
-If fixing the root cause means rewriting an entire layer (error handling across 20+ files, introducing a new architectural pattern) — ask the user before proceeding. The card was scoped small; you discovered something big. Let them decide scope.
+If the fix rewrites an entire layer or adds an architectural pattern, ask the user: the card has
+become a material scope decision.
 
 ### When you're stuck
 
-- Card is unclear → read the source report referenced in the card for original context.
-- Card conflicts with code → trust the code. The card was written before implementation. Note the deviation.
+- Card is unclear → read its source report.
+- Card conflicts with code → trust code; note the deviation.
 - Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on. An
   impossible card is not a hard card and never escalates.
 - Card failed at its rung but is not impossible → re-attempt it at the next calibrated rung, once, per
@@ -328,9 +343,8 @@ If fixing the root cause means rewriting an entire layer (error handling across 
 
 ### What NOT to do
 
-- **Don't wander into unrelated problem classes.** Refactoring error handling architecture is fine when the card is about error handling. Refactoring the database layer "while you're at it" is not.
+Do not broaden into unrelated classes or ignore the linter; refactor only the card's class.
 - **Don't skip tests.**
-- **Don't ignore the linter.**
 
 ## PROGRESS TRACKING
 

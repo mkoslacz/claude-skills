@@ -92,6 +92,17 @@ legitimate outcome remain allowed; the bound fires before implementation attempt
 agents or an implementation report exist. `N` defaults to 5 only when the cycle plan does not select
 another positive bound.
 
+## Divergent continuation rehydration
+
+Divergent ledger: cost-only, never serial replay. Derive Markdown/Git facts,
+caller-derived `ContinuationResumeScope` (package tuple/roots/bound/cards/findings), and fresh `O(0)`;
+call `DeliveryPhaseMachine.rehydrate_continuation` with clean pointers + `ContinuationRehydrationEvidence`.
+Scope/evidence match; continuous records derive count.
+
+Bootstrap: `delivery_round: 0/N`, roots pending, targets in `O(0)`, no admission/head/outcomes/IVs/effect/checks.
+History unavailable. Cycle A `6/12` admits 19 cards as attempt 7/12. Ordinary constructor/manual
+`delivery_round = 6`, copied head, and direct `/start-impl` are refused; serial paths replay.
+
 ## Conformance phases
 
 | Current phase | Required evidence | Legal next phase |

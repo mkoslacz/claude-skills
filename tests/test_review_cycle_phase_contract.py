@@ -106,6 +106,204 @@ FORWARD_INTERFACE_CARDS = frozenset(
     }
 )
 
+CYCLE_A_PARENT = "docs/impl-guides/review-cycle-delivery-20260818-2235.md"
+CYCLE_A_GOAL = "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-goal.md"
+CYCLE_A_FIRST_GUIDE = (
+    "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235.md"
+)
+CYCLE_A_RESUME_GUIDE = "docs/impl-guides/session-learnings-impl-guide-20260819-1620.md"
+CYCLE_A_ROOTS = (
+    "docs/audits/operator-findings-20260819-1230-session-waste.md",
+    "docs/audits/operator-findings-20260819-1440-session-learnings-skills.md",
+)
+CYCLE_A_TARGET_FINDINGS = frozenset(
+    {
+        *(f"{CYCLE_A_ROOTS[0]}#OP-{number:02d}" for number in range(1, 18)),
+        *(f"{CYCLE_A_ROOTS[1]}#OP-{number:02d}" for number in range(1, 3)),
+    }
+)
+CYCLE_A_CARDS = frozenset(
+    f"{CYCLE_A_RESUME_GUIDE}#IMPL-{number:02d}" for number in range(1, 20)
+)
+CYCLE_A_PREDECESSOR_ROWS = (
+    (
+        CYCLE_A_FIRST_GUIDE,
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-impl-report-20260819-0109.md",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202.md",
+        "143e0e28d91bf33da782fc5c2ea672fec3602e07",
+        None,
+    ),
+    (
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314.md",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-impl-report-20260819-0402.md",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0450.md",
+        "dcc014d56935e993efd04970e7b496a19a20d18e",
+        None,
+    ),
+    (
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314.md",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-impl-report-20260819-0618.md",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0700.md",
+        "10cec824f949e45da98cbeebfb8b89c89c611444",
+        "docs/impl-guides/v11-v12-kept-backlog-impl-guide-20260818-2235-verify-report-20260819-0202-impl-guide-20260819-0314-verify-report-20260819-0450.md",
+    ),
+    (
+        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528.md",
+        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528-impl-report-20260819-0618.md",
+        "docs/impl-guides/v11-v12-backlog-iv2-impl-guide-20260819-0528-verify-report-20260819-0645.md",
+        "00f06aa66f0ae0b8cb7ea72a8546f2564089b5bd",
+        None,
+    ),
+    (
+        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723.md",
+        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723-impl-report-20260819-0840.md",
+        "docs/impl-guides/v11-v12-backlog-iv3-impl-guide-20260819-0723-verify-report-20260819-0902.md",
+        "a02f7c50c875145e6e5e2788f86a2a3006220f5e",
+        None,
+    ),
+    (
+        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109.md",
+        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-impl-report-20260819-1630.md",
+        "docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-verify-report-20260819-1707.md",
+        "179c30b739cf71bffcdbdffd338fdb1695db4ab4",
+        None,
+    ),
+)
+
+
+def cycle_a_package_identity(contract: object) -> object:
+    return contract.ContinuationPackageIdentity(
+        goal_doc=CYCLE_A_GOAL,
+        first_guide=CYCLE_A_FIRST_GUIDE,
+        parent_cycle=CYCLE_A_PARENT,
+        severity_floor=contract.SeverityFloor.MEDIUM,
+        start_profile="default",
+    )
+
+
+def cycle_a_predecessor_attempts(
+    contract: object,
+    *,
+    package_identity: object | None = None,
+) -> tuple[object, ...]:
+    identity = (
+        package_identity
+        if package_identity is not None
+        else cycle_a_package_identity(contract)
+    )
+    return tuple(
+        contract.FrozenPredecessorAttempt(
+            delivery_round=number,
+            guide=guide,
+            implementation_report=implementation_report,
+            implementation_guide=guide,
+            implementation_order=number,
+            verification_report=verification_report,
+            verification_guide=guide,
+            verification_implementation_order=number,
+            verification_report_commit=verification_commit,
+            previous_verification_report=previous,
+            package_identity=identity,
+        )
+        for number, (
+            guide,
+            implementation_report,
+            verification_report,
+            verification_commit,
+            previous,
+        ) in enumerate(CYCLE_A_PREDECESSOR_ROWS, start=1)
+    )
+
+
+def cycle_a_resume_scope(
+    contract: object,
+    *,
+    package_identity: object | None = None,
+    resume_guide: str = CYCLE_A_RESUME_GUIDE,
+    resume_roots: tuple[str, ...] = CYCLE_A_ROOTS,
+    active_round_bound: int = 12,
+    resume_cards: frozenset[str] = CYCLE_A_CARDS,
+    target_findings: frozenset[str] = CYCLE_A_TARGET_FINDINGS,
+) -> object:
+    identity = (
+        package_identity
+        if package_identity is not None
+        else cycle_a_package_identity(contract)
+    )
+    return contract.ContinuationResumeScope(
+        package_identity=identity,
+        resume_guide=resume_guide,
+        resume_roots=resume_roots,
+        active_round_bound=active_round_bound,
+        resume_cards=resume_cards,
+        target_findings=target_findings,
+    )
+
+
+def cycle_a_continuation_evidence(
+    contract: object,
+    *,
+    resume_scope: object | None = None,
+    predecessor_attempts: tuple[object, ...] | None = None,
+) -> object:
+    scope = resume_scope if resume_scope is not None else cycle_a_resume_scope(contract)
+    attempts = (
+        predecessor_attempts
+        if predecessor_attempts is not None
+        else cycle_a_predecessor_attempts(
+            contract,
+            package_identity=scope.package_identity,
+        )
+    )
+    return contract.ContinuationRehydrationEvidence(
+        resume_scope=scope,
+        predecessor_attempts=attempts,
+    )
+
+
+def cycle_a_bootstrap(
+    contract: object,
+    *,
+    target_open_refs: frozenset[str] = CYCLE_A_TARGET_FINDINGS,
+    global_open_set: frozenset[str] = CYCLE_A_TARGET_FINDINGS,
+    round_bound: int = 12,
+) -> object:
+    return contract.PhasePointers(
+        entry_projection=None,
+        root_sources=CYCLE_A_ROOTS,
+        work_source=CYCLE_A_ROOTS[0],
+        effect_source=None,
+        closure_guide=CYCLE_A_FIRST_GUIDE,
+        current_guide=CYCLE_A_RESUME_GUIDE,
+        outcome_pending=CYCLE_A_ROOTS,
+        target_open_refs=target_open_refs,
+        global_open_set=global_open_set,
+        target_subset=target_open_refs,
+        severity_floor=contract.SeverityFloor.MEDIUM,
+        round_bound=round_bound,
+    )
+
+
+def cycle_a_machine(
+    contract: object,
+    *,
+    evidence: object | None = None,
+    resume_scope: object | None = None,
+    bootstrap: object | None = None,
+) -> object:
+    scope = resume_scope if resume_scope is not None else cycle_a_resume_scope(contract)
+    return contract.DeliveryPhaseMachine.rehydrate_continuation(
+        bootstrap_pointers=(
+            bootstrap if bootstrap is not None else cycle_a_bootstrap(contract)
+        ),
+        resume_scope=scope,
+        evidence=(
+            evidence
+            if evidence is not None
+            else cycle_a_continuation_evidence(contract, resume_scope=scope)
+        ),
+    )
+
 
 def machine(*, round_bound: int = 5) -> object:
     return CONTRACT.DeliveryPhaseMachine(
@@ -1147,6 +1345,696 @@ class CumulativeClosureTests(unittest.TestCase):
             )
 
 
+class CycleAContinuationTests(unittest.TestCase):
+    """The blocked Cycle A ledger may resume only through typed adoption."""
+
+    def test_six_immutable_attempts_rehydrate_and_admit_attempt_seven(self) -> None:
+        subject = cycle_a_machine(CONTRACT)
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.pointers.delivery_round, 6)
+        self.assertEqual(subject.pointers.round_bound, 12)
+        self.assertIn("delivery_round: 6/12", subject.pointers.render())
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertIsNone(subject.pointers.latest_implementation_report)
+        self.assertIsNone(subject.pointers.verification_chain_head)
+        self.assertFalse(subject.latest_measured_outcomes)
+        self.assertFalse(subject.cumulative_outcomes)
+        self.assertFalse(subject.open_target_ivs)
+        self.assertFalse(subject.pointers.effect_queue)
+        self.assertEqual(subject.pointers.outcome_pending, CYCLE_A_ROOTS)
+        self.assertEqual(subject.outcomes.root_pending, list(CYCLE_A_ROOTS))
+
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        pending = subject.pointers.pending_implementation_attempt
+        self.assertIsNotNone(pending)
+        assert pending is not None
+        self.assertEqual(pending.delivery_round, 7)
+        self.assertEqual(pending.round_bound, 12)
+        self.assertEqual(pending.attempted_cards, CYCLE_A_CARDS)
+        self.assertIsNone(pending.verification_feedback)
+
+    def test_direct_constructor_refuses_manual_round_six(self) -> None:
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "delivery_round zero"):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=replace(cycle_a_bootstrap(CONTRACT), delivery_round=6),
+                target_cards=CYCLE_A_CARDS,
+                target_findings=CYCLE_A_TARGET_FINDINGS,
+            )
+
+    def test_rehydration_rejects_gaps_duplicate_numbers_and_reordering(self) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)
+        cases = {
+            "gap": attempts[:2] + attempts[3:],
+            "duplicate": attempts[:2]
+            + (
+                replace(
+                    attempts[2],
+                    delivery_round=2,
+                    implementation_order=2,
+                    verification_implementation_order=2,
+                ),
+            )
+            + attempts[3:],
+            "reordered": tuple(reversed(attempts)),
+        }
+        for label, mutated_attempts in cases.items():
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation, "continuous 1..n order"
+                ),
+            ):
+                cycle_a_continuation_evidence(
+                    CONTRACT,
+                    predecessor_attempts=mutated_attempts,
+                )
+
+    def test_rehydration_rejects_bad_sha_and_mismatched_package_tuple(self) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical lowercase"):
+            replace(attempts[0], verification_report_commit="F" * 40)
+
+        foreign_identity = CONTRACT.ContinuationPackageIdentity(
+            goal_doc="docs/impl-guides/foreign-goal.md",
+            first_guide=CYCLE_A_FIRST_GUIDE,
+            parent_cycle=CYCLE_A_PARENT,
+            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+            start_profile="default",
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "one continuation package"
+        ):
+            cycle_a_continuation_evidence(
+                CONTRACT,
+                predecessor_attempts=(
+                    replace(attempts[0], package_identity=foreign_identity),
+                    *attempts[1:],
+                ),
+            )
+
+    def test_rehydration_rejects_exhausted_bound_and_resume_mismatch(self) -> None:
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exhaust"):
+            cycle_a_continuation_evidence(
+                CONTRACT,
+                resume_scope=cycle_a_resume_scope(CONTRACT, active_round_bound=6),
+            )
+
+        mismatched_scope = cycle_a_resume_scope(
+            CONTRACT,
+            resume_guide=CYCLE_A_FIRST_GUIDE,
+            resume_cards=frozenset({f"{CYCLE_A_FIRST_GUIDE}#IMPL-01"}),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "resume guide"):
+            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
+                bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
+                resume_scope=mismatched_scope,
+                evidence=cycle_a_continuation_evidence(
+                    CONTRACT,
+                    resume_scope=mismatched_scope,
+                ),
+            )
+
+    def test_rehydration_rejects_foreign_future_and_self_predecessor_heads(
+        self,
+    ) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)
+        foreign = "docs/impl-guides/foreign-verify-report-20260821-0200.md"
+        cases = {
+            "foreign": replace(attempts[2], previous_verification_report=foreign),
+            "future": replace(
+                attempts[2],
+                previous_verification_report=attempts[5].verification_report,
+            ),
+            "self": replace(
+                attempts[2],
+                previous_verification_report=attempts[2].verification_report,
+            ),
+        }
+        for label, replacement in cases.items():
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation, "earlier predecessor"
+                ),
+            ):
+                cycle_a_continuation_evidence(
+                    CONTRACT,
+                    predecessor_attempts=(
+                        *attempts[:2],
+                        replacement,
+                        *attempts[3:],
+                    ),
+                )
+
+    def test_rehydration_rejects_reused_report_and_cross_role_artifacts(self) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)
+        duplicate_report = replace(
+            attempts[3], implementation_report=attempts[2].implementation_report
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "artifacts must be unique"
+        ):
+            cycle_a_continuation_evidence(
+                CONTRACT,
+                predecessor_attempts=(*attempts[:3], duplicate_report, *attempts[4:]),
+            )
+
+        cross_role = replace(
+            attempts[3],
+            guide=attempts[0].implementation_report,
+            implementation_guide=attempts[0].implementation_report,
+            verification_guide=attempts[0].implementation_report,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "roles must not collide"
+        ):
+            cycle_a_continuation_evidence(
+                CONTRACT,
+                predecessor_attempts=(*attempts[:3], cross_role, *attempts[4:]),
+            )
+
+    def test_rehydration_requires_clean_bootstrap_and_fresh_target_observation(
+        self,
+    ) -> None:
+        dirty_bootstrap = replace(
+            cycle_a_bootstrap(CONTRACT),
+            latest_implementation_report="docs/impl-guides/resume-impl-report-20260821-0200.md",
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "no inherited"):
+            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
+                bootstrap_pointers=dirty_bootstrap,
+                resume_scope=cycle_a_resume_scope(CONTRACT),
+                evidence=cycle_a_continuation_evidence(CONTRACT),
+            )
+
+        narrowed_scope = cycle_a_resume_scope(
+            CONTRACT,
+            target_findings=frozenset({next(iter(CYCLE_A_TARGET_FINDINGS))}),
+        )
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "target refs must equal"):
+            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
+                bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
+                resume_scope=narrowed_scope,
+                evidence=cycle_a_continuation_evidence(
+                    CONTRACT,
+                    resume_scope=narrowed_scope,
+                ),
+            )
+
+    def test_rehydration_requires_the_full_caller_derived_resume_scope(self) -> None:
+        canonical_scope = cycle_a_resume_scope(CONTRACT)
+        foreign_identity = CONTRACT.ContinuationPackageIdentity(
+            goal_doc="docs/impl-guides/foreign-goal.md",
+            first_guide="docs/impl-guides/foreign-first-guide.md",
+            parent_cycle="docs/impl-guides/foreign-parent-cycle.md",
+            severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+            start_profile="default",
+        )
+        cases = {
+            "foreign package": cycle_a_resume_scope(
+                CONTRACT,
+                package_identity=foreign_identity,
+            ),
+            "foreign bound": cycle_a_resume_scope(CONTRACT, active_round_bound=99),
+            "singleton scope": cycle_a_resume_scope(
+                CONTRACT,
+                resume_cards=frozenset({next(iter(CYCLE_A_CARDS))}),
+                target_findings=frozenset({next(iter(CYCLE_A_TARGET_FINDINGS))}),
+            ),
+        }
+        for label, foreign_scope in cases.items():
+            with (
+                self.subTest(scope=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation,
+                    "caller-derived resume scope",
+                ),
+            ):
+                CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
+                    bootstrap_pointers=cycle_a_bootstrap(CONTRACT),
+                    resume_scope=canonical_scope,
+                    evidence=cycle_a_continuation_evidence(
+                        CONTRACT,
+                        resume_scope=foreign_scope,
+                    ),
+                )
+
+    def test_resume_scope_rejects_malformed_local_authority(self) -> None:
+        identity = cycle_a_package_identity(CONTRACT)
+        cases = {
+            "no roots": {
+                "resume_roots": (),
+                "message": "non-empty ordered",
+            },
+            "duplicate roots": {
+                "resume_roots": CYCLE_A_ROOTS + (CYCLE_A_ROOTS[0],),
+                "message": "duplicate-free",
+            },
+            "nonpositive bound": {
+                "active_round_bound": 0,
+                "message": "bound must be positive",
+            },
+            "foreign card guide": {
+                "resume_cards": frozenset({"docs/impl-guides/foreign.md#IMPL-01"}),
+                "message": "must belong to the exact resume guide",
+            },
+            "foreign target root": {
+                "target_findings": frozenset({"docs/audits/foreign.md#OP-01"}),
+                "message": "must belong to the exact resume roots",
+            },
+        }
+        for label, mutation in cases.items():
+            values = {
+                "package_identity": identity,
+                "resume_guide": CYCLE_A_RESUME_GUIDE,
+                "resume_roots": CYCLE_A_ROOTS,
+                "active_round_bound": 12,
+                "resume_cards": CYCLE_A_CARDS,
+                "target_findings": CYCLE_A_TARGET_FINDINGS,
+            }
+            message = mutation.pop("message")
+            values.update(mutation)
+            with (
+                self.subTest(scope=label),
+                self.assertRaisesRegex(CONTRACT.ContractViolation, message),
+            ):
+                CONTRACT.ContinuationResumeScope(**values)
+
+    def test_rehydration_rejects_historical_collisions_at_entry(self) -> None:
+        evidence = cycle_a_continuation_evidence(CONTRACT)
+        predecessor = evidence.predecessor_attempts[0]
+        historical_resume_scope = cycle_a_resume_scope(
+            CONTRACT,
+            resume_guide=predecessor.guide,
+            resume_cards=frozenset({f"{predecessor.guide}#IMPL-01"}),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "resume guide must not reuse",
+        ):
+            CONTRACT.DeliveryPhaseMachine.rehydrate_continuation(
+                bootstrap_pointers=replace(
+                    cycle_a_bootstrap(CONTRACT),
+                    current_guide=predecessor.guide,
+                ),
+                resume_scope=historical_resume_scope,
+                evidence=cycle_a_continuation_evidence(
+                    CONTRACT,
+                    resume_scope=historical_resume_scope,
+                ),
+            )
+
+        for label, path in (
+            ("implementation report", predecessor.implementation_report),
+            ("verification report", predecessor.verification_report),
+        ):
+            with (
+                self.subTest(source_role=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation,
+                    "source/report roles must not reuse",
+                ),
+            ):
+                cycle_a_machine(
+                    CONTRACT,
+                    bootstrap=replace(
+                        cycle_a_bootstrap(CONTRACT),
+                        entry_projection=path,
+                    ),
+                )
+
+    def test_rehydration_retains_history_as_unreusable_artifacts(self) -> None:
+        subject = cycle_a_machine(CONTRACT)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        predecessor_report = (
+            cycle_a_continuation_evidence(CONTRACT)
+            .predecessor_attempts[0]
+            .implementation_report
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be fresh"):
+            subject.accept_implementation(
+                CONTRACT.ImplementationEvidence(
+                    report=predecessor_report,
+                    guide=CYCLE_A_RESUME_GUIDE,
+                    order=7,
+                    attempted_cards=CYCLE_A_CARDS,
+                )
+            )
+
+    def test_pointer_delivery_round_mutations_cannot_fabricate_or_reset_authority(
+        self,
+    ) -> None:
+        ordinary = machine(round_bound=12)
+        object.__setattr__(ordinary.pointers, "delivery_round", 6)
+        self.assertEqual(ordinary.pointers.delivery_round, 0)
+        self.assertIn("delivery_round: 0/12", ordinary.pointers.render())
+        self.assertIsNone(
+            ordinary.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+            )
+        )
+        ordinary_pending = ordinary.pointers.pending_implementation_attempt
+        self.assertIsNotNone(ordinary_pending)
+        assert ordinary_pending is not None
+        self.assertEqual(ordinary_pending.delivery_round, 1)
+
+        subject = cycle_a_machine(CONTRACT)
+        object.__setattr__(subject.pointers, "round_bound", 99)
+        object.__setattr__(subject.pointers, "delivery_round", 0)
+        self.assertEqual(subject.pointers.delivery_round, 6)
+        self.assertEqual(subject.pointers.round_bound, 12)
+        self.assertIn("delivery_round: 6/12", subject.pointers.render())
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        pending = subject.pointers.pending_implementation_attempt
+        self.assertIsNotNone(pending)
+        assert pending is not None
+        self.assertEqual(subject.pointers.delivery_round, 7)
+        self.assertEqual(pending.delivery_round, 7)
+        object.__setattr__(subject.pointers, "delivery_round", 0)
+        self.assertIn("delivery_round: 7/12", subject.pointers.render())
+        self.assertIn("round=7", subject.pointers.render())
+
+    def test_private_round_writers_reject_public_counter_replacement(self) -> None:
+        subject = machine(round_bound=12)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "must be an int"):
+            subject._install_delivery_round("6")
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "between zero"):
+            subject._install_delivery_round(13)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "round bound"):
+            subject._replace_pointers(round_bound=99)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "delivery round"):
+            subject._replace_pointers(delivery_round=6)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "authoritative round bound",
+        ):
+            subject.pointers = replace(subject.pointers, round_bound=99)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "authoritative delivery round",
+        ):
+            subject.pointers = replace(subject.pointers, delivery_round=6)
+
+    def test_rehydration_rejects_a_serial_predecessor_chain(self) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)
+        serial_attempts = tuple(
+            replace(
+                attempt,
+                previous_verification_report=(
+                    None if index == 0 else attempts[index - 1].verification_report
+                ),
+            )
+            for index, attempt in enumerate(attempts)
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "requires divergent predecessor evidence"
+        ):
+            cycle_a_continuation_evidence(
+                CONTRACT,
+                predecessor_attempts=serial_attempts,
+            )
+
+    def test_serial_constructor_and_resumed_new_verification_keep_head_rules(
+        self,
+    ) -> None:
+        serial = machine(round_bound=12)
+        first_dirty_pass(serial)
+        self.assertIsNone(
+            admit_and_accept_implementation(
+                serial,
+                implementation(IMPL_2, 2, frozenset({CARD_B}), VERIFY_1),
+            )
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact previous"):
+            serial.accept_verification(
+                verification(
+                    report=VERIFY_2,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=None,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                )
+            )
+
+        subject = cycle_a_machine(CONTRACT)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        resumed_impl = (
+            "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+            "impl-report-20260821-0200.md"
+        )
+        subject.accept_implementation(
+            CONTRACT.ImplementationEvidence(
+                report=resumed_impl,
+                guide=CYCLE_A_RESUME_GUIDE,
+                order=7,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        predecessor_head = (
+            cycle_a_continuation_evidence(CONTRACT)
+            .predecessor_attempts[-1]
+            .verification_report
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact previous"):
+            subject.accept_verification(
+                CONTRACT.VerificationEvidence(
+                    report=(
+                        "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+                        "verify-report-20260821-0201.md"
+                    ),
+                    guide=CYCLE_A_RESUME_GUIDE,
+                    implementation_report=resumed_impl,
+                    implementation_order=7,
+                    previous_verification_report=predecessor_head,
+                    outcomes=dict.fromkeys(CYCLE_A_CARDS, "verified"),
+                    target_open_ivs={},
+                    global_checks=CONTRACT.GlobalChecks(True, True, True),
+                )
+            )
+
+
+class CycleAContinuationDocumentationTests(unittest.TestCase):
+    """The divergent-ledger route must be visible where dispatch actually occurs."""
+
+    SURFACES = {
+        "phase reference": (
+            REFERENCE,
+            "## Divergent continuation rehydration",
+            (
+                "DeliveryPhaseMachine.rehydrate_continuation",
+                "Markdown/Git facts",
+                "caller-derived `ContinuationResumeScope`",
+                "package tuple/roots/bound/cards/findings",
+                "fresh `O(0)`",
+                "Divergent ledger: cost-only",
+                "`ContinuationRehydrationEvidence`",
+                "Scope/evidence match",
+                "continuous records",
+                "derive count",
+                "`delivery_round: 0/N`",
+                "no admission/head/outcomes/IVs/effect/checks",
+                "Cycle A `6/12` admits 19 cards as attempt 7/12",
+                "Ordinary constructor",
+                "`delivery_round = 6`",
+                "direct `/start-impl` are refused",
+                "serial paths replay",
+            ),
+        ),
+        "Goal loop": (
+            GOAL_LOOP_REFERENCE,
+            "## Divergent blocked-ledger continuation",
+            (
+                "DeliveryPhaseMachine.rehydrate_continuation",
+                "fresh `O(0)`",
+                "not serial replay",
+                "caller-derived `ContinuationResumeScope` (tuple/roots/bound/cards/findings)",
+                "cost-only",
+                "no head/outcomes/IVs/checks",
+                "19-card",
+                "session-learnings-impl-guide-20260819-1620.md",
+                "attempt 7/12",
+                "manual/direct BLOCKED",
+                "serial replay",
+                "scope/Goal unchanged",
+            ),
+        ),
+        "Review Cycle": (
+            REVIEW_CYCLE_SKILL,
+            "### Divergent blocked ledger",
+            (
+                "DeliveryPhaseMachine.rehydrate_continuation",
+                "before `/start-impl`",
+                "fresh `O(0)`",
+                "caller-derived `ContinuationResumeScope` (package tuple/roots/bound/cards/findings)",
+                "cost-only",
+                "no head/outcomes/IVs/checks",
+                "19-card",
+                "session-learnings-impl-guide-20260819-1620.md",
+                "attempt 7/12",
+                "manual/direct refused",
+                "serial paths replay",
+                "scope/Goal unchanged",
+            ),
+        ),
+        "start-impl": (
+            START_IMPL_SKILL,
+            "### Divergent blocked-ledger admission",
+            (
+                "DeliveryPhaseMachine.rehydrate_continuation",
+                "fresh `O(0)`",
+                "caller-derived `ContinuationResumeScope`",
+                "cost/provenance only",
+                "verification-chain head, outcomes, target IVs, and global checks remain empty",
+                "manual `delivery_round = 6`",
+                "serial ledger",
+                "19-card",
+                "session-learnings-impl-guide-20260819-1620.md",
+                "attempt 7 of 12",
+                "`6/12` snapshot",
+            ),
+        ),
+    }
+
+    @staticmethod
+    def _section(text: str, heading: str) -> str:
+        start = text.index(heading)
+        candidates = (
+            index
+            for marker in ("\n## ", "\n### ")
+            if (index := text.find(marker, start + len(heading))) != -1
+        )
+        end = min(candidates, default=len(text))
+        return text[start:end]
+
+    @classmethod
+    def _surface_has_required_clauses(
+        cls,
+        *,
+        text: str,
+        heading: str,
+        clauses: tuple[str, ...],
+    ) -> bool:
+        section = " ".join(cls._section(text, heading).split())
+        return all(" ".join(clause.split()) in section for clause in clauses)
+
+    def test_all_dispatchers_require_typed_rehydration_for_a_divergent_ledger(
+        self,
+    ) -> None:
+        for label, (path, heading, clauses) in self.SURFACES.items():
+            with self.subTest(surface=label):
+                text = path.read_text(encoding="utf-8")
+                self.assertTrue(
+                    self._surface_has_required_clauses(
+                        text=text,
+                        heading=heading,
+                        clauses=clauses,
+                    ),
+                    f"{label} omits a required typed-continuation clause",
+                )
+
+    def test_each_dispatcher_clause_is_local_and_cannot_be_satisfied_elsewhere(
+        self,
+    ) -> None:
+        for label, (path, heading, clauses) in self.SURFACES.items():
+            with self.subTest(surface=label):
+                text = path.read_text(encoding="utf-8")
+                section = self._section(text, heading)
+                clause = next(
+                    clause for clause in reversed(clauses) if section.count(clause) == 1
+                )
+                self.assertIn(clause, section)
+                mutated = (
+                    text.replace(
+                        section, section.replace(clause, "removed clause", 1), 1
+                    )
+                    + f"\n## Superficial mention\n{clause}\n"
+                )
+                self.assertFalse(
+                    self._surface_has_required_clauses(
+                        text=mutated,
+                        heading=heading,
+                        clauses=clauses,
+                    ),
+                    f"{label} accepted a continuation clause outside its dispatch section",
+                )
+                for other_label, (
+                    other_path,
+                    other_heading,
+                    other_clauses,
+                ) in self.SURFACES.items():
+                    if other_label == label:
+                        continue
+                    self.assertTrue(
+                        self._surface_has_required_clauses(
+                            text=other_path.read_text(encoding="utf-8"),
+                            heading=other_heading,
+                            clauses=other_clauses,
+                        ),
+                        f"mutating {label} changed {other_label}'s independent route",
+                    )
+
+    def test_phase_reference_keeps_the_ordinary_constructor_as_the_prohibited_shortcut(
+        self,
+    ) -> None:
+        path, heading, clauses = self.SURFACES["phase reference"]
+        section = self._section(path.read_text(encoding="utf-8"), heading)
+        self.assertIn("Ordinary constructor", section)
+        self.assertIn("`delivery_round = 6`", section)
+        self.assertIn("direct `/start-impl` are refused", section)
+        self.assertTrue(
+            self._surface_has_required_clauses(
+                text=path.read_text(encoding="utf-8"),
+                heading=heading,
+                clauses=clauses,
+            )
+        )
+
+    def test_cost_only_dispatch_mutation_is_not_a_serial_replay(self) -> None:
+        for label, (path, heading, clauses) in self.SURFACES.items():
+            with self.subTest(surface=label):
+                text = path.read_text(encoding="utf-8")
+                section = self._section(text, heading)
+                cost_clause = (
+                    "cost-only" if "cost-only" in section else "cost/provenance only"
+                )
+                self.assertIn(cost_clause, section)
+                mutated = text.replace(
+                    section,
+                    section.replace(cost_clause, "serialized predecessor state", 1),
+                    1,
+                )
+                self.assertFalse(
+                    self._surface_has_required_clauses(
+                        text=mutated,
+                        heading=heading,
+                        clauses=clauses,
+                    ),
+                    f"{label} accepted a serialized-adoption mutation",
+                )
+
+
 class ContractShapeTests(unittest.TestCase):
     def test_reference_dispatches_to_the_executable_oracle_and_global_checks(
         self,
@@ -1876,9 +2764,8 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             attempted_cards=frozenset({CARD_B}),
             verification_feedback=iv_verify,
         )
-        subject.pointers = CONTRACT.replace(
-            subject.pointers,
-            delivery_round=2,
+        subject._install_delivery_round(
+            2,
             pending_implementation_attempt=pending,
         )
 
@@ -2775,9 +3662,8 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             attempted_cards=frozenset({CARD_B}),
             verification_feedback=pending_head,
         )
-        pending_subject.pointers = CONTRACT.replace(
-            pending_subject.pointers,
-            delivery_round=2,
+        pending_subject._install_delivery_round(
+            2,
             pending_implementation_attempt=pending,
         )
         pending_before = (
