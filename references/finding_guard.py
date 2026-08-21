@@ -432,6 +432,20 @@ def _disable_inline(parser: MarkdownIt) -> None:
 _BLOCK_ONLY = MarkdownIt(PRESET)
 _disable_inline(_BLOCK_ONLY)
 
+# `_BLOCK_ONLY` is the parser whose results are safe to memoize.  Tests (and
+# parser differentials) temporarily replace that binding with another parser;
+# those reads must always execute the replacement rather than compare a parser
+# against a cached result made by this one.
+_CANONICAL_BLOCK_ONLY = _BLOCK_ONLY
+
+# The reader accepts decoded UTF-8 text, so the exact content value is the only
+# cache key.  This module-local map vanishes with the guard process: it has no
+# path, object-identity, disk, or other persistent component.  Freeze both
+# mutable return values before retaining them; callers always receive copies.
+_MARKDOWN_CONTENT_CACHE: dict[
+    str, tuple[tuple[str, ...], tuple[tuple[int, int], ...]]
+] = {}
+
 # The block types whose contents CommonMark does **not** parse as Markdown, so
 # no line inside one can carry lifecycle identity. That is the meaning; the
 # names are the parser's list of such types, not a judgement of ours.
@@ -508,9 +522,16 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     first, and the outermost-wins rule these two expressions encode would then
     have a subject.
     """
-    state = StateCore(content, _BLOCK_ONLY, {})
-    _BLOCK_ONLY.core.process(state)
-    block = StateBlock(state.src, _BLOCK_ONLY, state.env, [])
+    parser = _BLOCK_ONLY
+    if parser is _CANONICAL_BLOCK_ONLY:
+        cached = _MARKDOWN_CONTENT_CACHE.get(content)
+        if cached is not None:
+            cached_lines, cached_quoted = cached
+            return list(cached_lines), dict(cached_quoted)
+
+    state = StateCore(content, parser, {})
+    parser.core.process(state)
+    block = StateBlock(state.src, parser, state.env, [])
     lines = [
         state.src[block.bMarks[index] : block.eMarks[index]]
         for index in range(block.lineMax)
@@ -522,6 +543,14 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
         start, end = token.map
         for index in range(start, min(end, len(lines))):
             quoted.setdefault(index, start)
+    # A patched parser must bypass both lookup above and fill here.  Recheck the
+    # global binding before storing so an in-flight differential cannot leave a
+    # non-canonical result behind for the next canonical read.
+    if parser is _CANONICAL_BLOCK_ONLY and _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY:
+        cached_lines = tuple(lines)
+        cached_quoted = tuple(quoted.items())
+        _MARKDOWN_CONTENT_CACHE[content] = (cached_lines, cached_quoted)
+        return list(cached_lines), dict(cached_quoted)
     return lines, quoted
 
 

@@ -4095,6 +4095,248 @@ class FindingGuardTests(unittest.TestCase):
         self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
         self.assertGreater(quoted_lines, 1_000, "the sweep saw almost no quoted line")
 
+    def _test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count(
+        self,
+    ) -> None:
+        """The process cache preserves the reader's output, not just its speed.
+
+        The control parser has the canonical block-only configuration but a
+        different object identity, so the production reader must bypass its
+        memoization and parse every document.  The canonical pass then runs
+        once per distinct text and a second pass reuses only those exact
+        contents.  Comparing the whole returned values keeps a cache from
+        changing a diagnostic while still making the performance claim
+        measurable.
+        """
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        texts = tracked_markdown_texts()
+        self.assertGreater(len(texts), 400, "the corpus sweep found almost nothing")
+        distinct_contents = {text for _relative, text in texts}
+        self.assertGreater(
+            len(distinct_contents),
+            400,
+            "the corpus has too few distinct contents to measure content keys",
+        )
+
+        control_parser = MarkdownIt(GUARD.PRESET)
+        GUARD._disable_inline(control_parser)
+        self.assertIsNot(control_parser, GUARD._CANONICAL_BLOCK_ONLY)
+        self.assertEqual(
+            parser_configuration(control_parser),
+            parser_configuration(GUARD._CANONICAL_BLOCK_ONLY),
+        )
+
+        with patch.object(GUARD, "_BLOCK_ONLY", control_parser):
+            uncached = tuple(
+                (relative, *GUARD._read_markdown(text)) for relative, text in texts
+            )
+        self.assertEqual(
+            cache,
+            {},
+            "a differential parser must not fill the canonical content cache",
+        )
+
+        with patch.object(
+            GUARD._CANONICAL_BLOCK_ONLY.core,
+            "process",
+            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+        ) as parse:
+            cached_once = tuple(
+                (relative, *GUARD._read_markdown(text)) for relative, text in texts
+            )
+            cached_twice = tuple(
+                (relative, *GUARD._read_markdown(text)) for relative, text in texts
+            )
+
+        self.assertEqual(uncached, cached_once)
+        self.assertEqual(cached_once, cached_twice)
+        self.assertEqual(parse.call_count, len(distinct_contents))
+        self.assertEqual(set(cache), distinct_contents)
+
+    def _test_content_cache_uses_equal_bytes_across_different_paths_once(self) -> None:
+        """Paths and string identities do not participate in the cache key."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "docs/audits/first.md"
+            second = root / "docs/impl-guides/second.md"
+            first.parent.mkdir(parents=True)
+            second.parent.mkdir(parents=True)
+            payload = SOURCE.encode("utf-8")
+            first.write_bytes(payload)
+            second.write_bytes(payload)
+            first_content = first.read_text(encoding="utf-8")
+            second_content = second.read_text(encoding="utf-8")
+
+            self.assertEqual(first_content, second_content)
+            self.assertIsNot(first_content, second_content)
+            with patch.object(
+                GUARD._CANONICAL_BLOCK_ONLY.core,
+                "process",
+                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+            ) as parse:
+                first_result = GUARD._read_markdown(first_content)
+                second_result = GUARD._read_markdown(second_content)
+
+        self.assertEqual(first_result, second_result)
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(set(cache), {first_content})
+
+    def _test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key(self) -> None:
+        """Re-reading one path after a one-byte edit cannot reuse its old parse."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+        changed = SOURCE.replace("first", "first!", 1)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "docs/audits/review.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(SOURCE.encode("utf-8"))
+
+            with patch.object(
+                GUARD._CANONICAL_BLOCK_ONLY.core,
+                "process",
+                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+            ) as parse:
+                original_result = GUARD._read_markdown(path.read_text(encoding="utf-8"))
+                path.write_bytes(changed.encode("utf-8"))
+                changed_result = GUARD._read_markdown(path.read_text(encoding="utf-8"))
+                repeated_changed_result = GUARD._read_markdown(
+                    path.read_text(encoding="utf-8")
+                )
+
+        self.assertNotEqual(original_result, changed_result)
+        self.assertEqual(changed_result, repeated_changed_result)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual(set(cache), {SOURCE, changed})
+
+    def _test_content_cache_returns_independent_mutable_containers(self) -> None:
+        """A caller cannot mutate the process cache or another caller's result."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+        content = "visible\n```\nquoted\n```\n"
+
+        with patch.object(
+            GUARD._CANONICAL_BLOCK_ONLY.core,
+            "process",
+            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+        ) as parse:
+            first_lines, first_quoted = GUARD._read_markdown(content)
+            second_lines, second_quoted = GUARD._read_markdown(content)
+
+        expected_lines = list(first_lines)
+        expected_quoted = dict(first_quoted)
+        cached_lines, cached_quoted = cache[content]
+        self.assertIsInstance(cached_lines, tuple)
+        self.assertIsInstance(cached_quoted, tuple)
+        self.assertIsNot(first_lines, second_lines)
+        self.assertIsNot(first_quoted, second_quoted)
+        self.assertEqual(parse.call_count, 1)
+
+        first_lines.clear()
+        first_quoted.clear()
+        third_lines, third_quoted = GUARD._read_markdown(content)
+
+        self.assertEqual(second_lines, expected_lines)
+        self.assertEqual(second_quoted, expected_quoted)
+        self.assertEqual(third_lines, expected_lines)
+        self.assertEqual(third_quoted, expected_quoted)
+
+    def _test_content_cache_bypasses_lookup_and_fill_for_parser_differentials(
+        self,
+    ) -> None:
+        """A patched parser reads even when canonical content is already cached."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+        content = SOURCE
+        patched_only_content = f"{SOURCE}\n# differential-only"
+        canonical_result = GUARD._read_markdown(content)
+
+        with (
+            patch.object(GUARD, "_BLOCK_ONLY", GUARD._COMMONMARK),
+            patch.object(
+                GUARD._COMMONMARK.core,
+                "process",
+                wraps=GUARD._COMMONMARK.core.process,
+            ) as differential_parse,
+        ):
+            differential_result = GUARD._read_markdown(content)
+            differential_only_result = GUARD._read_markdown(patched_only_content)
+
+        self.assertEqual(canonical_result, differential_result)
+        self.assertEqual(differential_parse.call_count, 2)
+        self.assertEqual(set(cache), {content})
+
+        with patch.object(
+            GUARD._CANONICAL_BLOCK_ONLY.core,
+            "process",
+            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+        ) as canonical_parse:
+            canonical_only_result = GUARD._read_markdown(patched_only_content)
+
+        self.assertEqual(differential_only_result, canonical_only_result)
+        self.assertEqual(canonical_parse.call_count, 1)
+        self.assertEqual(set(cache), {content, patched_only_content})
+
+    def _test_a_fresh_guard_module_starts_with_no_markdown_content_cache(self) -> None:
+        """Module state is process-local rather than a persistent reader store."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+        GUARD._read_markdown(SOURCE)
+        self.assertIn(SOURCE, cache)
+
+        module_name = "finding_guard_fresh_content_cache"
+        fresh = load_guard(module_name)
+        self.addCleanup(lambda: sys.modules.pop(module_name, None))
+
+        self.assertIsNot(fresh._MARKDOWN_CONTENT_CACHE, cache)
+        self.assertEqual(fresh._MARKDOWN_CONTENT_CACHE, {})
+        with patch.object(
+            fresh._CANONICAL_BLOCK_ONLY.core,
+            "process",
+            wraps=fresh._CANONICAL_BLOCK_ONLY.core.process,
+        ) as parse:
+            fresh._read_markdown(SOURCE)
+
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(set(fresh._MARKDOWN_CONTENT_CACHE), {SOURCE})
+
+        module_path = ROOT / "references" / "finding_guard.py"
+        script = (
+            "import importlib.util\n"
+            "import sys\n"
+            f"path = {str(module_path)!r}\n"
+            "spec = importlib.util.spec_from_file_location('fresh_guard_process', path)\n"
+            "assert spec and spec.loader\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "sys.modules[spec.name] = module\n"
+            "spec.loader.exec_module(module)\n"
+            "assert module._MARKDOWN_CONTENT_CACHE == {}\n"
+            "module._read_markdown('# fresh process\\n')\n"
+            "assert set(module._MARKDOWN_CONTENT_CACHE) == {'# fresh process\\n'}\n"
+            "print('fresh-cache-empty')\n"
+        )
+        process = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout.strip(), "fresh-cache-empty")
+
     def test_reader_visible_masking_preserves_every_source_line(self) -> None:
         """Inline comments and strikes disappear without moving later lines.
 
@@ -8625,6 +8867,22 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     [state for state, _, _ in GUARD.open_findings(analysis)],
                     ["unplanned", "unplanned"],
                 )
+
+
+class MarkdownReadMemoizationTests(unittest.TestCase):
+    """B2's process-local, content-keyed Markdown-reader contract."""
+
+    # These checks stay beside the parser differential they extend, but expose
+    # one dedicated, runnable B2 test scope without duplicating the corpus
+    # measurement in the full guard class.
+    test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count = FindingGuardTests._test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count
+    test_content_cache_uses_equal_bytes_across_different_paths_once = FindingGuardTests._test_content_cache_uses_equal_bytes_across_different_paths_once
+    test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key = FindingGuardTests._test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key
+    test_content_cache_returns_independent_mutable_containers = (
+        FindingGuardTests._test_content_cache_returns_independent_mutable_containers
+    )
+    test_content_cache_bypasses_lookup_and_fill_for_parser_differentials = FindingGuardTests._test_content_cache_bypasses_lookup_and_fill_for_parser_differentials
+    test_a_fresh_guard_module_starts_with_no_markdown_content_cache = FindingGuardTests._test_a_fresh_guard_module_starts_with_no_markdown_content_cache
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
