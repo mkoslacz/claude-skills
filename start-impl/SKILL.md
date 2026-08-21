@@ -160,26 +160,28 @@ For each guide execution wave in the execution plan:
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
    their card IDs. A wave can run for tens of minutes; without this the operator cannot tell working
    from stuck.
-2. **Launch one agent per workstream** at its tier/profile in the resolved mode. Missing tier means
+ 2. **Launch one agent per workstream** at its tier/profile in the resolved mode. Missing tier means
    `high`; `standard` uses the mandatory guide profile, while high/economy retain that global
    identity. A disagreeing projection, tier range, or mixed profile is a plan defect. Resolve a
    deliberate mixed bundle via `references/runtime-execution.md` Step 2 and record uplifted cards
-   plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Each agent gets:
-   - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
-   - The **expected base commit** and the complete `## Mandatory HEAD precondition` block, plus this verbatim recovery instruction: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs `git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty tree stops.
-   - Report `git rev-parse HEAD`.
-   - The exact list of files it owns, and the instruction to create or modify nothing else
-   - Committed guide/source-report paths; measured claims carry the verbatim self-contained `Read how` cell (exact command or named manual observation) and emission value
-   - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
-   - Card merges from step 7 of "Before you start"
-   - Path to CLAUDE.md for project conventions
-   - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure
-   - The full "How to implement a card" section below (copy it into the agent prompt)
-   - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
-   - The commit rule for the resolved mode, taken verbatim from `references/runtime-execution.md`
-   - Instruction to return a **workstream report** when done (format below)
-3. **Verify an existing shared/sequential workspace before launch; for isolated work, compare the
-   agent's first own-workspace HEAD after launch.** Only the recovery in
+   plus the guide-execution-wave boundary avoided in `Reasoning tier applied`.
+ Each agent gets:
+ - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
+ - The **expected base commit** and the complete `## Mandatory HEAD precondition` block, plus this verbatim recovery instruction: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs `git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty tree stops.
+ - Report `git rev-parse HEAD`.
+ - The exact list of files it owns, and the instruction to create or modify nothing else
+ - Committed guide/source-report paths; measured claims carry the verbatim self-contained `Read how` cell (exact command or named manual observation) and emission value
+ - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
+ - Card merges from step 7 of "Before you start"
+ - Path to CLAUDE.md for project conventions
+ - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure
+ - The full "How to implement a card" section below (copy it into the agent prompt)
+ - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
+ - The commit rule for the resolved mode, taken verbatim from `references/runtime-execution.md`
+ - Return a **workstream report** (format below)
+3. **Verify each workspace** at its applicable boundary: verify an existing shared/sequential
+   workspace before launch; for isolated work, compare the agent's first own-workspace HEAD after
+   launch. Only the recovery in
    `references/runtime-execution.md` is authorised.
 4. Agents in the same wave run **in parallel**.
 5. Wait for ALL agents in the wave to complete.

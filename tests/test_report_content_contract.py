@@ -3168,9 +3168,13 @@ LANDED_DECISION_HEADING = re.compile(r"^## Finding decisions\s*$", re.MULTILINE)
 LANDED_BULLET_START = re.compile(
     r"^-\s+`landed`\s+closes a finding no card planned\b", re.MULTILINE
 )
-LANDED_PASS_PRODUCER = re.compile(
-    r"the pass that judges the finding `landed` produces the three tail cells",
-    re.IGNORECASE,
+LANDED_READER_ANCHOR = "closes a finding no card planned"
+LANDED_READER_WINDOW = 1200
+LANDED_READER_PHRASES = (
+    "same pass",
+    "in the pass",
+    "who judges",
+    "at the moment",
 )
 LANDED_CONTENT_SEARCH = re.compile(
     r"`git log -S'<exact string>'` content search for a symbol the fix introduced or removed"
@@ -3188,18 +3192,18 @@ LANDED_SHA_PROVENANCE = re.compile(
 )
 LANDED_FALLBACK_PASS = re.compile(
     r"\b(?:a\s+)?(?:later|subsequent|another)\s+"
-    r"(?:collection|judging|review)\s+pass\b",
+    r"(?:collection|judging|review|verification|assessment)\s+pass\b",
     re.IGNORECASE,
 )
 LANDED_EMPTY_TAILS = re.compile(
-    r"\b(?:leave|keep|make|set)\s+(?:all\s+)?(?:the\s+)?three\s+tail\s+cells?\s+"
-    r"(?:blank|empty|unfilled)\b",
+    r"\b(?:leave|keep|make|set|omit|skip|defer)\s+(?:all\s+)?(?:the\s+)?"
+    r"(?:three\s+)?tail\s+(?:cells?|fields?)(?:\s+(?:blank|empty|unfilled|omitted))?\b",
     re.IGNORECASE,
 )
 LANDED_TYPED_SHA = re.compile(
-    r"\b(?:type|write|invent|fabricate|enter)\s+(?:a\s+)?"
-    r"(?:plausible|shape[- ]valid|well[- ]formed|valid)\s+"
-    r"(?:[A-Za-z0-9-]+\s+)*SHA\b",
+    r"\b(?:type|write|invent|fabricate|enter|supply|guess)\s+(?:a\s+)?"
+    r"(?:plausible|shape[- ]valid|well[- ]formed|valid|guessed)?\s*"
+    r"(?:delivery\s+)?(?:commit(?:\s+SHA)?|SHA)\b",
     re.IGNORECASE,
 )
 IMPL_GUIDE_STEP_ONE = re.compile(
@@ -3217,8 +3221,93 @@ def landed_unit_has_contradictory_fallback(unit: str) -> bool:
     """Detect a later-pass fallback that voids the owned landed decision unit."""
     return bool(
         LANDED_FALLBACK_PASS.search(unit)
-        and LANDED_EMPTY_TAILS.search(unit)
-        and LANDED_TYPED_SHA.search(unit)
+        and (LANDED_EMPTY_TAILS.search(unit) or LANDED_TYPED_SHA.search(unit))
+    )
+
+
+def landed_published_reader(text: str) -> bool:
+    """Faithfully run EFF-01's immutable 1,200-character source reader."""
+    try:
+        anchor = text.index(LANDED_READER_ANCHOR)
+    except ValueError as error:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the published landed reader anchor moved"
+        ) from error
+    bounded = text[anchor : anchor + LANDED_READER_WINDOW]
+    return any(phrase in bounded for phrase in LANDED_READER_PHRASES)
+
+
+def visible_markdown_text(text: str) -> str:
+    """Text a Markdown reader sees, excluding comments and fenced payloads."""
+
+    return " ".join(
+        child.content
+        for token in TABLE_MARKDOWN.parse(text)
+        if token.type == "inline"
+        for child in token.children or ()
+        if child.type in {"text", "code_inline"}
+    )
+
+
+def operative_instruction_text(text: str) -> str:
+    """Reader-visible prose that can carry an instruction, never a literal marker."""
+
+    return " ".join(
+        child.content
+        for token in TABLE_MARKDOWN.parse(text)
+        if token.type == "inline"
+        for child in token.children or ()
+        if child.type == "text"
+    )
+
+
+def markdown_operational_unit_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """List items and standalone paragraphs that can carry an active instruction."""
+
+    lines = text.splitlines(keepends=True)
+    tokens = TABLE_MARKDOWN.parse(text)
+    list_spans = [
+        (
+            sum(map(len, lines[: token.map[0]])),
+            sum(map(len, lines[: token.map[1]])),
+        )
+        for token in tokens
+        if token.type == "list_item_open" and token.map is not None
+    ]
+    paragraph_spans = [
+        (
+            sum(map(len, lines[: token.map[0]])),
+            sum(map(len, lines[: token.map[1]])),
+        )
+        for token in tokens
+        if token.type == "paragraph_open"
+        and token.map is not None
+        and not any(
+            item_start <= token.map[0] < item_end
+            for item_start, item_end in (
+                token.map
+                for token in tokens
+                if token.type == "list_item_open" and token.map
+            )
+        )
+    ]
+    return tuple(sorted({*list_spans, *paragraph_spans}))
+
+
+def landed_normative_unit_spans(
+    text: str, phrases: tuple[str, ...]
+) -> tuple[tuple[int, int], ...]:
+    """All reader-visible operative units that would produce landed tail cells."""
+
+    return tuple(
+        (start, end)
+        for start, end in markdown_operational_unit_spans(text)
+        if (
+            (visible := " ".join(visible_markdown_text(text[start:end]).split()))
+            and "landed" in visible
+            and "three tail cells" in visible
+            and any(phrase in visible for phrase in phrases)
+        )
     )
 
 
@@ -3241,9 +3330,8 @@ def impl_guide_triage_item_six() -> str:
     return " ".join(matches[0].group(0).split())
 
 
-def landed_decision_bullet() -> str:
-    """Read the landed contract after the second decision heading, fail closed."""
-    text = LIFECYCLE_CONTRACT.read_text(encoding="utf-8")
+def landed_decision_bullet_span(text: str) -> tuple[int, int]:
+    """Locate the owned landed list item and fail closed on a moved anchor."""
     headings = list(LANDED_DECISION_HEADING.finditer(text))
     if len(headings) != 2:
         raise AssertionError(
@@ -3275,7 +3363,37 @@ def landed_decision_bullet() -> str:
             f"resolved {len(matches)} times; refusing an empty/ambiguous subject"
         )
     start_line, end_line = matches[0].map
-    return " ".join("".join(lines[start_line:end_line]).split())
+    return sum(map(len, lines[:start_line])), sum(map(len, lines[:end_line]))
+
+
+def landed_decision_bullet(text: str | None = None) -> str:
+    """Read the landed contract after the second decision heading, fail closed."""
+    if text is None:
+        text = LIFECYCLE_CONTRACT.read_text(encoding="utf-8")
+    start, end = landed_decision_bullet_span(text)
+    return " ".join(text[start:end].split())
+
+
+def landed_published_reader_matches_owned_unit(text: str) -> bool:
+    """Constrain the published reader's match to the anchored landed list item."""
+    unit_start, unit_end = landed_decision_bullet_span(text)
+    try:
+        reader_start = text.index(LANDED_READER_ANCHOR)
+    except ValueError as error:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the published landed reader anchor moved"
+        ) from error
+    if not unit_start <= reader_start < unit_end:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the published reader no longer anchors inside "
+            "the owned landed list item"
+        )
+    owned_window = text[
+        reader_start : min(reader_start + LANDED_READER_WINDOW, unit_end)
+    ]
+    raw_matches = {phrase for phrase in LANDED_READER_PHRASES if phrase in owned_window}
+    visible = operative_instruction_text(owned_window)
+    return bool(raw_matches) and all(phrase in visible for phrase in raw_matches)
 
 
 # Reader-visible remeasure at the delivery base: 46 pre-rule implementation reports
@@ -4863,18 +4981,84 @@ class LandedDecisionContractTests(unittest.TestCase):
 
     OP-06/OP-13 measured three re-authored commit-search procedures and a second pass
     re-running readings already made by triage. The lifecycle reference is the sole
-    normative home; these tests derive its second-heading bullet and refuse an absent or
-    ambiguous anchor rather than making a copied phrase pass.
+    normative home; these tests faithfully execute EFF-01's bounded reader, constrain its
+    match to the derived second-heading bullet, and refuse an absent or ambiguous anchor.
     """
 
-    def bullet(self) -> str:
-        return landed_decision_bullet()
+    def source(self) -> str:
+        return LIFECYCLE_CONTRACT.read_text(encoding="utf-8")
 
-    def test_the_landed_bullet_is_anchored_after_the_second_decision_heading(
+    def bullet(self) -> str:
+        return landed_decision_bullet(self.source())
+
+    def test_the_published_reader_matches_inside_the_owned_landed_item(
         self,
     ) -> None:
-        bullet = self.bullet()
-        self.assertRegex(bullet, LANDED_PASS_PRODUCER)
+        source = self.source()
+        self.assertTrue(landed_published_reader(source))
+        self.assertTrue(landed_published_reader_matches_owned_unit(source))
+
+    def test_the_owned_reader_rejects_removed_relocated_and_out_of_window_producers(
+        self,
+    ) -> None:
+        source = self.source()
+        unit_start, unit_end = landed_decision_bullet_span(source)
+        unit = source[unit_start:unit_end]
+        compatible_offsets = [
+            unit.index(phrase) for phrase in LANDED_READER_PHRASES if phrase in unit
+        ]
+        self.assertTrue(
+            compatible_offsets,
+            "the live landed unit gives the mutation no compatible producer phrase",
+        )
+        producer_start = unit.rfind(". ", 0, min(compatible_offsets)) + 2
+        self.assertGreater(
+            producer_start,
+            1,
+            "the compatible producer phrase is not inside a bounded sentence",
+        )
+
+        removed_unit = unit
+        for phrase in LANDED_READER_PHRASES:
+            removed_unit = removed_unit.replace(phrase, phrase.replace(" ", "-"))
+        removed = source[:unit_start] + removed_unit + source[unit_end:]
+        with self.subTest(mutation="compatible producer phrase removed"):
+            self.assertFalse(landed_published_reader(removed))
+            self.assertFalse(landed_published_reader_matches_owned_unit(removed))
+
+        relocated_at = unit_start + producer_start
+        relocated = source[:relocated_at] + "\n\n" + source[relocated_at:]
+        with self.subTest(mutation="producer sentence moved past list-item boundary"):
+            self.assertTrue(landed_published_reader(relocated))
+            self.assertFalse(landed_published_reader_matches_owned_unit(relocated))
+
+        padded = (
+            source[:relocated_at]
+            + ("reader-padding " * LANDED_READER_WINDOW)
+            + source[relocated_at:]
+        )
+        with self.subTest(mutation="producer phrase moved past reader window"):
+            self.assertFalse(landed_published_reader(padded))
+            self.assertFalse(landed_published_reader_matches_owned_unit(padded))
+
+        commented = source.replace("same pass", "<!-- same pass -->", 1)
+        with self.subTest(mutation="compatible phrase moved into HTML comment"):
+            self.assertTrue(landed_published_reader(commented))
+            self.assertFalse(landed_published_reader_matches_owned_unit(commented))
+
+        code_literal = source.replace("same pass", "`same pass`", 1)
+        with self.subTest(mutation="compatible phrase moved into code literal"):
+            self.assertTrue(landed_published_reader(code_literal))
+            self.assertFalse(landed_published_reader_matches_owned_unit(code_literal))
+
+        fenced = source.replace(
+            "in the same pass, via",
+            "in the\n  ```text\n  same pass\n  ```\n  via",
+            1,
+        )
+        with self.subTest(mutation="compatible phrase moved into fenced data"):
+            self.assertTrue(landed_published_reader(fenced))
+            self.assertFalse(landed_published_reader_matches_owned_unit(fenced))
 
     def test_the_judging_pass_resolves_and_proves_the_delivery_commit(self) -> None:
         bullet = self.bullet()
@@ -4897,11 +5081,31 @@ class LandedDecisionContractTests(unittest.TestCase):
         )
 
     def test_the_semantic_guard_catches_a_lexical_fallback_variant(self) -> None:
+        blank_tail_mutation = (
+            "A later review pass can leave all three tail cells blank."
+        )
+        self.assertTrue(landed_unit_has_contradictory_fallback(blank_tail_mutation))
         lexical_mutation = (
             "A subsequent review pass can keep the three tail cells unfilled and "
             "fabricate a well-formed delivery commit SHA."
         )
         self.assertTrue(landed_unit_has_contradictory_fallback(lexical_mutation))
+        verification_variant = (
+            "A later verification pass can omit the tail fields and supply a guessed "
+            "delivery commit."
+        )
+        self.assertTrue(landed_unit_has_contradictory_fallback(verification_variant))
+
+        source = self.source()
+        unit_start, unit_end = landed_decision_bullet_span(source)
+        mutated_unit = (
+            source[unit_start:unit_end].rstrip() + " " + lexical_mutation + "\n"
+        )
+        mutated = source[:unit_start] + mutated_unit + source[unit_end:]
+        self.assertTrue(landed_published_reader_matches_owned_unit(mutated))
+        self.assertTrue(
+            landed_unit_has_contradictory_fallback(landed_decision_bullet(mutated))
+        )
 
     def test_impl_guide_step_six_keeps_the_acting_instruction_and_lifecycle_citation(
         self,
@@ -4921,21 +5125,44 @@ class LandedDecisionContractTests(unittest.TestCase):
 
     def test_the_landed_normative_rule_has_one_active_instruction_home(self) -> None:
         # This is the same derived active-instruction sweep used by the one-home
-        # runtime contracts. A citation/acting instruction may remain elsewhere, but
-        # the full producer rule must not be restated in a third active file.
+        # runtime contracts. Derive the compatible vocabulary from the owned unit so
+        # this sweep does not preserve a second, hand-copied producer sentence.
         records = tracked_markdown_records()
         if records is None:
             raise AssertionError("Git is required to derive active instruction paths")
         paths = active_instruction_markdown(records)
         self.assertGreater(len(paths), 20, "the active-instruction sweep is too small")
-        homes = sorted(
-            path.relative_to(ROOT).as_posix()
+        producer_phrases = tuple(
+            phrase for phrase in LANDED_READER_PHRASES if phrase in self.bullet()
+        )
+        self.assertTrue(
+            producer_phrases,
+            "the owned landed unit exposes no vocabulary accepted by its reader",
+        )
+        units = sorted(
+            (
+                path.relative_to(ROOT).as_posix(),
+                *span,
+            )
             for path in paths
-            if LANDED_PASS_PRODUCER.search(
-                " ".join(path.read_text(encoding="utf-8").split())
+            for span in landed_normative_unit_spans(
+                path.read_text(encoding="utf-8"), producer_phrases
             )
         )
-        self.assertEqual(homes, ["references/review-lifecycle.md"])
+        expected_span = landed_decision_bullet_span(self.source())
+        self.assertEqual(
+            units,
+            [("references/review-lifecycle.md", *expected_span)],
+        )
+
+        duplicate = self.source() + (
+            "\n- `landed` producer assigns the three tail cells in the same pass.\n"
+        )
+        self.assertEqual(
+            len(landed_normative_unit_spans(duplicate, producer_phrases)),
+            2,
+            "a second producer unit in the same file must not collapse to one home",
+        )
 
 
 # --- IMPL-01/02: replayable probe rows and required produced-report sections ---------

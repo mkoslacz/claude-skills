@@ -221,16 +221,18 @@ File ownership and the dependency graph define workstreams first. Tier and start
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
 launch call. Compose in this order:
 
-1. **Build workstreams by file ownership and dependencies.** Cards touching the same files/modules
+1. **Group the cards by file ownership and dependencies.** Cards touching the same files/modules
    or depending on each other belong to one workstream or to ordered waves. Independent workstreams
-   eligible for one wave have disjoint owned paths.
-2. **Consult `references/runtime-execution.md` Step 1 for the chosen launch call's selectors.**
-   With per-agent model and reasoning-effort selectors, distinct tier/profile pairs use separate
+   eligible for one wave have disjoint owned paths. Consult `references/runtime-execution.md` Step
+   1 for the chosen launch call's selectors. With per-agent model and reasoning-effort selectors,
+   distinct tier/profile pairs use separate
    agents in the same guide execution wave and do not split otherwise-independent work into another
    wave. Only a call with one session-wide tier puts them in separate guide execution waves; then
    order those waves cheapest first — `economy`, `standard`, `high`, with default standard before
    `promoted`. A missing card/agent profile means `default`; a promoted guide projects `promoted`
    only onto standard work. `promoted` remains invalid outside `standard`.
+2. **Split each guide execution wave by launch-call tier constraints only when required.** Keep that
+   split subordinate to the ownership/dependency workstreams above.
 3. **Re-check the dependency graph.** A blocker never sits in a later wave than the card it blocks;
    move it earlier when it does.
 

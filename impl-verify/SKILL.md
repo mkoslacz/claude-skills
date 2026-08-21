@@ -220,8 +220,8 @@ For each point in the Definition of Done:
 - [ ] not met — describe what's missing
 
 #### 2c. Tests
-- Treat the implementation report as a claim set to re-measure, not current evidence. Run its
-  readings yourself; where your current measurement disagrees, that measurement is the finding.
+- Treat the implementation report as a claim set to re-measure, not current evidence. Run the
+  readings yourself; where your current measurement disagrees, your measurement is the finding.
 - Do the tests from the "Test scenarios" section exist, cover unit / integration / e2e as specified in the card, and cover the card's edge cases
 - Do the tests PASS (run if possible: `npm test`, `pytest`, etc.) — redirect the run to a file and read the **exit code** and the **failure block** from that file, never grepping a live pipe, whose interleaved output splits result lines and reports a clean run that failed. A runner already writing a results file needs no redirect; read it the same way.
 - **Can they fail?** Existence plus a green run is the control that already failed: a test that exists, passes and cannot be reddened satisfies both. Sample and measure.

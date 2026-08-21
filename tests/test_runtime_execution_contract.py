@@ -151,9 +151,96 @@ APPROVED_AGENT_TESTING_INSTRUCTIONS = frozenset(
 WHOLE_TREE_MARKER = "run whole, every time"
 VERIFIER_CLAIMS_EVIDENCE_SENTENCE = (
     "Treat the implementation report as a claim set to re-measure, not current "
-    "evidence. Run its readings yourself; where your current measurement disagrees, "
-    "that measurement is the finding."
+    "evidence. Run the readings yourself; where your current measurement disagrees, "
+    "your measurement is the finding."
 )
+EFF_02_READER_START = "1. **Group the cards by"
+EFF_02_READER_END = "2. **Split each guide"
+EFF_02_READER_START_LINE = re.compile(r"^1\. \*\*Group the cards by", re.MULTILINE)
+EFF_02_READER_END_LINE = re.compile(r"^2\. \*\*Split each guide", re.MULTILINE)
+EFF_03_READER_PHRASES = (
+    "your measurement is the finding",
+    "run the readings yourself",
+    "never evidence that",
+)
+EFF_04_READER_START = "**Launch one agent per workstream**"
+EFF_04_READER_END = "3. **Verify each workspace"
+EFF_04_OPERATIVE_ITEM = re.compile(
+    r"^3\. \*\*Verify each workspace\*\* at its applicable boundary: "
+    r"verify an existing shared/sequential$"
+)
+EFF_04_HOST_FACTS = (
+    "PATH",
+    "wall clock",
+    "node_modules",
+    "interpreter",
+    "timeout",
+    "minutes",
+)
+
+
+def bounded_effect_reader(text: str, start: str, end: str) -> str:
+    """Use an outcome reader's own immutable anchors, never a broader skill slice."""
+
+    return text[text.index(start) : text.index(end)]
+
+
+def effect_reader_per_agent_count(text: str) -> int:
+    """Faithfully apply EFF-02's line-anchored awk range."""
+
+    start = EFF_02_READER_START_LINE.search(text)
+    end = EFF_02_READER_END_LINE.search(text, start.end() if start else 0)
+    if start is None or end is None:
+        raise ValueError("the published EFF-02 reader boundary is missing")
+    lines = text.splitlines(keepends=True)
+    tokens = MarkdownIt("commonmark").parse(text)
+    boundary_items = [
+        token
+        for token in tokens
+        if token.type == "list_item_open"
+        and token.markup == "."
+        and token.map is not None
+        and (
+            EFF_02_READER_START_LINE.match(lines[token.map[0]]) is not None
+            or EFF_02_READER_END_LINE.match(lines[token.map[0]]) is not None
+        )
+    ]
+    operative_starts = {token.map[0] for token in boundary_items if token.map}
+    raw_starts = {
+        text.count("\n", 0, start.start()),
+        text.count("\n", 0, end.start()),
+    }
+    if operative_starts != raw_starts:
+        raise ValueError("the published EFF-02 boundaries are not operative list items")
+    raw_count = text[start.start() : end.end()].count("per-agent")
+    item_spans = tuple(token.map for token in boundary_items if token.map is not None)
+    operative_count = sum(
+        sum(
+            child.content.count("per-agent")
+            for child in token.children or ()
+            if child.type == "text"
+        )
+        for token in tokens
+        if token.type == "inline"
+        and token.map is not None
+        and any(
+            item_start <= token.map[0] < item_end for item_start, item_end in item_spans
+        )
+    )
+    if operative_count != raw_count:
+        raise ValueError(
+            "the published EFF-02 policy is not operative list-item content"
+        )
+    return raw_count
+
+
+def effect_reader_claim_evidence(text: str) -> bool:
+    return any(phrase in text for phrase in EFF_03_READER_PHRASES)
+
+
+def effect_reader_launch_brief(text: str) -> tuple[int, bool]:
+    brief = bounded_effect_reader(text, EFF_04_READER_START, EFF_04_READER_END)
+    return brief.count("\n - "), any(fact in brief for fact in EFF_04_HOST_FACTS)
 
 
 def instruction_units(section: str) -> list[str]:
@@ -180,6 +267,71 @@ def instruction_units(section: str) -> list[str]:
     if current:
         units.append(current)
     return [" ".join(" ".join(unit).split()) for unit in units]
+
+
+VERIFIER_CLAIM_EVIDENCE_INVERSES = (
+    (
+        re.compile(
+            r"\btreat the implementation report as (?:the )?"
+            r"(?:current|accepted) evidence\b",
+            re.IGNORECASE,
+        ),
+        "the verifier treats an implementation report as current evidence",
+    ),
+    (
+        re.compile(
+            r"\b(?:do not|don't|skip)\s+(?:re-?run|run)\s+"
+            r"(?:its|the)\s+readings\b",
+            re.IGNORECASE,
+        ),
+        "the verifier permits skipping its independent readings",
+    ),
+    (
+        re.compile(
+            r"\baccept the report\s+(?:when|if)\s+(?:the\s+)?"
+            r"(?:measurements|readings)\s+disagree\b",
+            re.IGNORECASE,
+        ),
+        "the verifier permits accepting a report over a disagreeing measurement",
+    ),
+)
+
+
+def verifier_claim_evidence_defects(section: str) -> tuple[str, ...]:
+    """Reject direct inverse grants inside the operative Step 2c instructions."""
+
+    units = "\n".join(instruction_units(section))
+    return tuple(
+        defect
+        for prohibited, defect in VERIFIER_CLAIM_EVIDENCE_INVERSES
+        if prohibited.search(units)
+    )
+
+
+def operative_workspace_verification_item_span(text: str) -> tuple[int, int]:
+    """Locate the real numbered workspace-boundary item, never a fenced marker."""
+
+    lines = text.splitlines(keepends=True)
+    matches = [
+        token
+        for token in MarkdownIt("commonmark").parse(text)
+        if token.type == "list_item_open"
+        and token.map is not None
+        and EFF_04_OPERATIVE_ITEM.fullmatch(lines[token.map[0]].rstrip("\n"))
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"expected one operative workspace verification item, found {len(matches)}"
+        )
+    start_line, end_line = matches[0].map
+    return sum(map(len, lines[:start_line])), sum(map(len, lines[:end_line]))
+
+
+def operative_workspace_verification_item(text: str) -> str:
+    """Return the complete Markdown item that owns the real mode split."""
+
+    start, end = operative_workspace_verification_item_span(text)
+    return " ".join(text[start:end].split())
 
 
 def agent_testing_instructions(section: str) -> list[str]:
@@ -2221,15 +2373,115 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         tests_step = verifier.split("#### 2c. Tests", 1)[1].split("#### 2d.", 1)[0]
         collapsed = " ".join(tests_step.split())
         self.assertIn(VERIFIER_CLAIMS_EVIDENCE_SENTENCE, collapsed)
+        self.assertTrue(effect_reader_claim_evidence(tests_step))
+        self.assertEqual(verifier_claim_evidence_defects(tests_step), ())
 
-        mutated = collapsed.replace("claim set to re-measure", "accepted evidence", 1)
-        self.assertNotEqual(mutated, collapsed)
-        self.assertNotIn(
+        mutated = collapsed.replace(
             VERIFIER_CLAIMS_EVIDENCE_SENTENCE,
-            mutated,
+            "Treat the implementation report as accepted evidence. Run its claims "
+            "independently; a discrepancy becomes a new issue.",
+            1,
+        )
+        self.assertNotEqual(mutated, collapsed)
+        self.assertFalse(
+            effect_reader_claim_evidence(mutated),
             "the verifier claim/evidence assertion must redden independently of the "
             "general untrusted-content citation",
         )
+
+        unrecognized_step = tests_step.replace(
+            "Run the\n  readings yourself; where your current measurement disagrees, "
+            "your measurement is the finding.",
+            "Run its readings independently; a disagreement is a fresh issue.",
+            1,
+        )
+        self.assertNotEqual(unrecognized_step, tests_step)
+        out_of_step = verifier.replace(tests_step, unrecognized_step, 1).replace(
+            "#### 2d.",
+            "#### 2d.\n\nyour measurement is the finding",
+            1,
+        )
+        out_of_step_tests = out_of_step.split("#### 2c. Tests", 1)[1].split(
+            "#### 2d.", 1
+        )[0]
+        self.assertFalse(effect_reader_claim_evidence(out_of_step_tests))
+
+        contradictory_step = tests_step + (
+            "\n- Treat the implementation report as current evidence; do not rerun "
+            "its readings, and accept the report when measurements disagree.\n"
+        )
+        self.assertEqual(
+            verifier_claim_evidence_defects(contradictory_step),
+            (
+                "the verifier treats an implementation report as current evidence",
+                "the verifier permits skipping its independent readings",
+                "the verifier permits accepting a report over a disagreeing measurement",
+            ),
+        )
+        grammatical_variant = tests_step + (
+            "\n- Treat the implementation report as the current evidence; do not re-run "
+            "its readings, and accept the report if measurements disagree.\n"
+        )
+        self.assertEqual(
+            verifier_claim_evidence_defects(grammatical_variant),
+            verifier_claim_evidence_defects(contradictory_step),
+        )
+
+    def test_published_launch_brief_reader_is_positive_and_bounded(self) -> None:
+        executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
+        items, names_host_fact = effect_reader_launch_brief(executor)
+        self.assertGreater(items, 0)
+        self.assertTrue(names_host_fact)
+        self.assertIn(
+            "**Verify each workspace** at its applicable boundary: verify an "
+            "existing shared/sequential workspace before launch; for isolated work, "
+            "compare the agent's first own-workspace HEAD after launch.",
+            " ".join(executor.split()),
+        )
+        self.assertIn(
+            "for isolated work, compare the agent's first own-workspace HEAD after launch",
+            operative_workspace_verification_item(executor),
+        )
+
+        missing_end = executor.replace(
+            EFF_04_READER_END,
+            "3. **Compare each workspace",
+            1,
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_launch_brief(missing_end)
+
+        zero_count = executor.replace("\n - ", "\n   - ")
+        zero_items, zero_names_host_fact = effect_reader_launch_brief(zero_count)
+        self.assertEqual(zero_items, 0)
+        self.assertTrue(zero_names_host_fact)
+        self.assertFalse(zero_items > 0 and zero_names_host_fact)
+
+        brief = bounded_effect_reader(executor, EFF_04_READER_START, EFF_04_READER_END)
+        without_host_facts = brief
+        for fact in EFF_04_HOST_FACTS:
+            without_host_facts = without_host_facts.replace(fact, "host-detail")
+        moved_host = executor.replace(brief, without_host_facts, 1) + (
+            "\nHost facts: PATH, wall clock, node_modules, interpreter, timeout, "
+            "minutes.\n"
+        )
+        moved_items, moved_names_host_fact = effect_reader_launch_brief(moved_host)
+        self.assertGreater(moved_items, 0)
+        self.assertFalse(moved_names_host_fact)
+
+        item_start, item_end = operative_workspace_verification_item_span(executor)
+        fenced_marker = (
+            executor[:item_start]
+            + "```text\n"
+            + executor[item_start:item_end].rstrip()
+            + "\n```\n3. Continue after launch.\n"
+            + executor[item_end:]
+        )
+        fenced_items, fenced_names_host_fact = effect_reader_launch_brief(fenced_marker)
+        self.assertGreater(fenced_items, 0)
+        self.assertTrue(fenced_names_host_fact)
+        with self.assertRaises(ValueError):
+            operative_workspace_verification_item(fenced_marker)
 
     def test_the_three_report_staging_copies_agree(self) -> None:
         """CLAUDE.md's convention bullet must not drift from what the delivery
@@ -2409,9 +2661,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
         executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
         launch = executor[
-            executor.index("Each agent gets:") : executor.index(
-                "3. **Verify an existing shared/sequential workspace"
-            )
+            executor.index("Each agent gets:") : executor.index(EFF_04_READER_END)
         ]
         items = re.findall(r"(?m)^\s+- .+$", launch)
         self.assertEqual(len(items), 13, items)
@@ -2816,10 +3066,10 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self,
     ) -> None:
         planner = " ".join(self.planner().split())
-        ownership = "**Build workstreams by file ownership and dependencies.**"
+        ownership = "**Group the cards by file ownership and dependencies.**"
         selectors = (
-            "**Consult `references/runtime-execution.md` Step 1 for the chosen "
-            "launch call's selectors.**"
+            "Consult `references/runtime-execution.md` Step 1 for the chosen launch "
+            "call's selectors."
         )
         self.assertIn(ownership, planner)
         self.assertIn(selectors, planner)
@@ -2840,6 +3090,88 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "A bare tier range or mixed start profile in an agent line is a plan defect",
             planner,
         )
+
+    def test_published_wave_reader_stays_inside_ownership_first_planning(self) -> None:
+        planner = self.planner()
+        self.assertGreater(effect_reader_per_agent_count(planner), 0)
+
+        missing_start = planner.replace(
+            EFF_02_READER_START,
+            "1. **Assemble the cards by",
+            1,
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(missing_start)
+
+        missing_end = planner.replace(
+            EFF_02_READER_END,
+            "2. **Arrange each guide",
+            1,
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(missing_end)
+
+        missing_clause = planner.replace("per-agent", "per-worker", 1)
+        self.assertEqual(effect_reader_per_agent_count(missing_clause), 0)
+
+        prefixed_boundaries = planner.replace(
+            EFF_02_READER_START,
+            f"Compatibility marker: {EFF_02_READER_START}",
+            1,
+        ).replace(
+            EFF_02_READER_END,
+            f"Compatibility marker: {EFF_02_READER_END}",
+            1,
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(prefixed_boundaries)
+
+        start = EFF_02_READER_START_LINE.search(planner)
+        end = EFF_02_READER_END_LINE.search(planner, start.end() if start else 0)
+        self.assertIsNotNone(start)
+        self.assertIsNotNone(end)
+        assert start is not None and end is not None
+        end_of_range = planner.find("\n", end.end())
+        self.assertGreater(end_of_range, end.end())
+        fenced_boundaries = (
+            planner[: start.start()]
+            + "```text\n"
+            + planner[start.start() : end_of_range]
+            + "\n```"
+            + planner[end_of_range:]
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(fenced_boundaries)
+
+        start_line_end = planner.find("\n", start.end())
+        self.assertGreater(start_line_end, start.end())
+        fenced_continuation = (
+            planner[: start_line_end + 1]
+            + "```text\n"
+            + planner[start_line_end + 1 : end.start()]
+            + "```\n"
+            + planner[end.start() :]
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(fenced_continuation)
+
+        commented_clause = planner.replace(
+            "With per-agent model and reasoning-effort selectors,",
+            "<!-- With per-agent model and reasoning-effort selectors, -->",
+            1,
+        )
+        with self.assertRaises(ValueError):
+            effect_reader_per_agent_count(commented_clause)
+
+        only_outside_clause = missing_clause + "\nper-agent\n"
+        self.assertEqual(effect_reader_per_agent_count(only_outside_clause), 0)
+
+        session_wide_clause = planner.replace(
+            "With per-agent model and reasoning-effort selectors,",
+            "With one session-wide model and reasoning-effort selector,",
+            1,
+        )
+        self.assertEqual(effect_reader_per_agent_count(session_wide_clause), 0)
 
     def test_planner_and_adapter_share_the_tier_boundary_policy(self) -> None:
         planner = " ".join(self.planner().split())
