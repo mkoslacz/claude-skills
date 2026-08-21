@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository is a 27-skill, review-driven toolkit for Claude Code and Codex. Review state is
+This repository is a 29-skill, review-driven toolkit for Claude Code and Codex. Review state is
 plain Markdown linked by exact paths and stable IDs. A checker reading Markdown with an implementation of
 CommonMark (`markdown-it-py`, a runtime dependency) derives the graph
 in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
@@ -18,6 +18,7 @@ references/finding_guard.py    in-memory lifecycle derivation and integrity gate
 references/runtime-execution.md  runtime adapter: tier mapping, workspace mode, HEAD precondition
 docs/audits/                   versioned reports
 docs/impl-guides/              guides, implementation and verification reports
+docs/learnings/                evidence-only session retrospectives; outside the lifecycle graph
 design-prototype/tools/        executable prototype pipeline
 design-prototype/templates/    reusable prototype assets
 brain-memory/setup/            portable memory bootstrap
@@ -111,8 +112,9 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | delivery | outcome-review | verify that a closed finding's expected effect actually landed |
 | delivery | review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
 | delivery | progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
-| unassigned | toolkit-help | answer questions about the toolkit itself; starts no delivery |
+| unassigned | toolkit-help / session-learnings | answer toolkit questions or capture an evidence-only session retrospective; neither starts delivery |
 | delivery | guide-me | walk the operator through pending decisions and operator-side work, with consequences |
+| delivery | ingest-learnings | derive learning decisions from Markdown and promote eligible entries through an ordinary source report |
 | memory | session-wrap-up / brain-memory | preserve project and personal operational context |
 | memory | handover | park unfinished work on a WIP branch and print the next session's prompt |
 | memory | memory-curate | index, deduplicate and reconcile the vault's `AI/` folder, by proposal only |
@@ -345,7 +347,7 @@ guard.
   parses the YAML and is the first test that ever read it; migration for an existing prototype needs
   a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
   carry, which is what makes 7.0.0 breaking.
-- 27 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
+- 29 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
@@ -559,7 +561,7 @@ guard.
   `references/review-lifecycle.md` breached `memory` and was cut to 141 B — prose that could shrink
   without losing a rule. `IMPL-9`'s +344 B on `references/untrusted-content.md` breached the same
   family and the ceiling moved instead — that text *is* the capability the card exists to add, on
-  the one file all 20 skills read. Ask which of the two you have before reaching for either.
+  the one file all 29 skills read. Ask which of the two you have before reaching for either.
 - The npm-audit policy CLI tests use a temp empty-policy fixture, never the live
   `npm-audit-policy.json` — a real reviewed exception is UNMATCHED against fixture audits, so
   coupling the tests to the live file reddens the suite exactly when the policy is doing its job.

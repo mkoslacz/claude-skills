@@ -212,13 +212,27 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # time, impl-guide -> impl-verify. Only the new maximum's own growth and the gap
     # it had to close appear; impl-guide's +779 B and start-impl's +2,000 B land in
     # neither, because a maximum-to-maximum delta measures the maximum.
-    "latest": {
+    "falsifiable card contract wave 2": {
         "previous_measured_max_bytes": 100_627,
         "current_measured_max_bytes": 102_358,
         "delta_bytes": 1_731,
         "component_deltas": {
             "impl-verify/SKILL.md": 2_422,
             "the delivery maximum changing hands from impl-guide to impl-verify": -691,
+        },
+    },
+    # Cycle A integrates its four serial waves and two new skills. impl-verify stays
+    # the maximum, so every component is an actual mandatory-path change rather than
+    # a handover offset.
+    "latest": {
+        "previous_measured_max_bytes": 102_358,
+        "current_measured_max_bytes": 108_283,
+        "delta_bytes": 5_925,
+        "component_deltas": {
+            "references/review-lifecycle.md": 2_740,
+            "references/runtime-execution.md": 2_478,
+            "impl-verify/SKILL.md": 512,
+            "references/untrusted-content.md": 195,
         },
     },
 }
@@ -1343,6 +1357,9 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "falsifiable card contract wave 2": delivery[
+                "falsifiable_card_contract_wave_2_remeasurement"
+            ],
             "IMPL-06": delivery["impl_06_remeasurement"],
             "IMPL-29": delivery["impl_29_remeasurement"],
             "CR-33/CR-16": delivery["cr_33_cr_16_remeasurement"],

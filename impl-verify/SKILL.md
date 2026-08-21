@@ -578,7 +578,7 @@ Conventions.
 
 ## GUIDELINES
 
-- Verify code, not declarations; run tests into a file and read exit/failures, never a live pipe (2c).
+- Verify code, not declarations; follow Step 2c for test-output reading.
 - Accept valid alternative placement; keep severity realistic.
 - Only emitted target `IV-nn` lineage enters `/impl-guide`; dirty rows repair the same guide, and a
   real IV is self-contained.

@@ -1,6 +1,6 @@
 # plumbrule
 
-This is the Codex entry point for a 27-skill, Markdown-first review toolkit. Read
+This is the Codex entry point for a 29-skill, Markdown-first review toolkit. Read
 [`CLAUDE.md`](CLAUDE.md) for full project intelligence.
 
 ## Architecture
@@ -9,6 +9,7 @@ This is the Codex entry point for a 27-skill, Markdown-first review toolkit. Rea
 - Every skill has `references -> ../references`.
 - Shared procedures live under `references/`.
 - Reviews live in `docs/audits/`; guides and delivery evidence in `docs/impl-guides/`.
+- Evidence-only session retrospectives live in `docs/learnings/`, outside the lifecycle graph.
 - `version.txt` is the single semver source.
 - `design-prototype/` owns the tested executable HTML ↔ `.fig` pipeline.
 - `brain-memory/setup/` owns the portable local-vault bootstrap.
@@ -22,9 +23,9 @@ second state store.
 
 | Group | Skills |
 |---|---|
-| unassigned | kickstart, learn-project, toolkit-help |
+| unassigned | kickstart, learn-project, toolkit-help, session-learnings |
 | review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, merge-reviews, open-threads |
-| delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, guide-me, progress-status |
+| delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, guide-me, progress-status, ingest-learnings |
 | experience | product-review, ux-review, conversion-review, legal-review |
 | design | design-prototype |
 | memory | brain-memory, session-wrap-up, vault-review, handover, memory-curate |

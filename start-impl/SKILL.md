@@ -166,12 +166,12 @@ For each guide execution wave in the execution plan:
    deliberate mixed bundle via `references/runtime-execution.md` Step 2 and record uplifted cards
    plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Each agent gets:
    - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
-   - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
-   - The complete `## Mandatory HEAD precondition` block from `references/runtime-execution.md`, copied verbatim
+   - The **expected base commit** and the complete `## Mandatory HEAD precondition` block, plus this verbatim recovery instruction: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs `git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty tree stops.
+   - Report `git rev-parse HEAD`.
    - The exact list of files it owns, and the instruction to create or modify nothing else
    - Committed guide/source-report paths; measured claims carry the verbatim self-contained `Read how` cell (exact command or named manual observation) and emission value
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
-   - Any card merges you identified in step 7 of "Before you start"
+   - Card merges from step 7 of "Before you start"
    - Path to CLAUDE.md for project conventions
    - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure
    - The full "How to implement a card" section below (copy it into the agent prompt)

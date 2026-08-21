@@ -38,7 +38,9 @@ newcomer does not have to open that file first.
 | delivery | `review-cycle` | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
 | delivery | `progress-status` | one read-only table locating a guide: wave, rounds, cards done of total |
 | unassigned | `toolkit-help` | answer questions about the toolkit itself — which skill fits, what a lifecycle word means |
+| unassigned | `session-learnings` | measure one session's repeated work and write one evidence-only retrospective into the toolkit corpus |
 | delivery | `guide-me` | walk the operator through pending decisions and operator-side work, with consequences |
+| delivery | `ingest-learnings` | derive learning decisions from Markdown and promote eligible entries into an ordinary source report |
 | memory | `session-wrap-up` | end-of-session context preservation, memory routing, CLAUDE.md handoff |
 | memory | `handover` | park unfinished work on a WIP branch and print the next session's prompt |
 | memory | `brain-memory` | read from and write to the shared operational memory (Obsidian vault) |
@@ -121,6 +123,7 @@ references/                  shared and on-demand instructions
 references/finding_guard.py  derived lossless lifecycle check
 docs/audits/                 versioned reviews
 docs/impl-guides/            plans, implementation and verification reports
+docs/learnings/              evidence-only session retrospectives; not lifecycle artifacts
 design-prototype/tools/      tested prototype import/export/build tooling
 brain-memory/setup/          portable shared-memory bootstrap
 tools/skill_payload_budget.py
