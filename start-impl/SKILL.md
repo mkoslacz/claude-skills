@@ -140,18 +140,11 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
 **Follow the execution plan from the impl-guide.** If it says guide execution wave 1 has 3 parallel
 workstreams — launch 3 agents in parallel.
 
-**Resolve the runtime first.** Follow `references/runtime-execution.md` (relative to this skill)
-before launching anything: detect the active runtime and every call it offers that launches a
-sub-agent, map each workstream's `Reasoning tier` onto the options the call you choose actually
-exposes, and pick the workspace mode — isolated workspace, shared
-working directory, or single-agent sequential. After enumerating the runtime's accepted values,
-consult that reference's dated advisory calibration table for the concrete model×effort pick, and
-never send `effort` to a model that rejects it. That reference owns the isolated merge and recovery
-protocol, the shared-directory ownership rules, the mandatory HEAD precondition, and what the
-implementation report must record about all three. Never tell an agent it is isolated when the
-runtime does not isolate. When the session offers more than one launch call, choose it per
-`references/runtime-execution.md` Step 2 — the finer call's user opt-in is per turn, so ask for it
-before launch when needed. An active Review Cycle `run` supplies the bounded opt-in defined there.
+**Resolve the runtime first.** Follow `references/runtime-execution.md`: enumerate launch calls,
+map tiers to its model/effort options and select workspace mode. It owns
+isolation, shared-directory ownership, HEAD recovery, and report evidence. Consult its dated advisory calibration only after live enumeration; never send `effort` to a
+model that rejects it. Step 2 chooses between multiple calls, and an active Review Cycle `run`
+supplies its turn-scoped opt-in. Never claim isolation the runtime does not provide.
 
 **State your own resolved model and effort before launching**, beside the runtime and the workspace
 mode, and run the pre-launch session-wide-effort check per `references/runtime-execution.md` Step 2.
@@ -174,19 +167,20 @@ For each guide execution wave in the execution plan:
    plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Each agent gets:
    - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
-   - The exact recovery rule: a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs `git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty tree stops.
+   - The complete `## Mandatory HEAD precondition` block from `references/runtime-execution.md`, copied verbatim
    - The exact list of files it owns, and the instruction to create or modify nothing else
-   - Path to the impl-guide file
+   - Committed guide/source-report paths; measured claims carry the verbatim self-contained `Read how` cell (exact command or named manual observation) and emission value
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
    - Any card merges you identified in step 7 of "Before you start"
    - Path to CLAUDE.md for project conventions
-   - Path to the source report for original context
+   - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
    - The commit rule for the resolved mode, taken verbatim from `references/runtime-execution.md`
    - Instruction to return a **workstream report** when done (format below)
-3. **Verify each workspace's base before launch, and compare every reported HEAD.** A mismatch
-   admits only the authorised recovery in `references/runtime-execution.md`; anything else stops.
+3. **Verify an existing shared/sequential workspace before launch; for isolated work, compare the
+   agent's first own-workspace HEAD after launch.** Only the recovery in
+   `references/runtime-execution.md` is authorised.
 4. Agents in the same wave run **in parallel**.
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
@@ -210,6 +204,7 @@ Commit: {hash, or `not committed — orchestrator integrates` in a shared direct
 {per-card entries — see PROGRESS TRACKING format}
 
 Summary: {N}✅ {N}❌ | Tests: +{N} new | Coverage: {X%} | Mutation: {X%} (or N/A)
+Gates: {run by me} / {left to integration}
 Deviations: {list or none}
 Blocked: {list or none}
 ```
@@ -253,6 +248,7 @@ If the pattern is absent, create it — that is the fix.
    scope reach, never the whole suite — the integrator runs that once (`AFTER ALL CARDS`). Solo, you
    are that integrator and still owe it. Neither scopes a fresh `/impl-verify`, where the full test
    suite, the full quality-gate block, and the holistic regression audit run whole, every time.
+   Claiming a gate that was not run is a reporting defect.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
 9. **Walk every point of both card lists, and measure the walk.** Nothing makes this conditional.
@@ -530,7 +526,10 @@ Stage this report (`git add`) and run, once staged, the modules `grep -l
 tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
 can't collect it) — the staged state is the measurement state a content-level gate must see. On a
 red staged run, unstage the report and re-run those modules to isolate a report defect from a tree
-defect.
+defect. Another session may share this working tree: stage the report by its explicit path, never
+`git add -A`; report and never commit staged or untracked artifacts you did not create. Foreign
+staged work makes the run measure another session's index; serialize the shared checkout or use an
+isolated workspace.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.

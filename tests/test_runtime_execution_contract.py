@@ -117,7 +117,7 @@ AGENT_TEST_SCOPE_INSTRUCTION = (
     "runs that once (`AFTER ALL CARDS`). Solo, you are that integrator and still "
     "owe it. Neither scopes a fresh `/impl-verify`, where the full test suite, the "
     "full quality-gate block, and the holistic regression audit run whole, every "
-    "time."
+    "time. Claiming a gate that was not run is a reporting defect."
 )
 INTEGRATOR_SWEEP_SECTION = "## AFTER ALL CARDS"
 WAVE_ACTOR = "wave agent"
@@ -239,6 +239,20 @@ def report_staging_claim(text: str) -> str:
         )
     end = starts[0] + len(REPORT_STAGING_MARKER)
     return collapsed[anchor_pos:end]
+
+
+def report_staging_paragraph(text: str) -> str:
+    """The exact paragraph carrying the report-staging rule."""
+    matches = [
+        paragraph
+        for paragraph in re.split(r"\n\s*\n", text)
+        if REPORT_STAGING_ANCHOR in paragraph and REPORT_STAGING_MARKER in paragraph
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"expected exactly one report-staging paragraph, found {len(matches)}"
+        )
+    return matches[0]
 
 
 # --- tier-resolution invariants ------------------------------------------------------
@@ -2147,6 +2161,20 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "isolate a report defect from a tree defect",
             executor,
         )
+        self.assertIn("Another session may share this working tree", executor)
+        self.assertIn(
+            "stage the report by its explicit path, never `git add -A`", executor
+        )
+        self.assertIn(
+            "report and never commit staged or untracked artifacts you did not create",
+            executor,
+        )
+        self.assertIn(
+            "Foreign staged work makes the run measure another session's index; "
+            "serialize the shared checkout or use an isolated workspace",
+            executor,
+        )
+        self.assertNotIn("foreign staged report", executor.casefold())
 
     def test_impl_verify_stages_its_own_report_before_re_running_gates(self) -> None:
         # IMPL-4 item 4 (…-1246 guide): `REPORT_ROLE_NAME` matches `-verify-report-`
@@ -2169,6 +2197,17 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "isolate a report defect from a tree defect",
             verifier,
         )
+        self.assertIn("Another session may share this working tree", verifier)
+        self.assertIn(
+            "stage the report by its explicit path, never `git add -A`", verifier
+        )
+        self.assertIn(
+            "Foreign staged work makes the run measure another session's index; "
+            "serialize the "
+            "shared checkout or use an isolated workspace",
+            verifier,
+        )
+        self.assertNotIn("foreign staged report", verifier.casefold())
 
     def test_the_three_report_staging_copies_agree(self) -> None:
         """CLAUDE.md's convention bullet must not drift from what the delivery
@@ -2201,6 +2240,35 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             claude_md,
             "CLAUDE.md's convention bullet has drifted from what the delivery "
             f"skills actually say: {claim!r}",
+        )
+        self.assertEqual(
+            report_staging_paragraph(EXECUTOR_SKILL.read_text(encoding="utf-8")),
+            report_staging_paragraph(VERIFIER_SKILL.read_text(encoding="utf-8")),
+            "start-impl and impl-verify must carry one byte-equivalent staging rule",
+        )
+
+    def test_lifecycle_artifact_staging_derives_its_markdown_reader_gate(self) -> None:
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        section = " ".join(
+            section_body(lifecycle, "## Mandatory lossless check").split()
+        )
+        self.assertIn(
+            "source report, guide, Goal package, decisions report, implementation "
+            "report, or verification report",
+            section,
+        )
+        self.assertIn("`grep -l tracked_markdown_records tests/*.py`", section)
+        self.assertIn(
+            "`tests/contract_support.py`, which defines the helper but is not named "
+            "`test_*`",
+            section,
+        )
+        self.assertIn("`unittest discover` cannot collect it", section)
+        self.assertIn("The staged state is the measurement state", section)
+        self.assertIn(
+            "unstage the new artifacts and run the same modules again", section
         )
 
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
@@ -2296,6 +2364,67 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("serially", shared.lower())
         self.assertIn("first-class", shared.lower())
 
+    def test_workspace_mode_binds_verification_and_launch_environment(self) -> None:
+        step_three = " ".join(
+            section_body(
+                self.runtime_reference(), "## Step 3 — choose the workspace mode"
+            ).split()
+        )
+        self.assertIn(
+            "binds every parallel dispatch, verification included", step_three
+        )
+        self.assertIn("checkout's index its measurement state", step_three)
+        self.assertIn("two `/impl-verify` agents never share one checkout", step_three)
+        self.assertIn(
+            "give each an isolated workspace or run them sequentially", step_three
+        )
+        self.assertIn(
+            "inherits none of the orchestrator's environment knowledge", step_three
+        )
+        self.assertIn("required toolchain on `PATH`", step_three)
+        self.assertIn("each mandated gate's measured wall clock", step_three)
+        self.assertIn("A bound-kill is not a gate failure", step_three)
+
+        executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
+        launch = executor[
+            executor.index("Each agent gets:") : executor.index(
+                "3. **Verify an existing shared/sequential workspace"
+            )
+        ]
+        items = re.findall(r"(?m)^\s+- .+$", launch)
+        self.assertEqual(len(items), 13, items)
+        collapsed_launch = " ".join(launch.split())
+        self.assertIn("toolchain resolution on `PATH`", collapsed_launch)
+        self.assertIn("mandated-gate wall clocks", collapsed_launch)
+        self.assertIn("explicit bounds above the harness default", collapsed_launch)
+        self.assertIn("a bound-kill is not a gate failure", collapsed_launch)
+
+    def test_isolated_workspace_owns_stale_base_and_build_input_setup(self) -> None:
+        isolated_body = section_body(self.runtime_reference(), "## Isolated workspace")
+        isolated = " ".join(re.sub(r"(?m)^> ?", "", isolated_body).split())
+        self.assertIn("possibly stale ref", isolated)
+        self.assertIn("30 of 54 agents", isolated)
+        self.assertIn("normal first step, not an exception", isolated)
+        self.assertIn("does not exist before launch", isolated)
+        self.assertIn("materializes tracked files only", isolated)
+        self.assertIn("Gitignored build inputs", isolated)
+        for build_input in ("`node_modules`", "virtualenvs", "caches"):
+            with self.subTest(build_input=build_input):
+                self.assertIn(build_input, isolated)
+        self.assertIn("project's own install command", isolated)
+        self.assertIn("an install failure is a reported blocker", isolated)
+        self.assertIn("Never copy or symlink those directories", isolated)
+
+        reference = self.runtime_reference()
+        self.assertNotIn("git -C", reference)
+        precondition = " ".join(
+            section_body(reference, "## Mandatory HEAD precondition").split()
+        )
+        self.assertIn("plain `git rev-parse HEAD`", precondition)
+        self.assertIn(
+            "reporting its own workspace rather than the shared checkout", precondition
+        )
+
     def test_the_head_precondition_is_mandatory_and_evidenced(self) -> None:
         precondition = section_body(
             self.runtime_reference(), "## Mandatory HEAD precondition"
@@ -2364,6 +2493,24 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertRegex(
             recovery, r"\bstops?\b", "a divergent or dirty tree must still stop"
         )
+        for command in (
+            "`git status --porcelain`",
+            "`git merge-base --is-ancestor HEAD <expected base>`",
+            "`git merge --ff-only <expected base>`",
+        ):
+            with self.subTest(recovery_command=command):
+                self.assertIn(command, recovery)
+        collapsed = " ".join(precondition.split())
+        self.assertIn("Before launching work in any mode", collapsed.replace("*", ""))
+        self.assertIn("verbatim stdout of `git rev-parse HEAD`", collapsed)
+        self.assertIn(
+            "pastes it without re-typing or expanding an abbreviation", collapsed
+        )
+        self.assertIn("`git cat-file -e <expected base>^{commit}`", collapsed)
+        self.assertIn("Bare `git rev-parse --verify <40-hex>` is not proof", collapsed)
+        self.assertIn("sandbox refuses command substitution", collapsed)
+        self.assertIn("directory-redirection flag (`-C`)", collapsed)
+        self.assertIn("plain and single-purpose", collapsed)
         # Detection alone was already documented, already guarded, and already
         # insufficient; the recurrence is the evidence for the recovery half.
         self.assertIn(SECOND_INCIDENT_EVIDENCE, precondition)
@@ -2424,6 +2571,31 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "skill does not have",
         )
 
+    def test_workstream_report_derives_one_run_versus_integration_gate_field(
+        self,
+    ) -> None:
+        executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
+        region = executor[
+            executor.index("### Workstream report format") : executor.index(
+                "### Single-workstream fallback"
+            )
+        ]
+        blocks = re.findall(r"```\n(.*?)\n```", region, flags=re.DOTALL)
+        self.assertEqual(
+            len(blocks), 1, "the workstream report format must be one block"
+        )
+        fields = re.findall(r"(?m)^([A-Z][^:\n]*):", blocks[0])
+        self.assertEqual(len(fields), len(set(fields)), fields)
+        self.assertEqual(len(fields), 7, fields)
+        gate_fields = [field for field in fields if "gate" in field.casefold()]
+        self.assertEqual(len(gate_fields), 1, fields)
+        self.assertEqual(fields.index(gate_fields[0]), fields.index("Summary") + 1)
+        self.assertIn("Gates: {run by me} / {left to integration}", blocks[0])
+        self.assertIn(
+            "Claiming a gate that was not run is a reporting defect",
+            " ".join(executor.split()),
+        )
+
     def test_the_executor_and_verifier_agree_the_verifier_measures_the_whole_tree(
         self,
     ) -> None:
@@ -2458,8 +2630,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
 
 class ExecutionPlanTierTests(unittest.TestCase):
-    """Tier assigns guide execution waves, an agent line resolves to one tier, and the two rules that
-    resolve a knowingly-kept mixture and an inherited effort each live in one place."""
+    """Wave composition follows ownership plus the selected call's tier capability."""
 
     def planner(self) -> str:
         return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
@@ -2471,6 +2642,15 @@ class ExecutionPlanTierTests(unittest.TestCase):
             if TEMPLATE_MARKERS["execution-plan"] in block
         ]
         self.assertEqual(len(blocks), 1, "one execution-plan template, no more")
+        return blocks[0]
+
+    def implementation_card_template(self) -> str:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-guide" / "SKILL.md")
+            if TEMPLATE_MARKERS["card"] in block
+        ]
+        self.assertEqual(len(blocks), 1, "one implementation-card template, no more")
         return blocks[0]
 
     def test_a_bare_tier_range_in_an_agent_line_is_a_plan_defect(self) -> None:
@@ -2610,20 +2790,89 @@ class ExecutionPlanTierTests(unittest.TestCase):
             },
         )
 
-    def test_the_planner_composes_execution_waves_by_tier_then_by_ownership(
+    def test_the_planner_conditions_tier_boundaries_on_the_launch_call(
         self,
     ) -> None:
         planner = " ".join(self.planner().split())
+        ownership = "**Build workstreams by file ownership and dependencies.**"
+        selectors = (
+            "**Consult `references/runtime-execution.md` Step 1 for the chosen "
+            "launch call's selectors.**"
+        )
+        self.assertIn(ownership, planner)
+        self.assertIn(selectors, planner)
+        self.assertLess(planner.index(ownership), planner.index(selectors))
         self.assertIn(
-            "Tier plus start profile is a **guide-execution-wave assignment key**",
+            "With per-agent model and reasoning-effort selectors, distinct "
+            "tier/profile pairs use separate agents in the same guide execution "
+            "wave and do not split "
+            "otherwise-independent work into another wave",
             planner,
         )
         self.assertIn(
-            "one combination per guide execution wave, cheapest first", planner
+            "Only a call with one session-wide tier puts them in separate guide "
+            "execution waves",
+            planner,
         )
         self.assertIn(
             "A bare tier range or mixed start profile in an agent line is a plan defect",
             planner,
+        )
+
+    def test_planner_and_adapter_share_the_tier_boundary_policy(self) -> None:
+        planner = " ".join(self.planner().split())
+        adapter = " ".join(
+            section_body(
+                (ROOT / "references" / "runtime-execution.md").read_text(
+                    encoding="utf-8"
+                ),
+                "## Step 2 — map the reasoning tier",
+            ).split()
+        )
+        shared_policy = (
+            "With per-agent model and reasoning-effort selectors,",
+            "use separate agents in the same guide execution wave",
+            "Only a call with one session-wide tier puts them in separate guide "
+            "execution waves",
+        )
+        for clause in shared_policy:
+            with self.subTest(clause=clause):
+                self.assertIn(clause, planner)
+                self.assertIn(clause, adapter)
+        self.assertIn(
+            "Default and `promoted` standard cards are distinct pairs", adapter
+        )
+
+    def test_card_template_carries_the_source_reading_and_emission_value(self) -> None:
+        template = self.implementation_card_template()
+        headings = re.findall(r"(?m)^#### (.+)$", template)
+        self.assertEqual(headings.count("Reading at guide time"), 1, headings)
+        collapsed_template = " ".join(template.split())
+        self.assertIn(
+            "self-contained `## Expected effects` `Read how` cell verbatim",
+            collapsed_template,
+        )
+        self.assertIn("its `Value at emission`", collapsed_template)
+        self.assertIn(
+            "either an exact executable command or a named manual observation",
+            collapsed_template,
+        )
+        self.assertIn("says who reads which observable", collapsed_template)
+        self.assertIn("`source carries no expected-effect row`", collapsed_template)
+        planner = " ".join(self.planner().split())
+        self.assertIn(
+            "A card's `#### Context` may not assert a measurement unless `#### "
+            "Reading at guide time` carries the self-contained reading that produced "
+            "it",
+            planner,
+        )
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "measured claims carry the verbatim self-contained `Read how` cell "
+            "(exact command or named manual observation) and emission value",
+            executor,
         )
 
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:

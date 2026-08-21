@@ -72,7 +72,9 @@ Rules:
   uplifted and the guide-execution-wave boundary the split would have cost. This is the only home of that rule;
   planner and executor cite it.
 - A mixed-start-profile agent is the same plan defect: one agent resolves to one tier/profile
-  combination. Default and `promoted` standard cards run in separate guide execution waves.
+  combination. Default and `promoted` standard cards are distinct pairs. With per-agent model and
+  reasoning-effort selectors, those pairs use separate agents in the same guide execution wave.
+  Only a call with one session-wide tier puts them in separate guide execution waves.
 - **Choosing between launch calls is part of the mapping.** Where the session offers both a call
   that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
   one that does not: the turn already carries the opt-in → use the finer call and resolve effort per
@@ -179,12 +181,31 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 shared tree that destroys the other agents' work. State the real mode in every agent prompt, and
 record the mode used in the implementation report.
 
+The mode decision binds every parallel dispatch, verification included. A verification's mandated
+staged re-run makes that checkout's index its measurement state, so two `/impl-verify` agents never
+share one checkout: give each an isolated workspace or run them sequentially. State that choice in
+the dispatch brief.
+
+A launched agent inherits none of the orchestrator's environment knowledge. Its brief carries how
+to resolve the required toolchain on `PATH`, each mandated gate's measured wall clock, and any
+explicit command bound needed above the harness default; otherwise the agent re-derives those facts
+before running a gate. A bound-kill is not a gate failure.
+
 ## Isolated workspace
 
-Each agent gets its own checkout, so agents may share file scope.
+Each agent gets its own checkout, so agents may share file scope. That worktree is provisioned from
+a possibly stale ref — measured at 30 of 54 agents in one session — so reading its own HEAD and
+performing the clean-ancestor fast-forward is the normal first step, not an exception. The worktree
+does not exist before launch, so it has no pre-launch workspace check.
 
-Every agent prompt must carry the commit rule:
+Every agent prompt must carry the `## Mandatory HEAD precondition` block below and this isolated
+setup/commit rule:
 
+> A fresh worktree materializes tracked files only. Gitignored build inputs such as `node_modules`,
+> virtualenvs, and caches do not come with it. The launch brief names the project's own install
+> command; an install failure is a reported blocker. Never copy or symlink those directories from
+> the source checkout.
+>
 > You are running in an isolated git worktree. When all your work is done you MUST commit it with
 > `feat: {workstream summary} [{card IDs}]`. Then:
 > 1. `git status` — the tree must be clean; if a hook rejected the commit, fix and retry.
@@ -242,16 +263,25 @@ than measuring inline.
 
 ## Mandatory HEAD precondition
 
-Applies to every mode, including the isolated one.
+The expected base is common to every mode; when its workspace can be checked differs by mode.
+Inside an isolated worktree the sandbox refuses command substitution (`$(…)`) and Git's
+directory-redirection flag (`-C`), so every command handed to an agent is plain and single-purpose.
 
-1. **Before launching an agent**, the orchestrator verifies its workspace already sits on the
-   **expected base commit** — provisioning is not evidence — and names that commit in the prompt.
-2. Each agent's **first action**, before reading or writing anything else, is
-   `git -C <repo> rev-parse HEAD`, and it reports that commit.
-3. On a mismatch exactly one recovery is authorised: a **clean** tree whose HEAD is an **ancestor**
-   of the expected base runs `git merge --ff-only <expected base>`, reports the new HEAD, and
-   proceeds. A **divergent or dirty** tree **stops** until the base is resolved, never automatically.
-   Both halves: `tools/launch_preconditions.py`.
+1. **Before launching work in any mode**, the orchestrator obtains the
+   **expected base commit** as the verbatim stdout of `git rev-parse HEAD` in that dispatching turn,
+   pastes it without re-typing or expanding an abbreviation, and proves it resolves with
+   `git cat-file -e <expected base>^{commit}`. Bare `git rev-parse --verify <40-hex>` is not proof:
+   it exits 0 and echoes a well-formed SHA even when that object does not exist. The resolution
+   command may print Git's failure diagnostic; its exit status is authoritative.
+2. For shared-directory or sequential work, the orchestrator verifies the existing workspace
+   before launch. For isolated work, no agent workspace exists until launch; the agent's first
+   action there is plain `git rev-parse HEAD`, run inside and reporting its own workspace rather
+   than the shared checkout. `tools/launch_preconditions.py` enforces the existing-workspace path.
+3. On a mismatch, run `git status --porcelain`; only an empty result is **clean**. Then run
+   `git merge-base --is-ancestor HEAD <expected base>`; when it succeeds, run
+   `git merge --ff-only <expected base>`, report the new HEAD, and proceed. A **divergent or dirty**
+   tree **stops** until its base is resolved and **never** recovers automatically. These are wrapped
+   continuations of this one recovery step, not shell substitution or sub-steps.
 
 Why mandatory, not just detected: in the 2026-08-02 attempt two of three agents sat at
 `8c86eae` — a lineage-era commit missing the guide and `references/finding_guard.py` — and noticed

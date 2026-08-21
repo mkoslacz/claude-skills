@@ -209,7 +209,7 @@ implemented package trace on its own `**Specification refs:**` line in the exact
 card also implements an original review finding, retain its original exact `**Source:**` line beside
 the OP source; do not substitute the package for that review identity.
 
-### Step 4: Compose guide execution waves by tier and start profile, then split by file ownership
+### Step 4: Compose by ownership and dependencies, then apply launch-call tier constraints
 
 **Delivery-round boundary.** A guide execution wave (implementation wave) is a scheduling unit
 inside one guide. It MUST NOT consume or increment the Review Cycle's cycle-wide `delivery_round`:
@@ -217,23 +217,22 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
-Tier plus start profile is a **guide-execution-wave assignment key**, not an agent-composition
-detail. File ownership constrains which cards may share a *guide execution wave*; it never forces
-two tier/profile combinations into one *agent*, because a card can always move to another wave.
-Compose in this order:
+File ownership and the dependency graph define workstreams first. Tier and start profile remain
+one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
+launch call. Compose in this order:
 
-1. **Group the cards by (`Reasoning tier`, `Starting profile`), one combination per guide execution
-   wave, cheapest first** — `economy`, then `standard`, then `high`; within `standard`, default
-   precedes `promoted`. Only a missing card/agent `Starting profile` means `default`; the mandatory
-   guide-level `Start profile` never defaults by omission. Under a promoted guide, every standard
-   card and agent explicitly carries `promoted`, which remains invalid outside `standard`.
-2. **Split each guide execution wave by file ownership.** A workstream = cards in that wave that touch
-   the same files/modules OR depend on each other. Cards in DIFFERENT workstreams of the same wave must be
-   fully independent — parallel execution without merge conflicts. List the files each workstream
-   owns; those lists must be disjoint. That ownership is what lets a runtime without workspace
-   isolation run the wave safely (`references/runtime-execution.md`).
-3. **Re-check the dependency graph.** A blocker must never sit in a later wave than the card it
-   blocks; move it up when it does.
+1. **Build workstreams by file ownership and dependencies.** Cards touching the same files/modules
+   or depending on each other belong to one workstream or to ordered waves. Independent workstreams
+   eligible for one wave have disjoint owned paths.
+2. **Consult `references/runtime-execution.md` Step 1 for the chosen launch call's selectors.**
+   With per-agent model and reasoning-effort selectors, distinct tier/profile pairs use separate
+   agents in the same guide execution wave and do not split otherwise-independent work into another
+   wave. Only a call with one session-wide tier puts them in separate guide execution waves; then
+   order those waves cheapest first — `economy`, `standard`, `high`, with default standard before
+   `promoted`. A missing card/agent profile means `default`; a promoted guide projects `promoted`
+   only onto standard work. `promoted` remains invalid outside `standard`.
+3. **Re-check the dependency graph.** A blocker never sits in a later wave than the card it blocks;
+   move it earlier when it does.
 
 **A bare tier range or mixed start profile in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
 and `reasoning: standard (IMPL-6, IMPL-8), economy (IMPL-7)` are both defects: one agent line
@@ -242,12 +241,12 @@ explains the mixture beside it — `reasoning: high (resolved from economy+high;
 uplift)` — so the cost is visible at plan time instead of emergent at run time. How such a bundle
 resolves at execution is the adapter's rule (`references/runtime-execution.md` Step 2).
 
-**Cost accounting for a kept bundle.** The only argument against splitting a tier out is the **extra
-guide-execution-wave boundary** — one more serialization point and one more orchestrator gate pass. A plan keeping a
-mixed bundle states that boundary cost and names the cards paying the uplift. It may **not** cite
-file ownership as the reason; the files never force the mixture. Duplicated context is a weak
-counter-argument too: a card split out of an expensive agent re-reads its context at the *cheap*
-tier's input rate.
+**Cost accounting for a kept bundle.** A tier-only split costs an **extra guide-execution-wave
+boundary** — one more serialization point and one more orchestrator gate pass — and is justified
+only when the chosen call has one session-wide tier. A plan keeping a mixed bundle states that
+boundary cost and names the cards paying the uplift. It may **not** cite file ownership as the
+reason; cards can move to ordered waves. Duplicated context is weak too: a split card re-reads it at
+the cheaper tier's input rate.
 
 ### Step 5: Identify new patterns this guide will introduce
 
@@ -323,6 +322,12 @@ that goal-doc says so.
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
 
+#### Reading at guide time
+Copy the source finding's self-contained `## Expected effects` `Read how` cell verbatim and its
+`Value at emission`. The reading is either an exact executable command or a named manual
+observation that says who reads which observable. If no matching row exists, write exactly
+`source carries no expected-effect row`.
+
 #### What to do
 Direction, not a diff:
 1. [What to change/add/remove and in which module]
@@ -359,6 +364,9 @@ did not are reported against this guide in `start-impl`'s `## Deviations from pl
 - Blocks: [IMPL-Y] OR nothing
 ```
 
+A card's `#### Context` may not assert a measurement unless `#### Reading at guide time` carries
+the self-contained reading that produced it.
+
 ---
 
 ## New Patterns This Guide Introduces
@@ -379,8 +387,10 @@ did not are reported against this guide in `start-impl`'s `## Deviations from pl
 ## Execution plan
 
 Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
-Guide execution waves are composed by tier and start profile — one combination per wave, cheapest
-first — then split by file ownership inside each wave. All waves remain inside this guide's initial `/start-impl` attempt; no
+Compose workstreams by file ownership and dependencies first. When the resolved launch call carries
+per-agent model and effort selectors, tier/profile stay per-agent and create no tier-only wave;
+when it exposes one session-wide tier, split by tier/profile cheapest first. The worked example
+below shows that session-wide fallback. All waves remain inside this guide's initial `/start-impl` attempt; no
 wave alone consumes or increments `delivery_round`. That attempt's fresh verify completes one round;
 a dirty exact repair starts the next one, while outcome consumes none. Each agent below owns exactly
 the files listed for it; no path is owned by two agents, and no agent line carries a tier range.

@@ -302,9 +302,16 @@ missing card outcomes, new lifecycle rows without Handoff, or edits/deletions of
 committed lifecycle artifact. Fix the document; never bypass the failure.
 
 After a successful check, stage only the new lifecycle artifacts and commit them before declaring
-the handoff durable. Several artifacts created in one operation may share one commit. Do not push,
-merge, tag, or stage unrelated work unless the user asked. If the user explicitly forbids commits,
-report that the result is saved but not covered by the no-loss guarantee.
+the handoff durable. A tracked lifecycle artifact of any role — source report, guide, Goal package,
+decisions report, implementation report, or verification report — owes the derived Markdown-reading
+test set, not the whole suite. With those artifacts staged, derive it with
+`grep -l tracked_markdown_records tests/*.py` and run every returned `test_*.py` module; exclude
+`tests/contract_support.py`, which defines the helper but is not named `test_*`, so `unittest
+discover` cannot collect it. The staged state is the measurement state. If that run is red, unstage
+the new artifacts and run the same modules again to distinguish an artifact defect from a tree
+defect. Several artifacts created in one operation may share one commit. Do not push, merge, tag,
+or stage unrelated work unless the user asked. If the user explicitly forbids commits, report that
+the result is saved but not covered by the no-loss guarantee.
 
 To derive all still-open work without writing state:
 

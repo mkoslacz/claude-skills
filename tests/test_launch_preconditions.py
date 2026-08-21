@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import tools.launch_preconditions as launch_preconditions
 from tools.launch_preconditions import (
     head_sha,
     is_ancestor,
@@ -16,10 +17,20 @@ from tools.launch_preconditions import (
     overlapping_paths,
     parse_ownership,
     resolve_head,
+    resolves_to_commit,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"
+
+
+class ModuleContractTests(unittest.TestCase):
+    def test_docstring_scopes_pre_dispatch_to_existing_workspaces(self) -> None:
+        doc = " ".join((launch_preconditions.__doc__ or "").split())
+        self.assertIn("existing shared/sequential workspace", doc)
+        self.assertIn("Isolated agent workspaces do not exist before launch", doc)
+        self.assertIn("copied post-launch HEAD/recovery block", doc)
+        self.assertNotIn("every agent's workspace already sits", doc)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -110,9 +121,14 @@ class HeadResolutionTests(unittest.TestCase):
 
     def test_a_matching_head_needs_no_recovery(self) -> None:
         head = _commit(self.repo, "a.txt", "a")
+        self.assertTrue(resolves_to_commit(self.repo, head))
         final_head, note = resolve_head(self.repo, head)
         self.assertEqual(final_head, head)
         self.assertIsNone(note)
+
+    def test_a_well_formed_but_absent_sha_does_not_resolve(self) -> None:
+        _commit(self.repo, "a.txt", "a")
+        self.assertFalse(resolves_to_commit(self.repo, "0" * 40))
 
     def test_a_clean_ancestor_tree_fast_forwards(self) -> None:
         first = _commit(self.repo, "a.txt", "a")
@@ -211,15 +227,31 @@ class MainCliInProcessTests(unittest.TestCase):
         self.assertIn("B", err)
 
     def test_exits_nonzero_and_names_both_shas_on_a_divergent_mismatch(self) -> None:
-        actual_head = _commit(self.repo, "a.txt", "a")
-        bogus_base = "0" * 40
+        expected_base = _commit(self.repo, "a.txt", "a")
+        _git(self.repo, "checkout", "-q", "--orphan", "other")
+        actual_head = _commit(self.repo, "b.txt", "b")
+        self.assertTrue(resolves_to_commit(self.repo, expected_base))
+        self.assertFalse(is_ancestor(self.repo, actual_head, expected_base))
         code, _, err = self.run_main(
-            ["--expected-base", bogus_base, "--root", str(self.repo)]
+            ["--expected-base", expected_base, "--root", str(self.repo)]
         )
         self.assertEqual(code, 1)
         self.assertIn("base mismatch", err)
-        self.assertIn(bogus_base, err)
+        self.assertIn(expected_base, err)
         self.assertIn(actual_head, err)
+        self.assertNotIn("does not resolve to a commit", err)
+
+    def test_exits_nonzero_with_a_distinct_unresolvable_base_diagnostic(self) -> None:
+        actual_head = _commit(self.repo, "a.txt", "a")
+        absent_base = "0" * 40
+        code, _, err = self.run_main(
+            ["--expected-base", absent_base, "--root", str(self.repo)]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("expected base does not resolve to a commit", err)
+        self.assertIn(absent_base, err)
+        self.assertNotIn("base mismatch", err)
+        self.assertNotIn(actual_head, err)
 
     def test_a_fast_forward_recovery_still_exits_zero_and_reports_the_move(
         self,
@@ -264,7 +296,7 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_the_module_runs_as_a_real_subprocess_and_exits_nonzero_on_mismatch(
+    def test_the_module_runs_as_a_real_subprocess_and_rejects_an_unresolvable_base(
         self,
     ) -> None:
         _commit(self.repo, "a.txt", "a")
@@ -283,7 +315,32 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 1)
+        self.assertIn("expected base does not resolve to a commit", result.stderr)
+        self.assertNotIn("base mismatch", result.stderr)
+
+    def test_the_module_runs_as_a_real_subprocess_and_names_a_divergent_mismatch(
+        self,
+    ) -> None:
+        expected_base = _commit(self.repo, "a.txt", "a")
+        _git(self.repo, "checkout", "-q", "--orphan", "other")
+        actual_head = _commit(self.repo, "b.txt", "b")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(TOOL_PATH),
+                "--expected-base",
+                expected_base,
+                "--root",
+                str(self.repo),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
         self.assertIn("base mismatch", result.stderr)
+        self.assertIn(expected_base, result.stderr)
+        self.assertIn(actual_head, result.stderr)
 
 
 if __name__ == "__main__":

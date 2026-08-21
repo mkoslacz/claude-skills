@@ -3,16 +3,17 @@
 
 CR-57 (v11): the `## Mandatory HEAD precondition` and the `## Shared working
 directory` rule 1 ("Declare disjoint ownership before launch... No path appears in
-two lists") were enforced by nothing but prose. This tool checks both, in the same
-run an orchestrator makes before dispatching agents:
+two lists") were enforced by nothing but prose. This tool checks both for an
+existing shared/sequential workspace in the orchestrator's pre-dispatch run:
 
 1. **Disjoint ownership** — no path is claimed by more than one agent's declared
    file list.
-2. **The base commit** — every agent's workspace already sits on the expected base
-   commit before it starts. The one authorised recovery from the reference this
-   tool implements: a clean tree whose HEAD is an ancestor of the expected base
-   fast-forwards (`git merge --ff-only`) and proceeds; a divergent or dirty tree
-   stops.
+2. **The base commit** — that existing workspace already sits on the expected base.
+   The one authorised recovery from the reference this tool implements: a clean tree
+   whose HEAD is an ancestor of the expected base fast-forwards (`git merge
+   --ff-only`) and proceeds; a divergent or dirty tree stops. Isolated agent
+   workspaces do not exist before launch; their prompts carry the copied post-launch
+   HEAD/recovery block instead of routing through this pre-dispatch tool.
 
 Both breach classes are derived from the supplied input, never counted or named
 literally, the same shape `tools/skill_payload_budget.py::stale_exemptions` uses:
@@ -63,6 +64,17 @@ def is_clean(root: Path) -> bool:
 
 def is_ancestor(root: Path, candidate: str, target: str) -> bool:
     return _git(root, "merge-base", "--is-ancestor", candidate, target).returncode == 0
+
+
+def resolves_to_commit(root: Path, revision: str) -> bool:
+    """Whether ``revision`` resolves to a commit object in ``root``.
+
+    ``git rev-parse --verify`` is deliberately insufficient here: a well-formed
+    40-hex string is accepted syntactically even when the repository has no such
+    object. Peeling through ``^{commit}`` makes object existence and type part of
+    the precondition.
+    """
+    return _git(root, "cat-file", "-e", f"{revision}^{{commit}}").returncode == 0
 
 
 def resolve_head(root: Path, expected_base: str) -> tuple[str, str | None]:
@@ -130,16 +142,23 @@ def main(argv: list[str] | None = None) -> int:
         )
         breaches += 1
 
-    final_head, recovery_note = resolve_head(args.root, args.expected_base)
-    if recovery_note:
-        print(recovery_note, file=sys.stderr)
-    if final_head != args.expected_base:
+    if not resolves_to_commit(args.root, args.expected_base):
         print(
-            f"base mismatch: expected {args.expected_base}, HEAD is {final_head} "
-            "(clean-ancestor fast-forward was not applicable or did not resolve it)",
+            f"expected base does not resolve to a commit: {args.expected_base}",
             file=sys.stderr,
         )
         breaches += 1
+    else:
+        final_head, recovery_note = resolve_head(args.root, args.expected_base)
+        if recovery_note:
+            print(recovery_note, file=sys.stderr)
+        if final_head != args.expected_base:
+            print(
+                f"base mismatch: expected {args.expected_base}, HEAD is {final_head} "
+                "(clean-ancestor fast-forward was not applicable or did not resolve it)",
+                file=sys.stderr,
+            )
+            breaches += 1
 
     return 1 if breaches else 0
 
