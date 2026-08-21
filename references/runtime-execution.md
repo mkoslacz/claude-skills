@@ -11,6 +11,49 @@ never define or consume a Review Cycle `delivery_round` by themselves. That roun
 implementation attempt plus its fresh independent verify: the first attempt after a guide and each
 dirty repair attempt count separately, while a clean outcome does not.
 
+## Task-class routing policy
+
+Steps 1–2 resolve each class's route, authority, and capability. `evidence-only`, `advisory`, and
+`final` are routing roles, not lifecycle states.
+
+| Task class | Minimum route, authority, capability |
+|---|---|
+| planning | `standard/promoted`, `final`; `high` for architecture/security/lifecycle redesign. |
+| implementation | card route, `advisory`; economy only for bounded mechanics; verification closes. |
+| mechanical evidence gathering | `economy`, `evidence-only`; preserve exact input/command/output/exit. |
+| semantic review | `standard/promoted`, `final`, domain-capable; seeded-defect miss requires fresh stronger review. |
+| independent verification | `max(standard/promoted, strongest judged rung)`, `final`, never economy. |
+| outcome measurement | `max(standard/promoted, strongest closing rung)`, `final`, never economy. |
+| synthesis/integration | `standard/promoted`, `final`; preserve stronger parent/input. |
+| gates | economy runner; `standard/promoted`, `final` owner; failure-preserving output. |
+
+Never downshift a stronger parent/judged rung. Economy never signs `clean`, `verified`, `achieved`,
+security, lifecycle closure, synthesis, or gate meaning. Duration/price never select a tier.
+Missing protected freshness/independence/observation/competence/gate capacity means `BLOCKED`,
+never downgrade; only equivalent mechanics may fall back.
+
+## Cycle economics receipt and admission
+
+Every launch/inline protected action records sources/assertions/seeded defects/open set,
+actions/critical path; class, authority, neutral tier/profile/capability; actual call/model/effort,
+workspace, expected/started HEAD, execution/verdict owners, fallback/escalation:
+
+| Dimension | Value |
+|---|---|
+| tokens | Runtime uncached/cached input and output, or literal `unavailable`. |
+| money | Runtime spend including cached pricing/retries, or literal `unavailable`; never estimate. |
+| wall clock | Local timings/critical path; never a reasoning signal. |
+| coordination | Local launches, handoffs, waits, retries. |
+
+Always count installs/builds/suites/baselines/mutations/retries/readers/aborted actions,
+prompt/context bytes, timings/exits. Missing telemetry erases none. Never score, omit retry, or route by price.
+
+Before optimization, B0 (no production-edit claim) fixes revision, same commit/defect, primary dimension,
+noise rule, and written materiality tolerance for **every** reported dimension. A dynamic action
+must recover same-run overhead. A default needs one controlled shadow per unchanged revision;
+repeat only after revision change/operator decision. Post-result dimension/noise/tolerance selection
+refuses; failed pilot/shadow keeps full route.
+
 ## Step 1 — detect the runtime
 
 Inspect what this session actually exposes, in this order:

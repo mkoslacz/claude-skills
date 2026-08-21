@@ -1710,6 +1710,283 @@ def execution_plan_assignments(
     return wave_assignments, agent_assignments, defects
 
 
+TASK_CLASS_POLICY_HEADING = "## Task-class routing policy"
+CYCLE_ECONOMICS_HEADING = "## Cycle economics receipt and admission"
+TASK_CLASSES = (
+    "planning",
+    "implementation",
+    "mechanical evidence gathering",
+    "semantic review",
+    "independent verification",
+    "outcome measurement",
+    "synthesis/integration",
+    "gates",
+)
+COST_DIMENSIONS = ("tokens", "money", "wall clock", "coordination")
+
+
+def task_class_policy_defects(text: str) -> list[str]:
+    body = section_body(text, TASK_CLASS_POLICY_HEADING)
+    collapsed = " ".join(body.split())
+    header, rows = markdown_table(body, "Task class")
+    defects: list[str] = []
+    if header != ["Task class", "Minimum route, authority, capability"]:
+        defects.append("task-class table header is not canonical")
+    names = tuple(row[0] for row in rows if len(row) == 2)
+    if names != TASK_CLASSES:
+        defects.append("task-class rows are not the exact ordered eight-class set")
+    cells = {row[0]: row[1] for row in rows if len(row) == 2}
+    requirements = {
+        "planning": ("`standard/promoted`", "`final`", "`high`"),
+        "implementation": ("card route", "`advisory`", "verification closes"),
+        "mechanical evidence gathering": ("`economy`", "`evidence-only`"),
+        "semantic review": (
+            "`standard/promoted`",
+            "`final`",
+            "seeded-defect miss",
+            "fresh stronger review",
+        ),
+        "independent verification": (
+            "max(standard/promoted, strongest judged rung)",
+            "`final`",
+            "never economy",
+        ),
+        "outcome measurement": (
+            "max(standard/promoted, strongest closing rung)",
+            "`final`",
+            "never economy",
+        ),
+        "synthesis/integration": (
+            "`standard/promoted`",
+            "`final`",
+            "preserve stronger parent/input",
+        ),
+        "gates": (
+            "economy runner",
+            "`standard/promoted`",
+            "`final` owner",
+        ),
+    }
+    for task_class, fragments in requirements.items():
+        cell = cells.get(task_class, "")
+        defects.extend(
+            f"{task_class} missing {fragment}"
+            for fragment in fragments
+            if fragment not in cell
+        )
+    policy_fragments = (
+        "Never downshift a stronger parent/judged rung.",
+        "Economy never signs `clean`, `verified`, `achieved`, security, lifecycle "
+        "closure, synthesis, or gate meaning.",
+        "Duration/price never select a tier.",
+        "means `BLOCKED`, never downgrade",
+        "only equivalent mechanics may fall back",
+    )
+    defects.extend(
+        f"task-class policy missing {fragment}"
+        for fragment in policy_fragments
+        if fragment not in collapsed
+    )
+    return defects
+
+
+def cycle_economics_defects(text: str) -> list[str]:
+    body = section_body(text, CYCLE_ECONOMICS_HEADING)
+    collapsed = " ".join(body.split())
+    header, rows = markdown_table(body, "Dimension")
+    defects: list[str] = []
+    if header != ["Dimension", "Value"]:
+        defects.append("cost-vector table header is not canonical")
+    dimensions = tuple(row[0] for row in rows if len(row) == 2)
+    if dimensions != COST_DIMENSIONS:
+        defects.append("cost vector is not the exact four-dimension set")
+    cells = {row[0]: row[1] for row in rows if len(row) == 2}
+    cell_requirements = {
+        "tokens": ("uncached/cached input", "output", "literal `unavailable`"),
+        "money": (
+            "cached pricing/retries",
+            "literal `unavailable`",
+            "never estimate",
+        ),
+        "wall clock": ("Local timings/critical path", "never a reasoning signal"),
+        "coordination": ("launches", "handoffs", "waits", "retries"),
+    }
+    for dimension, fragments in cell_requirements.items():
+        cell = cells.get(dimension, "")
+        defects.extend(
+            f"{dimension} missing {fragment}"
+            for fragment in fragments
+            if fragment not in cell
+        )
+    receipt_fragments = (
+        "launch/inline protected action records",
+        "sources/assertions/seeded defects/open set",
+        "actions/critical path",
+        "neutral tier/profile/capability",
+        "actual call/model/effort",
+        "expected/started HEAD",
+        "execution/verdict owners",
+        "fallback/escalation",
+        "Missing telemetry erases none.",
+        "Never score, omit retry, or route by price.",
+    )
+    defects.extend(
+        f"receipt missing {fragment}"
+        for fragment in receipt_fragments
+        if fragment not in collapsed
+    )
+    always_count = collapsed.partition("Always count ")[2].partition(
+        " Missing telemetry"
+    )[0]
+    local_counters = (
+        "installs",
+        "builds",
+        "suites",
+        "baselines",
+        "mutations",
+        "retries",
+        "readers",
+        "aborted actions",
+        "prompt/context bytes",
+        "timings",
+        "exits",
+    )
+    defects.extend(
+        f"local counters omit {counter}"
+        for counter in local_counters
+        if counter not in always_count
+    )
+    d2_fragments = (
+        "Before optimization, B0 (no production-edit claim)",
+        "same commit/defect",
+        "primary dimension",
+        "noise rule",
+        "written materiality tolerance for **every** reported dimension",
+        "recover same-run overhead",
+        "one controlled shadow per unchanged revision",
+        "repeat only after revision change/operator decision",
+        "Post-result dimension/noise/tolerance selection refuses",
+        "failed pilot/shadow keeps full route",
+    )
+    defects.extend(
+        f"D2 admission missing {fragment}"
+        for fragment in d2_fragments
+        if fragment not in collapsed
+    )
+    return defects
+
+
+class TaskClassRoutingPolicyTests(unittest.TestCase):
+    def reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    def test_the_policy_names_each_task_class_exactly_once(self) -> None:
+        self.assertEqual(task_class_policy_defects(self.reference()), [])
+
+    def test_protected_work_starts_promoted_and_preserves_stronger_rungs(self) -> None:
+        reference = self.reference()
+        self.assertEqual(task_class_policy_defects(reference), [])
+        body = section_body(reference, TASK_CLASS_POLICY_HEADING)
+        _, rows = markdown_table(body, "Task class")
+        cells = {row[0]: row[1] for row in rows}
+        for task_class in (
+            "planning",
+            "semantic review",
+            "synthesis/integration",
+            "gates",
+        ):
+            with self.subTest(task_class=task_class):
+                self.assertIn("`standard/promoted`", cells[task_class])
+
+    def test_economy_cannot_become_a_protected_verdict_owner(self) -> None:
+        reference = self.reference()
+        mutated = reference.replace(
+            "`economy`, `evidence-only`",
+            "`economy`, `final`",
+            1,
+        )
+        self.assertNotEqual(task_class_policy_defects(mutated), [])
+
+    def test_wall_clock_waits_do_not_change_the_reasoning_floor(self) -> None:
+        reference = self.reference()
+        mutated = reference.replace(
+            "Duration/price never select a tier.",
+            "Duration selects a cheaper tier.",
+            1,
+        )
+        self.assertNotEqual(task_class_policy_defects(mutated), [])
+
+    def test_missing_capability_records_a_fallback_or_blocks(self) -> None:
+        reference = self.reference()
+        mutated = reference.replace(
+            "never downgrade",
+            "downgrade to economy",
+            1,
+        )
+        self.assertNotEqual(task_class_policy_defects(mutated), [])
+
+    def test_semantic_inadequacy_escalates_to_a_fresh_stronger_reviewer(
+        self,
+    ) -> None:
+        reference = self.reference()
+        mutated = reference.replace("seeded-defect miss", "seeded-defect pass", 1)
+        self.assertNotEqual(task_class_policy_defects(mutated), [])
+
+
+class CycleEconomicsReceiptTests(unittest.TestCase):
+    def reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    def test_receipt_keeps_four_budgets_as_a_vector(self) -> None:
+        self.assertEqual(cycle_economics_defects(self.reference()), [])
+
+    def test_hidden_telemetry_is_unavailable_and_never_guessed(self) -> None:
+        reference = self.reference()
+        mutated = reference.replace("never estimate.", "estimate when hidden.", 1)
+        self.assertNotEqual(cycle_economics_defects(mutated), [])
+
+    def test_retries_and_aborted_actions_are_always_counted(self) -> None:
+        reference = self.reference()
+        for old, new in (
+            ("mutations/retries/readers", "mutations/readers"),
+            ("readers/aborted actions", "readers"),
+        ):
+            with self.subTest(removed=old):
+                self.assertEqual(reference.count(old), 1)
+                self.assertNotEqual(
+                    cycle_economics_defects(reference.replace(old, new, 1)),
+                    [],
+                )
+
+    def test_every_forbidden_d2_shortcut_is_rejected(self) -> None:
+        reference = self.reference()
+        mutations = (
+            ("same commit/defect", "different commits/defects"),
+            ("primary dimension", "selected dimension"),
+            ("noise rule", "observed noise"),
+            ("written materiality tolerance", "observed materiality"),
+            (
+                "one controlled shadow per unchanged revision",
+                "repeat shadows for an unchanged revision",
+            ),
+            (
+                "Post-result dimension/noise/tolerance selection",
+                "Post-result selection is accepted",
+            ),
+            (
+                "failed pilot/shadow keeps full route",
+                "failed shadow keeps optimization",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(shortcut=old):
+                self.assertEqual(reference.count(old), 1)
+                self.assertNotEqual(
+                    cycle_economics_defects(reference.replace(old, new, 1)),
+                    [],
+                )
+
+
 class RuntimeExecutionContractTests(unittest.TestCase):
     """The planning and execution contract must be expressible in every declared runtime."""
 
