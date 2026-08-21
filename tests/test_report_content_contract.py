@@ -3145,6 +3145,7 @@ PROBE_TABLE_RULE_COMMIT = "25eeead"
 PROBE_TABLE_REPORT_ROLE = re.compile(r"-impl-report-\d{8}-\d{4}\.md$")
 PROBE_RESULTS_HEADING = "## Probe results"
 IMPL_VERIFY_SKILL = ROOT / "impl-verify" / "SKILL.md"
+IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
 LIFECYCLE_CONTRACT = ROOT / "references" / "review-lifecycle.md"
 GOAL_LOOP_CONTRACT = ROOT / "references" / "goal-loop.md"
 # The fenced implementation-report template, located by its own first line. Anchoring
@@ -3158,6 +3159,124 @@ PROBE_TEMPLATE_ROW = re.compile(r"^\|\s*`([A-Za-z][A-Za-z0-9]*)-[0-9A-Za-z]+`\s*
 # refuses instead of returning an empty subject set.
 LIFECYCLE_PROBE_TERM = re.compile(r"the admissible form is the ([a-z]+ probe):")
 LIFECYCLE_REDDENED_TERM = re.compile(r"the predicted ([a-z]+) test set")
+# The `landed` contract is in the second `## Finding decisions` heading: the first
+# heading introduces the decision vocabulary and the second is the fenced decision-row
+# template whose following bullets carry the structural rules. Search the owning
+# artifact rather than typing a copy of that rule here; a moved/deleted heading or bullet
+# must fail closed instead of silently selecting an empty subject.
+LANDED_DECISION_HEADING = re.compile(r"^## Finding decisions\s*$", re.MULTILINE)
+LANDED_BULLET_START = re.compile(
+    r"^-\s+`landed`\s+closes a finding no card planned\b", re.MULTILINE
+)
+LANDED_PASS_PRODUCER = re.compile(
+    r"the pass that judges the finding `landed` produces the three tail cells",
+    re.IGNORECASE,
+)
+LANDED_CONTENT_SEARCH = re.compile(
+    r"`git log -S'<exact string>'` content search for a symbol the fix introduced or removed"
+)
+LANDED_DIFFERENTIAL_READING = re.compile(
+    r"proves the commit differentially by `Read how` at `<commit>\^` and `<commit>` with different values"
+)
+LANDED_NOT_FOUND = re.compile(
+    r"reports `NOT-FOUND` if none, never a plausible wrong SHA"
+)
+LANDED_SHA_PROVENANCE = re.compile(
+    r"SHAs written into artifacts are read from Git, never typed: bare `git rev-parse --verify <40-hex>` "
+    r"exits 0 and echoes any well-formed 40-hex string, so a fabricated SHA is shape-valid; use peeled "
+    r"`\^\{commit\}` resolution \(`git cat-file -e <sha>\^\{commit\}`\)"
+)
+LANDED_FALLBACK_PASS = re.compile(
+    r"\b(?:a\s+)?(?:later|subsequent|another)\s+"
+    r"(?:collection|judging|review)\s+pass\b",
+    re.IGNORECASE,
+)
+LANDED_EMPTY_TAILS = re.compile(
+    r"\b(?:leave|keep|make|set)\s+(?:all\s+)?(?:the\s+)?three\s+tail\s+cells?\s+"
+    r"(?:blank|empty|unfilled)\b",
+    re.IGNORECASE,
+)
+LANDED_TYPED_SHA = re.compile(
+    r"\b(?:type|write|invent|fabricate|enter)\s+(?:a\s+)?"
+    r"(?:plausible|shape[- ]valid|well[- ]formed|valid)\s+"
+    r"(?:[A-Za-z0-9-]+\s+)*SHA\b",
+    re.IGNORECASE,
+)
+IMPL_GUIDE_STEP_ONE = re.compile(
+    r"^### Step 1: Parse the source report\s*$", re.MULTILINE
+)
+IMPL_GUIDE_STEP_TWO = re.compile(r"^### Step 2:\s+", re.MULTILINE)
+IMPL_GUIDE_TRIAGE_ITEM_SIX = re.compile(
+    r"^6\.\s+\*\*Triage each finding that clears the severity filter above:.*?"
+    r"(?=^\d+\.\s|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def landed_unit_has_contradictory_fallback(unit: str) -> bool:
+    """Detect a later-pass fallback that voids the owned landed decision unit."""
+    return bool(
+        LANDED_FALLBACK_PASS.search(unit)
+        and LANDED_EMPTY_TAILS.search(unit)
+        and LANDED_TYPED_SHA.search(unit)
+    )
+
+
+def impl_guide_triage_item_six() -> str:
+    """Read the acting Step 1/item 6 instruction and fail closed if it moves."""
+    text = IMPL_GUIDE_SKILL.read_text(encoding="utf-8")
+    step_one = IMPL_GUIDE_STEP_ONE.search(text)
+    step_two = IMPL_GUIDE_STEP_TWO.search(text)
+    if step_one is None or step_two is None or step_two.start() <= step_one.end():
+        raise AssertionError(
+            f"{IMPL_GUIDE_SKILL}: Step 1 boundaries are missing or out of order"
+        )
+    section = text[step_one.end() : step_two.start()]
+    matches = list(IMPL_GUIDE_TRIAGE_ITEM_SIX.finditer(section))
+    if len(matches) != 1:
+        raise AssertionError(
+            f"{IMPL_GUIDE_SKILL}: expected one acting Step 1 item 6, found "
+            f"{len(matches)}"
+        )
+    return " ".join(matches[0].group(0).split())
+
+
+def landed_decision_bullet() -> str:
+    """Read the landed contract after the second decision heading, fail closed."""
+    text = LIFECYCLE_CONTRACT.read_text(encoding="utf-8")
+    headings = list(LANDED_DECISION_HEADING.finditer(text))
+    if len(headings) != 2:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: expected the two decision headings and found "
+            f"{len(headings)}; the landed contract's second-heading anchor moved"
+        )
+    section_start = headings[1].end()
+    next_heading = re.search(r"^##\s+", text[section_start:], re.MULTILINE)
+    if next_heading is None:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the second Finding decisions section has no end"
+        )
+    section_end = section_start + next_heading.start()
+    lines = text.splitlines(keepends=True)
+    heading_line = text.count("\n", 0, headings[1].start())
+    next_heading_line = text.count("\n", 0, section_end)
+    tokens = TABLE_MARKDOWN.parse(text)
+    matches = [
+        token
+        for token in tokens
+        if token.type == "list_item_open"
+        and token.map is not None
+        and heading_line < token.map[0] < next_heading_line
+        and LANDED_BULLET_START.match(lines[token.map[0]]) is not None
+    ]
+    if len(matches) != 1:
+        raise AssertionError(
+            f"{LIFECYCLE_CONTRACT}: the landed bullet after the second heading "
+            f"resolved {len(matches)} times; refusing an empty/ambiguous subject"
+        )
+    start_line, end_line = matches[0].map
+    return " ".join("".join(lines[start_line:end_line]).split())
+
 
 # Reader-visible remeasure at the delivery base: 46 pre-rule implementation reports
 # claim probe evidence and 25 do not carry every mandated column — 15 with no
@@ -4734,6 +4853,89 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         ]
         self.assertEqual(len(rows), 1, "the plan's termination table omits the element")
         self.assertIn("`impl-guide` Step 1", rows[0])
+
+
+# --- IMPL-16/17: the landed decision producer and SHA-resolution contract ------------
+
+
+class LandedDecisionContractTests(unittest.TestCase):
+    """The `landed` tail cells are produced once, by the judging pass.
+
+    OP-06/OP-13 measured three re-authored commit-search procedures and a second pass
+    re-running readings already made by triage. The lifecycle reference is the sole
+    normative home; these tests derive its second-heading bullet and refuse an absent or
+    ambiguous anchor rather than making a copied phrase pass.
+    """
+
+    def bullet(self) -> str:
+        return landed_decision_bullet()
+
+    def test_the_landed_bullet_is_anchored_after_the_second_decision_heading(
+        self,
+    ) -> None:
+        bullet = self.bullet()
+        self.assertRegex(bullet, LANDED_PASS_PRODUCER)
+
+    def test_the_judging_pass_resolves_and_proves_the_delivery_commit(self) -> None:
+        bullet = self.bullet()
+        for name, pattern in (
+            ("content search", LANDED_CONTENT_SEARCH),
+            ("differential reading", LANDED_DIFFERENTIAL_READING),
+            ("not-found result", LANDED_NOT_FOUND),
+        ):
+            with self.subTest(name=name):
+                self.assertRegex(bullet, pattern)
+
+    def test_the_sha_cell_is_git_derived_and_peeled(self) -> None:
+        self.assertRegex(self.bullet(), LANDED_SHA_PROVENANCE)
+
+    def test_the_owned_landed_unit_rejects_a_contradictory_fallback(self) -> None:
+        self.assertFalse(
+            landed_unit_has_contradictory_fallback(self.bullet()),
+            "the landed decision unit cannot permit a later pass to leave tail cells "
+            "blank and type a plausible SHA",
+        )
+
+    def test_the_semantic_guard_catches_a_lexical_fallback_variant(self) -> None:
+        lexical_mutation = (
+            "A subsequent review pass can keep the three tail cells unfilled and "
+            "fabricate a well-formed delivery commit SHA."
+        )
+        self.assertTrue(landed_unit_has_contradictory_fallback(lexical_mutation))
+
+    def test_impl_guide_step_six_keeps_the_acting_instruction_and_lifecycle_citation(
+        self,
+    ) -> None:
+        item = impl_guide_triage_item_six()
+        self.assertIn(
+            "only after you run that finding's own observable yourself, now, and "
+            "record the commit, the command and what it printed",
+            item,
+        )
+        self.assertIn(
+            "`impl-guide` never writes a `## Finding decisions` row itself — write one, "
+            "in the shape `references/review-lifecycle.md` already defines and this "
+            "file does not restate",
+            item,
+        )
+
+    def test_the_landed_normative_rule_has_one_active_instruction_home(self) -> None:
+        # This is the same derived active-instruction sweep used by the one-home
+        # runtime contracts. A citation/acting instruction may remain elsewhere, but
+        # the full producer rule must not be restated in a third active file.
+        records = tracked_markdown_records()
+        if records is None:
+            raise AssertionError("Git is required to derive active instruction paths")
+        paths = active_instruction_markdown(records)
+        self.assertGreater(len(paths), 20, "the active-instruction sweep is too small")
+        homes = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in paths
+            if LANDED_PASS_PRODUCER.search(
+                " ".join(path.read_text(encoding="utf-8").split())
+            )
+        )
+        self.assertEqual(homes, ["references/review-lifecycle.md"])
 
 
 # --- IMPL-01/02: replayable probe rows and required produced-report sections ---------

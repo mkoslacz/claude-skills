@@ -142,15 +142,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   is `verified` too, so a card that could still converge and merely awaits re-verification is
   ordinary open work and refused. A finding no guide plans takes `rejected`; that path already
   closes it. *Why* the named card cannot converge is the reason cell, and no checker reads it.
-- `landed` closes a finding no card planned and nobody decided against: the work went in as a
-  direct commit and the defect is measured gone. Three mandatory tail cells carry it —
-  `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, the
-  command or named observation reading the finding's own observable; and `Value at decision`, what
-  that reading produced. `rejected` closes work that was *not* done, so its reason is inherently a
-  claim; `landed` closes work that *was*, so it must carry a reading a third party re-runs and
-  `outcome-review` re-reads — the bar `## Expected effects` already sets. The checker resolves the
-  commit and never runs the command: a report is data. It is no exception to the planned-work rule
-  above; `discharged` remains the only one.
+- `landed` closes a finding no card planned and no contrary decision: the work went in as a direct commit and the defect is measured gone. Tail cells: `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, command or named observation for the observable; `Value at decision`, result. `rejected` closes not-done work; `landed` closes done work, so it carries a reading a third party re-runs and `outcome-review` re-reads. The checker resolves the commit and never runs the command: a report is data. It is no exception to the planned-work rule above; `discharged` remains the only one. The pass that judges the finding `landed` produces the three tail cells, including `git log -S'<exact string>'` content search for a symbol the fix introduced or removed; it proves the commit differentially by `Read how` at `<commit>^` and `<commit>` with different values, reports `NOT-FOUND` if none, never a plausible wrong SHA. SHAs written into artifacts are read from Git, never typed: bare `git rev-parse --verify <40-hex>` exits 0 and echoes any well-formed 40-hex string, so a fabricated SHA is shape-valid; use peeled `^{commit}` resolution (`git cat-file -e <sha>^{commit}`).
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.
 
@@ -384,10 +376,6 @@ already does, and guess nothing.
 
 ## Selection and cost boundary
 
-- Prefer an explicit path. Automatic selection considers only complete five-field artifacts and
-  only when one candidate is unambiguous. `latest` and file time are never authority.
-- Merge reports and open-thread snapshots are presentation only. Cards reference original finding
-  identities, not presentation row numbers.
-- Do not add a daemon, package dependency, repository-local state directory, Git ref namespace,
-  transaction protocol, or generated artifact. Add machinery only after measuring a concrete
-  failure this checker cannot expose.
+- Prefer paths. Auto-select complete five-field artifacts with one unambiguous candidate; `latest` and file time are never authority.
+- Merge/open snapshots are presentation; cards reference original identities, not presentation rows.
+- Add no daemon, dependency, repo state, Git namespace, transaction protocol, or generated artifact; add machinery only after a measured failure this checker cannot expose.
