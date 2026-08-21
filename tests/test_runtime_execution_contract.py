@@ -362,40 +362,16 @@ def verifier_whole_tree_claim(text: str) -> str:
     return collapsed[collapsed.rfind(":", 0, starts[0]) + 1 : end].strip()
 
 
-# IV-01 (…-2037 verify report): CLAUDE.md's report-staging bullet drifted from what the
-# delivery skills actually say once IMPL-07 changed them, and nothing caught it. The
-# claim is read out of `start-impl/SKILL.md` by this marker and required verbatim,
-# whitespace-collapsed, in `impl-verify/SKILL.md` and in `CLAUDE.md` — an agreement
-# across three independently-edited files, never a sentence copied into this module.
-CLAUDE_MD = ROOT / "CLAUDE.md"
-REPORT_STAGING_ANCHOR = "(`git add`)"
-REPORT_STAGING_MARKER = "can't collect it)"
+# OP-05: both emitters carry one short invocation pointer; the role/gate detail has
+# one home in review-lifecycle rather than three lexical-union copies.
+REPORT_STAGING_ANCHOR = "Stage this report by exact path"
+REPORT_STAGING_MARKER = "tools/lifecycle_gate_dispatch.py"
 
 
 def report_staging_claim(text: str) -> str:
-    """The report-staging paragraph's own claim, located by anchor and marker.
+    """The complete emitter pointer, independent of wrapping."""
 
-    Neither skill's exact sentence opener survives into `CLAUDE.md` verbatim (the
-    skills say "Stage this report", the convention bullet says "stage the report"), so
-    the claim is bounded to the stable span both wordings actually share: from the
-    `git add` parenthetical through the `unittest discover` exclusion.
-    """
-    collapsed = " ".join(text.split())
-    starts = [
-        match.start()
-        for match in re.finditer(re.escape(REPORT_STAGING_MARKER), collapsed)
-    ]
-    if len(starts) != 1:
-        raise ValueError(
-            f"expected exactly one {REPORT_STAGING_MARKER!r} claim, found {len(starts)}"
-        )
-    anchor_pos = collapsed.rfind(REPORT_STAGING_ANCHOR, 0, starts[0])
-    if anchor_pos == -1:
-        raise ValueError(
-            f"found {REPORT_STAGING_MARKER!r} without its {REPORT_STAGING_ANCHOR!r} opener"
-        )
-    end = starts[0] + len(REPORT_STAGING_MARKER)
-    return collapsed[anchor_pos:end]
+    return " ".join(report_staging_paragraph(text).split())
 
 
 def report_staging_paragraph(text: str) -> str:
@@ -2574,74 +2550,37 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     def test_start_impl_stages_its_own_report_before_re_running_gates(self) -> None:
-        # IV-06, amended by IMPL-07: the previous round ran its gate block, then wrote
-        # and committed its
-        # report, and nothing re-ran — `tracked_markdown_records()` reads
-        # `git ls-files`, so an unstaged report is invisible to that content-level
-        # gate and a defect inside the report itself ships uncaught. Two sentences —
-        # the ordering rule and its one-line generalization — probed separately per
-        # the convention above, because one probe covering both cannot show that
-        # either half alone is guarded.
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Stage this report (`git add`) and run, once staged, the modules `grep -l "
-            "tracked_markdown_records tests/*.py` names",
+            "Stage this report by exact path, then run `python3 "
+            "tools/lifecycle_gate_dispatch.py --root . --path <report> --execute`",
             executor,
         )
         self.assertIn(
-            "On a red staged run, unstage the report and re-run those modules to "
-            "isolate a report defect from a tree defect",
-            executor,
+            "`references/review-lifecycle.md` → `### Staged role gate`", executor
         )
-        self.assertIn("Another session may share this working tree", executor)
-        self.assertIn(
-            "stage the report by its explicit path, never `git add -A`", executor
-        )
-        self.assertIn(
-            "report and never commit staged or untracked artifacts you did not create",
-            executor,
-        )
-        self.assertIn(
-            "Foreign staged work makes the run measure another session's index; "
-            "serialize the shared checkout or use an isolated workspace",
-            executor,
-        )
-        self.assertNotIn("foreign staged report", executor.casefold())
+        self.assertIn("retains the mandatory lossless check", executor)
+        self.assertIn("refuses foreign/unstaged work before a subprocess", executor)
+        self.assertIn("never executes Markdown", executor)
+        self.assertNotIn("grep -l tracked_markdown_records", executor)
 
     def test_impl_verify_stages_its_own_report_before_re_running_gates(self) -> None:
-        # IMPL-4 item 4 (…-1246 guide): `REPORT_ROLE_NAME` matches `-verify-report-`
-        # exactly as it matches `-impl-report-`, so a committed verify-report is as
-        # much a subject of `NamedModelInReportsTests` as an implementation report —
-        # and impl-verify's own template carries the same "Reasoning tier applied"
-        # field and a "Tests passing: N / N" dashboard row that can only be filled by
-        # running the suite before the report exists. Same asymmetry IV-06 found,
-        # same rule, reused verbatim rather than reformulated.
         verifier = " ".join(
             (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
         )
         self.assertIn(
-            "Stage this report (`git add`) and run, once staged, the modules `grep -l "
-            "tracked_markdown_records tests/*.py` names",
+            "Stage this report by exact path, then run `python3 "
+            "tools/lifecycle_gate_dispatch.py --root . --path <report> --execute`",
             verifier,
         )
         self.assertIn(
-            "On a red staged run, unstage the report and re-run those modules to "
-            "isolate a report defect from a tree defect",
-            verifier,
+            "`references/review-lifecycle.md` → `### Staged role gate`", verifier
         )
-        self.assertIn("Another session may share this working tree", verifier)
-        self.assertIn(
-            "stage the report by its explicit path, never `git add -A`", verifier
-        )
-        self.assertIn(
-            "Foreign staged work makes the run measure another session's index; "
-            "serialize the "
-            "shared checkout or use an isolated workspace",
-            verifier,
-        )
-        self.assertNotIn("foreign staged report", verifier.casefold())
+        self.assertIn("retains the mandatory lossless check", verifier)
+        self.assertIn("never executes Markdown", verifier)
+        self.assertNotIn("grep -l tracked_markdown_records", verifier)
 
     def test_impl_verify_remeasures_report_claims_against_current_evidence(
         self,
@@ -2760,67 +2699,43 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             operative_workspace_verification_item(fenced_marker)
 
-    def test_the_three_report_staging_copies_agree(self) -> None:
-        """CLAUDE.md's convention bullet must not drift from what the delivery
-        skills actually say.
-
-        IV-01 (…-2037 verify report): the previous round's bullet still attributed a
-        sentence to `start-impl/SKILL.md` and `impl-verify/SKILL.md` that neither one
-        carried any more, because nothing pinned the three copies against each other.
-        The claim is read out of `start-impl/SKILL.md` and required verbatim in
-        `impl-verify/SKILL.md` and in `CLAUDE.md`, so any one of the three drifting
-        reddens this test rather than only a future manual reading catching it.
-        """
+    def test_the_two_emitters_share_one_pointer_and_the_reference_owns_detail(
+        self,
+    ) -> None:
         claim = report_staging_claim(EXECUTOR_SKILL.read_text(encoding="utf-8"))
-        self.assertGreater(
-            claim.count(","),
-            1,
-            f"the report-staging claim collapsed to {claim!r}; an agreement on a "
-            "fragment this short would hold for almost any wording",
-        )
         verifier = " ".join(VERIFIER_SKILL.read_text(encoding="utf-8").split())
-        self.assertIn(
-            claim,
-            verifier,
-            "start-impl and impl-verify disagree about the report-staging rule: "
-            f"start-impl says {claim!r}",
-        )
-        claude_md = " ".join(CLAUDE_MD.read_text(encoding="utf-8").split())
-        self.assertIn(
-            claim,
-            claude_md,
-            "CLAUDE.md's convention bullet has drifted from what the delivery "
-            f"skills actually say: {claim!r}",
-        )
+        self.assertIn(claim, verifier)
         self.assertEqual(
             report_staging_paragraph(EXECUTOR_SKILL.read_text(encoding="utf-8")),
             report_staging_paragraph(VERIFIER_SKILL.read_text(encoding="utf-8")),
             "start-impl and impl-verify must carry one byte-equivalent staging rule",
         )
+        detail = section_body(
+            (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8"),
+            "### Staged role gate",
+        )
+        self.assertIn("derive_staged_gate_plan", detail)
+        self.assertIn("maps closed IDs to frozen argv", detail)
+        self.assertIn("`shell=False`", detail)
 
     def test_lifecycle_artifact_staging_derives_its_markdown_reader_gate(self) -> None:
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
         )
-        section = " ".join(
-            section_body(lifecycle, "## Mandatory lossless check").split()
-        )
+        section = " ".join(section_body(lifecycle, "### Staged role gate").split())
         self.assertIn(
-            "source report, guide, Goal package, decisions report, implementation "
-            "report, or verification report",
+            "Source, guide/Goal/plan, implementation/verification and "
+            "outcome/decision/merge use code-owned readers",
             section,
         )
-        self.assertIn("`grep -l tracked_markdown_records tests/*.py`", section)
+        self.assertIn("Every plan includes `finding_guard.py check`", section)
+        self.assertIn("mixed roles de-duplicate", section)
+        self.assertIn("no unstaged/untracked work", section)
         self.assertIn(
-            "`tests/contract_support.py`, which defines the helper but is not named "
-            "`test_*`",
-            section,
+            "foreign/unsafe/unreadable input refuses before subprocess", section
         )
-        self.assertIn("`unittest discover` cannot collect it", section)
-        self.assertIn("The staged state is the measurement state", section)
-        self.assertIn(
-            "unstage the new artifacts and run the same modules again", section
-        )
+        self.assertIn("Markdown (including `Read how`) is inert data", section)
+        self.assertNotIn("grep -l tracked_markdown_records", section)
 
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
         # C, two-sided. The enumeration is plural and per call, and the retired singular

@@ -551,14 +551,11 @@ originating card's Definition of Done, which `## Card verification` already cove
   target IV — `/impl-guide {this exact report path} {floor}{PROFILE}` in-package or `... low` outside
 ```
 
-Stage this report (`git add`) and run, once staged, the modules `grep -l
-tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
-can't collect it) — the staged state is the measurement state a content-level gate must see. On a
-red staged run, unstage the report and re-run those modules to isolate a report defect from a tree
-defect. Another session may share this working tree: stage the report by its explicit path, never
-`git add -A`; report and never commit staged or untracked artifacts you did not create. Foreign
-staged work makes the run measure another session's index; serialize the shared checkout or use an
-isolated workspace.
+Stage this report by exact path, then run `python3 tools/lifecycle_gate_dispatch.py --root . --path
+<report> --execute`; follow `references/review-lifecycle.md` → `### Staged role gate`. It derives
+the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
+subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
+shared checkout.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import json
 import os
 import re
 import subprocess
@@ -12,7 +13,8 @@ import sys
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 try:
@@ -262,6 +264,118 @@ class Analysis:
             if artifact.active
             for ref in artifact.decisions
         }
+
+
+class GateId(StrEnum):
+    """Closed, code-owned gate identities emitted by the staged planner.
+
+    They are deliberately identities rather than commands. Only
+    ``tools/lifecycle_gate_dispatch.py`` turns them into argv; Markdown never
+    crosses that boundary.
+    """
+
+    LOSSLESS = "lossless"
+    FINDING_READER = "markdown-finding-reader"
+    FALSIFIABILITY_READER = "markdown-falsifiability-reader"
+    GOAL_READER = "markdown-goal-reader"
+    LIGHTWEIGHT_READER = "markdown-lightweight-reader"
+    REPORT_READER = "markdown-report-reader"
+    REVIEW_CYCLE_READER = "markdown-review-cycle-reader"
+    RUNTIME_READER = "markdown-runtime-reader"
+    PYTHON_INTEGRATION = "python-integration"
+    SHELL_INTEGRATION = "shell-integration"
+    NODE_INTEGRATION = "node-integration"
+
+
+class StagedRole(StrEnum):
+    SOURCE = "source"
+    GUIDE_PACKAGE = "guide-goal-plan"
+    IMPLEMENTATION = "implementation"
+    VERIFICATION = "verification"
+    OUTCOME_DECISION_MERGE = "outcome-decision-merge"
+    EXECUTABLE = "executable"
+    UNKNOWN = "unknown"
+    AMBIGUOUS = "ambiguous"
+
+
+@dataclass(frozen=True)
+class StagedPathEvidence:
+    path: str
+    change: str
+    role: StagedRole
+    parse_shape: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class StagedGatePlan:
+    """One stateless reading of the current index and worktree boundary."""
+
+    disposition: str
+    gates: tuple[GateId, ...]
+    evidence: tuple[StagedPathEvidence, ...]
+    reasons: tuple[str, ...] = ()
+
+    @property
+    def executable(self) -> bool:
+        return self.disposition != "refused" and not self.reasons
+
+
+_MARKDOWN_FULL = (
+    GateId.LOSSLESS,
+    GateId.FINDING_READER,
+    GateId.FALSIFIABILITY_READER,
+    GateId.GOAL_READER,
+    GateId.LIGHTWEIGHT_READER,
+    GateId.REPORT_READER,
+    GateId.REVIEW_CYCLE_READER,
+    GateId.RUNTIME_READER,
+)
+_EXECUTABLE_FULL = (
+    GateId.LOSSLESS,
+    GateId.PYTHON_INTEGRATION,
+    GateId.SHELL_INTEGRATION,
+    GateId.NODE_INTEGRATION,
+)
+_ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
+    StagedRole.SOURCE: (
+        GateId.LOSSLESS,
+        GateId.FINDING_READER,
+        GateId.REPORT_READER,
+    ),
+    StagedRole.GUIDE_PACKAGE: (
+        GateId.LOSSLESS,
+        GateId.FINDING_READER,
+        GateId.GOAL_READER,
+        GateId.REVIEW_CYCLE_READER,
+        GateId.RUNTIME_READER,
+    ),
+    StagedRole.IMPLEMENTATION: (
+        GateId.LOSSLESS,
+        GateId.FALSIFIABILITY_READER,
+        GateId.FINDING_READER,
+        GateId.REPORT_READER,
+        GateId.RUNTIME_READER,
+    ),
+    StagedRole.VERIFICATION: (
+        GateId.LOSSLESS,
+        GateId.FALSIFIABILITY_READER,
+        GateId.FINDING_READER,
+        GateId.REPORT_READER,
+        GateId.RUNTIME_READER,
+    ),
+    StagedRole.OUTCOME_DECISION_MERGE: (
+        GateId.LOSSLESS,
+        GateId.FINDING_READER,
+        GateId.GOAL_READER,
+        GateId.REPORT_READER,
+        GateId.REVIEW_CYCLE_READER,
+    ),
+    StagedRole.EXECUTABLE: _EXECUTABLE_FULL,
+    StagedRole.UNKNOWN: _MARKDOWN_FULL + _EXECUTABLE_FULL[1:],
+    StagedRole.AMBIGUOUS: _MARKDOWN_FULL,
+}
+_GATE_ORDER = tuple(GateId)
 
 
 # The document is read by an implementation of CommonMark. Nothing in this
@@ -1944,6 +2058,8 @@ def _git(
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} timed out (60s)"
+    except UnicodeDecodeError:
+        return f"git {args[0]} returned output that is not valid UTF-8"
     except OSError as e:
         return f"git not found ({e.strerror})"
 
@@ -2026,6 +2142,417 @@ def _status_paths(output: str) -> set[str]:
                 paths.add(records[index])
             index += 1
     return paths
+
+
+@dataclass(frozen=True)
+class _IndexStatus:
+    index: str
+    worktree: str
+    path: str
+    source_path: str | None = None
+
+
+def _porcelain_entries(output: str) -> tuple[_IndexStatus, ...]:
+    """Parse ``git status --porcelain=v1 -z`` without line/path guessing."""
+
+    entries: list[_IndexStatus] = []
+    records = output.split("\0")
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if not record:
+            continue
+        if len(record) < 4 or record[2] != " ":
+            raise ValueError(f"malformed porcelain status record {record!r}")
+        staged, worktree, path = record[0], record[1], record[3:]
+        source: str | None = None
+        if staged in "RC" or worktree in "RC":
+            if index >= len(records) or not records[index]:
+                raise ValueError(f"rename/copy status for {path!r} omits its source")
+            source = records[index]
+            index += 1
+        entries.append(_IndexStatus(staged, worktree, path, source))
+    return tuple(entries)
+
+
+def _safe_staged_path(path: str) -> str | None:
+    """Return a refusal for a path that is not one repository-relative key."""
+
+    if not path or "\0" in path or "\\" in path:
+        return "path is empty, NUL-bearing, or not POSIX-normalized"
+    parsed = PurePosixPath(path)
+    if parsed.is_absolute() or path != parsed.as_posix():
+        return "path is absolute or not normalized"
+    if any(part in ("", ".", "..") for part in parsed.parts):
+        return "path escapes or aliases the repository root"
+    return None
+
+
+def _staged_status(root: Path) -> tuple[tuple[_IndexStatus, ...], list[str]]:
+    """Read staged, unstaged, untracked, rename, delete and typechange state."""
+
+    prefix, errors = _worktree_prefix(root)
+    if errors:
+        return (), errors
+    status = _git(
+        root,
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        ".",
+    )
+    if isinstance(status, str):
+        return (), [status]
+    if status.returncode:
+        return (), [f"cannot read staged/worktree status: {status.stderr.strip()}"]
+    try:
+        raw = _porcelain_entries(status.stdout)
+    except ValueError as error:
+        return (), [str(error)]
+
+    def local(path: str) -> str | None:
+        if not prefix:
+            return path
+        return path[len(prefix) :] if path.startswith(prefix) else None
+
+    entries: list[_IndexStatus] = []
+    for entry in raw:
+        path = local(entry.path)
+        source = local(entry.source_path) if entry.source_path is not None else None
+        if path is None or (entry.source_path is not None and source is None):
+            errors.append(
+                f"foreign status path outside --root: {entry.path}"
+                + (f" (source {entry.source_path})" if entry.source_path else "")
+            )
+            continue
+        entries.append(_IndexStatus(entry.index, entry.worktree, path, source))
+    return tuple(entries), errors
+
+
+def _index_entry(
+    root: Path, path: str
+) -> tuple[tuple[str, str, str] | None, str | None]:
+    """Return ``(mode, object, stage)`` for one exact index path."""
+
+    listed = _git(root, "ls-files", "--stage", "-z", "--", path)
+    if isinstance(listed, str):
+        return None, listed
+    if listed.returncode:
+        return None, f"cannot inspect index entry {path}: {listed.stderr.strip()}"
+    records = [record for record in listed.stdout.split("\0") if record]
+    exact: list[tuple[str, str, str]] = []
+    for record in records:
+        header, separator, record_path = record.partition("\t")
+        fields = header.split()
+        if not separator or len(fields) != 3:
+            return None, f"malformed index entry for {path}: {record!r}"
+        if record_path == path:
+            exact.append((fields[0], fields[1], fields[2]))
+    if len(exact) != 1:
+        return None, f"index path {path} resolves to {len(exact)} entries"
+    return exact[0], None
+
+
+def _index_text(root: Path, path: str) -> tuple[str | None, str | None]:
+    """Read the staged blob, never the worktree copy."""
+
+    shown = _git(root, "show", "--end-of-options", f":{path}")
+    if isinstance(shown, str):
+        return None, shown
+    if shown.returncode:
+        return None, f"cannot read staged blob {path}: {shown.stderr.strip()}"
+    return shown.stdout, None
+
+
+def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
+    """Use the guard's CommonMark reader to derive only a staged blob's shape."""
+
+    raw, lines, quoted = _reader_visible(content)
+    swallowed = _swallowed_lifecycle(raw, quoted)
+    lines = _drop_quoted(lines, quoted)
+    artifact = Artifact(path)
+    _parse_handoff(lines, artifact)
+    _parse_findings(lines, artifact)
+    _parse_cards(lines, artifact)
+    _parse_projection(lines, artifact)
+    _parse_decisions(lines, artifact)
+    _parse_effects(lines, artifact)
+    artifact.results = _parse_outcomes(
+        lines,
+        artifact,
+        "## Card results",
+        {"implemented", "failed", "skipped", "blocked"},
+    )
+    artifact.verifications = _parse_outcomes(
+        lines,
+        artifact,
+        "## Card verification",
+        {"verified", "partial", "failed", "not checked", "blocked"},
+    )
+    shapes = [
+        name
+        for name, present in (
+            ("handoff", bool(artifact.handoff)),
+            ("findings", bool(artifact.findings)),
+            ("cards", bool(artifact.cards)),
+            ("projection", bool(artifact.projections)),
+            ("decisions", bool(artifact.decisions)),
+            ("effects", bool(artifact.effects)),
+            ("results", bool(artifact.results)),
+            ("verifications", bool(artifact.verifications)),
+            ("swallowed", bool(swallowed)),
+        )
+        if present
+    ]
+    return artifact, "+".join(shapes) or "no lifecycle shape"
+
+
+def _lifecycle_path(path: str) -> bool:
+    return path.endswith(".md") and path.startswith(
+        ("docs/audits/", "docs/impl-guides/")
+    )
+
+
+def _named_lifecycle_role(path: str) -> StagedRole | None:
+    name = PurePosixPath(path).name.casefold()
+    if "-verify-report-" in name:
+        return StagedRole.VERIFICATION
+    if "-impl-report-" in name:
+        return StagedRole.IMPLEMENTATION
+    if name.endswith("-goal.md") or name.startswith("review-cycle-delivery-"):
+        return StagedRole.GUIDE_PACKAGE
+    if "impl-guide" in name:
+        return StagedRole.GUIDE_PACKAGE
+    if any(word in name for word in ("outcome", "decision", "merge", "projection")):
+        return StagedRole.OUTCOME_DECISION_MERGE
+    return None
+
+
+def _classify_lifecycle(path: str, content: str) -> tuple[StagedRole, str, str]:
+    artifact, shape = _artifact_from_text(path, content)
+    if artifact.errors:
+        raise ValueError("; ".join(artifact.errors))
+    has_cards = bool(artifact.cards)
+    has_results = bool(artifact.results)
+    has_verifications = bool(artifact.verifications)
+    has_decision_shape = bool(artifact.decisions or artifact.projections)
+    structural = sum((has_cards, has_results, has_verifications, has_decision_shape))
+    if structural > 1:
+        return (
+            StagedRole.AMBIGUOUS,
+            shape,
+            "incompatible lifecycle shapes select the full Markdown-reader superset",
+        )
+    if has_verifications:
+        return StagedRole.VERIFICATION, shape, "Card verification shape in staged blob"
+    if has_results:
+        return StagedRole.IMPLEMENTATION, shape, "Card results shape in staged blob"
+    if has_cards:
+        return StagedRole.GUIDE_PACKAGE, shape, "card-definition shape in staged blob"
+    if has_decision_shape:
+        return (
+            StagedRole.OUTCOME_DECISION_MERGE,
+            shape,
+            "decision/projection shape in staged blob",
+        )
+    named = _named_lifecycle_role(path)
+    if named is not None and artifact.handoff:
+        return named, shape, "path role corroborated by staged parse shape"
+    if artifact.findings:
+        if all(finding.startswith("EFF-") for finding in artifact.findings):
+            return (
+                StagedRole.OUTCOME_DECISION_MERGE,
+                shape,
+                "effect-finding source shape in staged blob",
+            )
+        return StagedRole.SOURCE, shape, "finding-source shape in staged blob"
+    return (
+        StagedRole.UNKNOWN,
+        shape,
+        "unsupported lifecycle shape selects the full safe superset",
+    )
+
+
+def _fallback_role(path: str) -> StagedRole:
+    if _lifecycle_path(path):
+        return StagedRole.UNKNOWN
+    suffix = PurePosixPath(path).suffix.casefold()
+    executable_suffixes = {
+        ".cjs",
+        ".js",
+        ".json",
+        ".mjs",
+        ".py",
+        ".sh",
+        ".toml",
+        ".ts",
+        ".tsx",
+        ".yaml",
+        ".yml",
+    }
+    return (
+        StagedRole.EXECUTABLE if suffix in executable_suffixes else StagedRole.UNKNOWN
+    )
+
+
+def _gates_for_path_role(path: str, role: StagedRole) -> tuple[GateId, ...]:
+    if role == StagedRole.UNKNOWN and _lifecycle_path(path):
+        return _MARKDOWN_FULL
+    return _ROLE_GATES[role]
+
+
+def _ordered_gates(gates: Iterable[GateId]) -> tuple[GateId, ...]:
+    selected = set(gates)
+    # The whole Python integration suite already reads every Markdown contract
+    # module. Keeping both would preserve IDs but duplicate the actual work.
+    if GateId.PYTHON_INTEGRATION in selected:
+        selected.difference_update(
+            gate for gate in GateId if gate.value.startswith("markdown-")
+        )
+    selected.add(GateId.LOSSLESS)
+    return tuple(gate for gate in _GATE_ORDER if gate in selected)
+
+
+def derive_staged_gate_plan(
+    root: Path, requested_paths: Sequence[str] | None = None
+) -> StagedGatePlan:
+    """Derive a gate plan from the index; execute nothing and persist nothing."""
+
+    root = root.resolve()
+    entries, status_errors = _staged_status(root)
+    refusals = list(status_errors)
+    for entry in entries:
+        refusals.extend(
+            f"foreign/unsafe path {path!r}: {error}"
+            for path in (entry.path, entry.source_path)
+            if path is not None and (error := _safe_staged_path(path))
+        )
+        if entry.index == "?":
+            refusals.append(
+                f"untracked path {entry.path}: stage or remove it before planning"
+            )
+        if entry.worktree not in (" ", "?"):
+            refusals.append(
+                f"unstaged path {entry.path}: worktree status {entry.worktree!r} "
+                "would differ from the staged measurement"
+            )
+
+    staged = tuple(entry for entry in entries if entry.index not in (" ", "?"))
+    staged_paths = tuple(entry.path for entry in staged)
+    if requested_paths is not None:
+        requested = tuple(requested_paths)
+        if len(set(requested)) != len(requested):
+            refusals.append("requested staged paths contain duplicates")
+        refusals.extend(
+            f"foreign/unsafe requested path {path!r}: {error}"
+            for path in requested
+            if (error := _safe_staged_path(path))
+        )
+        missing = sorted(set(requested) - set(staged_paths))
+        omitted = sorted(set(staged_paths) - set(requested))
+        refusals.extend(
+            f"unstaged or foreign requested path {path}: not present in the index change set"
+            for path in missing
+        )
+        if omitted:
+            refusals.append(
+                "foreign staged work is outside the requested plan: "
+                + ", ".join(omitted)
+            )
+    if not staged:
+        refusals.append(
+            "no staged paths; a role plan cannot be derived from unstaged state"
+        )
+    if refusals:
+        return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))))
+
+    evidence: list[StagedPathEvidence] = []
+    selected_gates: list[GateId] = []
+    safe_superset = False
+    for entry in staged:
+        if entry.index in ("U",) or entry.worktree == "U":
+            refusals.append(f"unmerged staged path {entry.path} has no safe gate route")
+            continue
+        if entry.index == "T":
+            refusals.append(
+                f"typechanged staged path {entry.path}: parser and executable identity are unsafe"
+            )
+            continue
+        if entry.index == "D":
+            role = _fallback_role(entry.path)
+            selected_gates.extend(_gates_for_path_role(entry.path, role))
+            safe_superset = True
+            evidence.append(
+                StagedPathEvidence(
+                    entry.path,
+                    "deleted",
+                    role,
+                    "index has no blob",
+                    "deletion selects the full safe superset for the former path class",
+                )
+            )
+            continue
+
+        index_entry, index_error = _index_entry(root, entry.path)
+        if index_error or index_entry is None:
+            refusals.append(index_error or f"missing index entry for {entry.path}")
+            continue
+        mode, _object, stage = index_entry
+        if stage != "0" or mode not in ("100644", "100755"):
+            refusals.append(
+                f"parser-failed {entry.path}: unsupported index mode/stage {mode}/{stage}"
+            )
+            continue
+
+        if _lifecycle_path(entry.path):
+            content, content_error = _index_text(root, entry.path)
+            if content_error or content is None:
+                refusals.append(
+                    f"parser-failed {entry.path}: {content_error or 'staged blob unreadable'}"
+                )
+                continue
+            try:
+                role, shape, reason = _classify_lifecycle(entry.path, content)
+            except (
+                Exception
+            ) as error:  # parser failures are a refusal, never a fallback
+                refusals.append(f"parser-failed {entry.path}: {error}")
+                continue
+        else:
+            role = _fallback_role(entry.path)
+            shape = "non-lifecycle repository path"
+            reason = (
+                "recognized executable path selects the full integration block"
+                if role == StagedRole.EXECUTABLE
+                else "unknown path selects the generic full safe superset"
+            )
+        selected_gates.extend(_gates_for_path_role(entry.path, role))
+        if role in (StagedRole.UNKNOWN, StagedRole.AMBIGUOUS):
+            safe_superset = True
+
+        if entry.source_path is not None:
+            old_role = _fallback_role(entry.source_path)
+            selected_gates.extend(_gates_for_path_role(entry.source_path, old_role))
+            safe_superset = True
+            reason += (
+                f"; {entry.index} from {entry.source_path} adds its full safe superset"
+            )
+        evidence.append(
+            StagedPathEvidence(entry.path, entry.index, role, shape, reason)
+        )
+
+    if refusals:
+        return StagedGatePlan(
+            "refused", (), tuple(evidence), tuple(sorted(set(refusals)))
+        )
+    return StagedGatePlan(
+        "safe-superset" if safe_superset else "exact",
+        _ordered_gates(selected_gates),
+        tuple(evidence),
+    )
 
 
 def _worktree_prefix(root: Path) -> tuple[str, list[str]]:
@@ -2817,10 +3344,41 @@ def _print_open(analysis: Analysis) -> None:
         )
 
 
+def _print_gate_plan(plan: StagedGatePlan) -> None:
+    """Machine-readable evidence only; this output is never an execution input."""
+
+    print(
+        json.dumps(
+            {
+                "disposition": plan.disposition,
+                "gates": [gate.value for gate in plan.gates],
+                "paths": [
+                    {
+                        "path": item.path,
+                        "change": item.change,
+                        "role": item.role.value,
+                        "parse_shape": item.parse_shape,
+                        "reason": item.reason,
+                    }
+                    for item in plan.evidence
+                ],
+                "reasons": list(plan.reasons),
+            },
+            sort_keys=True,
+        )
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "open", "cards"))
+    parser.add_argument("command", choices=("check", "open", "cards", "gate-plan"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--path",
+        action="append",
+        dest="paths",
+        help="exact repository-relative staged path; gate-plan only, repeatable",
+    )
     parser.add_argument(
         "--base",
         help=(
@@ -2865,6 +3423,19 @@ def main() -> int:
             "git option instead of a commit",
             file=sys.stderr,
         )
+        return 1
+    if args.command == "gate-plan":
+        if args.base is not None:
+            print(
+                "ERROR: gate-plan reads the index and does not accept --base",
+                file=sys.stderr,
+            )
+            return 1
+        plan = derive_staged_gate_plan(root, args.paths)
+        _print_gate_plan(plan)
+        return 0 if plan.executable else 1
+    if args.paths:
+        print("ERROR: --path is accepted only by gate-plan", file=sys.stderr)
         return 1
     analysis = analyze(root)
     errors = list(analysis.errors)

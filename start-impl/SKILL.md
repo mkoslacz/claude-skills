@@ -522,14 +522,11 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 - Next: `/impl-verify {exact guide path} {this exact implementation-report path}`
 ```
 
-Stage this report (`git add`) and run, once staged, the modules `grep -l
-tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
-can't collect it) — the staged state is the measurement state a content-level gate must see. On a
-red staged run, unstage the report and re-run those modules to isolate a report defect from a tree
-defect. Another session may share this working tree: stage the report by its explicit path, never
-`git add -A`; report and never commit staged or untracked artifacts you did not create. Foreign
-staged work makes the run measure another session's index; serialize the shared checkout or use an
-isolated workspace.
+Stage this report by exact path, then run `python3 tools/lifecycle_gate_dispatch.py --root . --path
+<report> --execute`; follow `references/review-lifecycle.md` → `### Staged role gate`. It derives
+the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
+subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
+shared checkout.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.

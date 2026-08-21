@@ -8627,5 +8627,282 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
 
 
+class StagedArtifactRoleGatePlanTests(unittest.TestCase):
+    """The role gate reads one staged index snapshot and never command text."""
+
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def init_git(self, root: Path) -> None:
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def staged_plan(
+        self, files: dict[str, str], requested: tuple[str, ...] | None = None
+    ) -> object:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.init_git(root)
+        for path, content in files.items():
+            self.write(root, path, content)
+        self.git(root, "add", "--", *files)
+        return GUARD.derive_staged_gate_plan(root, requested)
+
+    def test_exact_roles_select_closed_reader_sets(self) -> None:
+        cases = (
+            (
+                "source",
+                "docs/audits/review.md",
+                SOURCE,
+                GUARD.StagedRole.SOURCE,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.REPORT_READER,
+                ),
+            ),
+            (
+                "guide",
+                "docs/impl-guides/guide.md",
+                GUIDE,
+                GUARD.StagedRole.GUIDE_PACKAGE,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.REVIEW_CYCLE_READER,
+                    GUARD.GateId.RUNTIME_READER,
+                ),
+            ),
+            (
+                "goal",
+                "docs/impl-guides/delivery-goal.md",
+                "# Goal\n\nBusiness condition only.\n\n## Handoff\n"
+                "- Source: `docs/impl-guides/guide.md`\n"
+                "- Scope: none\n"
+                "- State: planned\n"
+                "- Evidence: `uncommitted`\n"
+                "- Next: `/start-impl docs/impl-guides/guide.md`\n",
+                GUARD.StagedRole.GUIDE_PACKAGE,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.REVIEW_CYCLE_READER,
+                    GUARD.GateId.RUNTIME_READER,
+                ),
+            ),
+            (
+                "implementation",
+                "docs/impl-guides/guide-impl-report-20990101-0000.md",
+                IMPLEMENTATION,
+                GUARD.StagedRole.IMPLEMENTATION,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.REPORT_READER,
+                    GUARD.GateId.RUNTIME_READER,
+                ),
+            ),
+            (
+                "verification",
+                "docs/impl-guides/guide-verify-report-20990101-0000.md",
+                VERIFICATION,
+                GUARD.StagedRole.VERIFICATION,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.FALSIFIABILITY_READER,
+                    GUARD.GateId.REPORT_READER,
+                    GUARD.GateId.RUNTIME_READER,
+                ),
+            ),
+            (
+                "decision",
+                "docs/audits/decision-20990101-0000.md",
+                "# Decision\n\n## Finding decisions\n"
+                "| Finding | Decision | Confirmed by | Reason | Revisit when |\n"
+                "|---|---|---|---|---|\n"
+                "| `docs/audits/review.md#CR-01` | rejected | operator | no | trigger |\n",
+                GUARD.StagedRole.OUTCOME_DECISION_MERGE,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.FINDING_READER,
+                    GUARD.GateId.GOAL_READER,
+                    GUARD.GateId.REPORT_READER,
+                    GUARD.GateId.REVIEW_CYCLE_READER,
+                ),
+            ),
+            (
+                "executable",
+                "tools/new_gate.py",
+                "VALUE = 1\n",
+                GUARD.StagedRole.EXECUTABLE,
+                (
+                    GUARD.GateId.LOSSLESS,
+                    GUARD.GateId.PYTHON_INTEGRATION,
+                    GUARD.GateId.SHELL_INTEGRATION,
+                    GUARD.GateId.NODE_INTEGRATION,
+                ),
+            ),
+        )
+        for name, path, content, role, gates in cases:
+            with self.subTest(role=name):
+                plan = self.staged_plan({path: content})
+                self.assertEqual(plan.disposition, "exact")
+                self.assertEqual(plan.evidence[0].role, role)
+                self.assertEqual(plan.gates, gates)
+                self.assertEqual(plan.gates.count(GUARD.GateId.LOSSLESS), 1)
+
+    def test_mixed_roles_take_the_deduplicated_union(self) -> None:
+        plan = self.staged_plan(
+            {
+                "docs/audits/review.md": SOURCE,
+                "docs/impl-guides/guide.md": GUIDE,
+            }
+        )
+
+        self.assertEqual(plan.disposition, "exact")
+        self.assertEqual(
+            plan.gates,
+            (
+                GUARD.GateId.LOSSLESS,
+                GUARD.GateId.FINDING_READER,
+                GUARD.GateId.GOAL_READER,
+                GUARD.GateId.REPORT_READER,
+                GUARD.GateId.REVIEW_CYCLE_READER,
+                GUARD.GateId.RUNTIME_READER,
+            ),
+        )
+        self.assertEqual(len(plan.gates), len(set(plan.gates)))
+
+    def test_unknown_lifecycle_shape_uses_the_full_markdown_superset(self) -> None:
+        plan = self.staged_plan({"docs/impl-guides/unsupported.md": "# Notes only\n"})
+
+        self.assertEqual(plan.disposition, "safe-superset")
+        self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.UNKNOWN)
+        self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
+
+    def test_nul_safe_status_preserves_space_and_unicode_paths(self) -> None:
+        path = "docs/audits/raport żółty.md"
+        plan = self.staged_plan({path: SOURCE})
+
+        self.assertTrue(plan.executable, plan.reasons)
+        self.assertEqual([item.path for item in plan.evidence], [path])
+
+    def test_unstaged_untracked_foreign_and_omitted_inputs_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", "--", "docs/audits/review.md")
+            self.write(root, "untracked.txt", "foreign\n")
+            refused = GUARD.derive_staged_gate_plan(root)
+            self.assertFalse(refused.executable)
+            self.assertIn("untracked path untracked.txt", " ".join(refused.reasons))
+
+            (root / "untracked.txt").unlink()
+            self.write(root, "docs/audits/review.md", GUIDE)
+            refused = GUARD.derive_staged_gate_plan(root)
+            self.assertIn(
+                "unstaged path docs/audits/review.md", " ".join(refused.reasons)
+            )
+
+        plan = self.staged_plan(
+            {
+                "docs/audits/review.md": SOURCE,
+                "docs/impl-guides/guide.md": GUIDE,
+            },
+            ("docs/audits/review.md",),
+        )
+        self.assertIn("foreign staged work", " ".join(plan.reasons))
+        foreign = self.staged_plan(
+            {"docs/audits/review.md": SOURCE}, ("../outside.md",)
+        )
+        self.assertIn("foreign/unsafe requested path", " ".join(foreign.reasons))
+
+    def test_parser_failure_refuses_before_any_gate_is_returned(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            path = root / "docs/audits/invalid.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"# invalid\n\xff\xfe\n")
+            self.git(root, "add", "--", "docs/audits/invalid.md")
+
+            plan = GUARD.derive_staged_gate_plan(root)
+
+        self.assertFalse(plan.executable)
+        self.assertEqual(plan.gates, ())
+        self.assertIn("parser-failed", " ".join(plan.reasons))
+
+    def test_semantic_parse_errors_refuse_before_any_gate_is_returned(self) -> None:
+        incomplete = SOURCE.replace("- Next: `/impl-guide docs/audits/review.md`\n", "")
+
+        plan = self.staged_plan({"docs/audits/review.md": incomplete})
+
+        self.assertFalse(plan.executable)
+        self.assertEqual(plan.gates, ())
+        self.assertIn("parser-failed docs/audits/review.md", " ".join(plan.reasons))
+        self.assertIn("incomplete Handoff", " ".join(plan.reasons))
+
+    def test_rename_delete_and_typechange_are_explicit_and_safe(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", "--", "docs/audits/review.md")
+            self.git(root, "commit", "-qm", "baseline")
+            self.git(root, "mv", "docs/audits/review.md", "docs/audits/renamed.md")
+
+            renamed = GUARD.derive_staged_gate_plan(root)
+
+            self.assertEqual(renamed.disposition, "safe-superset")
+            self.assertEqual(renamed.evidence[0].change, "R")
+            self.assertIn("from docs/audits/review.md", renamed.evidence[0].reason)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", "--", "docs/audits/review.md")
+            self.git(root, "commit", "-qm", "baseline")
+            self.git(root, "rm", "-q", "--", "docs/audits/review.md")
+
+            deleted = GUARD.derive_staged_gate_plan(root)
+
+            self.assertEqual(deleted.disposition, "safe-superset")
+            self.assertEqual(deleted.evidence[0].change, "deleted")
+            self.assertEqual(deleted.gates, GUARD._MARKDOWN_FULL)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", "--", "docs/audits/review.md")
+            self.git(root, "commit", "-qm", "baseline")
+            (root / "docs/audits/review.md").unlink()
+            os.symlink("elsewhere.md", root / "docs/audits/review.md")
+            self.git(root, "add", "--", "docs/audits/review.md")
+
+            typechanged = GUARD.derive_staged_gate_plan(root)
+
+            self.assertFalse(typechanged.executable)
+            self.assertIn("typechanged staged path", " ".join(typechanged.reasons))
+
+
 if __name__ == "__main__":
     unittest.main()
