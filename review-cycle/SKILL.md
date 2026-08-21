@@ -135,6 +135,17 @@ and the holistic regression audit run whole, every time, because the `IV-nn` dow
 that full look to catch a card an earlier committed report marked `verified` being regressed by the
 very repair made for a `partial` one.
 
+### Verification gate reuse
+
+For whole-block reuse, apply `impl-verify/SKILL.md` → `### Whole-block evidence reuse`; it is the
+sole permission and fail-closed evidence contract. Every verifier still stages only its own report
+and independently runs its report-staged Markdown-reader gate.
+
+For Node, apply `references/review-lifecycle.md` → `### Node gate carry-forward`: carry the prior
+deterministic-local-command results only when that section admits them. Its live/setup,
+audit-policy, and runtime-sensitive commands always rerun. Python remains governed by the
+whole-tree rule above.
+
 ### `capability` — reference-backed change to a standard delivery entry
 
 Select this route for an English or Polish request with an exact target, one concrete reference
@@ -163,6 +174,14 @@ newer exact implementation report → fresh `/outcome-review`; references create
 exact `Source:` traces to a target `OP-nn`; any other entered ref triggers the scope gate before
 carding. Only `full` may admit its exact fresh `CR-nn` set through `accept_full_reaudit`; simultaneous
 outside refs still gate. Success covers target lineage, never unrelated backlog.
+
+### Verification workspace dispatch
+
+Never launch sibling verifications into one checkout. Apply `references/runtime-execution.md` →
+`## Step 3 — choose the workspace mode`: when the runtime actually provides parallel agents and
+workspace isolation, give every verifier its runtime-provided isolated workspace; otherwise
+serialize them. `references/scratch_workspace.py` remains only the mutation-probe runner inside a
+verifier's workspace and never hosts a verifier or report staging. Record the choice before dispatch.
 
 ## Termination
 

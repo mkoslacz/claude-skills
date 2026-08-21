@@ -223,6 +223,14 @@ Local vault availability never implies MCP/network health.
   tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
   can't collect it) — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-`
   alike, so both report kinds are equally a subject of `NamedModelInReportsTests`.
+- `impl-verify/SKILL.md`'s `### Whole-block evidence reuse` is the sole reuse contract: it binds a
+  current-batch, pre-report log to full output/status evidence and freshly compared canonical
+  checkout, HEAD, index, tracked-diff, and untracked state. Each report still owns its staged reader.
+  Verification dispatch follows `references/runtime-execution.md` Step 3: real runtime isolation or
+  serialization, never a probe checkout.
+- `references/review-lifecycle.md`'s `### Node gate carry-forward` owns the Node split. Live setup,
+  audit/policy, tests, and coverage always rerun; only fully evidenced deterministic format/lint
+  results can carry. The Python whole-tree rule is unchanged.
 
 ## Quality gates
 
@@ -501,16 +509,12 @@ guard.
   test both halves of a two-sided change; assert constants against the artifact; validate the
   fixture and payload; record the reddened **set difference**, not a raw count. The integrator,
   not the author, executes the probe.
-- The context budget's binding family for `references/review-lifecycle.md` is whichever of the four
-  families that file reaches has the least LIVE headroom — never `design`. `design-prototype` never
-  names the lifecycle contract on its mandatory path, so growing it cannot move `design` at all; its
-  own headroom is irrelevant to that file, whatever figure it currently carries. Which of the other
-  four binds changes from round to round: it was `review` when this gotcha was written and is
-  `memory` after IMPL-29, so derive it rather than reading a family name off this line —
-  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes, load_fixture;b=load_fixture('context-budget.json')['families'];print(sorted((s['ceiling_bytes']-invocation_bytes(s['measured_max_skill']), f, s['measured_max_skill']) for f, s in b.items() if f != 'design'))"`
-  prints every candidate's headroom, tightest first. The 1741 guide's own edge case named `design`
-  here and was wrong; measure with `invocation_bytes()` rather than trusting a recorded rationale —
-  this gotcha included, which is why no byte figure is inlined here any more.
+- **A mandatory-path file's binding context-budget family is live-derived.** Pass the file being
+  grown as the final argument; the command derives reached families from `invocation_files()` and
+  their current maxima from `invocation_bytes()`, with no family or skill selected in advance:
+  `python3 -c "import pathlib,sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_files,invocation_bytes,load_fixture;t=pathlib.Path(sys.argv[1]).resolve();f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(sorted((b[n]['ceiling_bytes']-max(invocation_bytes(s) for s in p['skills'] if t in invocation_files(s)),n) for n,p in f.items() if any(t in invocation_files(s) for s in p['skills']))[0])" references/review-lifecycle.md`
+  Change only the final path for another file; re-run after every mandatory-path edit instead of
+  trusting a recorded winner or rationale.
 - The routing sweep thresholds on a **ratio** to the winner, so a new skill's description can push
   unrelated skills over 0.5 without any of their scores changing. A description that legitimately
   reuses one real token doubles that token's document frequency, halving every contribution from

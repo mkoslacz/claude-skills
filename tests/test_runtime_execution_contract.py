@@ -149,6 +149,11 @@ APPROVED_AGENT_TESTING_INSTRUCTIONS = frozenset(
 # card that added this guard, which is what makes the agreement a check on two
 # independently authored files rather than on one round's phrasing.
 WHOLE_TREE_MARKER = "run whole, every time"
+VERIFIER_CLAIMS_EVIDENCE_SENTENCE = (
+    "Treat the implementation report as a claim set to re-measure, not current "
+    "evidence. Run its readings yourself; where your current measurement disagrees, "
+    "that measurement is the finding."
+)
 
 
 def instruction_units(section: str) -> list[str]:
@@ -2208,6 +2213,23 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             verifier,
         )
         self.assertNotIn("foreign staged report", verifier.casefold())
+
+    def test_impl_verify_remeasures_report_claims_against_current_evidence(
+        self,
+    ) -> None:
+        verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
+        tests_step = verifier.split("#### 2c. Tests", 1)[1].split("#### 2d.", 1)[0]
+        collapsed = " ".join(tests_step.split())
+        self.assertIn(VERIFIER_CLAIMS_EVIDENCE_SENTENCE, collapsed)
+
+        mutated = collapsed.replace("claim set to re-measure", "accepted evidence", 1)
+        self.assertNotEqual(mutated, collapsed)
+        self.assertNotIn(
+            VERIFIER_CLAIMS_EVIDENCE_SENTENCE,
+            mutated,
+            "the verifier claim/evidence assertion must redden independently of the "
+            "general untrusted-content citation",
+        )
 
     def test_the_three_report_staging_copies_agree(self) -> None:
         """CLAUDE.md's convention bullet must not drift from what the delivery

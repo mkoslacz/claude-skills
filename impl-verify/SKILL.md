@@ -31,7 +31,8 @@ Check every guide card and the holistic audit.
 
 ## FRESH SESSION REQUIREMENT
 
-**This skill must be run in a fresh session**, not the one implementation used — the only reliable way to get unbiased verification. Standalone, warn the user of same-session bias risk. Under an active Review Cycle `run`, same-session refuses instead: warn-and-proceed would weaken the independence it needs.
+**Run this skill in a fresh session**, never the implementation session. Standalone, warn about
+same-session bias; an active Review Cycle `run` refuses it because independence is required.
 
 ## MUTATION-PROBE WORKSPACE
 
@@ -147,6 +148,44 @@ by the very repair made for a `partial` one. Scoping the per-card walk without t
 **worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
 only one half can be written, write neither and say so.
 
+### Whole-block evidence reuse
+
+This is the sole whole-block reuse instruction. Reuse is permitted only for a complete pre-report
+log from the current cycle/batch and canonical physical checkout. Directly read it and freshly
+recompute every required value:
+
+```text
+cycle_id
+batch_id
+producer_id
+run_id
+canonical_cwd
+worktree_git_dir
+head
+head_tree
+index_tree
+staged_paths
+tracked_worktree_diff
+untracked_paths
+report_stage
+started_at
+ended_at
+commands
+log_path
+```
+
+IDs must match the current batch's registered producer/run; canonical cwd/Git-dir real paths must
+match; `head`, `head_tree`, and `index_tree` must prove the same commit and clean index; staged,
+tracked-diff, and untracked sets must be empty; and `report_stage` must be
+`before-report-staging`. `commands` is the full documented argv list in order, each with unabridged
+stdout/stderr and zero status, bounded by start/end. Citation fields `directly_read`, `log_path`, and
+`log_sha256` bind the read. Any stale, foreign, wrong-worktree, changed, partial, missing, nonzero, or mismatched
+value reruns the whole block.
+
+The producer records this evidence before any verification report is staged. Each verifier then
+stages only its own report and independently runs that report's derived Markdown-reader gate; that
+per-report gate is never reused.
+
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not
 create a new guide merely because a card is dirty. Run
@@ -181,6 +220,8 @@ For each point in the Definition of Done:
 - [ ] not met — describe what's missing
 
 #### 2c. Tests
+- Treat the implementation report as a claim set to re-measure, not current evidence. Run its
+  readings yourself; where your current measurement disagrees, that measurement is the finding.
 - Do the tests from the "Test scenarios" section exist, cover unit / integration / e2e as specified in the card, and cover the card's edge cases
 - Do the tests PASS (run if possible: `npm test`, `pytest`, etc.) — redirect the run to a file and read the **exit code** and the **failure block** from that file, never grepping a live pipe, whose interleaved output splits result lines and reports a clean run that failed. A runner already writing a results file needs no redirect; read it the same way.
 - **Can they fail?** Existence plus a green run is the control that already failed: a test that exists, passes and cannot be reddened satisfies both. Sample and measure.
@@ -530,26 +571,19 @@ a colon here makes the checker demand a source finding for a heading that is onl
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: ✅ cards → RESOLVED and remove, ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
+Follow `references/post-report-apply.md`: remove ✅ issues; add ❌/regressions and patterns to Key
+Conventions.
 
 ---
 
 ## GUIDELINES
 
-- **Verify the CODE, not declarations.** Don't trust a "TODO: done" comment — check the code exists.
-- **Run the tests** — run its test runner (`npm test`, `pytest`, `go test ./...`, `cargo test`) into a file, read the exit code and failure block from it, never a live pipe (2c); real results beat guesses.
-- **Don't generate false findings** — validation existing in a different file than the card suggested is not a finding.
-- **Severity must be realistic** — a missing edge-case test is ⚠️, not ❌; missing auth on a public endpoint is ❌.
-- **Only emitted target IV lineage is input for impl-guide** — ordinary dirty rows route back to
-  selective repair of the same guide; a real `IV-nn` must be self-contained enough for
-  `/impl-guide` without more research.
+- Verify code, not declarations; run tests into a file and read exit/failures, never a live pipe (2c).
+- Accept valid alternative placement; keep severity realistic.
+- Only emitted target `IV-nn` lineage enters `/impl-guide`; dirty rows repair the same guide, and a
+  real IV is self-contained.
 
 ## NEXT STEP
 
-Suggest based on the completion score:
-- **100% complete, no findings:** `/redo-code-review` in a **new session** to confirm overall improvement, then `/session-wrap-up` to close the iteration.
-- **Dirty cards, no new target IV:** selectively repair the exact set on the same guide using the
-  gate-appropriate `/start-impl` signature, then verify against its newer implementation report.
-- **New target IV emitted:** `/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md low`
-  outside a package; in-package preserve floor/profile, then independently verify that IV guide.
-- **Operator or global-check gate:** stop `BLOCKED` with the exact pointers and remaining sets.
+In a fresh session run `/impl-verify {guide} {latest-impl-report}`, naming its exact implementation
+report. Clean may re-review; dirty cards repair; target IVs replan; gates stop `BLOCKED` exactly.

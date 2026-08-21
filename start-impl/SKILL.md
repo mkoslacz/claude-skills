@@ -369,11 +369,11 @@ Status symbols:
 
 ### Final check
 
-This is the **full tier** run — all tests including integration and e2e, full mutation on all changed files.
-
-Run the full unit/integration/e2e suite and linter. Compare baseline/final counts and fix regressions.
-Follow Fallback Hierarchy for full coverage and configured mutation on every changed file; record
-branch coverage and mutation score.
+Run the **full tier**: unit/integration/e2e, lint, and configured coverage/mutation on changed files.
+Compare counts, fix regressions, and record branch coverage and mutation score. For Node, apply
+`references/review-lifecycle.md` → `### Node gate carry-forward`: always rerun its live/setup,
+audit-policy, and runtime-sensitive commands; only admitted deterministic local results carry.
+Python remains a current whole-tree measurement, and report-staged readers remain per report.
 
 ### Update CLAUDE.md (mandatory)
 
@@ -382,13 +382,11 @@ module patterns, non-obvious gotchas, and shared root causes. Remove issues the 
 two-occurrence warnings and real failed-card debt. Future work must be able to find and reuse the
 new pattern instead of recreating the old one.
 
-### Version bump (if versioning policy exists)
+### Version bump (if defined)
 
-If CLAUDE.md defines versioning, classify breaking behavior as major, features as minor, and fixes
-as patch; ask the user to approve the proposed bump. If approved, update manifest/display source
-and Keep-a-Changelog `CHANGELOG.md` using completed cards only, commit
-`chore: bump version to {new version} [post-impl]`, and create local tag `v{new version}`. If skipped,
-do not edit the changelog and record the skip in the implementation report.
+Classify breaking/features/fixes as major/minor/patch and ask approval. Approval updates the
+manifest/display source and Keep-a-Changelog `CHANGELOG.md`, then commits and tags the version;
+otherwise leave the changelog untouched and record the skip.
 
 ### Implementation report
 

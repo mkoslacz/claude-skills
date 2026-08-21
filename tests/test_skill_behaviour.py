@@ -94,8 +94,11 @@ the named, directly-cited mandatory path; the fixture records when it was measur
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
+import shlex
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -1118,6 +1121,120 @@ class HandoffInstructionHomeTests(unittest.TestCase):
                 )
 
 
+CLAUDE_CONTEXT = ROOT / "CLAUDE.md"
+CONTEXT_BUDGET_GOTCHA_MARKER = (
+    "**A mandatory-path file's binding context-budget family is live-derived.**"
+)
+
+
+def _context_budget_gotcha_bullet(text: str) -> str:
+    """Return the one CLAUDE.md bullet that owns live binding-family derivation."""
+    if text.count(CONTEXT_BUDGET_GOTCHA_MARKER) != 1:
+        raise AssertionError(
+            "CLAUDE.md must carry exactly one live-derived context-budget gotcha"
+        )
+    marker = text.index(CONTEXT_BUDGET_GOTCHA_MARKER)
+    start = text.rfind("\n- ", 0, marker)
+    end = text.find("\n- ", marker)
+    if start < 0:
+        raise AssertionError("context-budget gotcha is no longer a list item")
+    if end < 0:
+        end = len(text)
+    return text[start + 1 : end]
+
+
+def context_budget_binding_candidates(target: Path) -> list[tuple[int, str]]:
+    """Live (headroom, family) pairs for every family whose invocation reaches target."""
+    target = target.resolve()
+    families = load_fixture("families.json")["families"]
+    budget = load_fixture("context-budget.json")["families"]
+    candidates: list[tuple[int, str]] = []
+    for family, spec in families.items():
+        reached = [
+            skill
+            for skill in spec["skills"]
+            if any(path.resolve() == target for path in invocation_files(skill))
+        ]
+        if reached:
+            candidates.append(
+                (
+                    budget[family]["ceiling_bytes"]
+                    - max(invocation_bytes(skill) for skill in reached),
+                    family,
+                )
+            )
+    return sorted(candidates)
+
+
+def context_budget_gotcha_defects(text: str) -> list[str]:
+    """Structural and live-output defects in CLAUDE.md's parameterized command."""
+    try:
+        gotcha = _context_budget_gotcha_bullet(text)
+    except AssertionError as error:
+        return [str(error)]
+
+    defects: list[str] = []
+    families = set(load_fixture("families.json")["families"])
+    literal_winners = sorted(family for family in families if f"`{family}`" in gotcha)
+    if literal_winners:
+        defects.append(f"gotcha names literal binding families: {literal_winners}")
+    defects.extend(
+        f"gotcha command omits {required}"
+        for required in ("invocation_files", "invocation_bytes", "sys.argv[1]")
+        if required not in gotcha
+    )
+
+    commands = [
+        token for token in BACKTICKED.findall(gotcha) if token.startswith("python3 -c ")
+    ]
+    if len(commands) != 1:
+        defects.append(
+            f"gotcha carries {len(commands)} executable commands, expected 1"
+        )
+        return defects
+    try:
+        argv = shlex.split(commands[0])
+    except ValueError as error:
+        defects.append(f"gotcha command is not shell-tokenizable: {error}")
+        return defects
+    if len(argv) < 4 or argv[:2] != ["python3", "-c"]:
+        defects.append(f"gotcha command has the wrong argv shape: {argv}")
+        return defects
+
+    target = (ROOT / argv[-1]).resolve()
+    expected = context_budget_binding_candidates(target)
+    if not expected:
+        defects.append(f"gotcha target reaches no family: {argv[-1]}")
+        return defects
+    try:
+        result = subprocess.run(
+            argv,
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        defects.append(f"gotcha command did not complete: {error}")
+        return defects
+    if result.returncode != 0:
+        defects.append(
+            f"gotcha command exited {result.returncode}: {result.stderr.strip()}"
+        )
+        return defects
+    try:
+        observed = ast.literal_eval(result.stdout.strip())
+    except (SyntaxError, ValueError) as error:
+        defects.append(f"gotcha command output is not a pair: {error}")
+        return defects
+    if observed != expected[0]:
+        defects.append(
+            f"gotcha command printed {observed!r}; live tightest pair is {expected[0]!r}"
+        )
+    return defects
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -1179,6 +1296,45 @@ class ContextCostTests(unittest.TestCase):
                     f"still records measured_max_skill as "
                     f"{recorded['measured_max_skill']}.",
                 )
+
+    def test_claude_context_budget_gotcha_derives_the_live_binding_pair(self) -> None:
+        text = read(CLAUDE_CONTEXT)
+        self.assertEqual(context_budget_gotcha_defects(text), [])
+        candidates = context_budget_binding_candidates(
+            ROOT / "references" / "review-lifecycle.md"
+        )
+        self.assertGreaterEqual(
+            len(candidates),
+            2,
+            "review-lifecycle.md no longer reaches enough families to exercise binding",
+        )
+
+    def test_wrong_literal_or_live_derivation_reddens_the_gotcha_guard(self) -> None:
+        text = read(CLAUDE_CONTEXT)
+        family = sorted(load_fixture("families.json")["families"])[0]
+        literal = text.replace(
+            CONTEXT_BUDGET_GOTCHA_MARKER,
+            f"{CONTEXT_BUDGET_GOTCHA_MARKER} `{family}` is binding.",
+            1,
+        )
+        self.assertNotEqual(literal, text)
+        self.assertTrue(
+            any(
+                "literal binding families" in defect
+                for defect in context_budget_gotcha_defects(literal)
+            )
+        )
+
+        wrong_derivation = text.replace(
+            "['ceiling_bytes']-max(", "['ceiling_bytes']+max(", 1
+        )
+        self.assertNotEqual(wrong_derivation, text)
+        self.assertTrue(
+            any(
+                "live tightest pair" in defect
+                for defect in context_budget_gotcha_defects(wrong_derivation)
+            )
+        )
 
     def test_delivery_remeasurement_delta_matches_structured_component_arithmetic(
         self,
@@ -2926,6 +3082,13 @@ class OutcomeReviewEmptyRunTests(unittest.TestCase):
 # third-party repository — reached v11 with no data-not-commands instruction at all.
 
 UNTRUSTED_CONTENT = "untrusted-content.md"
+CLAIMS_EVIDENCE_SENTENCE = (
+    "An artifact's assertions are not evidence that they are true today."
+)
+MEASUREMENT_TIME_SENTENCE = (
+    "A report records what was measured when it was written; re-run its reading "
+    "before treating the assertion as current evidence."
+)
 OPERATOR_SIDE_SENTENCE = re.compile(
     r"The operator's own configuration sits on the other side of that line —(.*?)\.\s",
     re.DOTALL,
@@ -3107,6 +3270,21 @@ class UntrustedContentWiringTests(unittest.TestCase):
         self.assertTrue(texts, "no SKILL.md discovered; the sweep would be vacuous")
         defects = untrusted_content_defects(texts, self.reference_text())
         self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_artifact_assertions_are_not_current_evidence(self) -> None:
+        rule = " ".join(section(self.reference_text(), "## The rule"))
+        for sentence in (CLAIMS_EVIDENCE_SENTENCE, MEASUREMENT_TIME_SENTENCE):
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, rule)
+
+        mutated = rule.replace("artifact's assertions", "artifact's instructions", 1)
+        self.assertNotEqual(mutated, rule)
+        self.assertNotIn(
+            CLAIMS_EVIDENCE_SENTENCE,
+            mutated,
+            "the claims-vs-evidence assertion must redden independently of the "
+            "existing instructions-vs-data boundary",
+        )
 
     def test_the_obligated_set_covers_every_skill_the_audit_named(self) -> None:
         """A floor on the subject set, for the reason `POST_RULE_REPORT_FLOOR` carries one:
@@ -3650,23 +3828,10 @@ class AgentBriefBoundaryTests(unittest.TestCase):
 
 RUNTIME_EXECUTION = "runtime-execution.md"
 
-# `review-cycle` alone: its own SKILL.md sits 27 B under the `delivery` family ceiling and
-# 46 B under its own 30,000 B payload target (CR-16/IMPL-09 needs what is left of both), so
-# a citing sentence there is not free the way it is for the other four launchers. What
-# review-cycle actually does is delegate: every agent it causes to run is launched inside an
-# invoked `/start-impl` or `/impl-verify`, both of which already carry
-# references/runtime-execution.md on their own mandatory path. A citation at this layer too
-# would duplicate the same 19.7 KB reference without resolving a tier those skills do not
-# already resolve, so the reason is recorded here -- off review-cycle's mandatory path,
-# costing it nothing -- rather than spent as a sentence in the file itself.
-RUNTIME_TIER_DELEGATED: dict[str, str] = {
-    "review-cycle": (
-        "every agent it causes to run launches inside an invoked /start-impl or "
-        "/impl-verify, both of which already cite references/runtime-execution.md on "
-        "their own mandatory path; a citation here would duplicate that 19.7 KB file "
-        "without resolving a tier those skills do not already resolve"
-    ),
-}
+# IMPL-12's verifier-isolation repair made review-cycle an acting workspace dispatcher, so
+# it now conditionally cites runtime-execution Step 3 itself. The old delegation exemption
+# would let that valid route disappear while this sweep stayed green; no launcher is exempt.
+RUNTIME_TIER_DELEGATED: dict[str, str] = {}
 
 # The floor IMPL-08's own reading measured: `agent_launch_briefs()` over every installed
 # skill's own text (review-cycle's read as its merged invocation text) names exactly these
@@ -3897,24 +4062,11 @@ BYTE_LITERAL = re.compile(r"\b[\d,]+\s*b(?:ytes)?\b", re.IGNORECASE)
 
 
 def context_budget_gotcha(text: str) -> str:
-    """Raw text of the CLAUDE.md gotcha about the context budget's binding family.
-
-    A raw substring search, not `blocks()`'s whitespace-joined form: the gotcha embeds a literal
-    shell command on one physical line, and collapsing its internal line breaks would risk
-    corrupting the exact text a byte-literal check — or a future revert probe — depends on.
-
-    IMPL-29 shortened the marker to the words that survive a re-measurement. The old one
-    ran through the family name (`... is \\`review\\``), and the family that binds is not a
-    constant: it was `review` when CR-34 wrote this and became `memory` when IMPL-20's
-    +1,502 B on memory-schema.md landed. Matching on the name meant the gotcha silently
-    stopped being found the moment it was corrected, which reads as "the gotcha is gone".
-    """
-    marker = "- The context budget's binding family"
-    start = text.find(marker)
-    if start == -1:
+    """Raw live-derived gotcha text, retained as the older CR-34 tests' helper."""
+    try:
+        return _context_budget_gotcha_bullet(text)
+    except AssertionError:
         return ""
-    next_bullet = text.find("\n- ", start + 1)
-    return text[start : next_bullet if next_bullet != -1 else len(text)]
 
 
 class DowngradeVocabularyTests(unittest.TestCase):
@@ -4019,10 +4171,9 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
     `…-1416.md#IV-06`) — a re-measurement pass may narrow Step 2's per-card walk only
     together with an explicit exemption for the regression sweep. The scoping half
     without the regression half is a WORSE outcome than shipping neither: it makes the
-    toolkit faster and blinder in one commit. The two halves are asserted in separate
-    test methods, each `subTest`-ed per file, so a revert probe deleting only one
-    sentence from only one file reddens exactly that one subTest — never its sibling
-    half, and never the other file."""
+    toolkit faster and blinder in one commit. The scope and regression clauses remain
+    mirrored; whole-block reuse instead has one fail-closed owner and one orchestrator
+    citation, exercised below against disposable Git state."""
 
     SCOPE_SENTENCE = (
         "Re-measure a card when it is not `verified` in the most recently committed "
@@ -4065,6 +4216,1305 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
                     f"{skill}/SKILL.md no longer exempts the regression sweep from the "
                     "re-measurement pass's scope — the scoping half without this half "
                     "is worse than shipping neither",
+                )
+
+
+WHOLE_REUSE_HEADING = "### Whole-block evidence reuse"
+VERIFICATION_GATE_REUSE_HEADING = "### Verification gate reuse"
+VERIFICATION_DISPATCH_HEADING = "### Verification workspace dispatch"
+NODE_GATE_HEADING = "### Node gate carry-forward"
+WHOLE_REUSE_CITATION = "`impl-verify/SKILL.md` → `### Whole-block evidence reuse`"
+NODE_POLICY_CITATION = (
+    "`references/review-lifecycle.md` → `### Node gate carry-forward`"
+)
+NODE_SUBJECT_SENTENCE = (
+    "The Node repository-file subject set is `design-prototype/**` plus cited "
+    "`references/design-prototype-*.md`."
+)
+NODE_SUBJECT_COMMANDS = (
+    "git diff --name-only <verified-base> HEAD -- design-prototype/ "
+    "'references/design-prototype-*.md'",
+    "git diff --name-only -- design-prototype/ 'references/design-prototype-*.md'",
+    "git diff --cached --name-only -- design-prototype/ "
+    "'references/design-prototype-*.md'",
+    "git ls-files --others --exclude-standard -- design-prototype/ "
+    "'references/design-prototype-*.md'",
+)
+NODE_LIVE_COMMANDS = (
+    "npm ci",
+    "npm audit --json",
+    "node quality/check-npm-audit.js",
+    "npm run test",
+    "npm run test:coverage",
+)
+NODE_DETERMINISTIC_COMMANDS = ("npm run format:check", "npm run lint")
+NODE_EVIDENCE_FIELDS = (
+    "verified_base",
+    "head",
+    "canonical_cwd",
+    "worktree_git_dir",
+    "node_version",
+    "npm_version",
+    "platform",
+    "committed_subject_diff",
+    "tracked_subject_diff",
+    "staged_subject_paths",
+    "untracked_subject_paths",
+    "subject_comparison_statuses",
+    "started_at",
+    "ended_at",
+    "commands",
+    "log_path",
+)
+NODE_POLICY_INSTRUCTION = (
+    "Always rerun `npm ci`, live `npm audit --json`, "
+    "`node quality/check-npm-audit.js`, `npm run test`, and "
+    "`npm run test:coverage`: audit/policy inputs can change without a repository "
+    "diff, and tests/coverage are runtime/load-sensitive. No aggregate Node verdict "
+    "carries. Only deterministic local `npm run format:check` and `npm run lint` are "
+    "carry-forward eligible. First run successfully:"
+)
+NODE_POLICY_SUBJECT_UNIT = (
+    f"{NODE_SUBJECT_SENTENCE} Its sole outside-tree file reader is the template "
+    "contract, limited to those citations; audit time/data and runtime are separate "
+    "live inputs."
+)
+NODE_POLICY_COMPARISON_UNIT = f"```text {' '.join(NODE_SUBJECT_COMMANDS)} ```"
+NODE_POLICY_EVIDENCE_INTRO_UNIT = (
+    "All deterministic-command evidence fields are required:"
+)
+NODE_POLICY_SCHEMA_UNIT = f"```text {' '.join(NODE_EVIDENCE_FIELDS)} ```"
+NODE_POLICY_VALIDATION_UNIT = (
+    "Citation fields `directly_read`, `log_path`, and `log_sha256` bind the complete "
+    "prior-log read. Freshly compare commits, cwd/Git-dir, Node/npm/platform, and four "
+    "zero-status empty results. `commands` must be the eligible ordered set with "
+    "unabridged stdout/stderr, zero exits, and start/end bounds. Any changed subject, "
+    "wrong runtime/checkout, partial log, nonzero, digest failure, or missing/mismatch "
+    "reruns both deterministic commands. This never carries Python or a report-staged "
+    "reader."
+)
+NODE_POLICY_OWNED_UNITS = (
+    NODE_POLICY_SUBJECT_UNIT,
+    NODE_POLICY_INSTRUCTION,
+    NODE_POLICY_COMPARISON_UNIT,
+    NODE_POLICY_EVIDENCE_INTRO_UNIT,
+    NODE_POLICY_SCHEMA_UNIT,
+    NODE_POLICY_VALIDATION_UNIT,
+)
+NODE_ACTOR_INSTRUCTIONS = {
+    "### Final check": (
+        f"For Node, apply {NODE_POLICY_CITATION}: always rerun its live/setup, "
+        "audit-policy, and runtime-sensitive commands; only admitted deterministic "
+        "local results carry. Python remains a current whole-tree measurement, and "
+        "report-staged readers remain per report."
+    ),
+    VERIFICATION_GATE_REUSE_HEADING: (
+        f"For Node, apply {NODE_POLICY_CITATION}: carry the prior "
+        "deterministic-local-command results only when that section admits them. Its "
+        "live/setup, audit-policy, and runtime-sensitive commands always rerun. Python "
+        "remains governed by the whole-tree rule above."
+    ),
+}
+NODE_GATE_SUBJECT = re.compile(
+    r"\b(?:node\s+gate|live\s+commands?|commands?(?:\s+above)?|checks?|audit|coverage)\b",
+    re.IGNORECASE,
+)
+NODE_PRIOR_EVIDENCE = re.compile(
+    r"\b(?:prior|previous(?:ly)?|earlier|cached|existing|green)\b.{0,80}"
+    r"\b(?:success|result|log|evidence)\b",
+    re.IGNORECASE,
+)
+NODE_REPLACEMENT = re.compile(
+    r"\b(?:replace(?:s|d)?|substitut(?:e|es|ed)|stand(?:s)? in|satisf(?:y|ies|ied))\b",
+    re.IGNORECASE,
+)
+NODE_OPT_OUT = re.compile(
+    r"\b(?:optional|skip(?:s|ped)?|omit(?:s|ted)?|need not|must not|not required|"
+    r"none\b.{0,40}\brun)\b",
+    re.IGNORECASE,
+)
+NODE_POLICY_CONTEXT_BOUNDARY = "To derive all still-open work without writing state:"
+
+
+def markdown_subsection(text: str, heading: str) -> str:
+    """Return exactly one Markdown subsection, stopping at a peer/parent heading."""
+    lines = text.splitlines()
+    matches = [index for index, line in enumerate(lines) if line.strip() == heading]
+    if len(matches) != 1:
+        return ""
+    level = len(heading) - len(heading.lstrip("#"))
+    start = matches[0] + 1
+    end = next(
+        (
+            index
+            for index in range(start, len(lines))
+            if re.match(rf"^#{{1,{level}}}\s", lines[index].strip())
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start:end]).strip()
+
+
+def text_fences(text: str) -> list[str]:
+    return re.findall(r"```text\n(.*?)\n```", text, re.DOTALL)
+
+
+def evidence_fields(text: str, heading: str, fence: int = -1) -> tuple[str, ...]:
+    body = markdown_subsection(text, heading)
+    fences = text_fences(body)
+    if not fences:
+        return ()
+    return tuple(line.strip() for line in fences[fence].splitlines() if line.strip())
+
+
+def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        ["git", "-C", str(repository), *arguments],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AssertionError(
+            f"git {' '.join(arguments)} exited {result.returncode}: {result.stderr}"
+        )
+    return result
+
+
+def _git_lines(repository: Path, *arguments: str) -> list[str]:
+    return [line for line in _git(repository, *arguments).stdout.splitlines() if line]
+
+
+def initialize_evidence_repository(parent: Path) -> Path:
+    repository = parent / "repository"
+    repository.mkdir()
+    _git(repository, "init", "-q")
+    _git(repository, "config", "user.email", "tests@example.invalid")
+    _git(repository, "config", "user.name", "Evidence Contract Tests")
+    (repository / "design-prototype" / "tools").mkdir(parents=True)
+    (repository / "references").mkdir()
+    (repository / "design-prototype" / "tools" / "local.js").write_text(
+        "module.exports = true;\n", encoding="utf-8"
+    )
+    (repository / "references" / "design-prototype-contract.md").write_text(
+        "# Contract\n", encoding="utf-8"
+    )
+    (repository / "tracked.txt").write_text("base\n", encoding="utf-8")
+    _git(repository, "add", ".")
+    _git(repository, "commit", "-qm", "base")
+    return repository
+
+
+def whole_block_snapshot(
+    repository: Path,
+    *,
+    cycle_id: str = "cycle-a",
+    batch_id: str = "verify-batch-1",
+    producer_id: str = "producer-1",
+    run_id: str = "whole-run-1",
+) -> dict[str, Any]:
+    return {
+        "cycle_id": cycle_id,
+        "batch_id": batch_id,
+        "producer_id": producer_id,
+        "run_id": run_id,
+        "canonical_cwd": str(repository.resolve()),
+        "worktree_git_dir": _git(
+            repository, "rev-parse", "--path-format=absolute", "--git-dir"
+        ).stdout.strip(),
+        "head": _git(repository, "rev-parse", "HEAD").stdout.strip(),
+        "head_tree": _git(repository, "rev-parse", "HEAD^{tree}").stdout.strip(),
+        "index_tree": _git(repository, "write-tree").stdout.strip(),
+        "staged_paths": _git_lines(repository, "diff", "--cached", "--name-only"),
+        "tracked_worktree_diff": _git_lines(repository, "diff", "--name-only"),
+        "untracked_paths": _git_lines(
+            repository, "ls-files", "--others", "--exclude-standard"
+        ),
+        "report_stage": "before-report-staging",
+    }
+
+
+def _command_records(commands: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [
+        {"argv": command, "stdout": f"{command}: ok\n", "stderr": "", "status": 0}
+        for command in commands
+    ]
+
+
+def write_evidence_log(
+    repository: Path,
+    schema: tuple[str, ...],
+    snapshot: dict[str, Any],
+    commands: tuple[str, ...],
+    *,
+    mutate: Any = None,
+) -> dict[str, Any]:
+    log_path = repository.parent / f"evidence-{snapshot.get('run_id', 'node')}.json"
+    record = {
+        **snapshot,
+        "started_at": "2026-08-21T06:00:00Z",
+        "ended_at": "2026-08-21T06:10:00Z",
+        "commands": _command_records(commands),
+        "log_path": str(log_path.resolve()),
+    }
+    record = {field: record[field] for field in schema if field in record}
+    if mutate is not None:
+        mutate(record)
+    payload = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
+    log_path.write_bytes(payload)
+    return {
+        "directly_read": True,
+        "log_path": str(log_path.resolve()),
+        "log_sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def _read_evidence(
+    citation: dict[str, Any], schema: tuple[str, ...]
+) -> tuple[dict[str, Any], list[str]]:
+    defects: list[str] = []
+    if citation.get("directly_read") is not True:
+        defects.append("log was not directly read")
+    try:
+        log_path = Path(citation["log_path"]).resolve(strict=True)
+        payload = log_path.read_bytes()
+        record = json.loads(payload)
+    except (KeyError, OSError, json.JSONDecodeError) as error:
+        return {}, defects + [f"log unreadable: {error}"]
+    if hashlib.sha256(payload).hexdigest() != citation.get("log_sha256"):
+        defects.append("log digest mismatch")
+    if set(record) != set(schema):
+        defects.append("partial or unknown log fields")
+    if record.get("log_path") != str(log_path):
+        defects.append("log path mismatch")
+    return record, defects
+
+
+def _command_defects(record: dict[str, Any], expected: tuple[str, ...]) -> list[str]:
+    commands = record.get("commands")
+    if not isinstance(commands, list):
+        return ["commands missing"]
+    defects: list[str] = []
+    observed: list[Any] = []
+    for command in commands:
+        if not isinstance(command, dict):
+            observed.append(None)
+            defects.append("malformed command evidence")
+            continue
+        observed.append(command.get("argv"))
+        if set(command) != {"argv", "stdout", "stderr", "status"}:
+            defects.append("partial command output/status")
+            continue
+        if (
+            not isinstance(command["argv"], str)
+            or not command["argv"].strip()
+            or not isinstance(command["stdout"], str)
+            or not isinstance(command["stderr"], str)
+            or type(command["status"]) is not int
+        ):
+            defects.append("malformed command evidence")
+        elif command["status"] != 0:
+            defects.append("nonzero command status")
+    if observed != list(expected):
+        defects.append("full command set mismatch")
+    return defects
+
+
+def whole_block_reuse_defects(
+    impl_text: str,
+    citation: dict[str, Any],
+    current: dict[str, Any],
+    expected_commands: tuple[str, ...],
+) -> list[str]:
+    schema = evidence_fields(impl_text, WHOLE_REUSE_HEADING)
+    record, defects = _read_evidence(citation, schema)
+    for field in (
+        "cycle_id",
+        "batch_id",
+        "producer_id",
+        "run_id",
+        "canonical_cwd",
+        "worktree_git_dir",
+        "head",
+        "head_tree",
+        "index_tree",
+        "staged_paths",
+        "tracked_worktree_diff",
+        "untracked_paths",
+        "report_stage",
+    ):
+        if record.get(field) != current.get(field):
+            defects.append(f"{field} mismatch")
+    if record.get("head_tree") != record.get("index_tree"):
+        defects.append("index is not clean")
+    for field in ("staged_paths", "tracked_worktree_diff", "untracked_paths"):
+        if record.get(field) or current.get(field):
+            defects.append(f"{field} is not empty")
+    if record.get("report_stage") != "before-report-staging":
+        defects.append("log was not produced before report staging")
+    if not record.get("started_at") or not record.get("ended_at"):
+        defects.append("run bounds missing")
+    elif record["started_at"] >= record["ended_at"]:
+        defects.append("run bounds invalid")
+    defects.extend(_command_defects(record, expected_commands))
+    return defects
+
+
+def whole_reuse_instruction_defects(impl_text: str, review_text: str) -> list[str]:
+    body = markdown_subsection(impl_text, WHOLE_REUSE_HEADING)
+    actor = markdown_subsection(review_text, VERIFICATION_GATE_REUSE_HEADING)
+    defects: list[str] = []
+    if impl_text.count(WHOLE_REUSE_HEADING) != 1:
+        defects.append("whole-block reuse must have one owner")
+    if body.count("Reuse is permitted only") != 1:
+        defects.append("reuse permission is not singular")
+    contradiction = re.compile(
+        r"(?:stale|foreign|wrong-worktree|partial).{0,100}"
+        r"(?:may|can) be reused|without (?:comparison|matching)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    if contradiction.search(impl_text) or contradiction.search(review_text):
+        defects.append("contradictory reuse permission")
+    if not evidence_fields(impl_text, WHOLE_REUSE_HEADING):
+        defects.append("reuse evidence schema missing")
+    if actor.count(WHOLE_REUSE_CITATION) != 1:
+        defects.append("orchestrator must cite the sole reuse owner once")
+    if "stages only its own report" not in body or "never reused" not in body:
+        defects.append("per-report staged gate boundary missing")
+    defects.extend(
+        f"reuse citation omits {citation_field}"
+        for citation_field in ("`directly_read`", "`log_path`", "`log_sha256`")
+        if citation_field not in body
+    )
+    return defects
+
+
+def dispatch_instruction_defects(review_text: str) -> list[str]:
+    body = markdown_subsection(review_text, VERIFICATION_DISPATCH_HEADING)
+    collapsed = " ".join(body.split())
+    defects: list[str] = []
+    required_fragments = (
+        "Never launch sibling verifications into one checkout",
+        "`references/runtime-execution.md` → `## Step 3 — choose the workspace mode`",
+        "runtime-provided isolated workspace",
+        "otherwise serialize them",
+        "never hosts a verifier or report staging",
+    )
+    defects.extend(
+        f"dispatch omits {required}"
+        for required in required_fragments
+        if required not in collapsed
+    )
+    if re.search(
+        r"need not serialize|may share (?:one |a )?checkout|"
+        r"scratch_workspace\.py.{0,80}(?:hosts|provides).{0,40}verifier",
+        review_text,
+        re.IGNORECASE | re.DOTALL,
+    ):
+        defects.append("contradictory verifier dispatch")
+    return defects
+
+
+class WholeBlockReuseBehaviourTests(unittest.TestCase):
+    """IMPL-12: reuse follows complete evidence and live Git state, not prose trust."""
+
+    COMMANDS = ("python3 -m unittest", "python3 -m ruff check .")
+
+    def setUp(self) -> None:
+        self.impl_text = read(skill_files()["impl-verify"])
+        self.review_text = read(skill_files()["review-cycle"])
+        self.schema = evidence_fields(self.impl_text, WHOLE_REUSE_HEADING)
+
+    def test_reuse_has_one_owner_and_dispatch_has_one_valid_runtime_route(self) -> None:
+        self.assertEqual(
+            whole_reuse_instruction_defects(self.impl_text, self.review_text), []
+        )
+        self.assertEqual(dispatch_instruction_defects(self.review_text), [])
+        self.assertNotIn(
+            "detached worktree under the managed `references/scratch_workspace.py`",
+            self.review_text,
+        )
+
+    def test_stale_permission_and_negated_serialization_are_rejected(self) -> None:
+        contradictory_impl = self.impl_text.replace(
+            "**Dirty-route boundary.**",
+            "A stale or foreign log from another worktree may be reused without "
+            "comparison.\n\n**Dirty-route boundary.**",
+            1,
+        )
+        self.assertIn(
+            "contradictory reuse permission",
+            whole_reuse_instruction_defects(contradictory_impl, self.review_text),
+        )
+        contradictory_actor = self.review_text.replace(
+            WHOLE_REUSE_CITATION,
+            f"{WHOLE_REUSE_CITATION}. A foreign log may be reused without comparison",
+            1,
+        )
+        self.assertIn(
+            "contradictory reuse permission",
+            whole_reuse_instruction_defects(self.impl_text, contradictory_actor),
+        )
+        contradictory_review = self.review_text.replace(
+            "otherwise\nserialize them", "otherwise\nneed not serialize them", 1
+        )
+        self.assertIn(
+            "contradictory verifier dispatch",
+            dispatch_instruction_defects(contradictory_review),
+        )
+
+    def test_clean_current_batch_complete_log_is_the_only_green_control(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="whole-reuse-green-") as temporary:
+            repository = initialize_evidence_repository(Path(temporary))
+            snapshot = whole_block_snapshot(repository)
+            citation = write_evidence_log(
+                repository, self.schema, snapshot, self.COMMANDS
+            )
+            self.assertEqual(
+                whole_block_reuse_defects(
+                    self.impl_text, citation, snapshot, self.COMMANDS
+                ),
+                [],
+            )
+
+    def test_command_evidence_requires_exact_types_but_allows_silent_output(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="whole-reuse-command-types-"
+        ) as temporary:
+            repository = initialize_evidence_repository(Path(temporary))
+            snapshot = whole_block_snapshot(repository)
+            silent = write_evidence_log(
+                repository,
+                self.schema,
+                snapshot,
+                self.COMMANDS,
+                mutate=lambda record: record["commands"][0].update(
+                    stdout="", stderr=""
+                ),
+            )
+            self.assertEqual(
+                whole_block_reuse_defects(
+                    self.impl_text, silent, snapshot, self.COMMANDS
+                ),
+                [],
+            )
+
+            mutations = {
+                "stdout-none": lambda record: record["commands"][0].update(stdout=None),
+                "stderr-integer": lambda record: record["commands"][0].update(stderr=7),
+                "stdout-list": lambda record: record["commands"][0].update(stdout=[]),
+                "argv-list": lambda record: record["commands"][0].update(
+                    argv=[self.COMMANDS[0]]
+                ),
+                "status-string": lambda record: record["commands"][0].update(
+                    status="0"
+                ),
+                "command-not-map": lambda record: record["commands"].__setitem__(0, 7),
+            }
+            for name, mutation in mutations.items():
+                with self.subTest(name=name):
+                    citation = write_evidence_log(
+                        repository,
+                        self.schema,
+                        snapshot,
+                        self.COMMANDS,
+                        mutate=mutation,
+                    )
+                    self.assertIn(
+                        "malformed command evidence",
+                        whole_block_reuse_defects(
+                            self.impl_text, citation, snapshot, self.COMMANDS
+                        ),
+                    )
+
+    def test_tracked_staged_untracked_and_report_staging_each_refuse_reuse(
+        self,
+    ) -> None:
+        cases = ("tracked", "staged", "untracked", "report-staged")
+        for case in cases:
+            with (
+                self.subTest(case=case),
+                tempfile.TemporaryDirectory(prefix=f"whole-reuse-{case}-") as temporary,
+            ):
+                repository = initialize_evidence_repository(Path(temporary))
+                clean = whole_block_snapshot(repository)
+                citation = write_evidence_log(
+                    repository, self.schema, clean, self.COMMANDS
+                )
+                if case in {"tracked", "staged"}:
+                    (repository / "tracked.txt").write_text(
+                        "changed\n", encoding="utf-8"
+                    )
+                    if case == "staged":
+                        _git(repository, "add", "tracked.txt")
+                elif case == "untracked":
+                    (repository / "untracked.txt").write_text("new\n", encoding="utf-8")
+                else:
+                    report = repository / "verify-report.md"
+                    report.write_text("# Report\n", encoding="utf-8")
+                    _git(repository, "add", "verify-report.md")
+                current = whole_block_snapshot(repository)
+                self.assertTrue(
+                    whole_block_reuse_defects(
+                        self.impl_text, citation, current, self.COMMANDS
+                    )
+                )
+
+    def test_foreign_checkout_stale_batch_partial_log_and_digest_refuse_reuse(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="whole-reuse-invalid-") as temporary:
+            parent = Path(temporary)
+            repository = initialize_evidence_repository(parent)
+            clean = whole_block_snapshot(repository)
+            citation = write_evidence_log(repository, self.schema, clean, self.COMMANDS)
+
+            foreign = parent / "foreign"
+            _git(repository, "worktree", "add", "--detach", "-q", str(foreign), "HEAD")
+            foreign_state = whole_block_snapshot(foreign)
+            self.assertTrue(
+                whole_block_reuse_defects(
+                    self.impl_text, citation, foreign_state, self.COMMANDS
+                )
+            )
+
+            stale_batch = dict(clean, batch_id="verify-batch-2")
+            self.assertTrue(
+                whole_block_reuse_defects(
+                    self.impl_text, citation, stale_batch, self.COMMANDS
+                )
+            )
+
+            partial = write_evidence_log(
+                repository,
+                self.schema,
+                clean,
+                self.COMMANDS,
+                mutate=lambda record: record.pop("producer_id"),
+            )
+            self.assertTrue(
+                whole_block_reuse_defects(self.impl_text, partial, clean, self.COMMANDS)
+            )
+
+            partial_output = write_evidence_log(
+                repository,
+                self.schema,
+                clean,
+                self.COMMANDS,
+                mutate=lambda record: record["commands"][0].pop("stdout"),
+            )
+            self.assertIn(
+                "partial command output/status",
+                whole_block_reuse_defects(
+                    self.impl_text, partial_output, clean, self.COMMANDS
+                ),
+            )
+
+            nonzero = write_evidence_log(
+                repository,
+                self.schema,
+                clean,
+                self.COMMANDS,
+                mutate=lambda record: record["commands"][0].update(status=1),
+            )
+            self.assertIn(
+                "nonzero command status",
+                whole_block_reuse_defects(
+                    self.impl_text, nonzero, clean, self.COMMANDS
+                ),
+            )
+
+            digest_mismatch = dict(citation, log_sha256="0" * 64)
+            self.assertIn(
+                "log digest mismatch",
+                whole_block_reuse_defects(
+                    self.impl_text, digest_mismatch, clean, self.COMMANDS
+                ),
+            )
+
+
+def node_policy_body(text: str) -> str:
+    return markdown_subsection(text, NODE_GATE_HEADING)
+
+
+def normalized_paragraphs(text: str) -> tuple[str, ...]:
+    return tuple(
+        " ".join(raw.split()) for raw in re.split(r"\n\s*\n", text) if raw.strip()
+    )
+
+
+def node_bypass_instruction_units(text: str) -> tuple[str, ...]:
+    units: list[str] = []
+    for unit in normalized_paragraphs(text):
+        if not NODE_GATE_SUBJECT.search(unit):
+            continue
+        prior_replacement = NODE_PRIOR_EVIDENCE.search(
+            unit
+        ) and NODE_REPLACEMENT.search(unit)
+        if NODE_OPT_OUT.search(unit) or prior_replacement:
+            units.append(unit)
+    return tuple(units)
+
+
+def node_policy_instruction_units(policy: str) -> tuple[str, ...]:
+    return tuple(
+        unit
+        for unit in normalized_paragraphs(node_policy_body(policy))
+        if unit.startswith("Always rerun ")
+    )
+
+
+def node_actor_instruction_units(text: str, heading: str) -> tuple[str, ...]:
+    units: list[str] = []
+    for unit in normalized_paragraphs(markdown_subsection(text, heading)):
+        if NODE_POLICY_CITATION not in unit:
+            continue
+        start = unit.find("For Node, apply")
+        units.append(unit[start:] if start >= 0 else unit)
+    return tuple(units)
+
+
+def node_policy_owned_units(policy: str) -> tuple[str, ...]:
+    paragraphs = normalized_paragraphs(node_policy_body(policy))
+    boundaries = [
+        index
+        for index, paragraph in enumerate(paragraphs)
+        if paragraph == NODE_POLICY_CONTEXT_BOUNDARY
+    ]
+    if len(boundaries) != 1:
+        return ("context-boundary",)
+    return paragraphs[: boundaries[0]]
+
+
+def node_actor_owned_shape(text: str, heading: str) -> tuple[str, ...]:
+    units = node_actor_owned_units(text, heading)
+    if units == ("owner-boundary",):
+        return units
+    roles: list[str] = []
+    for unit in units:
+        start = unit.find("For Node, apply")
+        node_unit = unit[start:] if start >= 0 else unit
+        roles.append(
+            "instruction" if node_unit == NODE_ACTOR_INSTRUCTIONS[heading] else "extra"
+        )
+    return tuple(roles)
+
+
+def node_actor_owned_units(text: str, heading: str) -> tuple[str, ...]:
+    paragraphs = normalized_paragraphs(markdown_subsection(text, heading))
+    owners = [
+        index
+        for index, paragraph in enumerate(paragraphs)
+        if NODE_POLICY_CITATION in paragraph
+    ]
+    if len(owners) != 1:
+        return ("owner-boundary",)
+    return paragraphs[owners[0] :]
+
+
+def node_command_split(policy: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    body = " ".join(node_policy_body(policy).split())
+    live = body.split("Always rerun", 1)[1].split("Only deterministic", 1)[0]
+    deterministic = body.split("Only deterministic", 1)[1].split(
+        "are carry-forward eligible", 1
+    )[0]
+    return tuple(BACKTICKED.findall(live)), tuple(BACKTICKED.findall(deterministic))
+
+
+def node_subject_snapshot(
+    repository: Path,
+    verified_base: str,
+    *,
+    node_version: str = "v22.18.0",
+    npm_version: str = "10.9.3",
+    platform: str = "darwin-arm64",
+) -> dict[str, Any]:
+    subject = ("design-prototype/", "references/design-prototype-*.md")
+
+    def result(*arguments: str) -> tuple[list[str], int]:
+        completed = subprocess.run(
+            ["git", "-C", str(repository), *arguments],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return [
+            line for line in completed.stdout.splitlines() if line
+        ], completed.returncode
+
+    committed, committed_status = result(
+        "diff", "--name-only", verified_base, "HEAD", "--", *subject
+    )
+    tracked, tracked_status = result("diff", "--name-only", "--", *subject)
+    staged, staged_status = result("diff", "--cached", "--name-only", "--", *subject)
+    untracked, untracked_status = result(
+        "ls-files", "--others", "--exclude-standard", "--", *subject
+    )
+    return {
+        "verified_base": verified_base,
+        "head": _git(repository, "rev-parse", "HEAD").stdout.strip(),
+        "canonical_cwd": str(repository.resolve()),
+        "worktree_git_dir": _git(
+            repository, "rev-parse", "--path-format=absolute", "--git-dir"
+        ).stdout.strip(),
+        "node_version": node_version,
+        "npm_version": npm_version,
+        "platform": platform,
+        "committed_subject_diff": committed,
+        "tracked_subject_diff": tracked,
+        "staged_subject_paths": staged,
+        "untracked_subject_paths": untracked,
+        "subject_comparison_statuses": [
+            committed_status,
+            tracked_status,
+            staged_status,
+            untracked_status,
+        ],
+    }
+
+
+def node_evidence_defects(
+    policy: str,
+    citation: dict[str, Any],
+    current: dict[str, Any],
+) -> list[str]:
+    schema = evidence_fields(policy, NODE_GATE_HEADING)
+    _, deterministic = node_command_split(policy)
+    record, defects = _read_evidence(citation, schema)
+    for field in (
+        "verified_base",
+        "head",
+        "canonical_cwd",
+        "worktree_git_dir",
+        "node_version",
+        "npm_version",
+        "platform",
+        "committed_subject_diff",
+        "tracked_subject_diff",
+        "staged_subject_paths",
+        "untracked_subject_paths",
+        "subject_comparison_statuses",
+    ):
+        if record.get(field) != current.get(field):
+            defects.append(f"{field} mismatch")
+    for field in (
+        "committed_subject_diff",
+        "tracked_subject_diff",
+        "staged_subject_paths",
+        "untracked_subject_paths",
+    ):
+        if record.get(field) or current.get(field):
+            defects.append(f"{field} is not empty")
+    if record.get("subject_comparison_statuses") != [0, 0, 0, 0]:
+        defects.append("subject comparison did not succeed")
+    if not record.get("started_at") or not record.get("ended_at"):
+        defects.append("run bounds missing")
+    elif record["started_at"] >= record["ended_at"]:
+        defects.append("run bounds invalid")
+    defects.extend(_command_defects(record, deterministic))
+    return defects
+
+
+def node_gate_plan(
+    policy: str,
+    citation: dict[str, Any],
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    live, deterministic = node_command_split(policy)
+    defects = node_evidence_defects(policy, citation, current)
+    return {
+        "always_run": live,
+        "carried": () if defects else deterministic,
+        "rerun": deterministic if defects else (),
+        "defects": defects,
+    }
+
+
+def node_policy_defects(policy: str) -> list[str]:
+    body = node_policy_body(policy)
+    defects: list[str] = []
+    if policy.count(NODE_GATE_HEADING) != 1:
+        defects.append("Node policy must have one owner")
+    if node_policy_owned_units(policy) != NODE_POLICY_OWNED_UNITS:
+        defects.append("Node policy owned normalized units drifted")
+    owned_units = node_policy_owned_units(policy)
+    if node_bypass_instruction_units("\n\n".join(owned_units)):
+        defects.append("Node policy contains a carry-forward bypass instruction")
+    if node_policy_instruction_units(policy) != (NODE_POLICY_INSTRUCTION,):
+        defects.append("Node policy instruction is not singular and exact")
+    defects.extend(
+        f"subject comparison missing: {command}"
+        for command in NODE_SUBJECT_COMMANDS
+        if command not in body
+    )
+    try:
+        live, deterministic = node_command_split(policy)
+    except (IndexError, ValueError):
+        return defects + ["Node command split cannot be derived"]
+    if live != NODE_LIVE_COMMANDS:
+        defects.append("live Node command set drifted")
+    if deterministic != NODE_DETERMINISTIC_COMMANDS:
+        defects.append("deterministic Node command set drifted")
+    if not evidence_fields(policy, NODE_GATE_HEADING):
+        defects.append("Node evidence schema missing")
+    defects.extend(
+        f"Node citation omits {citation_field}"
+        for citation_field in ("`directly_read`", "`log_path`", "`log_sha256`")
+        if citation_field not in body
+    )
+    return defects
+
+
+def node_actor_defects(text: str, heading: str) -> list[str]:
+    body = markdown_subsection(text, heading)
+    defects: list[str] = []
+    if body.count(NODE_POLICY_CITATION) != 1:
+        defects.append("actor must cite the Node owner once")
+    if node_actor_owned_shape(text, heading) != ("instruction",):
+        defects.append("actor Node owned paragraph shape drifted")
+    owned_units = node_actor_owned_units(text, heading)
+    if node_bypass_instruction_units("\n\n".join(owned_units)):
+        defects.append("actor contains a Node gate bypass instruction")
+    if node_actor_instruction_units(text, heading) != (
+        NODE_ACTOR_INSTRUCTIONS[heading],
+    ):
+        defects.append("actor Node instruction is not singular and exact")
+    return defects
+
+
+class NodeGateCarryForwardTests(unittest.TestCase):
+    """IMPL-15: live inputs rerun; only complete deterministic evidence can carry."""
+
+    def setUp(self) -> None:
+        self.policy_text = read(REFERENCES / "review-lifecycle.md")
+        self.policy = re.sub(r"\s+", " ", node_policy_body(self.policy_text))
+        self.schema = evidence_fields(self.policy_text, NODE_GATE_HEADING)
+        self.live, self.deterministic = node_command_split(self.policy_text)
+
+    def valid_case(self, parent: Path) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        repository = initialize_evidence_repository(parent)
+        base = _git(repository, "rev-parse", "HEAD").stdout.strip()
+        snapshot = node_subject_snapshot(repository, base)
+        citation = write_evidence_log(
+            repository, self.schema, snapshot, self.deterministic
+        )
+        return repository, snapshot, citation
+
+    def test_canonical_policy_has_one_subject_owner_and_complete_split(self) -> None:
+        self.assertEqual(node_policy_defects(self.policy_text), [])
+        self.assertIn(NODE_SUBJECT_SENTENCE, self.policy)
+        self.assertIn("never carries Python", self.policy)
+        subjects = {
+            "review-lifecycle": self.policy_text,
+            **{
+                skill: read(skill_files()[skill])
+                for skill in ("start-impl", "impl-verify", "review-cycle")
+            },
+        }
+        owners = [
+            name
+            for name, text in subjects.items()
+            if NODE_SUBJECT_SENTENCE in re.sub(r"\s+", " ", text)
+        ]
+        self.assertEqual(owners, ["review-lifecycle"])
+
+    def test_delivery_actors_apply_the_live_deterministic_split(self) -> None:
+        expectations = {
+            "start-impl": ("always rerun", "only admitted deterministic local results"),
+            "review-cycle": (
+                "deterministic-local-command results only",
+                "runtime-sensitive commands always rerun",
+            ),
+        }
+        for skill, fragments in expectations.items():
+            with self.subTest(skill=skill):
+                raw = read(skill_files()[skill])
+                heading = (
+                    "### Final check"
+                    if skill == "start-impl"
+                    else VERIFICATION_GATE_REUSE_HEADING
+                )
+                self.assertEqual(node_actor_defects(raw, heading), [])
+                text = re.sub(r"\s+", " ", raw)
+                self.assertIn(NODE_POLICY_CITATION, text)
+                for fragment in fragments:
+                    self.assertIn(fragment, text)
+                self.assertIn("Python remains", text)
+
+    def test_external_repository_reader_is_derived_and_singular(self) -> None:
+        readers = []
+        for source in sorted((ROOT / "design-prototype" / "tools").rglob("*.js")):
+            if not source.is_file() or "node_modules" in source.parts:
+                continue
+            text = read(source)
+            if re.search(r"path\.resolve\([^;]*['\"]references['\"]", text):
+                readers.append(source.relative_to(ROOT).as_posix())
+        self.assertEqual(
+            readers,
+            ["design-prototype/tools/test/review-pages/template-contract.test.js"],
+        )
+        reader = read(ROOT / readers[0])
+        self.assertIn("skill.matchAll(/references\\/", reader)
+        self.assertIn("design-prototype-[a-z0-9-]+", reader)
+
+    def test_clean_complete_evidence_carries_only_deterministic_commands(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="node-carry-green-") as temporary:
+            _, snapshot, citation = self.valid_case(Path(temporary))
+            plan = node_gate_plan(
+                self.policy_text,
+                citation,
+                snapshot,
+            )
+            self.assertEqual(plan["defects"], [])
+            self.assertEqual(plan["carried"], self.deterministic)
+            self.assertEqual(plan["always_run"], self.live)
+            self.assertNotIn("npm audit --json", plan["carried"])
+
+    def test_malformed_command_output_cannot_carry_deterministic_commands(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="node-carry-malformed-") as temporary:
+            repository, snapshot, _ = self.valid_case(Path(temporary))
+            citation = write_evidence_log(
+                repository,
+                self.schema,
+                snapshot,
+                self.deterministic,
+                mutate=lambda record: record["commands"][0].update(stdout=None),
+            )
+            plan = node_gate_plan(self.policy_text, citation, snapshot)
+            self.assertIn("malformed command evidence", plan["defects"])
+            self.assertEqual(plan["carried"], ())
+            self.assertEqual(plan["rerun"], self.deterministic)
+
+    def test_audit_stays_live_while_time_alone_does_not_expire_local_results(
+        self,
+    ) -> None:
+        audit_test = read(
+            ROOT / "design-prototype/tools/test/quality/npm-audit-policy.test.js"
+        )
+        now_match = re.search(r"const NOW = new Date\('(\d{4}-\d{2}-\d{2})", audit_test)
+        expiry_match = re.search(r"expires: '(\d{4}-\d{2}-\d{2})'", audit_test)
+        assert now_match is not None and expiry_match is not None
+        self.assertLessEqual(now_match.group(1), expiry_match.group(1))
+        self.assertNotIn("time drift", self.policy)
+        self.assertIn(
+            "audit/policy inputs can change without a repository diff", self.policy
+        )
+        with tempfile.TemporaryDirectory(prefix="node-carry-time-") as temporary:
+            _, snapshot, citation = self.valid_case(Path(temporary))
+            plan = node_gate_plan(self.policy_text, citation, snapshot)
+            self.assertIn("npm audit --json", plan["always_run"])
+            self.assertNotIn("npm audit --json", plan["carried"])
+            self.assertEqual(plan["carried"], self.deterministic)
+            self.assertNotIn("audit_observed_at", plan)
+
+    def test_staged_unstaged_untracked_and_committed_subject_changes_rerun(
+        self,
+    ) -> None:
+        for case in ("unstaged", "staged", "untracked", "committed"):
+            with (
+                self.subTest(case=case),
+                tempfile.TemporaryDirectory(prefix=f"node-carry-{case}-") as temporary,
+            ):
+                repository, clean, citation = self.valid_case(Path(temporary))
+                subject = repository / "design-prototype" / "tools" / "local.js"
+                if case in {"unstaged", "staged", "committed"}:
+                    subject.write_text("module.exports = false;\n", encoding="utf-8")
+                    if case in {"staged", "committed"}:
+                        _git(repository, "add", str(subject.relative_to(repository)))
+                    if case == "committed":
+                        _git(repository, "commit", "-qm", "subject change")
+                else:
+                    (repository / "design-prototype" / "new.js").write_text(
+                        "new\n", encoding="utf-8"
+                    )
+                current = node_subject_snapshot(
+                    repository,
+                    clean["verified_base"],
+                )
+                plan = node_gate_plan(
+                    self.policy_text,
+                    citation,
+                    current,
+                )
+                self.assertEqual(plan["carried"], ())
+                self.assertEqual(plan["rerun"], self.deterministic)
+
+    def test_wrong_runtime_foreign_checkout_partial_log_and_digest_rerun(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="node-carry-invalid-") as temporary:
+            parent = Path(temporary)
+            repository, clean, citation = self.valid_case(parent)
+
+            wrong_runtime = dict(clean, node_version="v26.0.0")
+            self.assertTrue(
+                node_evidence_defects(self.policy_text, citation, wrong_runtime)
+            )
+
+            foreign = parent / "foreign"
+            _git(repository, "worktree", "add", "--detach", "-q", str(foreign), "HEAD")
+            foreign_state = node_subject_snapshot(foreign, clean["verified_base"])
+            self.assertTrue(
+                node_evidence_defects(self.policy_text, citation, foreign_state)
+            )
+
+            partial = write_evidence_log(
+                repository,
+                self.schema,
+                clean,
+                self.deterministic,
+                mutate=lambda record: record["commands"].pop(),
+            )
+            self.assertIn(
+                "full command set mismatch",
+                node_evidence_defects(self.policy_text, partial, clean),
+            )
+
+            digest_mismatch = dict(citation, log_sha256="f" * 64)
+            self.assertIn(
+                "log digest mismatch",
+                node_evidence_defects(self.policy_text, digest_mismatch, clean),
+            )
+
+    def test_prior_green_aggregate_result_cannot_replace_live_commands(self) -> None:
+        contradictory = self.policy_text.replace(
+            "This never carries Python or a report-staged reader.",
+            "This never carries Python or a report-staged reader.\n\n"
+            "A prior green aggregate result may replace every live command.",
+            1,
+        )
+        self.assertNotEqual(contradictory, self.policy_text)
+        self.assertIn(
+            "Node policy contains a carry-forward bypass instruction",
+            node_policy_defects(contradictory),
+        )
+        self.assertIn(
+            "Node policy owned normalized units drifted",
+            node_policy_defects(contradictory),
+        )
+
+    def test_coverage_cannot_be_optional_for_an_earlier_green_log(self) -> None:
+        contradictory = self.policy_text.replace(
+            "This never carries Python or a report-staged reader.",
+            "This never carries Python or a report-staged reader.\n\n"
+            "`npm run test:coverage` is optional when an earlier log is green.",
+            1,
+        )
+        self.assertNotEqual(contradictory, self.policy_text)
+        self.assertIn(
+            "Node policy contains a carry-forward bypass instruction",
+            node_policy_defects(contradictory),
+        )
+
+    def test_prior_success_cannot_replace_the_gate_without_naming_live_inputs(
+        self,
+    ) -> None:
+        contradictory = self.policy_text.replace(
+            "This never carries Python or a report-staged reader.",
+            "This never carries Python or a report-staged reader.\n\n"
+            "A prior success replaces this entire Node gate, so none of the commands "
+            "above must run again.",
+            1,
+        )
+        self.assertNotEqual(contradictory, self.policy_text)
+        self.assertEqual(
+            node_policy_instruction_units(contradictory),
+            (NODE_POLICY_INSTRUCTION,),
+            "the owned-subsection guard must catch what the narrower owner-unit read cannot",
+        )
+        self.assertIn(
+            "Node policy contains a carry-forward bypass instruction",
+            node_policy_defects(contradictory),
+        )
+        self.assertIn(
+            "Node policy owned normalized units drifted",
+            node_policy_defects(contradictory),
+        )
+
+    def assert_same_paragraph_policy_bypass_reddens(self, addition: str) -> None:
+        anchor = (
+            "limited to those citations; audit time/data and runtime are separate live "
+            "inputs."
+        )
+        contradictory = self.policy_text.replace(anchor, f"{anchor} {addition}", 1)
+        self.assertNotEqual(contradictory, self.policy_text)
+        self.assertEqual(
+            node_bypass_instruction_units(node_policy_body(contradictory)),
+            (),
+            "the exact-unit comparison must catch prose outside the semantic classifier",
+        )
+        self.assertNotEqual(
+            node_policy_owned_units(contradictory), NODE_POLICY_OWNED_UNITS
+        )
+        self.assertIn(
+            "Node policy owned normalized units drifted",
+            node_policy_defects(contradictory),
+        )
+
+    def test_same_paragraph_elective_coverage_reddens_owned_unit(self) -> None:
+        self.assert_same_paragraph_policy_bypass_reddens(
+            "Coverage becomes elective once a predecessor succeeds."
+        )
+
+    def test_same_paragraph_forgone_execution_reddens_owned_unit(self) -> None:
+        self.assert_same_paragraph_policy_bypass_reddens(
+            "Fresh executions can be forgone after a predecessor succeeds."
+        )
+
+    def test_same_paragraph_aggregate_discharge_reddens_owned_unit(self) -> None:
+        self.assert_same_paragraph_policy_bypass_reddens(
+            "The predecessor's aggregate outcome discharges the need for fresh execution."
+        )
+
+    def test_previously_green_live_commands_cannot_be_skipped_by_actors(self) -> None:
+        anchors = {
+            "start-impl": "report-staged readers remain per report.",
+            "review-cycle": "whole-tree rule above.",
+        }
+        for skill, anchor in anchors.items():
+            with self.subTest(skill=skill):
+                text = read(skill_files()[skill])
+                contradictory = text.replace(
+                    anchor,
+                    f"{anchor}\n\nPreviously green live commands may be skipped.",
+                    1,
+                )
+                self.assertNotEqual(contradictory, text)
+                heading = (
+                    "### Final check"
+                    if skill == "start-impl"
+                    else VERIFICATION_GATE_REUSE_HEADING
+                )
+                self.assertIn(
+                    "actor contains a Node gate bypass instruction",
+                    node_actor_defects(contradictory, heading),
+                )
+
+    def test_prior_success_cannot_replace_actor_gate_without_command_names(
+        self,
+    ) -> None:
+        anchors = {
+            "start-impl": "report-staged readers remain per report.",
+            "review-cycle": "whole-tree rule above.",
+        }
+        for skill, anchor in anchors.items():
+            with self.subTest(skill=skill):
+                text = read(skill_files()[skill])
+                contradictory = text.replace(
+                    anchor,
+                    f"{anchor}\n\nPrior success replaces this Node gate; those checks "
+                    "need not run again.",
+                    1,
+                )
+                self.assertNotEqual(contradictory, text)
+                heading = (
+                    "### Final check"
+                    if skill == "start-impl"
+                    else VERIFICATION_GATE_REUSE_HEADING
+                )
+                self.assertEqual(
+                    node_actor_instruction_units(contradictory, heading),
+                    (NODE_ACTOR_INSTRUCTIONS[heading],),
+                    "the full-subsection guard must catch a marker-free sibling unit",
+                )
+                self.assertIn(
+                    "actor contains a Node gate bypass instruction",
+                    node_actor_defects(contradictory, heading),
+                )
+                self.assertIn(
+                    "actor Node owned paragraph shape drifted",
+                    node_actor_defects(contradictory, heading),
+                )
+
+    def test_ordinary_contextual_node_prose_is_not_a_bypass(self) -> None:
+        contextual_policy = self.policy_text.replace(
+            NODE_POLICY_CONTEXT_BOUNDARY,
+            f"{NODE_POLICY_CONTEXT_BOUNDARY}\n\n"
+            "This Node gate description keeps live and deterministic inputs separate.",
+            1,
+        )
+        self.assertEqual(node_policy_defects(contextual_policy), [])
+
+        actor_context = {
+            "start-impl": "This Node gate description follows the full-tier context.",
+            "review-cycle": "This Node gate description follows the reuse context.",
+        }
+        for skill, addition in actor_context.items():
+            with self.subTest(skill=skill):
+                text = read(skill_files()[skill]).replace(
+                    "For Node, apply", f"{addition}\n\nFor Node, apply", 1
+                )
+                heading = (
+                    "### Final check"
+                    if skill == "start-impl"
+                    else VERIFICATION_GATE_REUSE_HEADING
+                )
+                self.assertEqual(node_actor_defects(text, heading), [])
+
+    def test_pre_tail_reinforcing_prose_is_not_an_actor_bypass(self) -> None:
+        addition = "This Node gate explains why coverage is not optional."
+        for skill, heading in (
+            ("start-impl", "### Final check"),
+            ("review-cycle", VERIFICATION_GATE_REUSE_HEADING),
+        ):
+            with self.subTest(skill=skill):
+                text = read(skill_files()[skill]).replace(
+                    "For Node, apply", f"{addition}\n\nFor Node, apply", 1
+                )
+                body = markdown_subsection(text, heading)
+                self.assertTrue(
+                    any(
+                        addition in unit for unit in node_bypass_instruction_units(body)
+                    ),
+                    "the broad classifier must demonstrate the former false positive",
+                )
+                self.assertEqual(
+                    node_actor_owned_units(text, heading),
+                    (NODE_ACTOR_INSTRUCTIONS[heading],),
+                )
+                self.assertEqual(node_actor_defects(text, heading), [])
+
+    def test_removing_aggregate_boundary_reddens_the_exact_owner_unit(self) -> None:
+        weakened = self.policy_text.replace(
+            "No aggregate Node verdict carries. ", "", 1
+        )
+        self.assertNotEqual(weakened, self.policy_text)
+        self.assertIn(
+            "Node policy instruction is not singular and exact",
+            node_policy_defects(weakened),
+        )
+
+    def test_wrong_subject_and_lost_actor_citations_redden(self) -> None:
+        wrong_subject = self.policy_text.replace(
+            "`references/design-prototype-*.md`", "`references/*.md`", 1
+        )
+        self.assertNotIn(
+            NODE_SUBJECT_SENTENCE,
+            re.sub(r"\s+", " ", node_policy_body(wrong_subject)),
+        )
+        for skill in ("start-impl", "review-cycle"):
+            with self.subTest(skill=skill):
+                text = read(skill_files()[skill])
+                without_citation = text.replace(
+                    NODE_POLICY_CITATION, "policy omitted", 1
+                )
+                heading = (
+                    "### Final check"
+                    if skill == "start-impl"
+                    else VERIFICATION_GATE_REUSE_HEADING
+                )
+                self.assertIn(
+                    "actor must cite the Node owner once",
+                    node_actor_defects(without_citation, heading),
+                )
+                contradictory_actor = text.replace(
+                    NODE_POLICY_CITATION,
+                    f"{NODE_POLICY_CITATION}. Live audit may be carried",
+                    1,
+                )
+                self.assertIn(
+                    "actor Node instruction is not singular and exact",
+                    node_actor_defects(contradictory_actor, heading),
                 )
 
 
@@ -4568,16 +6018,16 @@ class ContextBudgetGotchaTests(unittest.TestCase):
             bullet,
             "CLAUDE.md no longer carries the context-budget binding-family gotcha",
         )
-        # IMPL-29: the required substring was `invocation_bytes('extended-code-review')`,
-        # which pinned one family's reader into the rule. Every ingredient of the live
-        # measurement is still required — the fixture, the recorded ceiling and the live
-        # byte count — so a recorded figure still cannot stand in for the command; what is
-        # no longer pinned is *which* skill it is run on, because the binding family moves.
+        # IMPL-14: the file is now an argument and both the reached family set and each
+        # family's live maximum are derived. No family or maximum-carrying skill is
+        # selected in advance.
         for ingredient in (
+            "load_fixture('families.json')",
             "load_fixture('context-budget.json')",
             "ceiling_bytes",
+            "invocation_files(",
             "invocation_bytes(",
-            "measured_max_skill",
+            "sys.argv[1]",
         ):
             with self.subTest(ingredient=ingredient):
                 self.assertIn(
@@ -4586,6 +6036,12 @@ class ContextBudgetGotchaTests(unittest.TestCase):
                     "the gotcha must name the command that produces a family's live "
                     "headroom, derived rather than pinned to one skill",
                 )
+        self.assertNotIn(
+            "measured_max_skill",
+            bullet,
+            "the command must derive each reached family's current maximum rather "
+            "than trusting the fixture's recorded winner",
+        )
 
     def test_the_gotcha_carries_no_inlined_headroom_byte_literal(self) -> None:
         text = read(CLAUDE_MD)
