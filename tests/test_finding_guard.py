@@ -4301,7 +4301,7 @@ class FindingGuardTests(unittest.TestCase):
 
         self.assertIsNot(fresh._MARKDOWN_CONTENT_CACHE, cache)
         self.assertEqual(fresh._MARKDOWN_CONTENT_CACHE, {})
-        fresh._MARKDOWN_READER_ROUTE = fresh.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
+        fresh._MARKDOWN_READER_ROUTE = fresh.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
         with patch.object(
             fresh._CANONICAL_BLOCK_ONLY.core,
             "process",
@@ -4323,7 +4323,7 @@ class FindingGuardTests(unittest.TestCase):
             "sys.modules[spec.name] = module\n"
             "spec.loader.exec_module(module)\n"
             "assert module._MARKDOWN_CONTENT_CACHE == {}\n"
-            "module._MARKDOWN_READER_ROUTE = module.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2\n"
+            "module._MARKDOWN_READER_ROUTE = module.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3\n"
             "module._read_markdown('# fresh process\\n')\n"
             "assert set(module._MARKDOWN_CONTENT_CACHE) == {'# fresh process\\n'}\n"
             "print('fresh-cache-empty')\n"
@@ -8881,7 +8881,7 @@ class MarkdownReadMemoizationTests(unittest.TestCase):
         route = patch.object(
             GUARD,
             "_MARKDOWN_READER_ROUTE",
-            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
         )
         route.start()
         self.addCleanup(route.stop)
@@ -8961,7 +8961,7 @@ class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
             patch.object(
                 GUARD,
                 "_MARKDOWN_READER_ROUTE",
-                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
             ),
             patch.object(
                 GUARD._CANONICAL_BLOCK_ONLY.core,
@@ -8997,9 +8997,9 @@ class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
                         "--root",
                         directory,
                         "--reader-route",
-                        GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2.value,
+                        GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3.value,
                     ],
-                    GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+                    GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
                 ),
             ):
                 with (
@@ -9011,6 +9011,43 @@ class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
                 ):
                     self.assertEqual(GUARD.main(), 1)
                     self.assertIs(GUARD._MARKDOWN_READER_ROUTE, expected)
+
+    def test_retired_v2_reader_flag_is_rejected_not_aliased(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "references" / "finding_guard.py"),
+                    "check",
+                    "--root",
+                    directory,
+                    "--reader-route",
+                    "candidate-memoized-v2",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid choice", result.stderr)
+
+
+class DefaultOptimizationAdmissionTests(unittest.TestCase):
+    """OP-01: a measurement candidate cannot promote itself by being exercised."""
+
+    def test_memoized_reader_default_requires_admitted_shadow(self) -> None:
+        self.assertIs(
+            GUARD._MARKDOWN_READER_ROUTE,
+            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
+        )
+        self.assertEqual(
+            tuple(route.value for route in GUARD.MarkdownReaderRoute),
+            ("full-no-cache-v2", "candidate-memoized-v3"),
+        )
+        self.assertNotIn(
+            "candidate-memoized-v2",
+            tuple(route.value for route in GUARD.MarkdownReaderRoute),
+        )
 
 
 class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
@@ -9049,32 +9086,31 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
         root: Path,
         route: GUARD.MarkdownReaderRoute | None,
     ) -> tuple[int, str, str, int]:
-        """Run the actual CLI entry point, counting only canonical parser calls."""
+        """Run a new guard process and retain its tagged parser count only."""
 
         argv = [
-            "finding_guard.py",
+            sys.executable,
+            str(ROOT / "references" / "finding_guard.py"),
             "check",
             "--root",
             str(root),
             "--base",
             "HEAD",
+            "--observer-json",
         ]
         if route is not None:
             argv.extend(("--reader-route", route.value))
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with (
-            patch.object(sys, "argv", argv),
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-            patch.object(
-                GUARD._CANONICAL_BLOCK_ONLY.core,
-                "process",
-                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-            ) as parse,
-        ):
-            code = GUARD.main()
-        return code, stdout.getvalue(), stderr.getvalue(), parse.call_count
+        completed = subprocess.run(
+            argv,
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        normalized_stdout, parser_calls = GUARD.split_optimization_observer_output(
+            completed.stdout
+        )
+        return completed.returncode, normalized_stdout, completed.stderr, parser_calls
 
     def test_same_staged_defect_exercises_default_and_explicit_candidate_once(
         self,
@@ -9122,14 +9158,14 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
                 malformed_guide,
             )
             self.git(root, "add", "docs/impl-guides/d2-memo-op01-shadow.md")
+            staged_tree = self.git(root, "write-tree").stdout.strip()
 
             control = self.run_seeded_check(root, None)
-            self.assertEqual(GUARD._MARKDOWN_CONTENT_CACHE, {})
-            GUARD._MARKDOWN_CONTENT_CACHE.clear()
             candidate = self.run_seeded_check(
                 root,
-                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
             )
+            self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
 
         control_code, control_out, control_err, control_calls = control
         candidate_code, candidate_out, candidate_err, candidate_calls = candidate
@@ -9141,10 +9177,44 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
         self.assertEqual(control_calls, 3)
         self.assertEqual(candidate_calls, 2)
         self.assertLess(candidate_calls, control_calls)
-        self.assertIs(
-            GUARD._MARKDOWN_READER_ROUTE,
-            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+
+    def test_observer_normalization_removes_only_its_exact_line(self) -> None:
+        exact = GUARD._optimization_observer_line(
+            GUARD._MarkdownReadObserver(canonical_parser_calls=3)
         )
+        normalized, count = GUARD.split_optimization_observer_output(
+            f"ordinary output\n{exact}\n"
+        )
+        self.assertEqual(normalized, "ordinary output\n")
+        self.assertEqual(count, 3)
+
+        ordinary = "ordinary \x00 bytes \u2028 stay verbatim\r\n"
+        crlf_normalized, crlf_count = GUARD.split_optimization_observer_output(
+            ordinary + exact + "\r\n"
+        )
+        self.assertEqual(crlf_normalized, ordinary)
+        self.assertEqual(crlf_count, 3)
+
+        for altered in (
+            exact.replace('"canonical_parser_calls":3', '"canonical_parser_calls":03'),
+            exact.replace("}", ',"extra":true}'),
+            exact.replace(
+                '"schema":"optimization-observer-v3"',
+                '"schema":"optimization-observer-lookalike-v3"',
+            ),
+        ):
+            with (
+                self.subTest(altered=altered),
+                self.assertRaisesRegex(ValueError, "malformed tagged line"),
+            ):
+                GUARD.split_optimization_observer_output(f"{altered}\n")
+
+        with self.assertRaisesRegex(ValueError, "expected exactly one"):
+            GUARD.split_optimization_observer_output(f"{exact}\n{exact}\n")
+        with self.assertRaisesRegex(ValueError, "malformed tagged line"):
+            GUARD.split_optimization_observer_output(
+                f"{exact}\n{exact.replace('}', ',"extra":true}')}\n"
+            )
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
@@ -9173,7 +9243,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         files: dict[str, str],
         requested: tuple[str, ...] | None = None,
         *,
-        route: object = GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+        route: object = GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
     ) -> object:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -9213,7 +9283,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(control.evidence[0].role, GUARD.StagedRole.UNKNOWN)
         self.assertEqual(
             candidate.route,
-            GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
         )
         self.assertEqual(candidate.disposition, "exact")
         self.assertEqual(candidate.evidence[0].role, GUARD.StagedRole.SOURCE)
@@ -9404,7 +9474,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             plan = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
         self.assertFalse(plan.executable)
@@ -9432,7 +9502,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             renamed = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertEqual(renamed.disposition, "safe-superset")
@@ -9449,7 +9519,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             deleted = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertEqual(deleted.disposition, "safe-superset")
@@ -9468,7 +9538,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             typechanged = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertFalse(typechanged.executable)

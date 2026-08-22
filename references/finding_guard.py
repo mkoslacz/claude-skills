@@ -307,7 +307,7 @@ class StagedGateRoute(StrEnum):
     """
 
     FULL_V2 = "full-staged-v2"
-    CANDIDATE_ROLE_AWARE_V2 = "candidate-role-aware-v2"
+    CANDIDATE_ROLE_AWARE_V3 = "candidate-role-aware-v3"
 
 
 @dataclass(frozen=True)
@@ -395,7 +395,7 @@ class MarkdownReaderRoute(StrEnum):
     """One process-local Markdown reader revision selected before analysis."""
 
     FULL_NO_CACHE_V2 = "full-no-cache-v2"
-    CANDIDATE_MEMOIZED_V2 = "candidate-memoized-v2"
+    CANDIDATE_MEMOIZED_V3 = "candidate-memoized-v3"
 
 
 # The document is read by an implementation of CommonMark. Nothing in this
@@ -467,6 +467,22 @@ _MARKDOWN_CONTENT_CACHE: dict[
     str, tuple[tuple[str, ...], tuple[tuple[int, int], ...]]
 ] = {}
 
+# A prospective D2 run needs a count from the process that actually executed
+# ``check``.  This is deliberately an opt-in observation, not a cache or a
+# selector: normal guard output and routing do not change.  The exact tagged
+# line is intentionally easy for the later collector to remove *and only that
+# line* before it compares semantic guard output between the two arms.
+OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
+OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
+
+
+@dataclass
+class _MarkdownReadObserver:
+    canonical_parser_calls: int = 0
+
+
+_MARKDOWN_READ_OBSERVER: _MarkdownReadObserver | None = None
+
 # D2 chronology matters here: the memoized reader was implemented before a
 # durable same-commit shadow receipt existed.  Therefore this new revision
 # deliberately ships with the uncached route selected.  The candidate can be
@@ -489,7 +505,7 @@ def _candidate_content_cache(
     """
 
     def cached(content: str) -> tuple[list[str], dict[int, int]]:
-        candidate = _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
+        candidate = _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
         canonical = _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
         if candidate and canonical:
             retained = _MARKDOWN_CONTENT_CACHE.get(content)
@@ -497,11 +513,13 @@ def _candidate_content_cache(
                 retained_lines, retained_quoted = retained
                 return list(retained_lines), dict(retained_quoted)
 
+        if canonical and _MARKDOWN_READ_OBSERVER is not None:
+            _MARKDOWN_READ_OBSERVER.canonical_parser_calls += 1
         lines, quoted = reader(content)
         if (
             candidate
             and canonical
-            and _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
+            and _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
             and _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
         ):
             retained_lines = tuple(lines)
@@ -511,6 +529,86 @@ def _candidate_content_cache(
         return lines, quoted
 
     return cached
+
+
+def _optimization_observer_line(observer: _MarkdownReadObserver) -> str:
+    """Return the one machine-readable line an opt-in D2 arm may emit."""
+
+    payload = {
+        "canonical_parser_calls": observer.canonical_parser_calls,
+        "schema": OPTIMIZATION_OBSERVER_SCHEMA,
+    }
+    return OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
+        payload, separators=(",", ":"), sort_keys=True
+    )
+
+
+def split_optimization_observer_output(output: str) -> tuple[str, int]:
+    """Remove exactly one canonical observer line and return its parser count.
+
+    A D2 collector must retain every ordinary output byte.  In particular, a
+    lookalike tag, extra JSON field, non-canonical JSON spelling, or duplicate
+    observation refuses normalization rather than becoming ordinary output.
+    """
+
+    retained: list[str] = []
+    counts: list[int] = []
+    # The observer collector is deliberately not another Markdown line model.
+    # It only separates physical process-output records, retaining each exact
+    # terminator so ordinary output remains byte-for-byte comparable.  CRLF,
+    # CR, and LF are the only record endings this protocol accepts.
+    lines: list[str] = []
+    start = 0
+    index = 0
+    while index < len(output):
+        if output[index] == "\r":
+            end = index + 1
+            if end < len(output) and output[end] == "\n":
+                end += 1
+            lines.append(output[start:end])
+            start = end
+            index = end
+        elif output[index] == "\n":
+            end = index + 1
+            lines.append(output[start:end])
+            start = end
+            index = end
+        else:
+            index += 1
+    if start < len(output):
+        lines.append(output[start:])
+
+    for line in lines:
+        body = line.rstrip("\r\n")
+        if not body.startswith(OPTIMIZATION_OBSERVER_PREFIX):
+            retained.append(line)
+            continue
+        payload_text = body[len(OPTIMIZATION_OBSERVER_PREFIX) :]
+        try:
+            payload = json.loads(payload_text)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                "optimization observer output contains a malformed tagged line"
+            ) from error
+        if (
+            type(payload) is not dict
+            or set(payload) != {"canonical_parser_calls", "schema"}
+            or payload.get("schema") != OPTIMIZATION_OBSERVER_SCHEMA
+            or type(payload.get("canonical_parser_calls")) is not int
+            or payload["canonical_parser_calls"] < 0
+            or payload_text
+            != json.dumps(payload, separators=(",", ":"), sort_keys=True)
+        ):
+            raise ValueError(
+                "optimization observer output contains a malformed tagged line"
+            )
+        counts.append(payload["canonical_parser_calls"])
+    if len(counts) != 1:
+        raise ValueError(
+            "expected exactly one canonical optimization-observer-v3 line; "
+            f"found {len(counts)}"
+        )
+    return "".join(retained), counts[0]
 
 
 # The block types whose contents CommonMark does **not** parse as Markdown, so
@@ -2512,7 +2610,7 @@ def derive_staged_gate_plan(
 ) -> StagedGatePlan:
     """Derive a gate plan from the index; execute nothing and persist nothing.
 
-    ``FULL_V2`` is intentionally the default.  The role-aware branch is a
+    ``FULL_V2`` is intentionally the default.  The V3 role-aware branch is a
     candidate mechanism revision whose only legal pre-admission use is an
     explicitly selected controlled shadow.
     """
@@ -2608,7 +2706,7 @@ def derive_staged_gate_plan(
 
         if (
             _lifecycle_path(entry.path)
-            and route is StagedGateRoute.CANDIDATE_ROLE_AWARE_V2
+            and route is StagedGateRoute.CANDIDATE_ROLE_AWARE_V3
         ):
             content, content_error = _index_text(root, entry.path)
             if content_error or content is None:
@@ -2628,7 +2726,7 @@ def derive_staged_gate_plan(
             shape = "not parsed — full staged route"
             reason = (
                 "full-staged-v2 is the default until a prospective same-commit "
-                "D2 admission for candidate-role-aware-v2"
+                "D2 admission for candidate-role-aware-v3"
             )
         else:
             role = _fallback_role(entry.path)
@@ -3510,7 +3608,7 @@ def main() -> int:
         default=MarkdownReaderRoute.FULL_NO_CACHE_V2.value,
         help=(
             "explicit process-local reader revision; full-no-cache-v2 is the "
-            "default and candidate-memoized-v2 is a pre-admission shadow arm"
+            "default and candidate-memoized-v3 is a pre-admission shadow arm"
         ),
     )
     parser.add_argument(
@@ -3519,11 +3617,19 @@ def main() -> int:
         default=StagedGateRoute.FULL_V2.value,
         help=(
             "gate-plan revision; full-staged-v2 is the default and the "
-            "role-aware revision is a pre-admission shadow arm"
+            "role-aware V3 revision is a pre-admission shadow arm"
+        ),
+    )
+    parser.add_argument(
+        "--observer-json",
+        action="store_true",
+        help=(
+            "check only: append one optimization-observer-v3 JSON line with "
+            "the canonical Markdown parser-call count"
         ),
     )
     args = parser.parse_args()
-    global _MARKDOWN_READER_ROUTE
+    global _MARKDOWN_READER_ROUTE, _MARKDOWN_READ_OBSERVER
     _MARKDOWN_READER_ROUTE = MarkdownReaderRoute(args.reader_route)
     root = args.root.resolve()
     if not root.is_dir():
@@ -3562,6 +3668,9 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if args.observer_json and args.command != "check":
+        print("ERROR: --observer-json is accepted only by check", file=sys.stderr)
+        return 1
     if args.command == "gate-plan":
         if args.base is not None:
             print(
@@ -3582,70 +3691,78 @@ def main() -> int:
     if args.gate_route != StagedGateRoute.FULL_V2.value:
         print("ERROR: --gate-route is accepted only by gate-plan", file=sys.stderr)
         return 1
-    analysis = analyze(root)
-    errors = list(analysis.errors)
-    base = args.base
-    if base is not None:
-        # Resolve once, here, before `base` ever reaches a call site that
-        # takes it as a bare revision argument (`_changed_paths`'s `diff`,
-        # `_active_at_ref`'s `show`). Proving it is a real commit up front
-        # means neither of those is the first place an operator-typed
-        # string meets a `git` invocation that treats it positionally.
-        base, resolve_errors = _resolve_base(root, base)
-        errors.extend(resolve_errors)
-    elif args.command == "check":
-        base, base_errors = _default_base(root)
-        errors.extend(base_errors)
-        if base is None and not base_errors:
-            print(
-                "warning: no Git HEAD to compare with; the immutability and "
-                "Handoff guards were skipped",
-                file=sys.stderr,
-            )
-    if base:
-        errors.extend(guard_changes(root, base, analysis))
-    if errors:
-        for error in sorted(set(errors)):
-            print(f"ERROR: {error}", file=sys.stderr)
-        return 1
-    if args.command == "open":
-        _print_open(analysis)
-    elif args.command == "cards":
-        # Base-free, like `open`: this is a derivation of what the artifacts say,
-        # never a comparison against a commit.
-        _print_cards(analysis)
-    else:
-        # The open count rides on the one command every lifecycle step already
-        # runs, so open work stays visible without a separate checkpoint. The
-        # analysis is already built; `open` remains the detailed listing.
-        #
-        # `ok` is never bare: what the base comparison actually reached is named
-        # on the same line, so a run that checked nothing cannot look like a run
-        # that checked everything and found nothing. The clause is appended
-        # after the closing bracket, leaving the counts inside it byte-stable
-        # for anything already reading them.
-        #
-        # Three numbers rather than one ratio (`IV-12`). `compared N of N
-        # artifacts against the base` was true of Git visibility and read as a
-        # claim about work done: on a clean tree it said 620 of 620 while the
-        # comparison loop visited zero paths. Reporting `visited` *alone* would
-        # be the opposite error — an empty repository and an ordinary clean tree
-        # would both print 0, which four tests read as legitimate — so it is
-        # reported beside the other two, never as a replacement.
-        if analysis.compared is None:
-            reach = "; base comparison skipped"
+    observer = _MarkdownReadObserver() if args.observer_json else None
+    previous_observer = _MARKDOWN_READ_OBSERVER
+    _MARKDOWN_READ_OBSERVER = observer
+    try:
+        analysis = analyze(root)
+        errors = list(analysis.errors)
+        base = args.base
+        if base is not None:
+            # Resolve once, here, before `base` ever reaches a call site that
+            # takes it as a bare revision argument (`_changed_paths`'s `diff`,
+            # `_active_at_ref`'s `show`). Proving it is a real commit up front
+            # means neither of those is the first place an operator-typed
+            # string meets a `git` invocation that treats it positionally.
+            base, resolve_errors = _resolve_base(root, base)
+            errors.extend(resolve_errors)
+        elif args.command == "check":
+            base, base_errors = _default_base(root)
+            errors.extend(base_errors)
+            if base is None and not base_errors:
+                print(
+                    "warning: no Git HEAD to compare with; the immutability and "
+                    "Handoff guards were skipped",
+                    file=sys.stderr,
+                )
+        if base:
+            errors.extend(guard_changes(root, base, analysis))
+        if errors:
+            for error in sorted(set(errors)):
+                print(f"ERROR: {error}", file=sys.stderr)
+            return 1
+        if args.command == "open":
+            _print_open(analysis)
+        elif args.command == "cards":
+            # Base-free, like `open`: this is a derivation of what the artifacts say,
+            # never a comparison against a commit.
+            _print_cards(analysis)
         else:
-            reach = (
-                f"; {analysis.compared.discovered} artifacts in scope, "
-                f"{analysis.compared.git_visible} Git-visible, "
-                f"{analysis.compared.visited} changed since the base"
+            # The open count rides on the one command every lifecycle step already
+            # runs, so open work stays visible without a separate checkpoint. The
+            # analysis is already built; `open` remains the detailed listing.
+            #
+            # `ok` is never bare: what the base comparison actually reached is named
+            # on the same line, so a run that checked nothing cannot look like a run
+            # that checked everything and found nothing. The clause is appended
+            # after the closing bracket, leaving the counts inside it byte-stable
+            # for anything already reading them.
+            #
+            # Three numbers rather than one ratio (`IV-12`). `compared N of N
+            # artifacts against the base` was true of Git visibility and read as a
+            # claim about work done: on a clean tree it said 620 of 620 while the
+            # comparison loop visited zero paths. Reporting `visited` *alone* would
+            # be the opposite error — an empty repository and an ordinary clean tree
+            # would both print 0, which four tests read as legitimate — so it is
+            # reported beside the other two, never as a replacement.
+            if analysis.compared is None:
+                reach = "; base comparison skipped"
+            else:
+                reach = (
+                    f"; {analysis.compared.discovered} artifacts in scope, "
+                    f"{analysis.compared.git_visible} Git-visible, "
+                    f"{analysis.compared.visited} changed since the base"
+                )
+            print(
+                f"finding guard: ok ({len(analysis.findings)} findings, "
+                f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
+                f"{reach}"
             )
-        print(
-            f"finding guard: ok ({len(analysis.findings)} findings, "
-            f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
-            f"{reach}"
-        )
-    return 0
+        return 0
+    finally:
+        if observer is not None:
+            print(_optimization_observer_line(observer))
+        _MARKDOWN_READ_OBSERVER = previous_observer
 
 
 if __name__ == "__main__":

@@ -3088,7 +3088,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("tools/lifecycle_gate_dispatch.py", detail)
         self.assertIn("default is `full-staged-v2`", detail)
-        self.assertIn("`--route candidate-role-aware-v2`", detail)
+        self.assertIn("`--route candidate-role-aware-v3`", detail)
         self.assertIn("maps closed IDs to frozen argv", detail)
         self.assertIn("`shell=False`", detail)
 

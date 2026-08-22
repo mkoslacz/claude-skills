@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from references import finding_guard
+from tests import test_report_content_contract as report_contract
 from tools import lifecycle_gate_dispatch as dispatch
 
 
@@ -57,6 +58,75 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         path.write_text(SOURCE_WITH_MARKER, encoding="utf-8")
         self.git(root, "add", "--", "docs/audits/review.md")
         return directory, root
+
+    def staged_lifecycle_package(
+        self, *, omit_start_profile: bool = False
+    ) -> tuple[tempfile.TemporaryDirectory[str], Path, Path]:
+        """One staged source → guide → report package for both V3 arms."""
+
+        directory = tempfile.TemporaryDirectory()
+        root = Path(directory.name)
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+        documents = {
+            "docs/audits/review.md": """# Review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| OP-01 | medium | staged package |
+
+## Handoff
+- Source: `operator request`
+- Scope: `OP-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+""",
+            "docs/impl-guides/guide.md": """# Guide
+
+### IMPL-01: Staged package
+**Source:** `docs/audits/review.md#OP-01`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#OP-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+""",
+            "docs/impl-guides/guide-impl-report-20990101-0000.md": """# Implementation
+
+**Goal doc:** `docs/impl-guides/guide-goal.md`
+**First guide:** `docs/impl-guides/guide.md`
+**Parent cycle:** `docs/impl-guides/cycle.md`
+**Severity floor:** medium
+{start_profile}
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | test |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#IMPL-01`
+- State: `implemented`
+- Evidence: `test`
+- Next: `/impl-verify docs/impl-guides/guide.md`
+""".format(start_profile="" if omit_start_profile else "**Start profile:** promoted"),
+        }
+        for relative, content in documents.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self.git(root, "add", ".")
+        return (
+            directory,
+            root,
+            root / "docs/impl-guides/guide-impl-report-20990101-0000.md",
+        )
 
     def test_every_gate_id_has_one_frozen_code_owned_argv_tuple(self) -> None:
         self.assertEqual(set(dispatch.GATE_COMMANDS), set(finding_guard.GateId))
@@ -212,7 +282,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         plan, _results = dispatch.dispatch_staged(
             root,
             runner=runner,
-            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
         )
 
         self.assertEqual(plan.evidence[0].role, finding_guard.StagedRole.SOURCE)
@@ -240,7 +310,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "--path",
                 "docs/audits/review.md",
                 "--gate-route",
-                finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
+                finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3.value,
             ],
             check=False,
             capture_output=True,
@@ -252,7 +322,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(evidence["disposition"], "exact")
         self.assertEqual(
             evidence["route"],
-            finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
+            finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3.value,
         )
         self.assertIn("lossless", evidence["gates"])
         self.assertNotIn("argv", evidence)
@@ -510,6 +580,299 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 self.assertEqual(dispatch.main(), 1)
             self.assertIn("dispatcher refused: closed", stderr.getvalue())
 
+    def test_observer_records_only_executed_fixed_commands_and_binds_each_argv(
+        self,
+    ) -> None:
+        plan = finding_guard.StagedGatePlan(
+            "exact",
+            (
+                dispatch.GateId.LOSSLESS,
+                dispatch.GateId.REPORT_READER,
+                dispatch.GateId.RUNTIME_READER,
+            ),
+            (),
+        )
+        results = (SimpleNamespace(returncode=0), SimpleNamespace(returncode=7))
+        transcript = dispatch.executed_gate_transcript(plan, results)
+        self.assertEqual(transcript.gate_ids, plan.gates[:2])
+        self.assertEqual(
+            transcript.argv_sha256,
+            tuple(
+                dispatch._argv_sha256(dispatch.GATE_COMMANDS[gate])
+                for gate in plan.gates[:2]
+            ),
+        )
+        self.assertEqual(transcript.launched, 2)
+        self.assertEqual(transcript.exit_codes, (0, 7))
+        self.assertEqual(transcript.launched, len(transcript.gate_ids))
+        self.assertEqual(len(transcript.argv_sha256), len(transcript.gate_ids))
+
+        line = dispatch._executed_gate_observer_line(transcript)
+        self.assertEqual(dispatch.parse_executed_gate_observer_line(line), transcript)
+        payload = json.loads(line.removeprefix(dispatch.OPTIMIZATION_OBSERVER_PREFIX))
+        assert isinstance(payload["argv_sha256"], list)
+        payload["argv_sha256"][1] = "0" * 64
+        altered = dispatch.OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
+            payload, separators=(",", ":"), sort_keys=True
+        )
+        with self.assertRaisesRegex(dispatch.DispatchRefused, "argv hashes"):
+            dispatch.parse_executed_gate_observer_line(altered)
+
+        payload = json.loads(line.removeprefix(dispatch.OPTIMIZATION_OBSERVER_PREFIX))
+        payload["launched"] = 1
+        altered = dispatch.OPTIMIZATION_OBSERVER_PREFIX + json.dumps(
+            payload, separators=(",", ":"), sort_keys=True
+        )
+        with self.assertRaisesRegex(dispatch.DispatchRefused, "launch or exit"):
+            dispatch.parse_executed_gate_observer_line(altered)
+
+        no_lossless = finding_guard.StagedGatePlan(
+            "exact", (dispatch.GateId.REPORT_READER,), ()
+        )
+        with self.assertRaisesRegex(dispatch.DispatchRefused, "mandatory lossless"):
+            dispatch.executed_gate_transcript(
+                no_lossless, (SimpleNamespace(returncode=0),)
+            )
+
+    def test_observer_stdout_splitter_removes_only_one_exact_crlf_record(self) -> None:
+        transcript = dispatch.ExecutedGateTranscript(
+            (dispatch.GateId.LOSSLESS,),
+            (dispatch._argv_sha256(dispatch.GATE_COMMANDS[dispatch.GateId.LOSSLESS]),),
+            1,
+            (0,),
+        )
+        line = dispatch._executed_gate_observer_line(transcript)
+        ordinary = "plan-json\r\nordinary optimization-observer-v3 {}\r\n"
+        normalized, observed = dispatch.split_executed_gate_observer_output(
+            ordinary + line + "\r\n"
+        )
+        self.assertEqual(normalized, ordinary)
+        self.assertEqual(observed, transcript)
+
+        for malformed in (
+            dispatch.OPTIMIZATION_OBSERVER_PREFIX + "{}",
+            line.replace('"launched":1', '"launched":0'),
+            line + "\n" + line,
+            ordinary,
+        ):
+            with (
+                self.subTest(malformed=malformed),
+                self.assertRaisesRegex(dispatch.DispatchRefused, "observer"),
+            ):
+                dispatch.split_executed_gate_observer_output(malformed + "\n")
+
+    def test_execute_observer_is_unavailable_for_plan_only_or_internal_modes(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for argv in (
+                ["dispatch", "--root", directory, "--observer-json"],
+                [
+                    "dispatch",
+                    "--root",
+                    directory,
+                    "--execute",
+                    "--observer-json",
+                    "--internal-python-integration",
+                ],
+            ):
+                stderr = io.StringIO()
+                with (
+                    self.subTest(argv=argv),
+                    patch.object(sys, "argv", argv),
+                    redirect_stderr(stderr),
+                ):
+                    self.assertEqual(dispatch.main(), 1)
+                self.assertIn("requires ordinary --execute dispatch", stderr.getvalue())
+
+    def test_execute_observer_is_emitted_after_the_dispatch_results(self) -> None:
+        executable = finding_guard.StagedGatePlan(
+            "exact", (dispatch.GateId.LOSSLESS,), ()
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stdout = io.StringIO()
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "dispatch",
+                        "--root",
+                        str(root),
+                        "--execute",
+                        "--observer-json",
+                    ],
+                ),
+                patch.object(
+                    dispatch, "derive_staged_gate_plan", return_value=executable
+                ),
+                patch.object(
+                    dispatch,
+                    "dispatch_plan",
+                    return_value=(SimpleNamespace(returncode=0),),
+                ) as run,
+                redirect_stdout(stdout),
+            ):
+                self.assertEqual(dispatch.main(), 0)
+            run.assert_called_once_with(root.resolve(), executable)
+        plan_output, transcript = dispatch.split_executed_gate_observer_output(
+            stdout.getvalue()
+        )
+        self.assertEqual(json.loads(plan_output)["disposition"], "exact")
+        self.assertEqual(transcript.gate_ids, (dispatch.GateId.LOSSLESS,))
+        self.assertEqual(transcript.launched, 1)
+
+    def test_full_and_v3_candidate_execute_the_same_staged_package(self) -> None:
+        directory, root, report_path = self.staged_lifecycle_package()
+        self.addCleanup(directory.cleanup)
+        staged_tree = self.git(root, "write-tree").stdout.strip()
+        report = report_path.read_text(encoding="utf-8")
+        self.assertIn("**Start profile:** promoted", report)
+
+        calls: list[tuple[str, ...]] = []
+
+        def runner(argv: tuple[str, ...], **_kwargs: object) -> object:
+            calls.append(argv)
+            return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+        full_plan, full_results = dispatch.dispatch_staged(root, runner=runner)
+        full_calls = tuple(calls)
+        full_transcript = dispatch.executed_gate_transcript(full_plan, full_results)
+        self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
+
+        calls.clear()
+        candidate_plan, candidate_results = dispatch.dispatch_staged(
+            root,
+            runner=runner,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
+        )
+        candidate_calls = tuple(calls)
+        candidate_transcript = dispatch.executed_gate_transcript(
+            candidate_plan, candidate_results
+        )
+        self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
+
+        self.assertEqual(full_plan.route, dispatch.StagedGateRoute.FULL_V2)
+        self.assertEqual(
+            candidate_plan.route,
+            dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
+        )
+        self.assertEqual(set(full_transcript.exit_codes), {0})
+        self.assertEqual(set(candidate_transcript.exit_codes), {0})
+        self.assertEqual(
+            full_calls,
+            tuple(dispatch.GATE_COMMANDS[gate].argv for gate in full_plan.gates),
+        )
+        self.assertEqual(
+            candidate_calls,
+            tuple(dispatch.GATE_COMMANDS[gate].argv for gate in candidate_plan.gates),
+        )
+        self.assertEqual(full_transcript.gate_ids[0], dispatch.GateId.LOSSLESS)
+        self.assertEqual(candidate_transcript.gate_ids[0], dispatch.GateId.LOSSLESS)
+        self.assertLess(candidate_transcript.launched, full_transcript.launched)
+        self.assertIn(dispatch.GateId.REPORT_READER, full_transcript.gate_ids)
+        self.assertIn(dispatch.GateId.REPORT_READER, candidate_transcript.gate_ids)
+        full_semantic = {
+            "later_reader_defects": [
+                result.stdout for result in full_results if result.returncode
+            ]
+        }
+        candidate_semantic = {
+            "later_reader_defects": [
+                result.stdout for result in candidate_results if result.returncode
+            ]
+        }
+        self.assertEqual(full_semantic, candidate_semantic)
+
+    def test_later_report_reader_defect_is_executed_by_both_v3_arms(self) -> None:
+        directory, root, report_path = self.staged_lifecycle_package(
+            omit_start_profile=True
+        )
+        self.addCleanup(directory.cleanup)
+        staged_tree = self.git(root, "write-tree").stdout.strip()
+        relative_report = report_path.relative_to(root).as_posix()
+        self.assertNotIn(
+            "**Start profile:**",
+            self.git(root, "show", f":{relative_report}").stdout,
+        )
+
+        def later_reader_result() -> object:
+            """Run the actual report-reader assertion against the staged bytes."""
+
+            text = self.git(root, "show", f":{relative_report}").stdout
+            result = unittest.TestResult()
+            reader = report_contract.GoalTupleLabelsInImplementationReportsTests(
+                "test_no_post_rule_report_omits_a_goal_tuple_label"
+            )
+            with patch.object(
+                report_contract,
+                "tracked_report_corpus",
+                return_value=([(relative_report, text)], []),
+            ):
+                reader.run(result)
+            self.assertEqual(result.errors, [])
+            self.assertEqual(len(result.failures), 1)
+            failure = result.failures[0][1]
+            self.assertIn("Start profile", failure)
+            self.assertIn(relative_report, failure)
+            return SimpleNamespace(returncode=17, stdout="", stderr=failure)
+
+        def later_reader_runner(argv: tuple[str, ...], **_kwargs: object) -> object:
+            if argv == dispatch.GATE_COMMANDS[dispatch.GateId.REPORT_READER].argv:
+                return later_reader_result()
+            return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+        full_plan, full_results = dispatch.dispatch_staged(
+            root, runner=later_reader_runner
+        )
+        self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
+        candidate_plan, candidate_results = dispatch.dispatch_staged(
+            root,
+            runner=later_reader_runner,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
+        )
+        self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
+
+        for plan, results in (
+            (full_plan, full_results),
+            (candidate_plan, candidate_results),
+        ):
+            with self.subTest(route=plan.route.value):
+                transcript = dispatch.executed_gate_transcript(plan, results)
+                self.assertEqual(transcript.gate_ids[0], dispatch.GateId.LOSSLESS)
+                self.assertEqual(transcript.gate_ids[-1], dispatch.GateId.REPORT_READER)
+                self.assertEqual(transcript.exit_codes[-1], 17)
+                self.assertIn("Start profile", results[-1].stderr)
+                self.assertEqual(transcript.launched, len(transcript.gate_ids))
+                self.assertEqual(len(transcript.argv_sha256), len(transcript.gate_ids))
+                self.assertLess(transcript.launched, len(plan.gates))
+                self.assertEqual(
+                    transcript.gate_ids,
+                    plan.gates[: transcript.launched],
+                )
+                observer = dispatch._executed_gate_observer_line(transcript)
+                payload = json.loads(
+                    observer.removeprefix(dispatch.OPTIMIZATION_OBSERVER_PREFIX)
+                )
+                self.assertEqual(payload["launched"], len(payload["gate_ids"]))
+                self.assertEqual(
+                    dispatch.parse_executed_gate_observer_line(observer), transcript
+                )
+
+        self.assertEqual(
+            [
+                (result.returncode, result.stdout, result.stderr)
+                for result in full_results
+                if result.returncode
+            ],
+            [
+                (result.returncode, result.stdout, result.stderr)
+                for result in candidate_results
+                if result.returncode
+            ],
+        )
+
     def test_dispatch_default_is_full_and_candidate_requires_explicit_route(
         self,
     ) -> None:
@@ -540,11 +903,11 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         candidate, _ = dispatch.dispatch_staged(
             root,
             runner=runner,
-            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
         )
         self.assertEqual(
             candidate.route,
-            dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
         )
         self.assertEqual(candidate.evidence[0].role, finding_guard.StagedRole.SOURCE)
         self.assertLess(len(calls), control_calls)
@@ -564,9 +927,9 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 (
                     (
                         "--route",
-                        dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
+                        dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3.value,
                     ),
-                    dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                    dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
                 ),
             ):
                 with (
@@ -584,6 +947,41 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 ):
                     self.assertEqual(dispatch.main(), 1)
                 self.assertIs(observed[-1], expected)
+
+
+class DefaultOptimizationAdmissionTests(unittest.TestCase):
+    """OP-02: running a V3 candidate cannot make it the omitted route."""
+
+    def test_role_aware_default_requires_admitted_execution_shadow(self) -> None:
+        self.assertEqual(
+            tuple(route.value for route in dispatch.StagedGateRoute),
+            ("full-staged-v2", "candidate-role-aware-v3"),
+        )
+        self.assertNotIn(
+            "candidate-role-aware-v2",
+            tuple(route.value for route in dispatch.StagedGateRoute),
+        )
+
+    def test_retired_v2_dispatch_flag_is_rejected_not_aliased(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(
+                        Path(__file__).resolve().parents[1]
+                        / "tools/lifecycle_gate_dispatch.py"
+                    ),
+                    "--root",
+                    directory,
+                    "--route",
+                    "candidate-role-aware-v2",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid choice", result.stderr)
 
 
 if __name__ == "__main__":
