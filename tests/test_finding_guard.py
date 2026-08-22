@@ -9010,7 +9010,141 @@ class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
                     redirect_stderr(io.StringIO()),
                 ):
                     self.assertEqual(GUARD.main(), 1)
-                self.assertIs(GUARD._MARKDOWN_READER_ROUTE, expected)
+                    self.assertIs(GUARD._MARKDOWN_READER_ROUTE, expected)
+
+
+class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
+    """OP-01: the paired reader observation uses the real ``check`` path."""
+
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def init_git(self, root: Path) -> None:
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+
+    def setUp(self) -> None:
+        GUARD._MARKDOWN_CONTENT_CACHE.clear()
+        self.addCleanup(GUARD._MARKDOWN_CONTENT_CACHE.clear)
+        self.addCleanup(
+            setattr,
+            GUARD,
+            "_MARKDOWN_READER_ROUTE",
+            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
+        )
+
+    def run_seeded_check(
+        self,
+        root: Path,
+        route: GUARD.MarkdownReaderRoute | None,
+    ) -> tuple[int, str, str, int]:
+        """Run the actual CLI entry point, counting only canonical parser calls."""
+
+        argv = [
+            "finding_guard.py",
+            "check",
+            "--root",
+            str(root),
+            "--base",
+            "HEAD",
+        ]
+        if route is not None:
+            argv.extend(("--reader-route", route.value))
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", argv),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+            patch.object(
+                GUARD._CANONICAL_BLOCK_ONLY.core,
+                "process",
+                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+            ) as parse,
+        ):
+            code = GUARD.main()
+        return code, stdout.getvalue(), stderr.getvalue(), parse.call_count
+
+    def test_same_staged_defect_exercises_default_and_explicit_candidate_once(
+        self,
+    ) -> None:
+        """A route change, seed change, parity loss, or cache leak reddens this pair."""
+
+        source = """# Review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | medium | duplicate-content control |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+        malformed_guide = """# D2 memo shadow
+
+### IMPL-01: Deliberately mismatched seed
+**Source:** `docs/audits/review.md#CR-01`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: none
+- State: planned
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", source)
+            # Same bytes on another active Markdown artifact make content caching
+            # observable through the real whole-guard reader, not a direct helper.
+            self.write(root, "docs/audits/duplicate.md", source)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "baseline")
+            self.write(
+                root,
+                "docs/impl-guides/d2-memo-op01-shadow.md",
+                malformed_guide,
+            )
+            self.git(root, "add", "docs/impl-guides/d2-memo-op01-shadow.md")
+
+            control = self.run_seeded_check(root, None)
+            self.assertEqual(GUARD._MARKDOWN_CONTENT_CACHE, {})
+            GUARD._MARKDOWN_CONTENT_CACHE.clear()
+            candidate = self.run_seeded_check(
+                root,
+                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+            )
+
+        control_code, control_out, control_err, control_calls = control
+        candidate_code, candidate_out, candidate_err, candidate_calls = candidate
+        self.assertEqual(control_code, 1)
+        self.assertEqual(candidate_code, 1)
+        self.assertEqual(control_out, candidate_out)
+        self.assertEqual(control_err, candidate_err)
+        self.assertIn("Handoff Scope exact refs differ", control_err)
+        self.assertEqual(control_calls, 3)
+        self.assertEqual(candidate_calls, 2)
+        self.assertLess(candidate_calls, control_calls)
+        self.assertIs(
+            GUARD._MARKDOWN_READER_ROUTE,
+            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+        )
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
