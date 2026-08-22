@@ -352,8 +352,15 @@ retain every other byte and refuse a duplicate, lookalike, or malformed tagged l
 
 `references/runtime-execution.md` → `### V3 prospective B0 shadow contract` is the sole policy
 for a V3 observation. Before its candidate arm starts, the implementation report carries the frozen
-prospective B0 declaration; it cannot call that candidate admitted or default. The later fresh
-protected verification report embeds the external result's raw JSON and SHA-256, records its exact
+prospective B0 declaration; it cannot call that candidate admitted or default. The declaration freezes
+source/assertion/seed bytes and their hashes, routes, argv hashes, primary metric, and tolerances, but
+not its impossible future report `head`. After that report commits, the later fresh protected verifier
+binds observation `head` exactly to the report commit and recomputes its clean tree and deliberately
+seeded distinct index before accepting the external result. Its seed is the runtime contract's
+canonical ordered replace-manifest: the verifier re-reads every expected report-HEAD blob, verifies
+the declared base hash, applies the exact staged bytes, and blocks any path/action/base mismatch.
+It also re-extracts the closed primary metric from each producer-owned raw stream rather than trusting
+a caller-supplied value. The verification report embeds that raw JSON and SHA-256, records its exact
 cleanup, and checks the declaration-to-observation binding. This temporary transport creates no
 repository artifact, lifecycle state, registry, sidecar, or cache. Until a separate admitted
 selector-only guide changes one route, every table fallback in that contract remains the live default;

@@ -8,14 +8,17 @@ no command argument, and holds neither an observation registry nor a cache.
 Every observed result is written once as new, atomic, mode-0600 JSON in a fresh
 mode-0700 directory *outside* the repository for a fresh verifier to read.
 
-The fixed schema is ``optimization-shadow-v3``.  Its top-level keys are
-``schema``, ``scenario``, ``declaration``, and ``observation``.  A declaration
-is sealed before either arm with its SHA-256; the observation has to repeat that
-digest and every identity binding.  Thus a report can record the declaration
-before a result exists, while this stateless tool still rejects a missing or
-post-hoc substituted binding.  Cross-report duplicate detection belongs to the
-fresh verifier's immutable report; this module can only reject a duplicate arm
-or a run number other than one without inventing persistent state.
+The fixed schema is ``optimization-shadow-v3``. Its top-level keys are
+``schema``, ``scenario``, ``declaration``, and ``observation``. A declaration
+is sealed before either arm with its SHA-256, but deliberately contains no
+execution ``head`` or tree: the B0 report's own commit cannot prospectively
+name itself. After that report commits, the observation records the objective
+execution head and both seeded trees; a fresh verifier proves that provenance
+from the report commit and declared seed. The stateless tool still rejects a
+missing or post-hoc substituted declaration binding. Cross-report duplicate
+detection belongs to the fresh verifier's immutable report; this module can
+only reject a duplicate arm or a run number other than one without inventing
+persistent state.
 
 Usage:
 
@@ -35,20 +38,78 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import contextlib
 from enum import StrEnum
 import hashlib
+import importlib.util
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import sys
 import tempfile
-from typing import TextIO
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
+from typing import Protocol, TextIO, cast
+
+
+def _load_project_module(relative_path: str, module_name: str) -> ModuleType:
+    """Load one adjacent code-owned module without relying on ``sys.path``.
+
+    The shadow helper is intentionally runnable as ``python3 tools/...``.  In
+    that form Python adds ``tools/`` rather than the worktree root to its import
+    path, so an ordinary package import would make an extractor depend on the
+    invocation spelling.  Every raw-evidence parser below therefore reaches the
+    same checked-in producer module by its resolved source file.
+    """
+
+    source = Path(__file__).resolve().parents[1] / relative_path
+    spec = importlib.util.spec_from_file_location(module_name, source)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load code-owned shadow extractor {relative_path}")
+    module: ModuleType = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_guard_splitter() -> Callable[[str], tuple[str, int]]:
+    """Load the one code-owned memo observer splitter from the project root."""
+
+    module = _load_project_module(
+        "references/finding_guard.py", "_optimization_shadow_finding_guard"
+    )
+    splitter = getattr(module, "split_optimization_observer_output", None)
+    if not callable(splitter):
+        raise RuntimeError("canonical optimization observer splitter is unavailable")
+    return cast(Callable[[str], tuple[str, int]], splitter)
+
+
+class _ExecutedGateTranscript(Protocol):
+    """The narrow dispatcher transcript surface used by the role extractor."""
+
+    gate_ids: tuple[object, ...]
+    argv_sha256: tuple[str, ...]
+    launched: int
+    exit_codes: tuple[int, ...]
+
+
+def _load_dispatch_splitter() -> Callable[[str], tuple[str, _ExecutedGateTranscript]]:
+    """Load the strict observer splitter emitted by actual gate dispatch."""
+
+    module = _load_project_module(
+        "tools/lifecycle_gate_dispatch.py", "_optimization_shadow_gate_dispatch"
+    )
+    splitter = getattr(module, "split_executed_gate_observer_output", None)
+    if not callable(splitter):
+        raise RuntimeError("canonical executed-gate observer splitter is unavailable")
+    return cast(Callable[[str], tuple[str, _ExecutedGateTranscript]], splitter)
+
+
+split_optimization_observer_output = _load_guard_splitter()
+split_executed_gate_observer_output = _load_dispatch_splitter()
 
 
 SCHEMA = "optimization-shadow-v3"
@@ -105,7 +166,93 @@ SCENARIO_ROUTES = MappingProxyType(
         ),
     }
 )
+# The primary economics signal is not one of the four cost budgets. Each
+# scenario has one closed measurement and code-owned extractor name, so a
+# report cannot relabel a generic counter as (for example) parser calls after a
+# shadow has run. The protected verifier independently recomputes the named
+# evidence; this transport boundary only freezes and carries it.
+PRIMARY_METRIC_SPECS = MappingProxyType(
+    {
+        ShadowScenario.MEMOIZED_READER: (
+            "parser_calls",
+            "finding-guard-parser-observer-v3",
+        ),
+        ShadowScenario.EXECUTED_ROLE_GATE: (
+            "executed_gate_actions",
+            "lifecycle-gate-dispatch-observer-v3",
+        ),
+        ShadowScenario.COMPACT_TRANSPORT: (
+            "transport_bytes",
+            "context-packet-transport-bytes-v3",
+        ),
+        ShadowScenario.GROUPED_PROBES: (
+            "command_actions",
+            "probe-runner-command-actions-v3",
+        ),
+        ShadowScenario.EXTENDED_REVIEW_ROUTE: (
+            "review_route_bytes",
+            "extended-review-route-bytes-v3",
+        ),
+        ShadowScenario.REDO_REVIEW_ROUTE: (
+            "review_route_bytes",
+            "redo-review-route-bytes-v3",
+        ),
+        ShadowScenario.LATEST_REVIEW_ROUTE: (
+            "review_route_bytes",
+            "latest-review-route-bytes-v3",
+        ),
+        ShadowScenario.DETERMINISTIC_NODE_REUSE: (
+            "node_actions",
+            "deterministic-node-actions-v3",
+        ),
+    }
+)
 COST_DIMENSIONS = ("tokens", "money", "wall_clock_ns", "coordination")
+SEED_SCHEMA = "optimization-shadow-seed-v3"
+SEED_ACTIONS = frozenset({"replace"})
+TRANSPORT_SCHEMA_VERSION = 1
+TRANSPORT_SOURCE_KIND = "target-markdown"
+TRANSPORT_PROTOCOL_PATH = "references/worker-execution-protocol.md"
+TRANSPORT_RECOVERY_CONTRACT = (
+    "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge "
+    "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
+)
+REVIEW_ROUTE_SCHEMA = "review-route-plan-v3"
+REVIEW_CLUSTERS = ("C1", "C2", "C3", "C4", "C5")
+REVIEW_DELIVERY_INPUT_KEYS = (
+    "full_prefix_bytes_per_brief",
+    "control_routes",
+)
+REVIEW_FULL_RECEIPT_KEYS = (
+    "control",
+    "control_brief_count",
+    "control_prefix",
+    "control_prompt",
+    "full_prefix_bytes_per_brief",
+)
+REVIEW_CANDIDATE_RECEIPT_KEYS = (
+    "candidate",
+    "candidate_brief_count",
+    "candidate_prefix",
+    "candidate_prompt",
+    "full_prefix_bytes_per_brief",
+    "planner_stdout",
+)
+REVIEW_CONSUMERS = MappingProxyType(
+    {
+        ShadowScenario.EXTENDED_REVIEW_ROUTE: "extended",
+        ShadowScenario.REDO_REVIEW_ROUTE: "redo",
+        ShadowScenario.LATEST_REVIEW_ROUTE: "latest",
+    }
+)
+GROUPING_SELECTION_SCHEMA_VERSION = 1
+NODE_EVIDENCE_SCHEMA = "node-gate-evidence-v3"
+NODE_FIXED_ACTIONS = MappingProxyType(
+    {
+        "format-check": ("npm", "run", "format:check"),
+        "lint": ("npm", "run", "lint"),
+    }
+)
 COUNTER_KEYS = (
     "installs",
     "builds",
@@ -275,6 +422,182 @@ def _base64_bytes(value: object, label: str) -> bytes:
     return decoded
 
 
+def _validate_frozen_bytes(
+    encoded_value: object, digest_value: object, label: str
+) -> tuple[str, str, bytes]:
+    """Bind one non-empty prospective byte value to its SHA-256 digest."""
+
+    encoded = _string(encoded_value, f"{label}_b64")
+    raw = _base64_bytes(encoded, f"{label}_b64")
+    if not raw:
+        raise ShadowRefused(f"{label}_b64 must not be empty")
+    digest = _sha(digest_value, f"{label}_sha256")
+    if digest != hashlib.sha256(raw).hexdigest():
+        raise ShadowRefused(f"{label}_sha256 does not bind {label}_b64")
+    return encoded, digest, raw
+
+
+def _canonical_json_object(raw: bytes, label: str) -> dict[str, object]:
+    """Decode exactly one canonical JSON object carried as inert evidence."""
+
+    try:
+        text = raw.decode("utf-8", errors="strict")
+        parsed = load_json_strict(io.StringIO(text))
+    except (ShadowRefused, UnicodeError) as error:
+        raise ShadowRefused(f"{label} is not canonical JSON") from error
+    if not isinstance(parsed, Mapping):
+        raise ShadowRefused(f"{label} must encode a JSON object")
+    canonical = _mapping_copy(parsed, label)
+    if canonical_json_bytes(canonical) != raw:
+        raise ShadowRefused(f"{label} does not encode canonical JSON")
+    return canonical
+
+
+def _safe_repository_path(value: object, label: str) -> str:
+    """Accept one canonical, non-Git, repository-relative seed path."""
+
+    raw = _string(value, label)
+    if (
+        "\\" in raw
+        or ":" in raw
+        or any(ord(character) < 32 or ord(character) == 127 for character in raw)
+    ):
+        raise ShadowRefused(f"{label} is not a safe repository-relative path")
+    candidate = PurePosixPath(raw)
+    if (
+        candidate.is_absolute()
+        or not candidate.parts
+        or any(part in {"", ".", "..", ".git"} for part in candidate.parts)
+    ):
+        raise ShadowRefused(f"{label} is not a safe repository-relative path")
+    canonical = candidate.as_posix()
+    if canonical != raw:
+        raise ShadowRefused(f"{label} is not a canonical repository-relative path")
+    return canonical
+
+
+def _validate_seed_manifest(raw: bytes) -> dict[str, object]:
+    """Parse the deterministic, replayable staged-index seed grammar.
+
+    A bare byte blob cannot tell a fresh verifier which HEAD blob it is meant
+    to replace.  This manifest is intentionally small and inert: each ordered
+    entry names a safe existing path, the SHA-256 of the exact HEAD bytes it
+    expects, and the exact replacement bytes.  The protected verifier reads
+    those HEAD blobs, calls :func:`apply_seed_manifest`, stages the returned
+    bytes, and recomputes the index tree.  This helper never writes a file or
+    consults a repository, so it cannot launder a post-result tree.
+    """
+
+    manifest = _canonical_json_object(raw, "declaration.seed_b64")
+    data = _object(manifest, "declaration.seed_manifest", ("schema", "entries"))
+    if data["schema"] != SEED_SCHEMA:
+        raise ShadowRefused(f"declaration.seed_manifest.schema must be {SEED_SCHEMA!r}")
+    entries_value = data["entries"]
+    if type(entries_value) is not list or not entries_value:
+        raise ShadowRefused(
+            "declaration.seed_manifest.entries must be a non-empty list"
+        )
+    entries: list[dict[str, object]] = []
+    previous_path: str | None = None
+    for index, raw_entry in enumerate(entries_value):
+        entry = _object(
+            raw_entry,
+            f"declaration.seed_manifest.entries[{index}]",
+            ("path", "action", "expected_base_sha256", "staged_b64", "staged_sha256"),
+        )
+        path = _safe_repository_path(
+            entry["path"], f"declaration.seed_manifest.entries[{index}].path"
+        )
+        if previous_path is not None and path <= previous_path:
+            raise ShadowRefused(
+                "declaration.seed_manifest.entries must be strictly ordered by path"
+            )
+        previous_path = path
+        action = _string(
+            entry["action"], f"declaration.seed_manifest.entries[{index}].action"
+        )
+        if action not in SEED_ACTIONS:
+            raise ShadowRefused(
+                f"declaration.seed_manifest.entries[{index}].action is not closed"
+            )
+        expected_base = _sha(
+            entry["expected_base_sha256"],
+            f"declaration.seed_manifest.entries[{index}].expected_base_sha256",
+        )
+        staged_b64 = _string(
+            entry["staged_b64"],
+            f"declaration.seed_manifest.entries[{index}].staged_b64",
+        )
+        staged = _base64_bytes(
+            staged_b64, f"declaration.seed_manifest.entries[{index}].staged_b64"
+        )
+        staged_sha = _sha(
+            entry["staged_sha256"],
+            f"declaration.seed_manifest.entries[{index}].staged_sha256",
+        )
+        if staged_sha != hashlib.sha256(staged).hexdigest():
+            raise ShadowRefused(
+                f"declaration.seed_manifest.entries[{index}].staged_sha256 does not bind staged_b64"
+            )
+        if expected_base == staged_sha:
+            raise ShadowRefused(
+                f"declaration.seed_manifest.entries[{index}] does not describe a staged change"
+            )
+        entries.append(
+            {
+                "path": path,
+                "action": action,
+                "expected_base_sha256": expected_base,
+                "staged_b64": staged_b64,
+                "staged_sha256": staged_sha,
+            }
+        )
+    return {"schema": SEED_SCHEMA, "entries": entries}
+
+
+def apply_seed_manifest(
+    seed_raw: bytes, head_files: Mapping[str, bytes]
+) -> dict[str, bytes]:
+    """Apply a validated seed to supplied report-HEAD bytes without I/O.
+
+    The fresh protected verifier owns the Git reader and index writer.  It
+    passes the report-HEAD blobs here; a missing path or wrong expected base is
+    a hard refusal, not a best-effort patch.  Returning a new mapping makes the
+    replay rule unit-testable without inventing a repository state store.
+    """
+
+    manifest = _validate_seed_manifest(seed_raw)
+    entries = manifest["entries"]
+    if type(entries) is not list:
+        raise ShadowRefused("seed manifest entries are malformed")
+    applied: dict[str, bytes] = {}
+    for index, entry_value in enumerate(entries):
+        if not isinstance(entry_value, Mapping):
+            raise ShadowRefused("seed manifest entry is malformed")
+        path = entry_value.get("path")
+        expected_base = entry_value.get("expected_base_sha256")
+        staged_b64 = entry_value.get("staged_b64")
+        if (
+            type(path) is not str
+            or type(expected_base) is not str
+            or type(staged_b64) is not str
+        ):
+            raise ShadowRefused("seed manifest entry is malformed")
+        base = head_files.get(path)
+        if type(base) is not bytes:
+            raise ShadowRefused(
+                f"seed manifest entry {index} cannot read its expected report-HEAD path"
+            )
+        if hashlib.sha256(base).hexdigest() != expected_base:
+            raise ShadowRefused(
+                f"seed manifest entry {index} expected_base_sha256 does not bind supplied HEAD bytes"
+            )
+        applied[path] = _base64_bytes(
+            staged_b64, f"seed manifest entry {index}.staged_b64"
+        )
+    return applied
+
+
 def _validate_route(value: object, scenario: ShadowScenario) -> dict[str, object]:
     route = _object(value, "declaration.route", ("control", "candidate", "sha256"))
     control = _identifier(route["control"], "declaration.route.control")
@@ -351,8 +674,14 @@ def _validate_output_fact(value: object, label: str) -> dict[str, str]:
         label,
         ("raw_b64", "raw_sha256", "normalized_b64", "normalized_sha256"),
     )
-    raw = _base64_bytes(fact["raw_b64"], f"{label}.raw_b64")
-    normalized = _base64_bytes(fact["normalized_b64"], f"{label}.normalized_b64")
+    raw_b64 = fact["raw_b64"]
+    normalized_b64 = fact["normalized_b64"]
+    if type(raw_b64) is not str:
+        raise ShadowRefused(f"{label}.raw_b64 must be base64 text")
+    if type(normalized_b64) is not str:
+        raise ShadowRefused(f"{label}.normalized_b64 must be base64 text")
+    raw = _base64_bytes(raw_b64, f"{label}.raw_b64")
+    normalized = _base64_bytes(normalized_b64, f"{label}.normalized_b64")
     raw_digest = _sha(fact["raw_sha256"], f"{label}.raw_sha256")
     normalized_digest = _sha(fact["normalized_sha256"], f"{label}.normalized_sha256")
     if raw_digest != hashlib.sha256(raw).hexdigest():
@@ -362,9 +691,9 @@ def _validate_output_fact(value: object, label: str) -> dict[str, str]:
     if normalized_digest != hashlib.sha256(normalized).hexdigest():
         raise ShadowRefused(f"{label}.normalized_sha256 does not match normalized_b64")
     return {
-        "raw_b64": fact["raw_b64"],  # type: ignore[dict-item]
+        "raw_b64": raw_b64,
         "raw_sha256": raw_digest,
-        "normalized_b64": fact["normalized_b64"],  # type: ignore[dict-item]
+        "normalized_b64": normalized_b64,
         "normalized_sha256": normalized_digest,
     }
 
@@ -374,7 +703,8 @@ def _validate_semantic_parity(
 ) -> dict[str, str]:
     """Bind a canonical, non-executable semantic comparison fact to one arm."""
 
-    raw = _base64_bytes(canonical_b64, f"{label}.semantic_parity_b64")
+    encoded = _string(canonical_b64, f"{label}.semantic_parity_b64")
+    raw = _base64_bytes(encoded, f"{label}.semantic_parity_b64")
     try:
         text = raw.decode("utf-8", errors="strict")
         parsed = load_json_strict(io.StringIO(text))
@@ -394,8 +724,93 @@ def _validate_semantic_parity(
             f"{label}.semantic_parity_sha256 does not bind semantic_parity_b64"
         )
     return {
-        "semantic_parity_b64": canonical_b64,  # type: ignore[dict-item]
+        "semantic_parity_b64": encoded,
         "semantic_parity_sha256": digest,
+    }
+
+
+def _validate_primary_metric(
+    value: object, scenario: ShadowScenario
+) -> dict[str, object]:
+    """Require the one metric/extractor pair owned by this V3 scenario."""
+
+    metric = _object(
+        value,
+        "declaration.primary_metric",
+        ("id", "evidence_extractor", "noise", "strictly_lower"),
+    )
+    expected_id, expected_extractor = PRIMARY_METRIC_SPECS[scenario]
+    metric_id = _string(metric["id"], "declaration.primary_metric.id")
+    extractor = _string(
+        metric["evidence_extractor"],
+        "declaration.primary_metric.evidence_extractor",
+    )
+    if (metric_id, extractor) != (expected_id, expected_extractor):
+        raise ShadowRefused(
+            "declaration.primary_metric is not the closed metric/extractor pair "
+            "for its V3 scenario"
+        )
+    noise = _integer(metric["noise"], "declaration.primary_metric.noise")
+    if (
+        _strict_boolean(
+            metric["strictly_lower"],
+            "declaration.primary_metric.strictly_lower",
+        )
+        is not True
+    ):
+        raise ShadowRefused("declaration.primary_metric.strictly_lower must be true")
+    return {
+        "id": metric_id,
+        "evidence_extractor": extractor,
+        "noise": noise,
+        "strictly_lower": True,
+    }
+
+
+def _validate_primary_evidence(
+    value: object,
+    label: str,
+    primary_metric: Mapping[str, object],
+    *,
+    raw_sha256: str,
+    extracted_value: int,
+) -> dict[str, object]:
+    """Bind the declared number to code-extracted, raw stdout evidence only.
+
+    ``primary_evidence`` is deliberately a small receipt, not another JSON
+    payload that can assert its own value.  The authoritative number comes from
+    the scenario-specific extractor applied to ``result.stdout.raw_b64``; this
+    receipt can only name that exact raw stream and repeat its extracted value.
+    """
+
+    evidence = _object(
+        value,
+        label,
+        ("id", "evidence_extractor", "value", "raw_sha256"),
+    )
+    metric_id = _string(evidence["id"], f"{label}.id")
+    extractor = _string(evidence["evidence_extractor"], f"{label}.evidence_extractor")
+    expected_id = primary_metric.get("id")
+    expected_extractor = primary_metric.get("evidence_extractor")
+    if (metric_id, extractor) != (expected_id, expected_extractor):
+        raise ShadowRefused(
+            f"{label} does not match the declaration's closed primary metric"
+        )
+    measured = _integer(evidence["value"], f"{label}.value")
+    observed_raw_sha = _sha(evidence["raw_sha256"], f"{label}.raw_sha256")
+    if observed_raw_sha != raw_sha256:
+        raise ShadowRefused(
+            f"{label}.raw_sha256 does not bind result.stdout.raw_sha256"
+        )
+    if measured != extracted_value:
+        raise ShadowRefused(
+            f"{label}.value does not match the code-extracted raw evidence"
+        )
+    return {
+        "id": metric_id,
+        "evidence_extractor": extractor,
+        "value": measured,
+        "raw_sha256": observed_raw_sha,
     }
 
 
@@ -413,6 +828,34 @@ def _validate_result(value: object, label: str) -> dict[str, object]:
     if digest != result_sha256(canonical):
         raise ShadowRefused(f"{label}.result_sha256 does not bind the result")
     return {**canonical, "result_sha256": digest}
+
+
+def _validate_memo_semantic_stdout(
+    encoded_value: object,
+    digest_value: object,
+    ordinary: str,
+    label: str,
+) -> dict[str, str]:
+    """Bind memo parity after removing exactly one real parser-count record.
+
+    The raw observer record remains in the arm's stdout provenance. The shared
+    guard splitter rejects a missing, duplicate, lookalike, or malformed record
+    before we compare the remaining normalized stdout bytes.
+    """
+
+    expected = normalize_output(ordinary.encode("utf-8"))
+    encoded = _string(encoded_value, f"{label}.semantic_stdout_b64")
+    actual = _base64_bytes(encoded, f"{label}.semantic_stdout_b64")
+    digest = _sha(digest_value, f"{label}.semantic_stdout_sha256")
+    if actual != expected:
+        raise ShadowRefused(
+            f"{label}.semantic_stdout_b64 is not normalized observer-stripped stdout"
+        )
+    if digest != hashlib.sha256(actual).hexdigest():
+        raise ShadowRefused(
+            f"{label}.semantic_stdout_sha256 does not bind semantic_stdout_b64"
+        )
+    return {"semantic_stdout_b64": encoded, "semantic_stdout_sha256": digest}
 
 
 def _validate_gate_facts(
@@ -446,6 +889,803 @@ def _validate_gate_facts(
     return {"ids": ids, "ids_sha256": digest, "launched": launched}
 
 
+def _result_stdout_raw(result: Mapping[str, object], label: str) -> tuple[bytes, str]:
+    """Return the already-digested raw stdout bytes from one validated arm."""
+
+    stdout = result.get("stdout")
+    if not isinstance(stdout, Mapping):
+        raise ShadowRefused(f"{label}.result.stdout binding is malformed")
+    raw_b64 = _string(stdout.get("raw_b64"), f"{label}.result.stdout.raw_b64")
+    raw_sha = _sha(stdout.get("raw_sha256"), f"{label}.result.stdout.raw_sha256")
+    raw = _base64_bytes(raw_b64, f"{label}.result.stdout.raw_b64")
+    if hashlib.sha256(raw).hexdigest() != raw_sha:
+        raise ShadowRefused(f"{label}.result.stdout raw binding is malformed")
+    return raw, raw_sha
+
+
+def _canonical_stdout_json(raw: bytes, label: str) -> dict[str, object]:
+    """Parse exactly one canonical JSON object printed by a closed producer."""
+
+    normalized = normalize_output(raw)
+    if not normalized.endswith(b"\n") or normalized.count(b"\n") != 1:
+        raise ShadowRefused(f"{label}.result.stdout is not one canonical JSON line")
+    body = normalized[:-1]
+    payload = _canonical_json_object(body, f"{label}.result.stdout")
+    if canonical_json_bytes(payload) != body:
+        raise ShadowRefused(f"{label}.result.stdout is not canonical producer JSON")
+    return payload
+
+
+def _mapping_string_list(value: object, label: str) -> list[str]:
+    if type(value) is not list:
+        raise ShadowRefused(f"{label} must be a JSON list")
+    return [_string(item, f"{label}[{index}]") for index, item in enumerate(value)]
+
+
+def _extract_memo_parser_calls(
+    result: Mapping[str, object], label: str
+) -> tuple[int, str]:
+    raw, _ = _result_stdout_raw(result, label)
+    try:
+        ordinary, parser_calls = split_optimization_observer_output(
+            raw.decode("utf-8", errors="strict")
+        )
+    except (UnicodeError, ValueError, RuntimeError) as error:
+        raise ShadowRefused(
+            f"{label}.result.stdout has a malformed memo observer record"
+        ) from error
+    return parser_calls, ordinary
+
+
+def _extract_role_gate_actions(
+    result: Mapping[str, object], gates: Mapping[str, object], label: str
+) -> int:
+    """Read actual dispatcher output instead of trusting a caller count."""
+
+    raw, _ = _result_stdout_raw(result, label)
+    try:
+        _ordinary, transcript = split_executed_gate_observer_output(
+            raw.decode("utf-8", errors="strict")
+        )
+    except (UnicodeError, ValueError, RuntimeError) as error:
+        raise ShadowRefused(
+            f"{label}.result.stdout has a malformed executed-gate observer record"
+        ) from error
+    declared_ids = gates.get("ids")
+    declared_launched = gates.get("launched")
+    if type(declared_ids) is not list or type(declared_launched) is not int:
+        raise ShadowRefused(f"{label}.gate_facts binding is malformed")
+    observed_ids = [str(gate) for gate in transcript.gate_ids]
+    if observed_ids != declared_ids or transcript.launched != declared_launched:
+        raise ShadowRefused(
+            f"{label}.result.stdout observer does not match executed gate facts"
+        )
+    exit_code = result.get("exit_code")
+    if type(exit_code) is not int or not transcript.exit_codes:
+        raise ShadowRefused(f"{label}.result exit binding is malformed")
+    if transcript.exit_codes[-1] != exit_code:
+        raise ShadowRefused(
+            f"{label}.result.stdout observer does not match the dispatcher exit"
+        )
+    return transcript.launched
+
+
+def _extract_transport_bytes(
+    result: Mapping[str, object], route: str, head: str, label: str
+) -> int:
+    """Derive transport bytes from the canonical context-packet manifest."""
+
+    raw, _ = _result_stdout_raw(result, label)
+    payload = _canonical_stdout_json(raw, label)
+    common = {
+        "schema_version",
+        "requested_route",
+        "route",
+        "decision",
+        "source_kind",
+        "commit",
+        "requests",
+        "protocol",
+        "recovery_contract",
+        "full_read_paths",
+        "protected_reopen_paths",
+        "transport_bytes",
+        "reasons",
+    }
+    candidate = route == SCENARIO_ROUTES[ShadowScenario.COMPACT_TRANSPORT][1]
+    expected_keys = common | ({"packet", "packet_sha256"} if candidate else set())
+    if set(payload) != expected_keys:
+        raise ShadowRefused(f"{label}.result.stdout is not a transport manifest")
+    if (
+        payload["schema_version"] != TRANSPORT_SCHEMA_VERSION
+        or payload["route"] != route
+        or payload["requested_route"] != route
+        or payload["source_kind"] != TRANSPORT_SOURCE_KIND
+        or payload["commit"] != head
+        or payload["recovery_contract"] != TRANSPORT_RECOVERY_CONTRACT
+    ):
+        raise ShadowRefused(f"{label}.result.stdout transport bindings are malformed")
+    if payload["decision"] != ("packet" if candidate else "full-prefix"):
+        raise ShadowRefused(f"{label}.result.stdout transport decision is not closed")
+    requests = _mapping_string_list(
+        payload["requests"], f"{label}.result.stdout.requests"
+    )
+    if not requests or len(requests) != len(set(requests)):
+        raise ShadowRefused(f"{label}.result.stdout transport requests are malformed")
+    full_paths = _mapping_string_list(
+        payload["full_read_paths"], f"{label}.result.stdout.full_read_paths"
+    )
+    if not full_paths or full_paths != sorted(set(full_paths)):
+        raise ShadowRefused(f"{label}.result.stdout full-read paths are malformed")
+    for index, path in enumerate(full_paths):
+        _safe_repository_path(path, f"{label}.result.stdout.full_read_paths[{index}]")
+    if payload["protected_reopen_paths"] != full_paths:
+        raise ShadowRefused(
+            f"{label}.result.stdout does not retain protected reopen paths"
+        )
+    protocol = _object(
+        payload["protocol"],
+        f"{label}.result.stdout.protocol",
+        (
+            "path",
+            "sha256",
+            "stable_prefix_sha256",
+            "stable_prefix_bytes",
+            "full_prefix_sha256",
+            "full_prefix_bytes",
+        ),
+    )
+    if protocol["path"] != TRANSPORT_PROTOCOL_PATH:
+        raise ShadowRefused(f"{label}.result.stdout protocol path is not closed")
+    for name in ("sha256", "stable_prefix_sha256", "full_prefix_sha256"):
+        _sha(protocol[name], f"{label}.result.stdout.protocol.{name}")
+    stable_prefix = _integer(
+        protocol["stable_prefix_bytes"],
+        f"{label}.result.stdout.protocol.stable_prefix_bytes",
+    )
+    full_prefix = _integer(
+        protocol["full_prefix_bytes"],
+        f"{label}.result.stdout.protocol.full_prefix_bytes",
+    )
+    transport = _object(
+        payload["transport_bytes"],
+        f"{label}.result.stdout.transport_bytes",
+        (
+            "full_prefix",
+            "complete_originals",
+            "control_total",
+            "stable_prefix",
+            "packet",
+            "verification_input",
+            "candidate_total",
+        ),
+    )
+    full_prefix_bytes = _integer(
+        transport["full_prefix"], f"{label}.result.stdout.transport_bytes.full_prefix"
+    )
+    originals = _integer(
+        transport["complete_originals"],
+        f"{label}.result.stdout.transport_bytes.complete_originals",
+    )
+    control_total = _integer(
+        transport["control_total"],
+        f"{label}.result.stdout.transport_bytes.control_total",
+    )
+    stable_prefix_bytes = _integer(
+        transport["stable_prefix"],
+        f"{label}.result.stdout.transport_bytes.stable_prefix",
+    )
+    packet_bytes = _integer(
+        transport["packet"], f"{label}.result.stdout.transport_bytes.packet"
+    )
+    verification_bytes = _integer(
+        transport["verification_input"],
+        f"{label}.result.stdout.transport_bytes.verification_input",
+    )
+    if (
+        full_prefix_bytes != full_prefix
+        or stable_prefix_bytes != stable_prefix
+        or control_total != full_prefix_bytes + originals
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout transport byte accounting is malformed"
+        )
+    if not candidate:
+        if (
+            packet_bytes != 0
+            or verification_bytes != 0
+            or transport["candidate_total"] is not None
+        ):
+            raise ShadowRefused(
+                f"{label}.result.stdout full transport bytes are malformed"
+            )
+        return control_total
+    packet = _mapping_copy(payload["packet"], f"{label}.result.stdout.packet")
+    packet_sha = _sha(payload["packet_sha256"], f"{label}.result.stdout.packet_sha256")
+    canonical_packet = canonical_json_bytes(packet)
+    if packet_sha != hashlib.sha256(canonical_packet).hexdigest():
+        raise ShadowRefused(f"{label}.result.stdout packet_sha256 does not bind packet")
+    if (
+        packet.get("schema_version") != TRANSPORT_SCHEMA_VERSION
+        or packet.get("decision") != "packet"
+        or packet.get("commit") != head
+        or packet_bytes != len(canonical_packet)
+        or verification_bytes != packet_bytes
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout compact packet accounting is malformed"
+        )
+    candidate_total = _integer(
+        transport["candidate_total"],
+        f"{label}.result.stdout.transport_bytes.candidate_total",
+    )
+    if candidate_total != stable_prefix_bytes + 2 * packet_bytes:
+        raise ShadowRefused(
+            f"{label}.result.stdout candidate transport byte accounting is malformed"
+        )
+    return candidate_total
+
+
+def _extract_grouped_probe_actions(
+    result: Mapping[str, object], route: str, label: str
+) -> int:
+    """Derive action count from one canonical ``probe_runner --json`` payload."""
+
+    raw, _ = _result_stdout_raw(result, label)
+    payload = _canonical_stdout_json(raw, label)
+    expected_keys = {
+        "schema_version",
+        "mode",
+        "errors",
+        "plan_errors",
+        "selection",
+        "plan",
+        "pre_run_action_plan",
+        "economics",
+        "counters",
+        "groups",
+        "results",
+        "fail_stop",
+        "duration",
+        "success",
+    }
+    if set(payload) != expected_keys or payload["schema_version"] != 1:
+        raise ShadowRefused(f"{label}.result.stdout is not a probe-runner JSON payload")
+    candidate = route == SCENARIO_ROUTES[ShadowScenario.GROUPED_PROBES][1]
+    expected_mode = "grouped" if candidate else "full-singleton"
+    if payload["mode"] != expected_mode:
+        raise ShadowRefused(f"{label}.result.stdout probe mode does not bind its route")
+    selection = _object(
+        payload["selection"],
+        f"{label}.result.stdout.selection",
+        (
+            "schema_version",
+            "requested_route",
+            "selected_route",
+            "reason",
+            "input_sha256",
+            "evidence_plan_sha256",
+            "sha256",
+        ),
+    )
+    if (
+        selection["schema_version"] != GROUPING_SELECTION_SCHEMA_VERSION
+        or selection["selected_route"] != route
+        or selection["requested_route"] != (route if candidate else None)
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout probe selection does not bind route"
+        )
+    for name in ("input_sha256", "sha256"):
+        _sha(selection[name], f"{label}.result.stdout.selection.{name}")
+    evidence_plan_sha = selection["evidence_plan_sha256"]
+    if evidence_plan_sha is not None:
+        _sha(evidence_plan_sha, f"{label}.result.stdout.selection.evidence_plan_sha256")
+    selection_without_sha = dict(selection)
+    declared_selection_sha = selection_without_sha.pop("sha256")
+    if declared_selection_sha != sha256_json(selection_without_sha):
+        raise ShadowRefused(f"{label}.result.stdout selection hash is malformed")
+    counters = _object(
+        payload["counters"],
+        f"{label}.result.stdout.counters",
+        (
+            "groups_planned",
+            "groups_started",
+            "groups_matched",
+            "groups_skipped",
+            "baselines_measured",
+            "baselines_inherited",
+            "baseline_actions",
+            "mutation_actions",
+            "command_actions",
+            "restorations_verified",
+        ),
+    )
+    for name in counters:
+        _integer(counters[name], f"{label}.result.stdout.counters.{name}")
+    actions = _integer(
+        counters["command_actions"], f"{label}.result.stdout.counters.command_actions"
+    )
+    if actions != (
+        _integer(
+            counters["baseline_actions"],
+            f"{label}.result.stdout.counters.baseline_actions",
+        )
+        + _integer(
+            counters["mutation_actions"],
+            f"{label}.result.stdout.counters.mutation_actions",
+        )
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout probe action accounting is malformed"
+        )
+    economics = _mapping_copy(payload["economics"], f"{label}.result.stdout.economics")
+    if economics.get("observed_command_actions") != actions:
+        raise ShadowRefused(f"{label}.result.stdout economics does not bind actions")
+    return actions
+
+
+def _extract_review_route_bytes(
+    result: Mapping[str, object],
+    scenario: ShadowScenario,
+    route: str,
+    head: str,
+    label: str,
+) -> tuple[int, str, str]:
+    """Extract one review arm's all-in delivery bytes from its raw planner receipt.
+
+    Source fan-out (`route_bytes`) alone is intentionally insufficient.  The
+    shared planner now emits canonical grouped briefs, the full delivery input
+    and digest, and one route-specific all-in receipt.  A full arm owns only
+    its control total; a routed candidate owns only its candidate total plus
+    the fixed-point size of that candidate planner stdout.  The caller compares
+    the returned input and source-inventory digests between arms, so a
+    convenient candidate receipt can never double as the control observation
+    or measure a different source snapshot.
+    """
+
+    raw, _ = _result_stdout_raw(result, label)
+    payload = _canonical_stdout_json(raw, label)
+    if raw != canonical_json_bytes(payload) + b"\n":
+        raise ShadowRefused(
+            f"{label}.result.stdout requires exact canonical review planner bytes"
+        )
+    expected_keys = {
+        "briefs",
+        "consumer",
+        "decision",
+        "delivery_bytes",
+        "delivery_input",
+        "delivery_input_sha256",
+        "expected_head",
+        "observed_head",
+        "protected_reopen",
+        "reasons",
+        "requested_route",
+        "route_bytes",
+        "routes",
+        "schema",
+        "selected_route",
+    }
+    if set(payload) != expected_keys:
+        raise ShadowRefused(
+            f"{label}.result.stdout requires the generalized all-in review delivery receipt; "
+            "legacy route_bytes-only output is blocked"
+        )
+    consumer = REVIEW_CONSUMERS.get(scenario)
+    candidate = route == SCENARIO_ROUTES[scenario][1]
+    if (
+        consumer is None
+        or payload["schema"] != REVIEW_ROUTE_SCHEMA
+        or payload["consumer"] != consumer
+        or payload["requested_route"] != route
+        or payload["selected_route"] != route
+        or payload["expected_head"] != head
+        or payload["observed_head"] != head
+        or payload["decision"] != ("routed" if candidate else "full")
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout review route bindings are malformed"
+        )
+
+    routes = payload["routes"]
+    if type(routes) is not list or not routes:
+        raise ShadowRefused(f"{label}.result.stdout review routes are malformed")
+    route_paths: list[str] = []
+    sources: dict[str, tuple[int, str, tuple[str, ...]]] = {}
+    bytes_by_cluster = dict.fromkeys(REVIEW_CLUSTERS, 0)
+    for index, raw_route in enumerate(routes):
+        route_row = _object(
+            raw_route,
+            f"{label}.result.stdout.routes[{index}]",
+            ("byte_count", "clusters", "path", "sha256"),
+        )
+        path = _safe_repository_path(
+            route_row["path"], f"{label}.result.stdout.routes[{index}].path"
+        )
+        if route_paths and path <= route_paths[-1]:
+            raise ShadowRefused(f"{label}.result.stdout review paths are not ordered")
+        size = _integer(
+            route_row["byte_count"], f"{label}.result.stdout.routes[{index}].byte_count"
+        )
+        digest = _sha(
+            route_row["sha256"], f"{label}.result.stdout.routes[{index}].sha256"
+        )
+        clusters = _mapping_string_list(
+            route_row["clusters"], f"{label}.result.stdout.routes[{index}].clusters"
+        )
+        expected_clusters = tuple(
+            cluster for cluster in REVIEW_CLUSTERS if cluster in clusters
+        )
+        if (
+            not clusters
+            or len(clusters) != len(set(clusters))
+            or any(cluster not in REVIEW_CLUSTERS for cluster in clusters)
+            or tuple(clusters) != expected_clusters
+        ):
+            raise ShadowRefused(f"{label}.result.stdout review clusters are malformed")
+        route_paths.append(path)
+        sources[path] = (size, digest, tuple(clusters))
+        for cluster in clusters:
+            bytes_by_cluster[cluster] += size
+    source_inventory_sha = sha256_json(
+        [
+            {
+                "byte_count": sources[path][0],
+                "path": path,
+                "sha256": sources[path][1],
+            }
+            for path in route_paths
+        ]
+    )
+    route_bytes = _object(
+        payload["route_bytes"], f"{label}.result.stdout.route_bytes", REVIEW_CLUSTERS
+    )
+    for cluster in REVIEW_CLUSTERS:
+        declared = _integer(
+            route_bytes[cluster], f"{label}.result.stdout.route_bytes.{cluster}"
+        )
+        if declared != bytes_by_cluster[cluster]:
+            raise ShadowRefused(
+                f"{label}.result.stdout route byte accounting is malformed"
+            )
+    reopen = _object(
+        payload["protected_reopen"],
+        f"{label}.result.stdout.protected_reopen",
+        ("bytes", "paths"),
+    )
+    reopen_paths = _mapping_string_list(
+        reopen["paths"], f"{label}.result.stdout.protected_reopen.paths"
+    )
+    reopen_bytes = _integer(
+        reopen["bytes"], f"{label}.result.stdout.protected_reopen.bytes"
+    )
+    if reopen_paths != route_paths or reopen_bytes != sum(
+        source[0] for source in sources.values()
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout protected reopen accounting is malformed"
+        )
+
+    delivery_input = _object(
+        payload["delivery_input"],
+        f"{label}.result.stdout.delivery_input",
+        REVIEW_DELIVERY_INPUT_KEYS,
+    )
+    delivery_input_sha = _sha(
+        payload["delivery_input_sha256"],
+        f"{label}.result.stdout.delivery_input_sha256",
+    )
+    if (
+        delivery_input_sha
+        != hashlib.sha256(canonical_json_bytes(delivery_input)).hexdigest()
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout.delivery_input_sha256 does not bind delivery_input"
+        )
+    prefix_per_brief = _integer(
+        delivery_input["full_prefix_bytes_per_brief"],
+        f"{label}.result.stdout.delivery_input.full_prefix_bytes_per_brief",
+    )
+    control_rows = delivery_input["control_routes"]
+    if type(control_rows) is not list or not control_rows:
+        raise ShadowRefused(
+            f"{label}.result.stdout.delivery_input.control_routes are malformed"
+        )
+    control_paths: list[str] = []
+    for index, raw_control in enumerate(control_rows):
+        control = _object(
+            raw_control,
+            f"{label}.result.stdout.delivery_input.control_routes[{index}]",
+            ("assignments", "path"),
+        )
+        path = _safe_repository_path(
+            control["path"],
+            f"{label}.result.stdout.delivery_input.control_routes[{index}].path",
+        )
+        assignments = _mapping_string_list(
+            control["assignments"],
+            f"{label}.result.stdout.delivery_input.control_routes[{index}].assignments",
+        )
+        if (control_paths and path <= control_paths[-1]) or tuple(
+            assignments
+        ) != REVIEW_CLUSTERS:
+            raise ShadowRefused(
+                f"{label}.result.stdout.delivery_input control routes are not canonical full coverage"
+            )
+        control_paths.append(path)
+    if control_paths != route_paths:
+        raise ShadowRefused(
+            f"{label}.result.stdout.delivery_input control routes do not bind planner paths"
+        )
+
+    raw_briefs = payload["briefs"]
+    if type(raw_briefs) is not list or not raw_briefs:
+        raise ShadowRefused(f"{label}.result.stdout review briefs are malformed")
+    brief_paths: dict[str, tuple[str, ...]] = {}
+    previous_cluster = -1
+    for index, raw_brief in enumerate(raw_briefs):
+        brief = _object(
+            raw_brief,
+            f"{label}.result.stdout.briefs[{index}]",
+            ("cluster", "sources"),
+        )
+        cluster = _string(
+            brief["cluster"], f"{label}.result.stdout.briefs[{index}].cluster"
+        )
+        if cluster not in REVIEW_CLUSTERS:
+            raise ShadowRefused(
+                f"{label}.result.stdout review brief cluster is not closed"
+            )
+        cluster_index = REVIEW_CLUSTERS.index(cluster)
+        if cluster_index <= previous_cluster:
+            raise ShadowRefused(f"{label}.result.stdout review briefs are not ordered")
+        previous_cluster = cluster_index
+        raw_sources = brief["sources"]
+        if type(raw_sources) is not list or not raw_sources:
+            raise ShadowRefused(
+                f"{label}.result.stdout review brief sources are malformed"
+            )
+        paths: list[str] = []
+        for source_index, raw_source in enumerate(raw_sources):
+            source = _object(
+                raw_source,
+                f"{label}.result.stdout.briefs[{index}].sources[{source_index}]",
+                ("path", "sha256"),
+            )
+            path = _safe_repository_path(
+                source["path"],
+                f"{label}.result.stdout.briefs[{index}].sources[{source_index}].path",
+            )
+            digest = _sha(
+                source["sha256"],
+                f"{label}.result.stdout.briefs[{index}].sources[{source_index}].sha256",
+            )
+            bound_source = sources.get(path)
+            if (
+                bound_source is None
+                or digest != bound_source[1]
+                or path in paths
+                or (paths and path <= paths[-1])
+            ):
+                raise ShadowRefused(
+                    f"{label}.result.stdout review brief sources do not bind routes"
+                )
+            paths.append(path)
+        brief_paths[cluster] = tuple(paths)
+    expected_brief_count = 0
+    prompt_bytes = 0
+    for cluster in REVIEW_CLUSTERS:
+        expected_paths = tuple(
+            path for path in route_paths if cluster in sources[path][2]
+        )
+        if expected_paths:
+            expected_brief_count += 1
+            prompt_bytes += sum(sources[path][0] for path in expected_paths)
+            if brief_paths.get(cluster) != expected_paths:
+                raise ShadowRefused(
+                    f"{label}.result.stdout review briefs do not bind route memberships"
+                )
+        elif cluster in brief_paths:
+            raise ShadowRefused(
+                f"{label}.result.stdout review briefs contain an empty cluster"
+            )
+    if len(brief_paths) != expected_brief_count:
+        raise ShadowRefused(f"{label}.result.stdout review brief coverage is malformed")
+
+    receipt = _object(
+        payload["delivery_bytes"],
+        f"{label}.result.stdout.delivery_bytes",
+        REVIEW_CANDIDATE_RECEIPT_KEYS if candidate else REVIEW_FULL_RECEIPT_KEYS,
+    )
+    receipt_prefix = _integer(
+        receipt["full_prefix_bytes_per_brief"],
+        f"{label}.result.stdout.delivery_bytes.full_prefix_bytes_per_brief",
+    )
+    if receipt_prefix != prefix_per_brief:
+        raise ShadowRefused(
+            f"{label}.result.stdout delivery receipt does not bind per-brief prefix"
+        )
+    if candidate:
+        brief_count = _integer(
+            receipt["candidate_brief_count"],
+            f"{label}.result.stdout.delivery_bytes.candidate_brief_count",
+        )
+        prefix = _integer(
+            receipt["candidate_prefix"],
+            f"{label}.result.stdout.delivery_bytes.candidate_prefix",
+        )
+        prompt = _integer(
+            receipt["candidate_prompt"],
+            f"{label}.result.stdout.delivery_bytes.candidate_prompt",
+        )
+        planner_stdout = _integer(
+            receipt["planner_stdout"],
+            f"{label}.result.stdout.delivery_bytes.planner_stdout",
+        )
+        total = _integer(
+            receipt["candidate"], f"{label}.result.stdout.delivery_bytes.candidate"
+        )
+        if (
+            brief_count != expected_brief_count
+            or prefix != prefix_per_brief * brief_count
+            or prompt != prompt_bytes
+            or planner_stdout != len(raw)
+            or total != prefix + prompt + planner_stdout
+        ):
+            raise ShadowRefused(
+                f"{label}.result.stdout candidate all-in delivery accounting is malformed"
+            )
+        return total, delivery_input_sha, source_inventory_sha
+
+    brief_count = _integer(
+        receipt["control_brief_count"],
+        f"{label}.result.stdout.delivery_bytes.control_brief_count",
+    )
+    prefix = _integer(
+        receipt["control_prefix"],
+        f"{label}.result.stdout.delivery_bytes.control_prefix",
+    )
+    prompt = _integer(
+        receipt["control_prompt"],
+        f"{label}.result.stdout.delivery_bytes.control_prompt",
+    )
+    total = _integer(
+        receipt["control"], f"{label}.result.stdout.delivery_bytes.control"
+    )
+    if (
+        brief_count != expected_brief_count
+        or prefix != prefix_per_brief * brief_count
+        or prompt != prompt_bytes
+        or total != prefix + prompt
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout full all-in delivery accounting is malformed"
+        )
+    return total, delivery_input_sha, source_inventory_sha
+
+
+def _node_action_sha256(action: str) -> str:
+    return hashlib.sha256(
+        canonical_json_bytes(list(NODE_FIXED_ACTIONS[action]))
+    ).hexdigest()
+
+
+def _validate_node_action_list(value: object, label: str) -> list[str]:
+    records = value
+    if type(records) is not list:
+        raise ShadowRefused(f"{label} must be a JSON list")
+    ids: list[str] = []
+    for index, raw_record in enumerate(records):
+        record = _object(
+            raw_record,
+            f"{label}[{index}]",
+            ("id", "argv_sha256", "exit_code", "stdout_sha256", "stderr_sha256"),
+        )
+        action = _string(record["id"], f"{label}[{index}].id")
+        if action not in NODE_FIXED_ACTIONS or action in ids:
+            raise ShadowRefused(
+                f"{label}[{index}].id is not a closed unique Node action"
+            )
+        if _sha(
+            record["argv_sha256"], f"{label}[{index}].argv_sha256"
+        ) != _node_action_sha256(action):
+            raise ShadowRefused(
+                f"{label}[{index}].argv_sha256 does not bind fixed Node argv"
+            )
+        if record["exit_code"] != 0:
+            raise ShadowRefused(f"{label}[{index}].exit_code must be zero")
+        _sha(record["stdout_sha256"], f"{label}[{index}].stdout_sha256")
+        _sha(record["stderr_sha256"], f"{label}[{index}].stderr_sha256")
+        ids.append(action)
+    return ids
+
+
+def _extract_node_actions(
+    result: Mapping[str, object], route: str, head: str, index_tree: str, label: str
+) -> int:
+    """Read the fixed future ``node_gate_evidence.py`` stdout schema only."""
+
+    raw, _ = _result_stdout_raw(result, label)
+    payload = _canonical_stdout_json(raw, label)
+    if set(payload) != {
+        "schema",
+        "route",
+        "head",
+        "index_tree",
+        "writer_terminal",
+        "runtime_version",
+        "executed",
+        "reused",
+    }:
+        raise ShadowRefused(f"{label}.result.stdout is not closed Node evidence")
+    if (
+        payload["schema"] != NODE_EVIDENCE_SCHEMA
+        or payload["route"] != route
+        or payload["head"] != head
+        or payload["index_tree"] != index_tree
+        or _strict_boolean(
+            payload["writer_terminal"], f"{label}.result.stdout.writer_terminal"
+        )
+        is not True
+    ):
+        raise ShadowRefused(
+            f"{label}.result.stdout Node evidence bindings are malformed"
+        )
+    _string(payload["runtime_version"], f"{label}.result.stdout.runtime_version")
+    executed = _validate_node_action_list(
+        payload["executed"], f"{label}.result.stdout.executed"
+    )
+    reused = _validate_node_action_list(
+        payload["reused"], f"{label}.result.stdout.reused"
+    )
+    if set(executed) & set(reused) or set(executed) | set(reused) != set(
+        NODE_FIXED_ACTIONS
+    ):
+        raise ShadowRefused(f"{label}.result.stdout Node action coverage is malformed")
+    expected = list(NODE_FIXED_ACTIONS)
+    if executed != [action for action in expected if action in executed] or reused != [
+        action for action in expected if action in reused
+    ]:
+        raise ShadowRefused(f"{label}.result.stdout Node action order is malformed")
+    candidate = route == SCENARIO_ROUTES[ShadowScenario.DETERMINISTIC_NODE_REUSE][1]
+    if (not candidate and (executed != expected or reused)) or (
+        candidate and not reused
+    ):
+        raise ShadowRefused(f"{label}.result.stdout Node route does not bind reuse")
+    return len(executed)
+
+
+def _extract_primary_value(
+    scenario: ShadowScenario,
+    result: Mapping[str, object],
+    gates: Mapping[str, object],
+    route: str,
+    head: str,
+    index_tree: str,
+    label: str,
+) -> tuple[int, str | None, tuple[str, str] | None]:
+    """Dispatch only to the closed producer parser for the selected scenario."""
+
+    if scenario is ShadowScenario.MEMOIZED_READER:
+        value, ordinary = _extract_memo_parser_calls(result, label)
+        return value, ordinary, None
+    if scenario is ShadowScenario.EXECUTED_ROLE_GATE:
+        return _extract_role_gate_actions(result, gates, label), None, None
+    if scenario is ShadowScenario.COMPACT_TRANSPORT:
+        return _extract_transport_bytes(result, route, head, label), None, None
+    if scenario is ShadowScenario.GROUPED_PROBES:
+        return _extract_grouped_probe_actions(result, route, label), None, None
+    if scenario in REVIEW_CONSUMERS:
+        value, delivery_input_sha, source_inventory_sha = _extract_review_route_bytes(
+            result, scenario, route, head, label
+        )
+        return value, None, (delivery_input_sha, source_inventory_sha)
+    if scenario is ShadowScenario.DETERMINISTIC_NODE_REUSE:
+        return _extract_node_actions(result, route, head, index_tree, label), None, None
+    raise ShadowRefused(f"{label} has no closed raw-evidence extractor")
+
+
 def _validate_arm(
     value: object,
     label: str,
@@ -458,27 +1698,32 @@ def _validate_arm(
     index_tree: str,
     seed_sha256: str,
     argv_sha256: str,
+    primary_metric: Mapping[str, object],
 ) -> dict[str, object]:
+    required = [
+        "identity",
+        "route",
+        "argv_sha256",
+        "head",
+        "head_tree",
+        "index_tree",
+        "seed_sha256",
+        "gate_facts",
+        "semantic_parity_b64",
+        "semantic_parity_sha256",
+        "primary_evidence",
+        "started_monotonic_ns",
+        "ended_monotonic_ns",
+        "result",
+        "counters",
+        "costs",
+    ]
+    if scenario is ShadowScenario.MEMOIZED_READER:
+        required.extend(("semantic_stdout_b64", "semantic_stdout_sha256"))
     arm = _object(
         value,
         label,
-        (
-            "identity",
-            "route",
-            "argv_sha256",
-            "head",
-            "head_tree",
-            "index_tree",
-            "seed_sha256",
-            "gate_facts",
-            "semantic_parity_b64",
-            "semantic_parity_sha256",
-            "started_monotonic_ns",
-            "ended_monotonic_ns",
-            "result",
-            "counters",
-            "costs",
-        ),
+        tuple(required),
     )
     if arm["identity"] != identity:
         raise ShadowRefused(f"{label}.identity must be {identity!r}")
@@ -494,7 +1739,7 @@ def _validate_arm(
         ("seed_sha256", seed_sha256),
     ):
         if arm[field] != expected:
-            raise ShadowRefused(f"{label}.{field} does not match its declaration")
+            raise ShadowRefused(f"{label}.{field} does not match its observation")
     gates = _validate_gate_facts(arm["gate_facts"], f"{label}.gate_facts", scenario)
     semantic_parity = _validate_semantic_parity(
         arm["semantic_parity_b64"],
@@ -506,6 +1751,33 @@ def _validate_arm(
     if ended < started:
         raise ShadowRefused(f"{label}.ended_monotonic_ns precedes its start")
     result = _validate_result(arm["result"], f"{label}.result")
+    extracted_value, memo_ordinary, review_receipt_bindings = _extract_primary_value(
+        scenario,
+        result,
+        gates,
+        route,
+        head,
+        index_tree,
+        label,
+    )
+    _raw_stdout, raw_stdout_sha = _result_stdout_raw(result, label)
+    primary_evidence = _validate_primary_evidence(
+        arm["primary_evidence"],
+        f"{label}.primary_evidence",
+        primary_metric,
+        raw_sha256=raw_stdout_sha,
+        extracted_value=extracted_value,
+    )
+    memo_stdout: dict[str, str] = {}
+    if scenario is ShadowScenario.MEMOIZED_READER:
+        if memo_ordinary is None:
+            raise ShadowRefused(f"{label}.memo raw-evidence extractor is malformed")
+        memo_stdout = _validate_memo_semantic_stdout(
+            arm["semantic_stdout_b64"],
+            arm["semantic_stdout_sha256"],
+            memo_ordinary,
+            label,
+        )
     counters = _validate_counters(arm["counters"], f"{label}.counters")
     costs = _validate_dimension_map(arm["costs"], f"{label}.costs")
     wall_clock = costs["wall_clock_ns"]
@@ -513,7 +1785,7 @@ def _validate_arm(
         raise ShadowRefused(
             f"{label}.costs.wall_clock_ns must equal its monotonic interval"
         )
-    return {
+    validated = {
         "identity": identity,
         "route": route,
         "argv_sha256": argv_digest,
@@ -523,12 +1795,23 @@ def _validate_arm(
         "seed_sha256": seed_sha256,
         "gate_facts": gates,
         **semantic_parity,
+        "primary_evidence": primary_evidence,
+        **memo_stdout,
         "started_monotonic_ns": started,
         "ended_monotonic_ns": ended,
         "result": result,
         "counters": counters,
         "costs": costs,
     }
+    if scenario in REVIEW_CONSUMERS:
+        if review_receipt_bindings is None:
+            raise ShadowRefused(f"{label}.review raw-evidence extractor is malformed")
+        delivery_input_sha, source_inventory_sha = review_receipt_bindings
+        validated["_review_delivery_input_sha256"] = delivery_input_sha
+        validated["_review_source_inventory_sha256"] = source_inventory_sha
+    elif review_receipt_bindings is not None:
+        raise ShadowRefused(f"{label}.unexpected review delivery input binding")
+    return validated
 
 
 def _validate_cleanup(value: object) -> dict[str, object]:
@@ -604,17 +1887,16 @@ def _validate_declaration(value: object, scenario: ShadowScenario) -> dict[str, 
             "phase",
             "shadow_id",
             "revision",
-            "route",
-            "head",
-            "head_tree",
-            "index_tree",
+            "source_b64",
+            "source_sha256",
+            "assertion_b64",
+            "assertion_sha256",
+            "seed_b64",
             "seed_sha256",
-            "base_clean_before_seed",
-            "base_detached",
+            "route",
             "argv_sha256",
-            "primary_dimension",
+            "primary_metric",
             "tolerances",
-            "noise",
             "one_shadow",
             "declared_monotonic_ns",
             "declaration_sha256",
@@ -624,50 +1906,24 @@ def _validate_declaration(value: object, scenario: ShadowScenario) -> dict[str, 
         raise ShadowRefused("declaration.phase must be 'prospective'")
     shadow_id = _identifier(declaration["shadow_id"], "declaration.shadow_id")
     revision = _identifier(declaration["revision"], "declaration.revision")
-    route = _validate_route(declaration["route"], scenario)
-    head = _sha(declaration["head"], "declaration.head", git_object=True)
-    # ``head_tree`` is the clean detached checkout before the seeded defect;
-    # ``index_tree`` is the deliberately staged same-defect input.  They are
-    # both identity bindings, not an equality assertion: requiring equality
-    # would make the only permitted guide-shaped staged seed impossible.
-    head_tree = _sha(declaration["head_tree"], "declaration.head_tree", git_object=True)
-    index_tree = _sha(
-        declaration["index_tree"], "declaration.index_tree", git_object=True
+    source_b64, source_sha256, _ = _validate_frozen_bytes(
+        declaration["source_b64"], declaration["source_sha256"], "declaration.source"
     )
-    if index_tree == head_tree:
-        raise ShadowRefused(
-            "declaration.index_tree must bind the staged seed, not the clean head_tree"
-        )
-    seed = _sha(declaration["seed_sha256"], "declaration.seed_sha256")
-    if (
-        _strict_boolean(
-            declaration["base_clean_before_seed"],
-            "declaration.base_clean_before_seed",
-        )
-        is not True
-    ):
-        raise ShadowRefused("declaration.base_clean_before_seed must be true")
-    if (
-        _strict_boolean(declaration["base_detached"], "declaration.base_detached")
-        is not True
-    ):
-        raise ShadowRefused("declaration.base_detached must be true")
+    assertion_b64, assertion_sha256, _ = _validate_frozen_bytes(
+        declaration["assertion_b64"],
+        declaration["assertion_sha256"],
+        "declaration.assertion",
+    )
+    seed_b64, seed_sha256, seed_raw = _validate_frozen_bytes(
+        declaration["seed_b64"], declaration["seed_sha256"], "declaration.seed"
+    )
+    _validate_seed_manifest(seed_raw)
+    route = _validate_route(declaration["route"], scenario)
     argv_sha256 = _validate_arm_argv_sha256(declaration["argv_sha256"])
-    primary = _string(declaration["primary_dimension"], "declaration.primary_dimension")
-    if primary not in COST_DIMENSIONS:
-        raise ShadowRefused(
-            "declaration.primary_dimension is not a closed cost dimension"
-        )
+    primary_metric = _validate_primary_metric(declaration["primary_metric"], scenario)
     tolerances = _validate_dimension_map(
         declaration["tolerances"], "declaration.tolerances"
     )
-    noise = _validate_dimension_map(declaration["noise"], "declaration.noise")
-    if (tolerances[primary] == "unavailable") != (noise[primary] == "unavailable"):
-        raise ShadowRefused(
-            "declaration primary dimension has inconsistent noise/tolerance availability"
-        )
-    if tolerances[primary] == "unavailable":
-        raise ShadowRefused("declaration.primary_dimension cannot be unavailable")
     if declaration["one_shadow"] != 1:
         raise ShadowRefused("declaration.one_shadow must be exactly one")
     declared = _integer(
@@ -678,17 +1934,16 @@ def _validate_declaration(value: object, scenario: ShadowScenario) -> dict[str, 
         "phase": "prospective",
         "shadow_id": shadow_id,
         "revision": revision,
+        "source_b64": source_b64,
+        "source_sha256": source_sha256,
+        "assertion_b64": assertion_b64,
+        "assertion_sha256": assertion_sha256,
+        "seed_b64": seed_b64,
+        "seed_sha256": seed_sha256,
         "route": route,
-        "head": head,
-        "head_tree": head_tree,
-        "index_tree": index_tree,
-        "seed_sha256": seed,
-        "base_clean_before_seed": True,
-        "base_detached": True,
         "argv_sha256": argv_sha256,
-        "primary_dimension": primary,
+        "primary_metric": primary_metric,
         "tolerances": tolerances,
-        "noise": noise,
         "one_shadow": 1,
         "declared_monotonic_ns": declared,
     }
@@ -728,15 +1983,18 @@ def _validate_observation(
     )
     if observation["phase"] != "observed":
         raise ShadowRefused("observation.phase must be 'observed'")
+    route_binding = declaration["route"]
+    if not isinstance(route_binding, Mapping):
+        raise ShadowRefused("declaration route binding is malformed")
+    route_digest = route_binding.get("sha256")
+    if type(route_digest) is not str:
+        raise ShadowRefused("declaration route binding is malformed")
     bindings = {
         "scenario": scenario.value,
         "shadow_id": declaration["shadow_id"],
         "revision": declaration["revision"],
         "declaration_sha256": declaration["declaration_sha256"],
-        "route_sha256": declaration["route"]["sha256"],  # type: ignore[index]
-        "head": declaration["head"],
-        "head_tree": declaration["head_tree"],
-        "index_tree": declaration["index_tree"],
+        "route_sha256": route_digest,
         "seed_sha256": declaration["seed_sha256"],
         "base_clean_before_seed": True,
         "base_detached": True,
@@ -746,6 +2004,29 @@ def _validate_observation(
             raise ShadowRefused(
                 f"observation.{field} does not match its prospective binding"
             )
+    head = _sha(observation["head"], "observation.head", git_object=True)
+    head_tree = _sha(observation["head_tree"], "observation.head_tree", git_object=True)
+    index_tree = _sha(
+        observation["index_tree"], "observation.index_tree", git_object=True
+    )
+    if index_tree == head_tree:
+        raise ShadowRefused(
+            "observation.index_tree must bind the staged seed, not the clean head_tree"
+        )
+    seed_sha256 = _sha(observation["seed_sha256"], "observation.seed_sha256")
+    if (
+        _strict_boolean(
+            observation["base_clean_before_seed"],
+            "observation.base_clean_before_seed",
+        )
+        is not True
+    ):
+        raise ShadowRefused("observation.base_clean_before_seed must be true")
+    if (
+        _strict_boolean(observation["base_detached"], "observation.base_detached")
+        is not True
+    ):
+        raise ShadowRefused("observation.base_detached must be true")
     if observation["run_number"] != 1:
         raise ShadowRefused("observation.run_number must be exactly one")
     started = _integer(
@@ -770,10 +2051,9 @@ def _validate_observation(
     declaration_argv = declaration["argv_sha256"]
     if not isinstance(declaration_argv, Mapping):
         raise ShadowRefused("declaration argv bindings are malformed")
-    head = _string(declaration["head"], "declaration.head")
-    head_tree = _string(declaration["head_tree"], "declaration.head_tree")
-    index_tree = _string(declaration["index_tree"], "declaration.index_tree")
-    seed_sha256 = _string(declaration["seed_sha256"], "declaration.seed_sha256")
+    primary_metric = declaration["primary_metric"]
+    if not isinstance(primary_metric, Mapping):
+        raise ShadowRefused("declaration primary metric binding is malformed")
     control_argv = declaration_argv.get("control")
     candidate_argv = declaration_argv.get("candidate")
     if type(control_argv) is not str or type(candidate_argv) is not str:
@@ -789,6 +2069,7 @@ def _validate_observation(
         index_tree=index_tree,
         seed_sha256=seed_sha256,
         argv_sha256=control_argv,
+        primary_metric=primary_metric,
     )
     candidate = _validate_arm(
         arms["candidate"],
@@ -801,7 +2082,31 @@ def _validate_observation(
         index_tree=index_tree,
         seed_sha256=seed_sha256,
         argv_sha256=candidate_argv,
+        primary_metric=primary_metric,
     )
+    if scenario in REVIEW_CONSUMERS:
+        control_delivery_input = control.pop("_review_delivery_input_sha256", None)
+        candidate_delivery_input = candidate.pop("_review_delivery_input_sha256", None)
+        if (
+            type(control_delivery_input) is not str
+            or type(candidate_delivery_input) is not str
+            or control_delivery_input != candidate_delivery_input
+        ):
+            raise ShadowRefused(
+                "control and candidate review receipts do not bind the same delivery input"
+            )
+        control_source_inventory = control.pop("_review_source_inventory_sha256", None)
+        candidate_source_inventory = candidate.pop(
+            "_review_source_inventory_sha256", None
+        )
+        if (
+            type(control_source_inventory) is not str
+            or type(candidate_source_inventory) is not str
+            or control_source_inventory != candidate_source_inventory
+        ):
+            raise ShadowRefused(
+                "control and candidate review receipts do not bind the same source inventory"
+            )
     control_end = control["ended_monotonic_ns"]
     candidate_start = candidate["started_monotonic_ns"]
     if type(control_end) is not int or type(candidate_start) is not int:
@@ -814,26 +2119,30 @@ def _validate_observation(
     ):
         raise ShadowRefused("control and candidate semantic parity facts differ")
     if scenario is ShadowScenario.MEMOIZED_READER:
-        for stream in ("stdout", "stderr"):
-            control_result = control["result"]
-            candidate_result = candidate["result"]
-            if not isinstance(control_result, Mapping) or not isinstance(
-                candidate_result, Mapping
-            ):
-                raise ShadowRefused("arm result binding is malformed")
-            control_stream = control_result[stream]
-            candidate_stream = candidate_result[stream]
-            if not isinstance(control_stream, Mapping) or not isinstance(
-                candidate_stream, Mapping
-            ):
-                raise ShadowRefused("arm output binding is malformed")
-            if (
-                control_stream["normalized_sha256"]
-                != candidate_stream["normalized_sha256"]
-            ):
-                raise ShadowRefused(
-                    f"normalized {stream} differs between control and candidate"
-                )
+        if control.get("semantic_stdout_b64") != candidate.get(
+            "semantic_stdout_b64"
+        ) or control.get("semantic_stdout_sha256") != candidate.get(
+            "semantic_stdout_sha256"
+        ):
+            raise ShadowRefused(
+                "observer-stripped semantic stdout differs between control and candidate"
+            )
+        control_result = control["result"]
+        candidate_result = candidate["result"]
+        if not isinstance(control_result, Mapping) or not isinstance(
+            candidate_result, Mapping
+        ):
+            raise ShadowRefused("arm result binding is malformed")
+        control_stderr = control_result["stderr"]
+        candidate_stderr = candidate_result["stderr"]
+        if not isinstance(control_stderr, Mapping) or not isinstance(
+            candidate_stderr, Mapping
+        ):
+            raise ShadowRefused("arm output binding is malformed")
+        if control_stderr["normalized_sha256"] != candidate_stderr["normalized_sha256"]:
+            raise ShadowRefused(
+                "normalized stderr differs between control and candidate"
+            )
     control_result = control["result"]
     candidate_result = candidate["result"]
     if not isinstance(control_result, Mapping) or not isinstance(
@@ -843,10 +2152,7 @@ def _validate_observation(
     if control_result["exit_code"] != candidate_result["exit_code"]:
         raise ShadowRefused("control and candidate exit_code differ")
     declared_tolerances = declaration["tolerances"]
-    declared_noise = declaration["noise"]
-    if not isinstance(declared_tolerances, Mapping) or not isinstance(
-        declared_noise, Mapping
-    ):
+    if not isinstance(declared_tolerances, Mapping):
         raise ShadowRefused("declaration cost bindings are malformed")
     for arm_name, arm_value in (("control", control), ("candidate", candidate)):
         arm_costs = arm_value["costs"]
@@ -854,10 +2160,6 @@ def _validate_observation(
             raise ShadowRefused(f"{arm_name} arm cost binding is malformed")
         for dimension in COST_DIMENSIONS:
             declared_unavailable = declared_tolerances[dimension] == "unavailable"
-            if declared_unavailable != (declared_noise[dimension] == "unavailable"):
-                raise ShadowRefused(
-                    f"declaration {dimension} availability is inconsistent"
-                )
             if declared_unavailable != (arm_costs[dimension] == "unavailable"):
                 raise ShadowRefused(
                     f"{arm_name} arm {dimension} availability differs from declaration"
@@ -871,6 +2173,12 @@ def _validate_observation(
     overhead_costs = _validate_dimension_map(
         overhead["costs"], "observation.overhead.costs"
     )
+    for dimension in COST_DIMENSIONS:
+        declared_unavailable = declared_tolerances[dimension] == "unavailable"
+        if declared_unavailable != (overhead_costs[dimension] == "unavailable"):
+            raise ShadowRefused(
+                f"overhead {dimension} availability differs from declaration"
+            )
     cleanup = _validate_cleanup(observation["cleanup"])
     return {
         "phase": "observed",
@@ -880,10 +2188,10 @@ def _validate_observation(
         "declaration_sha256": declaration["declaration_sha256"],
         "revision": declaration["revision"],
         "route_sha256": route["sha256"],
-        "head": declaration["head"],
-        "head_tree": declaration["head_tree"],
-        "index_tree": declaration["index_tree"],
-        "seed_sha256": declaration["seed_sha256"],
+        "head": head,
+        "head_tree": head_tree,
+        "index_tree": index_tree,
+        "seed_sha256": seed_sha256,
         "base_clean_before_seed": True,
         "base_detached": True,
         "started_monotonic_ns": started,
@@ -1076,7 +2384,13 @@ def write_external_result(
     envelope = validate_envelope(
         value, expected_declaration_sha256=expected_declaration_sha256
     )
-    external = envelope["observation"]["cleanup"]["external_result"]  # type: ignore[index]
+    observation = envelope.get("observation")
+    if not isinstance(observation, Mapping):
+        raise ShadowRefused("envelope observation binding is malformed")
+    cleanup = observation.get("cleanup")
+    if not isinstance(cleanup, Mapping):
+        raise ShadowRefused("envelope cleanup binding is malformed")
+    external = cleanup.get("external_result")
     if not isinstance(external, Mapping) or external.get("used") is not True:
         raise ShadowRefused("envelope does not declare an external result handoff")
     destination, parent = _external_target(target)
@@ -1146,7 +2460,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         envelope = validate_envelope(
             incoming, expected_declaration_sha256=arguments.declaration_sha256
         )
-        external = envelope["observation"]["cleanup"]["external_result"]  # type: ignore[index]
+        observation = envelope.get("observation")
+        if not isinstance(observation, Mapping):
+            raise ShadowRefused("envelope observation binding is malformed")
+        cleanup = observation.get("cleanup")
+        if not isinstance(cleanup, Mapping):
+            raise ShadowRefused("envelope cleanup binding is malformed")
+        external = cleanup.get("external_result")
         external_used = isinstance(external, Mapping) and external.get("used") is True
         if not external_used:
             raise ShadowRefused("external handoff is mandatory")

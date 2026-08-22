@@ -1707,6 +1707,40 @@ V3_SHADOW_CONTROL_ROUTES = {
     "`latest-review-route-v3`": "`full-latest-review-v2`",
     "`deterministic-node-reuse-v3`": "`full-node-execution-v2`",
 }
+V3_SHADOW_PRIMARY_METRICS = {
+    "`memoized-reader-v3`": (
+        "`parser_calls`",
+        "`finding-guard-parser-observer-v3`",
+    ),
+    "`executed-role-gate-v3`": (
+        "`executed_gate_actions`",
+        "`lifecycle-gate-dispatch-observer-v3`",
+    ),
+    "`compact-transport-v3`": (
+        "`transport_bytes`",
+        "`context-packet-transport-bytes-v3`",
+    ),
+    "`grouped-probes-v3`": (
+        "`command_actions`",
+        "`probe-runner-command-actions-v3`",
+    ),
+    "`extended-review-route-v3`": (
+        "`review_route_bytes`",
+        "`extended-review-route-bytes-v3`",
+    ),
+    "`redo-review-route-v3`": (
+        "`review_route_bytes`",
+        "`redo-review-route-bytes-v3`",
+    ),
+    "`latest-review-route-v3`": (
+        "`review_route_bytes`",
+        "`latest-review-route-bytes-v3`",
+    ),
+    "`deterministic-node-reuse-v3`": (
+        "`node_actions`",
+        "`deterministic-node-actions-v3`",
+    ),
+}
 TASK_CLASSES = (
     "planning",
     "implementation",
@@ -1750,19 +1784,21 @@ def v3_shadow_contract_defects(text: str) -> list[str]:
         "Scenario",
         "Retained full control/default route",
         "Explicit candidate arm",
+        "Closed primary metric",
+        "Closed evidence extractor",
     ]:
         defects.append("V3 shadow scenario table header is not canonical")
-    scenarios = tuple(row[0] for row in rows if len(row) == 3)
+    scenarios = tuple(row[0] for row in rows if len(row) == 5)
     if scenarios != V3_SHADOW_SCENARIOS:
         defects.append(
             "V3 shadow scenario table is not the closed ordered eight-scenario set"
         )
     for row in rows:
-        if len(row) != 3:
+        if len(row) != 5:
             defects.append("V3 shadow scenario row is malformed")
             continue
-        scenario, control, candidate = row
-        if not control or not candidate:
+        scenario, control, candidate, primary_metric, extractor = row
+        if not control or not candidate or not primary_metric or not extractor:
             defects.append(f"V3 shadow scenario {scenario} lacks an explicit route")
             continue
         expected_control = V3_SHADOW_CONTROL_ROUTES.get(scenario)
@@ -1770,24 +1806,71 @@ def v3_shadow_contract_defects(text: str) -> list[str]:
             defects.append(
                 f"V3 shadow scenario {scenario} does not retain {expected_control}"
             )
+        expected_metric = V3_SHADOW_PRIMARY_METRICS.get(scenario)
+        if (
+            expected_metric is not None
+            and (primary_metric, extractor) != expected_metric
+        ):
+            defects.append(
+                f"V3 shadow scenario {scenario} has the wrong closed primary evidence"
+            )
     required_fragments = (
         "It creates evidence only; it does not admit a candidate, switch a selector, or change a default.",
-        "Before either arm starts, a committed implementation report freezes one prospective B0 declaration",
+        "Before either arm starts, the implementation report freezes and commits one prospective B0 declaration",
         "`schema = optimization-shadow-v3`",
-        "`scenario`, `revision`, `route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
-        "`head`, `head_tree`, `index_tree`, `seed_sha256`, `primary_dimension`, `noise`, `tolerances`, and `one_shadow`",
-        "`noise` and `tolerances` each name exactly `tokens`, `money`, `wall clock`, and `coordination`",
-        "a missing field, implicit value, or result-selected field refuses",
-        "one clean detached worktree before seeding at the committed `head`",
-        "same deliberately seeded `index_tree` (which must differ from `head_tree`) for both arms",
-        "same `seed_sha256`, source bytes, seeded defect, assertion, and acceptance criteria.",
-        "fresh protected verifier reconstructs that clean detached base",
-        "recomputes `head_tree` as the declared `head^{tree}`",
-        "verifies the staged `index_tree` differs from it",
-        "requires both arms to bind the same `head`, `head_tree`, `index_tree`, and `seed_sha256`.",
+        "its `scenario`, `revision`, the exact `source_b64`/ `source_sha256`",
+        "`assertion_b64`/`assertion_sha256`, and `seed_b64`/`seed_sha256`",
+        "`route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
+        "`primary_metric = {id, evidence_extractor, noise, strictly_lower}`, `tolerances`, and `one_shadow`",
+        "The declaration deliberately omits execution `head`, `head_tree`, `index_tree`, `base_clean_before_seed`, and `base_detached`",
+        "The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and `coordination`",
+        "they are cost budgets, not aliases for the closed primary metric.",
+        "A missing field, an arbitrary metric/extractor, an implicit value, or a result-selected field refuses.",
+        "`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON",
+        "path-ordered safe repository-relative `replace` entries.",
+        "`expected_base_sha256` and its staged bytes as `staged_b64`/`staged_sha256`",
+        "unsafe paths, another action, an unordered entry, or a bare arbitrary seed refuses.",
+        "Once that exact implementation report is committed, its commit is objectively the B0 execution `head`.",
+        "a clean detached checkout starts at that report `head`",
+        "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
         "There is no retry, replacement arm, or second observation.",
-        "an observation cannot add, replace, or relax its revision, route, seed, primary dimension, noise rule, or tolerance.",
+        "an observation cannot add, replace, or relax its source, assertion, seed, revision, route, argv, primary metric/noise, or tolerance.",
         "Only a changed revision or an operator-recorded repeat decision can make a new B0 declaration.",
+        "Each arm repeats the exact `head`/`head_tree`/`index_tree`/`seed_sha256` and its frozen `argv_sha256`",
+        "a `primary_evidence` object using that scenario's closed metric/extractor.",
+        "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
+        "the helper re-extracts the value from the closed producer output",
+        "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction.",
+        "The helper rejects a free-form command, different arm tree/seed/route/revision/argv",
+        "For `memoized-reader-v3`, raw stdout retains its one real `optimization-observer-v3` parser-count line.",
+        "The helper calls `split_optimization_observer_output`",
+        "refuses a missing, duplicate, lookalike, or malformed observer line",
+        "normalized observer-stripped stdout plus normalized stderr.",
+        "lower parser count is allowed while raw output provenance remains intact",
+        "role gate uses `split_executed_gate_observer_output` and binds its exact GateIds/launched exit prefix",
+        "compact transport validates the canonical context-packet manifest and its byte arithmetic",
+        "grouping validates canonical `probe_runner --json` selection, hash, counters, and economics",
+        "Node accepts only the closed future `node-gate-evidence-v3` schema.",
+        "Every review route (extended, redo, and latest) requires separate canonical full-arm and candidate-arm all-in accounting receipts",
+        "same declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs, per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound",
+        "Legacy `route_bytes`-only planner output is `BLOCKED`",
+        "it never reuses a candidate receipt as control evidence.",
+        "Every such raw review payload carries canonical `delivery_input = {full_prefix_bytes_per_brief, control_routes}` and its SHA-256",
+        "control paths are ordered and fully expanded C1–C5.",
+        "ordered `briefs` map each cluster exactly to the route-row source hashes.",
+        "The full receipt contains only `{control, control_brief_count, control_prefix, control_prompt, full_prefix_bytes_per_brief}`",
+        "the candidate receipt contains only `{candidate, candidate_brief_count, candidate_prefix, candidate_prompt, full_prefix_bytes_per_brief, planner_stdout}`.",
+        "The helper recomputes the input hash, brief fan-out, prefix and prompt arithmetic, and the candidate's fixed-point canonical stdout length",
+        "then requires the two arm inputs and source inventories to match.",
+        "A missing producer parser or malformed producer output is `BLOCKED`",
+        "The fresh no-history protected verifier, not the declaration or economy helper, proves Git provenance:",
+        "requires observation `head` to equal that exact report commit",
+        "recomputes `head_tree` as `HEAD^{tree}`",
+        "declared seed manifest: it reads every named report-HEAD blob, checks each `expected_base_sha256`,",
+        "applies the exact staged bytes, and recomputes the distinct staged `index_tree`.",
+        "A missing path/base mismatch, unsafe action, or seed replay mismatch is `BLOCKED`.",
+        "It then requires both arms to bind those same facts.",
+        "Thus there is no parent-head loophole and no post-commit declaration reseal.",
         "The result transport is mandatory and ephemeral for every successful observed envelope",
         "create one external `mktemp -d` directory",
         "mode-0600 result file atomically and fsync it",
@@ -1797,15 +1880,13 @@ def v3_shadow_contract_defects(text: str) -> list[str]:
         "a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED`",
         "external result's `declaration_sha256` to the committed report declaration before accepting it",
         "an arm substitution or post-result resealing is `BLOCKED`",
-        "same `head`/`head_tree`/`index_tree`/`seed_sha256` bindings.",
         "neither a lifecycle store, registry, sidecar, nor cache.",
-        "The verifier independently checks the frozen declaration",
         "An economy runner may collect mechanics but cannot issue the economy verdict, an admission, or a default claim.",
-        "Only that fresh no-history protected verifier can say a revision is eligible for a later selector-only re-plan",
-        "B0 declaration's scenario-specific semantic parity holds",
-        "raw logs retain provenance but need not be byte-identical.",
-        "predeclared primary dimension improves strictly beyond its predeclared noise rule",
-        "none of the four dimensions materially regresses beyond its predeclared tolerance",
+        "Only that fresh protected verifier can say a revision is eligible for a later selector-only re-plan",
+        "only when scenario-specific semantic parity holds.",
+        "Raw logs retain provenance but need not be byte-identical.",
+        "closed primary metric must improve strictly beyond its predeclared primary noise",
+        "none of the four cost dimensions may materially regress beyond its predeclared tolerance",
         "A missing, malformed, neutral, retrying, mismatched, or materially regressive observation is `BLOCKED` for admission",
         "Even a passing protected observation does not cut over the current default",
     )
@@ -1962,13 +2043,13 @@ def cycle_economics_defects(text: str) -> list[str]:
     d2_fragments = (
         "Before optimization, B0 (no production-edit claim)",
         "same commit/defect",
-        "primary dimension",
-        "noise rule",
-        "written materiality tolerance for **every** reported dimension",
+        "one closed primary metric",
+        "primary noise rule",
+        "written materiality tolerance for **every** reported cost dimension",
         "recover same-run overhead",
         "one controlled shadow per unchanged revision",
         "repeat only after revision change/operator decision",
-        "Post-result dimension/noise/tolerance selection refuses",
+        "Post-result primary-metric/noise/tolerance selection refuses",
         "failed pilot/shadow keeps full route",
         "B1/B2 observations made before a durable B0 receipt",
         "historical and inadmissible for cutover",
@@ -2151,7 +2232,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                 "repeat shadows for an unchanged revision",
             ),
             (
-                "Post-result dimension/noise/tolerance selection",
+                "Post-result primary-metric/noise/tolerance selection",
                 "Post-result selection is accepted",
             ),
             (
@@ -2187,19 +2268,19 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
     def test_the_eight_scenarios_and_b0_shape_are_closed(self) -> None:
         self.assertEqual(v3_shadow_contract_defects(self.reference()), [])
 
-    def test_missing_b0_route_noise_or_tolerance_refuses(self) -> None:
+    def test_missing_b0_route_primary_metric_or_tolerance_refuses(self) -> None:
         reference = self.reference()
         mutations = (
             (
-                "`scenario`, `revision`, `route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
+                "`route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
                 "`scenario`, `revision`, and a selected candidate",
             ),
             (
-                "`head`, `head_tree`, `index_tree`, `seed_sha256`, `primary_dimension`, `noise`, `tolerances`, and `one_shadow`",
-                "`head`, `index_tree`, `seed_sha256`, `primary_dimension`, and `one_shadow`",
+                "`primary_metric = {id, evidence_extractor, noise, strictly_lower}`, `tolerances`, and `one_shadow`",
+                "`primary_metric = {id}`, `tolerances`, and `one_shadow`",
             ),
             (
-                "`noise` and `tolerances` each name exactly `tokens`, `money`, `wall clock`, and `coordination`",
+                "The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and `coordination`",
                 "only a reported dimension needs a tolerance",
             ),
         )
@@ -2220,11 +2301,11 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
                 "A retry is allowed after a transient failure.",
             ),
             (
-                "an observation cannot add, replace, or relax its revision, route, seed, primary dimension, noise rule, or tolerance.",
+                "an observation cannot add, replace, or relax its source, assertion, seed, revision, route, argv, primary metric/noise, or tolerance.",
                 "an observation may select its route and tolerance after it runs.",
             ),
             (
-                "same deliberately seeded `index_tree` (which must differ from `head_tree`) for both arms",
+                "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
                 "a clean index equal to the head tree for both arms",
             ),
         )
@@ -2278,12 +2359,127 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         reference = self.reference()
         mutations = (
             (
-                "recomputes `head_tree` as the declared `head^{tree}`",
+                "requires observation `head` to equal that exact report commit",
+                "accepts a parent commit as the observation head",
+            ),
+            (
+                "recomputes `head_tree` as `HEAD^{tree}`",
                 "accepts a reported head tree without recomputing it",
             ),
             (
-                "requires both arms to bind the same `head`, `head_tree`, `index_tree`, and `seed_sha256`.",
+                "It then requires both arms to bind those same facts.",
                 "allows each arm to name its own staged index",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_report_head_is_derived_after_commit_not_self_referential(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "The declaration deliberately omits execution `head`, `head_tree`, `index_tree`, `base_clean_before_seed`, and `base_detached`",
+                "The declaration freezes its future execution head and tree",
+            ),
+            (
+                "Once that exact implementation report is committed, its commit is objectively the B0 execution `head`.",
+                "The parent commit is the execution head.",
+            ),
+            (
+                "Thus there is no parent-head loophole and no post-commit declaration reseal.",
+                "A parent-head observation and post-commit reseal are accepted.",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_memo_parser_observer_cannot_be_hidden_or_malformed(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "The helper calls `split_optimization_observer_output`",
+                "The helper ignores parser observer output",
+            ),
+            (
+                "refuses a missing, duplicate, lookalike, or malformed observer line",
+                "accepts malformed observer output",
+            ),
+            (
+                "while raw output provenance remains intact",
+                "after discarding the raw observer output",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_primary_evidence_seed_and_latest_receipts_cannot_be_weakened(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
+                "primary evidence is an arbitrary caller JSON object",
+            ),
+            (
+                "the helper re-extracts the value from the closed producer output",
+                "the helper trusts the caller's metric value",
+            ),
+            (
+                "`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON",
+                "seed_b64 may contain arbitrary patch bytes",
+            ),
+            (
+                "path-ordered safe repository-relative `replace` entries.",
+                "unordered arbitrary paths and actions are allowed",
+            ),
+            (
+                "applies the exact staged bytes, and recomputes the distinct staged `index_tree`.",
+                "accepts a reported staged tree without replaying the seed",
+            ),
+            (
+                "A missing producer parser or malformed producer output is `BLOCKED`",
+                "a missing raw extractor may use a generic counter",
+            ),
+            (
+                "Every review route (extended, redo, and latest) requires separate canonical full-arm and candidate-arm all-in accounting receipts",
+                "review routes may use one candidate receipt for both arms",
+            ),
+            (
+                "same declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs, per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound",
+                "review routes need only one route's source inventory",
+            ),
+            (
+                "Legacy `route_bytes`-only planner output is `BLOCKED`",
+                "legacy route-bytes-only output is admitted",
+            ),
+            (
+                "Every such raw review payload carries canonical `delivery_input = {full_prefix_bytes_per_brief, control_routes}` and its SHA-256",
+                "review payloads may omit a canonical delivery input",
+            ),
+            (
+                "The full receipt contains only `{control, control_brief_count, control_prefix, control_prompt, full_prefix_bytes_per_brief}`",
+                "a full receipt may carry arbitrary aggregate fields",
+            ),
+            (
+                "then requires the two arm inputs and source inventories to match.",
+                "the arm source inventories may differ",
             ),
         )
         for old, new in mutations:
@@ -2324,6 +2520,11 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         for fragment in (
             "`references/runtime-execution.md` → `### V3 prospective B0 shadow contract` is the sole policy",
             "it cannot call that candidate admitted or default",
+            "but not its impossible future report `head`",
+            "binds observation `head` exactly to the report commit",
+            "canonical ordered replace-manifest",
+            "re-reads every expected report-HEAD blob",
+            "re-extracts the closed primary metric from each producer-owned raw stream",
             "raw JSON and SHA-256",
             "creates no repository artifact, lifecycle state, registry, sidecar, or cache",
             "every table fallback in that contract remains the live default",

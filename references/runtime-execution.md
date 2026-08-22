@@ -48,10 +48,11 @@ workspace, expected/started HEAD, execution/verdict owners, fallback/escalation:
 Always count installs/builds/suites/baselines/mutations/retries/readers/aborted actions,
 prompt/context bytes, timings/exits. Missing telemetry erases none. Never score, omit retry, or route by price.
 
-Before optimization, B0 (no production-edit claim) fixes revision, same commit/defect, primary dimension,
-noise rule, and written materiality tolerance for **every** reported dimension. A dynamic action
+Before optimization, B0 (no production-edit claim) fixes revision, same commit/defect, one closed
+primary metric and primary noise rule, and written materiality tolerance for **every** reported cost
+dimension. A dynamic action
 must recover same-run overhead. A default needs one controlled shadow per unchanged revision;
-repeat only after revision change/operator decision. Post-result dimension/noise/tolerance selection
+repeat only after revision change/operator decision. Post-result primary-metric/noise/tolerance selection
 refuses; failed pilot/shadow keeps full route.
 
 The B1/B2 observations made before a durable B0 receipt are historical and inadmissible for
@@ -65,47 +66,88 @@ full/no-cache and full staged remain lossless defaults.
 
 This is the one contract for the V3 observation helper and its later protected reading. It creates
 evidence only; it does not admit a candidate, switch a selector, or change a default. The helper
-accepts only these closed scenario identifiers and their explicit arms:
+accepts only these closed scenario identifiers, arms, primary measurements, and evidence extractors:
 
-| Scenario | Retained full control/default route | Explicit candidate arm |
-|---|---|---|
-| `memoized-reader-v3` | `full-no-cache-v2` | `candidate-memoized-v3` |
-| `executed-role-gate-v3` | `full-staged-v2` | `candidate-role-aware-v3` |
-| `compact-transport-v3` | `full-prefix` plus complete originals | `candidate-compact-transport-v3` |
-| `grouped-probes-v3` | `full-singleton` | `candidate-grouped-v3` |
-| `extended-review-route-v3` | `full-extended-review-v2` (full semantic coverage) | `candidate-extended-review-route-v3` |
-| `redo-review-route-v3` | `full-redo-review-v2` (full fresh semantic coverage) | `candidate-redo-review-route-v3` |
-| `latest-review-route-v3` | `full-latest-review-v2` (complete relevant-area coverage) | `candidate-latest-review-route-v3` |
-| `deterministic-node-reuse-v3` | `full-node-execution-v2` (ordinary deterministic Node execution) | `candidate-node-reuse-v3` |
+| Scenario | Retained full control/default route | Explicit candidate arm | Closed primary metric | Closed evidence extractor |
+|---|---|---|---|---|
+| `memoized-reader-v3` | `full-no-cache-v2` | `candidate-memoized-v3` | `parser_calls` | `finding-guard-parser-observer-v3` |
+| `executed-role-gate-v3` | `full-staged-v2` | `candidate-role-aware-v3` | `executed_gate_actions` | `lifecycle-gate-dispatch-observer-v3` |
+| `compact-transport-v3` | `full-prefix` plus complete originals | `candidate-compact-transport-v3` | `transport_bytes` | `context-packet-transport-bytes-v3` |
+| `grouped-probes-v3` | `full-singleton` | `candidate-grouped-v3` | `command_actions` | `probe-runner-command-actions-v3` |
+| `extended-review-route-v3` | `full-extended-review-v2` (full semantic coverage) | `candidate-extended-review-route-v3` | `review_route_bytes` | `extended-review-route-bytes-v3` |
+| `redo-review-route-v3` | `full-redo-review-v2` (full fresh semantic coverage) | `candidate-redo-review-route-v3` | `review_route_bytes` | `redo-review-route-bytes-v3` |
+| `latest-review-route-v3` | `full-latest-review-v2` (complete relevant-area coverage) | `candidate-latest-review-route-v3` | `review_route_bytes` | `latest-review-route-bytes-v3` |
+| `deterministic-node-reuse-v3` | `full-node-execution-v2` (ordinary deterministic Node execution) | `candidate-node-reuse-v3` | `node_actions` | `deterministic-node-actions-v3` |
 
-Before either arm starts, a committed implementation report freezes one prospective B0 declaration
-with `schema = optimization-shadow-v3`, its `scenario`, `revision`, `route = {control, candidate}`,
-the ordered `argv_sha256 = {control, candidate}`, `head`, `head_tree`, `index_tree`,
-`seed_sha256`, `primary_dimension`, `noise`, `tolerances`, and `one_shadow`. It also names the exact
-source refs, assertion, seeded defect, acceptance criteria, and external temporary-result handoff.
-`noise` and `tolerances` each name exactly `tokens`, `money`, `wall clock`, and `coordination`; a
-missing field, implicit value, or result-selected field refuses. Tokens or money that the runtime
-does not emit are literally `unavailable`; they cannot become the primary dimension or conceal a
-measured regression.
+Before either arm starts, the implementation report freezes and commits one prospective B0 declaration
+with `schema = optimization-shadow-v3`, its `scenario`, `revision`, the exact `source_b64`/
+`source_sha256`, `assertion_b64`/`assertion_sha256`, and `seed_b64`/`seed_sha256`,
+`route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`, one closed
+`primary_metric = {id, evidence_extractor, noise, strictly_lower}`, `tolerances`, and `one_shadow`.
+The declaration deliberately omits execution `head`, `head_tree`, `index_tree`,
+`base_clean_before_seed`, and `base_detached`: a report cannot prospectively contain the hash of its
+own future commit. The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and
+`coordination`; they are cost budgets, not aliases for the closed primary metric. Tokens or money
+that the runtime does not emit are literally `unavailable`; they never conceal a measured regression.
+A missing field, an arbitrary metric/extractor, an implicit value, or a result-selected field refuses.
+`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON with non-empty,
+path-ordered safe repository-relative `replace` entries. Each entry binds its exact report-HEAD bytes
+as `expected_base_sha256` and its staged bytes as `staged_b64`/`staged_sha256`; unsafe paths, another
+action, an unordered entry, or a bare arbitrary seed refuses.
 
-One B0 declaration permits exactly one control/candidate pair for its unchanged `scenario` and
-`revision`: one clean detached worktree before seeding at the committed `head`, then the same
-deliberately seeded `index_tree` (which must differ from `head_tree`) for both arms, the same
-`seed_sha256`, source bytes, seeded defect, assertion, and acceptance criteria. There is no retry,
-replacement arm, or second observation. The declaration is immutable before the candidate command;
-an observation cannot add, replace, or relax its revision, route, seed, primary dimension, noise
-rule, or tolerance. Only a changed revision or an operator-recorded repeat decision can make a new
-B0 declaration. The fresh protected verifier reconstructs that clean detached base, recomputes
-`head_tree` as the declared `head^{tree}`, verifies the staged `index_tree` differs from it, and
-requires both arms to bind the same `head`, `head_tree`, `index_tree`, and `seed_sha256`.
+Once that exact implementation report is committed, its commit is objectively the B0 execution
+`head`. One declaration permits exactly one control/candidate pair for its unchanged `scenario` and
+`revision`: a clean detached checkout starts at that report `head`, then both arms use the same
+deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ
+from `head_tree`. There is no retry, replacement arm, or second observation. The declaration is
+immutable before the candidate command; an observation cannot add, replace, or relax its source,
+assertion, seed, revision, route, argv, primary metric/noise, or tolerance. Only a changed revision
+or an operator-recorded repeat decision can make a new B0 declaration.
 
 The one JSON observation has `schema`, `scenario`, `declaration`, and `observation`. Its observation
-binds `scenario`, `revision`, `route_sha256`, `head`, `index_tree`, `seed_sha256`, both named arms,
-and `cleanup`. Each arm records `identity`, `argv_sha256`, `gate_facts`, raw and normalized
-stdout/stderr digests with its exit code, counters, four-dimensional costs, and the same
-`head`/`head_tree`/`index_tree`/`seed_sha256` bindings. The helper rejects a free-form command, a
-different tree/seed/route/revision, malformed or missing output, or a repeated observation; it never
-fabricates zero values.
+binds `scenario`, `revision`, `route_sha256`, `head`, `head_tree`, `index_tree`, `seed_sha256`, both
+named arms, and `cleanup`. Each arm repeats the exact `head`/`head_tree`/`index_tree`/`seed_sha256`
+and its frozen `argv_sha256`; it records raw and normalized stdout/stderr digests, exit, counters,
+four-dimensional costs, semantic parity, and a `primary_evidence` object using that scenario's closed
+metric/extractor. The helper rejects a free-form command, different arm tree/seed/route/revision/argv,
+malformed or missing output/evidence, or a repeated observation; it never fabricates zero values.
+`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw
+stdout: the helper re-extracts the value from the closed producer output and rejects a self-authored
+evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction.
+
+For `memoized-reader-v3`, raw stdout retains its one real `optimization-observer-v3` parser-count
+line. The helper calls `split_optimization_observer_output`, refuses a missing, duplicate, lookalike,
+or malformed observer line, binds its count to `primary_evidence`, and compares a digest of the
+normalized observer-stripped stdout plus normalized stderr. Therefore a lower parser count is allowed
+while raw output provenance remains intact; it is not hidden or falsely treated as a parity failure.
+For the other scenarios it likewise reads a producer-owned raw stream, not a generic counter: the role
+gate uses `split_executed_gate_observer_output` and binds its exact GateIds/launched exit prefix;
+compact transport validates the canonical context-packet manifest and its byte arithmetic; grouping
+validates canonical `probe_runner --json` selection, hash, counters, and economics; and Node accepts
+only the closed future `node-gate-evidence-v3` schema. Every review route (extended, redo, and latest)
+requires separate canonical full-arm and candidate-arm all-in accounting receipts from the same
+declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs,
+per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound before
+its primary metric is read. Legacy `route_bytes`-only planner output is `BLOCKED`; it never reuses a
+candidate receipt as control evidence. A missing producer parser or malformed producer output is
+`BLOCKED`, not a reason to admit a free-form substitute.
+Every such raw review payload carries canonical `delivery_input = {full_prefix_bytes_per_brief,
+control_routes}` and its SHA-256; control paths are ordered and fully expanded C1–C5. Its non-empty,
+ordered `briefs` map each cluster exactly to the route-row source hashes. The full receipt contains
+only `{control, control_brief_count, control_prefix, control_prompt,
+full_prefix_bytes_per_brief}`; the candidate receipt contains only `{candidate,
+candidate_brief_count, candidate_prefix, candidate_prompt, full_prefix_bytes_per_brief,
+planner_stdout}`. The helper recomputes the input hash, brief fan-out, prefix and prompt arithmetic,
+and the candidate's fixed-point canonical stdout length, then requires the two arm inputs and source
+inventories to match.
+
+The fresh no-history protected verifier, not the declaration or economy helper, proves Git provenance:
+it locates the commit containing the frozen B0 declaration, requires observation `head` to equal that
+exact report commit, recomputes `head_tree` as `HEAD^{tree}`, and deterministically applies the
+declared seed manifest: it reads every named report-HEAD blob, checks each `expected_base_sha256`,
+applies the exact staged bytes, and recomputes the distinct staged `index_tree`. A missing path/base
+mismatch, unsafe action, or seed replay mismatch is `BLOCKED`. It then requires both arms to bind
+those same facts. Thus there is no parent-head loophole and no post-commit declaration reseal.
 
 The result transport is mandatory and ephemeral for every successful observed envelope: create one
 external `mktemp -d` directory, write exactly one mode-0600 result file atomically and fsync it,
@@ -113,21 +155,20 @@ then let the fresh protected verifier copy the raw JSON and its SHA-256 verbatim
 verification report before deleting that exact directory. `external_result.used` must be `true`;
 a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED` and retains the table's
 full route. The result may never live in the repository and is neither a lifecycle store, registry,
-sidecar, nor cache. The verifier independently checks the frozen declaration, both-arm bindings,
-raw-byte SHA-256, cleanup fact, parity, costs, and no-retry fact. The CLI and verifier match the
-external result's `declaration_sha256` to the committed report declaration before accepting it; an
-arm substitution or post-result resealing is `BLOCKED`. An economy runner may collect mechanics but
-cannot issue the economy verdict, an admission, or a default claim.
+sidecar, nor cache. The CLI and verifier match the external result's `declaration_sha256` to the
+committed report declaration before accepting it; an arm substitution or post-result resealing is
+`BLOCKED`. An economy runner may collect mechanics but cannot issue the economy verdict, an admission,
+or a default claim.
 
-Only that fresh no-history protected verifier can say a revision is eligible for a later
-selector-only re-plan, and only when the B0 declaration's scenario-specific semantic parity holds;
-raw logs retain provenance but need not be byte-identical. The predeclared primary dimension improves
-strictly beyond its predeclared noise rule; none of the four dimensions materially regresses beyond
-its predeclared tolerance after all control, candidate, planner, transport, pilot, cleanup, and
-verification overhead; and every required binding is complete. A missing, malformed, neutral,
-retrying, mismatched, or materially regressive observation is `BLOCKED` for admission and retains
-the table's full route. Even a passing protected observation does not cut over the current default:
-a separate later guide may change only the admitted selector.
+Only that fresh protected verifier can say a revision is eligible for a later selector-only re-plan,
+and only when scenario-specific semantic parity holds. Raw logs retain provenance but need not be
+byte-identical. Its closed primary metric must improve strictly beyond its predeclared primary noise;
+none of the four cost dimensions may materially regress beyond its predeclared tolerance after all
+control, candidate, planner, transport, pilot, cleanup, and verification overhead; and every required
+binding is complete. A missing, malformed, neutral, retrying, mismatched, or materially regressive
+observation is `BLOCKED` for admission and retains the table's full route. Even a passing protected
+observation does not cut over the current default: a separate later guide may change only the admitted
+selector.
 
 ## Protected independent admission
 
