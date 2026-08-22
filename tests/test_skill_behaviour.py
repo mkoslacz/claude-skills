@@ -335,6 +335,168 @@ B2_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
     "b2_transport_grouping_remeasurement",
 )
 
+B5_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "b5_node_gate_remeasurement",
+)
+
+# Arithmetic and adjacent-receipt continuity alone cannot protect historical facts:
+# a coordinated rewrite can alter a predecessor and its successor while preserving
+# both sums. These maps pin the immutable B0 -> B2 baseline for every family.
+B0_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 104_490,
+        "current_measured_max_bytes": 110_722,
+        "delta_bytes": 6_232,
+        "component_deltas": {
+            "references/review-lifecycle.md": 786,
+            "references/runtime-execution.md": 5_446,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 115_952,
+        "current_measured_max_bytes": 122_184,
+        "delta_bytes": 6_232,
+        "component_deltas": {
+            "references/review-lifecycle.md": 786,
+            "references/runtime-execution.md": 5_446,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 125_326,
+        "current_measured_max_bytes": 126_112,
+        "delta_bytes": 786,
+        "component_deltas": {"references/review-lifecycle.md": 786},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 76_531,
+        "current_measured_max_bytes": 77_317,
+        "delta_bytes": 786,
+        "component_deltas": {"references/review-lifecycle.md": 786},
+    },
+}
+
+B2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 110_722,
+        "current_measured_max_bytes": 111_914,
+        "delta_bytes": 1_192,
+        "component_deltas": {
+            "references/review-lifecycle.md": 945,
+            "redo-code-review/SKILL.md": 247,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 122_184,
+        "current_measured_max_bytes": 123_375,
+        "delta_bytes": 1_191,
+        "component_deltas": {
+            "references/review-lifecycle.md": 945,
+            "impl-guide/SKILL.md": 246,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 126_112,
+        "current_measured_max_bytes": 127_057,
+        "delta_bytes": 945,
+        "component_deltas": {"references/review-lifecycle.md": 945},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 77_317,
+        "current_measured_max_bytes": 78_429,
+        "delta_bytes": 1_112,
+        "component_deltas": {
+            "references/review-lifecycle.md": 945,
+            "vault-review/SKILL.md": 167,
+        },
+    },
+}
+
+# The B5 receipt is intentionally complete rather than a bare ceiling bump.  The
+# static component map makes a renamed/moved file fail; the rationale test rejects a
+# fabricated trim claim, and the live check below catches later path growth.
+B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 111_914,
+        "current_measured_max_bytes": 124_306,
+        "delta_bytes": 12_392,
+        "trim_action": "none",
+        "component_deltas": {
+            "redo-code-review/SKILL.md": 2_729,
+            "references/review-areas.md": 1_954,
+            "references/review-lifecycle.md": 2_989,
+            "references/runtime-execution.md": 4_720,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 123_375,
+        "current_measured_max_bytes": 134_233,
+        "delta_bytes": 10_858,
+        "trim_action": "none",
+        "previous_measured_max_skill": "impl-guide",
+        "current_measured_max_skill": "impl-verify",
+        "component_deltas": {
+            "impl-verify/SKILL.md": 31,
+            "references/protected-delivery-evidence.md newly mandatory": 3_415,
+            "references/review-lifecycle.md": 2_989,
+            "references/runtime-execution.md": 4_720,
+            "the delivery maximum changing hands from impl-guide to impl-verify": -297,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 127_057,
+        "current_measured_max_bytes": 130_046,
+        "delta_bytes": 2_989,
+        "trim_action": "none",
+        "component_deltas": {"references/review-lifecycle.md": 2_989},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 78_429,
+        "current_measured_max_bytes": 81_418,
+        "delta_bytes": 2_989,
+        "trim_action": "none",
+        "component_deltas": {"references/review-lifecycle.md": 2_989},
+    },
+}
+
+# These three breached families require a trim decision. Their prose is therefore
+# not freeform evidence: the closed `trim_action: none` record generates it exactly.
+B5_CANONICAL_NO_TRIM_FAMILIES = frozenset({"review", "delivery", "experience"})
+
 
 def context_remeasurement_defects(
     budget: dict[str, Any],
@@ -410,23 +572,185 @@ def context_remeasurement_defects(
     return defects
 
 
+def retained_context_remeasurement_history_defects(
+    budget: dict[str, Any],
+    *,
+    keys: dict[str, str],
+    expected_history: dict[str, dict[str, Any]],
+    label: str,
+) -> list[str]:
+    """Reject a self-consistent but rewritten immutable historical receipt."""
+    defects: list[str] = []
+    for family, expected in expected_history.items():
+        actual = budget.get("families", {}).get(family, {}).get(keys[family])
+        if actual != expected:
+            defects.append(f"{family}: {label} receipt does not match retained history")
+    return defects
+
+
+def canonical_b5_no_trim_rationale(family: str, record: dict[str, Any]) -> str:
+    """Render the closed no-trim explanation from a B5 receipt's measured facts."""
+    previous = record["previous_measured_max_bytes"]
+    current = record["current_measured_max_bytes"]
+    delta = record["delta_bytes"]
+    previous_ceiling = record["previous_ceiling_bytes"]
+    components = record["component_deltas"]
+    assert type(previous) is int
+    assert type(current) is int
+    assert type(delta) is int
+    assert type(previous_ceiling) is int
+    assert isinstance(components, dict)
+    assert record["trim_action"] == "none"
+    assert current > previous_ceiling
+    component_text = "; ".join(
+        f"{component} {component_delta:+,} B"
+        for component, component_delta in components.items()
+    )
+    inflated_tenths = current * 11
+    inflated = f"{inflated_tenths // 10:,}.{inflated_tenths % 10}"
+    refloored = (((inflated_tenths + 9) // 10 + 999) // 1000) * 1000
+    return (
+        f"B5 deterministic Node candidate (fac1d02): {family} {previous:,} -> "
+        f"{current:,} B ({delta:+,} B); components: {component_text}; "
+        "trim_action: none; no unperformed trim is claimed; mandatory reads remain "
+        f"measured; ceiling: {current:,} x 1.10 = {inflated}, rounded up to "
+        f"{refloored:,} B."
+    )
+
+
 def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
     """Validate retained B0 arithmetic and its exact handoff to the B2 receipt."""
-    return context_remeasurement_defects(
-        budget,
-        keys=B0_CONTEXT_REMEASUREMENT_KEYS,
-        require_live_maximum=False,
-        successor_keys=B2_CONTEXT_REMEASUREMENT_KEYS,
-    )
+    return [
+        *context_remeasurement_defects(
+            budget,
+            keys=B0_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=False,
+            successor_keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+        ),
+        *retained_context_remeasurement_history_defects(
+            budget,
+            keys=B0_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=B0_CONTEXT_REMEASUREMENT_HISTORY,
+            label="B0",
+        ),
+    ]
 
 
 def b2_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate every B2 receipt against arithmetic, ceilings, and live maxima."""
-    return context_remeasurement_defects(
+    """Validate retained B2 arithmetic and its exact handoff to B5."""
+    return [
+        *context_remeasurement_defects(
+            budget,
+            keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=False,
+            successor_keys=B5_CONTEXT_REMEASUREMENT_KEYS,
+        ),
+        *retained_context_remeasurement_history_defects(
+            budget,
+            keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=B2_CONTEXT_REMEASUREMENT_HISTORY,
+            label="B2",
+        ),
+    ]
+
+
+def b5_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate B5's exact receipt, its ceiling rule, and today's live maxima."""
+    defects = context_remeasurement_defects(
         budget,
-        keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+        keys=B5_CONTEXT_REMEASUREMENT_KEYS,
         require_live_maximum=True,
     )
+    for family, expected in B5_CONTEXT_REMEASUREMENT_HISTORY.items():
+        actual = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(B5_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        if actual != expected:
+            defects.append(f"{family}: B5 receipt does not match measured components")
+    return defects
+
+
+def b5_context_remeasurement_rationale_defects(budget: dict[str, Any]) -> list[str]:
+    """Keep the human B5 explanation bound to its structured measurement."""
+    defects: list[str] = []
+    for family, record in B5_CONTEXT_REMEASUREMENT_HISTORY.items():
+        actual_record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(B5_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("b5_node_gate_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing B5 rationale")
+            continue
+        if family in B5_CANONICAL_NO_TRIM_FAMILIES:
+            if not isinstance(actual_record, dict):
+                defects.append(f"{family}: missing closed B5 trim receipt")
+                continue
+            canonical_values = (
+                actual_record.get("previous_measured_max_bytes"),
+                actual_record.get("current_measured_max_bytes"),
+                actual_record.get("delta_bytes"),
+                actual_record.get("previous_ceiling_bytes"),
+            )
+            components = actual_record.get("component_deltas")
+            if (
+                actual_record.get("trim_action") != "none"
+                or not all(type(value) is int for value in canonical_values)
+                or not isinstance(components, dict)
+                or any(type(value) is not int for value in components.values())
+            ):
+                defects.append(f"{family}: malformed closed B5 trim receipt")
+                continue
+            if rationale != canonical_b5_no_trim_rationale(family, actual_record):
+                defects.append(
+                    f"{family}: B5 no-trim rationale is not its canonical receipt"
+                )
+            continue
+        if "B5 deterministic Node candidate (fac1d02)" not in rationale:
+            defects.append(f"{family}: B5 rationale misses measured commit")
+        transition = (
+            f"{record['previous_measured_max_bytes']:,} -> "
+            f"{record['current_measured_max_bytes']:,} B"
+        )
+        delta = f"{record['delta_bytes']:+,} B"
+        if transition not in rationale:
+            defects.append(f"{family}: B5 rationale misses {transition}")
+        if delta not in rationale:
+            defects.append(f"{family}: B5 rationale misses {delta}")
+        for component, component_delta in record["component_deltas"].items():
+            component_literal = f"{component_delta:+,} B"
+            if (
+                component
+                == "the delivery maximum changing hands from impl-guide to impl-verify"
+            ):
+                component = "handover from impl-guide to impl-verify"
+            component_and_delta = re.compile(
+                rf"(?:{re.escape(component)}.{{0,96}}{re.escape(component_literal)}|"
+                rf"{re.escape(component_literal)}.{{0,96}}{re.escape(component)})"
+            )
+            if not component_and_delta.search(rationale):
+                defects.append(
+                    f"{family}: B5 rationale misses {component} {component_literal}"
+                )
+        previous_ceiling = record["previous_ceiling_bytes"]
+        current = record["current_measured_max_bytes"]
+        if current > previous_ceiling:
+            inflated_tenths = current * 11
+            inflated = f"{inflated_tenths // 10:,}.{inflated_tenths % 10}"
+            refloored = (((inflated_tenths + 9) // 10 + 999) // 1000) * 1000
+            formula = f"{current:,} x 1.10 = {inflated}"
+            if formula not in rationale or f"{refloored:,} B" not in rationale:
+                defects.append(f"{family}: B5 rationale misses ceiling arithmetic")
+        elif f"{previous_ceiling:,} B ceiling stays" not in rationale:
+            defects.append(f"{family}: B5 rationale misses unchanged ceiling")
+    return defects
 
 
 def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1543,14 +1867,12 @@ class ContextCostTests(unittest.TestCase):
 
         self.assertEqual(
             delivery["measured_max_bytes"],
-            DELIVERY_REMEASUREMENT_HISTORY["latest"]["current_measured_max_bytes"],
+            B5_CONTEXT_REMEASUREMENT_HISTORY["delivery"]["current_measured_max_bytes"],
         )
-        # IV-02's rule applied to the *skill* half of the record: a hardcoded name is
-        # the same regression smell as a hardcoded count. The delivery maximum has now
-        # changed hands twice in three rounds — review-cycle -> impl-guide (IMPL-29),
-        # then impl-guide -> impl-verify (falsifiable card contract, wave 2) — and a
-        # literal fails on the stale name rather than on the thing it exists to check.
-        # Derived, it names the handover in its own message.
+        # B5 changes the live delivery maximum again, impl-guide -> impl-verify. The
+        # retained B2 chain ends at its own historical maximum; B5's separate receipt
+        # carries this handover and the live assertion below prevents either record from
+        # silently becoming a stale ceiling bump.
         live_max = max(self.families["delivery"]["skills"], key=invocation_bytes)
         self.assertEqual(
             delivery["measured_max_skill"],
@@ -1626,8 +1948,61 @@ class ContextCostTests(unittest.TestCase):
     def test_b0_remeasurement_receipts_preserve_arithmetic_and_continuity(self) -> None:
         self.assertEqual(b0_context_remeasurement_defects(self.budget), [])
 
-    def test_b2_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
+    def test_b2_remeasurement_receipts_preserve_arithmetic_and_continue_into_b5(
+        self,
+    ) -> None:
         self.assertEqual(b2_context_remeasurement_defects(self.budget), [])
+
+    def test_b5_remeasurement_receipts_match_live_maxima_and_exact_arithmetic(
+        self,
+    ) -> None:
+        self.assertEqual(b5_context_remeasurement_defects(self.budget), [])
+        self.assertEqual(b5_context_remeasurement_rationale_defects(self.budget), [])
+
+    def test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite(
+        self,
+    ) -> None:
+        """A relative-only chain accepts this forged rewrite; pinned history must not."""
+        mutated = copy.deepcopy(self.budget)
+        b0 = mutated["families"]["review"]["b0_shadow_envelope_remeasurement"]
+        b2 = mutated["families"]["review"]["b2_transport_grouping_remeasurement"]
+
+        # Keep B0 arithmetic and B0 -> B2 continuity valid.
+        b0["previous_measured_max_bytes"] -= 1
+        b0["current_measured_max_bytes"] -= 1
+        # Keep B2 arithmetic, component sums, and B2 -> B5 continuity valid.
+        b2["previous_measured_max_bytes"] -= 1
+        b2["delta_bytes"] += 1
+        b2["component_deltas"]["references/review-lifecycle.md"] += 1
+
+        self.assertEqual(
+            context_remeasurement_defects(
+                mutated,
+                keys=B0_CONTEXT_REMEASUREMENT_KEYS,
+                require_live_maximum=False,
+                successor_keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+            ),
+            [],
+            "the probe must remain self-consistent across B0 -> B2 before pinning",
+        )
+        self.assertEqual(
+            context_remeasurement_defects(
+                mutated,
+                keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+                require_live_maximum=False,
+                successor_keys=B5_CONTEXT_REMEASUREMENT_KEYS,
+            ),
+            [],
+            "the probe must remain self-consistent across B2 -> B5 before pinning",
+        )
+        self.assertTrue(
+            b0_context_remeasurement_defects(mutated),
+            "the immutable B0 literal must reject a coordinated predecessor rewrite",
+        )
+        self.assertTrue(
+            b2_context_remeasurement_defects(mutated),
+            "the immutable B2 literal must reject a coordinated predecessor rewrite",
+        )
 
     def test_b0_remeasurement_receipts_are_mutation_sensitive(self) -> None:
         for mutation in (
@@ -1667,10 +2042,57 @@ class ContextCostTests(unittest.TestCase):
                 mutated = copy.deepcopy(self.budget)
                 mutated["families"][family]["ceiling_bytes"] += 1_000
                 self.assertTrue(
-                    b2_context_remeasurement_defects(mutated),
+                    b5_context_remeasurement_defects(mutated),
                     "over-raising a breached ceiling or moving an unbreached ceiling "
                     "must invalidate the receipt",
                 )
+
+    def test_b5_remeasurement_receipts_are_mutation_sensitive(self) -> None:
+        mutations = (
+            lambda budget: budget["families"]["review"]["b5_node_gate_remeasurement"][
+                "component_deltas"
+            ].__setitem__("redo-code-review/SKILL.md", 0),
+            lambda budget: budget["families"]["delivery"][
+                "b5_node_gate_remeasurement"
+            ].__setitem__("current_measured_max_skill", "impl-guide"),
+            lambda budget: budget["families"]["experience"][
+                "b5_node_gate_remeasurement"
+            ].__setitem__("previous_ceiling_bytes", 129_000),
+            lambda budget: budget["families"]["review"][
+                "b5_node_gate_remeasurement"
+            ].__setitem__("trim_action", "performed"),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    b5_context_remeasurement_defects(mutated),
+                    "changing a B5 component, handover, or ceiling baseline must "
+                    "invalidate the exact live receipt",
+                )
+
+        fictional_trim_claims = (
+            "A 500 B trim was performed.",
+            "We trimmed 500 B of prose.",
+            "A 500 B reduction was made by trimming.",
+        )
+        for family in B5_CANONICAL_NO_TRIM_FAMILIES:
+            for claim in fictional_trim_claims:
+                with self.subTest(no_fake_trim_append=(family, claim)):
+                    mutated = copy.deepcopy(self.budget)
+                    rationale = mutated["families"][family][
+                        "b5_node_gate_remeasurement_rationale"
+                    ]
+                    self.assertIn("no unperformed trim is claimed", rationale)
+                    mutated["families"][family][
+                        "b5_node_gate_remeasurement_rationale"
+                    ] = f"{rationale} {claim}"
+                    self.assertTrue(
+                        b5_context_remeasurement_rationale_defects(mutated),
+                        "an appended fictional trim must reject even while the "
+                        "no-trim phrase remains present",
+                    )
 
     def test_the_mandatory_path_excludes_conditional_references(self) -> None:
         """Non-vacuity: the classifier must actually separate the two kinds of mention."""
