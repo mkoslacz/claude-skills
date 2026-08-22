@@ -30,6 +30,32 @@ cannot replace its source or checklist coverage. A controlled shadow needs its s
 same-defect B0 receipt before the optimized run; a missing or failed shadow keeps the existing full
 semantic route. Only a valid prospective admission may switch later runs to routed coverage.
 
+### V3 mechanical route-plan candidate
+
+`tools/review_route_plan.py` is the one stateless, stdout-only planner shared by extended, redo,
+and latest review candidates. A protected caller supplies the exact current `expected_head`, complete
+expected path set, per-source SHA-256, classification, and C1–C5/`FULL` assignment; the planner
+recomputes the HEAD and every regular, contained source byte. The V3 route is explicit per consumer
+(`candidate-extended-review-route-v3`, `candidate-redo-review-route-v3`, or
+`candidate-latest-review-route-v3`); omitting it keeps that consumer's existing full V2 route.
+
+Its canonical JSON contains only source-to-cluster routes, digests, and byte accounting. It carries
+no command, finding, clean/security, deduplication, root-cause, or lifecycle verdict. Every routed
+consumer retains the complete original bytes for all `protected_reopen` paths, and the established
+protected synthesis reopens them before it owns semantic meaning.
+
+A structural error — an omitted or duplicate source, changed digest/head, unknown route, malformed
+assignment, extra record, invalid candidate path, symlink, unreadable candidate file, or unknown
+consumer — expands every recoverable expected source to all five clusters before a worker launches.
+The protected expected-path inventory remains independently held; if that inventory is invalid,
+cannot be read completely, or the target root is unavailable, the response is non-actionable rather
+than falsely partial. An unavailable Git identity still returns the recoverable full plan, but cannot
+select a candidate route. An unknown consumer receives the non-executable `full-fallback` plan
+sentinel plus those full rows; it never invents a consumer default.
+A valid row classified `unknown`, `ambiguous`, or `sensitive` expands only that row to all five
+clusters; safely covered rows keep their valid narrow assignments. `FULL` is losslessly C1 through
+C5, never an omission.
+
 - A source with no supported assignment, or whose signals leave its assignment unknown, takes
   `FULL`; it is never omitted or assigned by price.
 - Ambiguity involving security/authentication/authorization/secrets, data/schema/migration, or

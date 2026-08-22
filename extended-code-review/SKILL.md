@@ -61,6 +61,16 @@ otherwise, or hand the whole question to `/pragmatic-review`, which owns this le
   dispatch. Retain the complete source-to-cluster rows ephemerally; an empty, unknown, or
   ambiguously sensitive assignment takes `FULL`. The rows are candidate/shadow evidence and do not
   select execution before their revision has prospective D2 admission.
+- `full-extended-review-v2` remains the active default: every protected semantic worker receives
+  the full source set and its canonical checklist. The only routed V3 arm is the explicit
+  `candidate-extended-review-route-v3` shadow. Under that label alone, a protected caller may feed
+  its exact head, complete source inventory, digests, classifications, and assignments to
+  `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin.
+  The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic
+  result. Any structural fallback remains full for every source, while a valid unknown, ambiguous,
+  or sensitive row is full only for that row. Protected synthesis keeps and reopens the complete
+  original bytes for every planner `protected_reopen` path. Missing, failed, or unadmitted shadow
+  evidence keeps `full-extended-review-v2`; no candidate use changes the default.
 - **Projects with >10 source files:** the pre-admission full route launches one protected semantic
   agent per canonical cluster and gives each the full codebase source set plus its cluster
   checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:

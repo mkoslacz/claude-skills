@@ -109,7 +109,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
 from tests.support import load_guard
-from tools import context_packet
+from tools import context_packet, review_route_plan
 from tools.skill_payload_budget import TARGET_BYTES
 
 
@@ -2287,6 +2287,80 @@ class ReviewClusterCoverageTests(unittest.TestCase):
                     worker_prefix_order_defect(mutated, anchor),
                     "worker protocol prefix follows volatile task data",
                 )
+
+
+def extended_route_candidate_defects(reference: str, extended: str) -> list[str]:
+    """Return default/authority drift for the one explicit extended V3 arm."""
+    defects: list[str] = []
+    collapsed_reference = " ".join(reference.split())
+    collapsed_extended = " ".join(extended.split())
+    reference_requirements = (
+        "tools/review_route_plan.py",
+        "candidate-extended-review-route-v3",
+        "omitting it keeps that consumer's existing full V2 route",
+        "no command, finding, clean/security, deduplication, root-cause, or lifecycle verdict",
+        "A valid row classified `unknown`, `ambiguous`, or `sensitive` expands only that row",
+    )
+    defects.extend(
+        f"review-area route-plan contract lost {phrase!r}"
+        for phrase in reference_requirements
+        if phrase not in collapsed_reference
+    )
+    extended_requirements = (
+        "`full-extended-review-v2` remains the active default",
+        "`candidate-extended-review-route-v3` shadow",
+        "planner is routes-and-bytes evidence only",
+        "it never launches a review or owns a semantic result",
+        "Protected synthesis keeps and reopens the complete original bytes",
+        "no candidate use changes the default",
+    )
+    defects.extend(
+        f"extended route-plan contract lost {phrase!r}"
+        for phrase in extended_requirements
+        if phrase not in collapsed_extended
+    )
+    return defects
+
+
+class DefaultOptimizationAdmissionTests(unittest.TestCase):
+    """OP-05: the V3 routed arm is explicit evidence, not the default selector."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.reference = read(REFERENCES / "review-areas.md")
+        cls.extended = read(skill_files()["extended-code-review"])
+
+    def test_extended_routed_coverage_default_requires_admitted_shadow(self) -> None:
+        self.assertEqual(
+            review_route_plan.CONSUMER_ROUTES["extended"],
+            ("full-extended-review-v2", "candidate-extended-review-route-v3"),
+        )
+        self.assertEqual(
+            extended_route_candidate_defects(self.reference, self.extended), []
+        )
+
+    def test_default_and_protected_synthesis_are_load_bearing(self) -> None:
+        mutations = {
+            "default": self.extended.replace(
+                "`full-extended-review-v2` remains the active default",
+                "`candidate-extended-review-route-v3` remains the active default",
+                1,
+            ),
+            "authority": self.extended.replace(
+                "Protected synthesis keeps and reopens",
+                "Economy scouting keeps and reopens",
+                1,
+            ),
+            "candidate": self.extended.replace(
+                "`candidate-extended-review-route-v3` shadow",
+                "`candidate-unbound-route-v3` shadow",
+                1,
+            ),
+        }
+        for label, mutated in mutations.items():
+            with self.subTest(label=label):
+                defects = extended_route_candidate_defects(self.reference, mutated)
+                self.assertTrue(defects, defects)
 
 
 REDO_TAXONOMY = frozenset(
