@@ -3201,5 +3201,446 @@ class InProcessCommandLineTests(unittest.TestCase):
         )
 
 
+class _GroupedProbeFixture:
+    SUITE = """import pathlib
+
+text = pathlib.Path("target.txt").read_text()
+for token, name in (("ALPHA", "test_alpha"), ("BETA", "test_beta"), ("GAMMA", "test_gamma")):
+    if token not in text:
+        print(f"FAIL: {name} (fake.Grouped.{name})")
+print("Ran 3 tests")
+"""
+
+    def tree(self, root: Path) -> bytes:
+        target = root / "target.txt"
+        target.write_text("ALPHA\nBETA\nGAMMA\n", encoding="utf-8")
+        (root / "grouped_suite.py").write_text(self.SUITE, encoding="utf-8")
+        return target.read_bytes()
+
+    @staticmethod
+    def probe(
+        probe_id: str,
+        payload_old: str,
+        predicted: list[str],
+        *,
+        target: str = "target.txt",
+        command: str | None = None,
+    ) -> dict[str, object]:
+        canonical = [
+            name if "." in name else f"fake.Grouped.{name}" for name in predicted
+        ]
+        return {
+            "probe_id": probe_id,
+            "target_path": target,
+            "payload_old": payload_old,
+            "payload_new": "",
+            "command": command or f"{sys.executable} grouped_suite.py",
+            "predicted_reddened_tests": canonical,
+        }
+
+    @staticmethod
+    def plan(groups: list[dict[str, object]]) -> dict[str, object]:
+        for index, group in enumerate(groups):
+            group["command_group_id"] = "C1"
+            group["planned_baseline_source"] = "measured" if index == 0 else "inherited"
+            group["planned_mutation_actions"] = 1
+            group["planned_total_actions"] = 2 if index == 0 else 1
+        selected = [
+            member["assertion_id"]
+            for group in groups
+            for member in group["members"]  # type: ignore[union-attr]
+        ]
+        return {
+            "raw_assertion_count": 9,
+            "selected_assertions": selected,
+            "pilot_group_ids": [groups[0]["group_id"]],
+            "planned_total_actions": len(groups) + 1,
+            "groups": groups,
+        }
+
+    @staticmethod
+    def group(
+        group_id: str,
+        probe_id: str,
+        members: list[tuple[str, list[str]]],
+        *,
+        pilot: bool = False,
+    ) -> dict[str, object]:
+        group: dict[str, object] = {
+            "group_id": group_id,
+            "probe_id": probe_id,
+            "members": [
+                {
+                    "assertion_id": assertion_id,
+                    "predicted_reddened_tests": [
+                        name if "." in name else f"fake.Grouped.{name}"
+                        for name in predicted
+                    ],
+                }
+                for assertion_id, predicted in members
+            ],
+        }
+        if pilot:
+            group["pilot_compile_safety"] = (
+                "deletes complete newline-terminated tokens; Python remains parseable"
+            )
+        return group
+
+    @staticmethod
+    def load(
+        root: Path, probes: list[dict[str, object]], plan: dict[str, object] | None
+    ) -> probe_runner.Spec:
+        payload: dict[str, object] = {"probes": probes}
+        if plan is not None:
+            payload["evidence_plan"] = plan
+        return probe_runner.parse_spec_bytes(
+            json.dumps(payload).encode(), "fixture.json"
+        )
+
+
+class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
+    """IMPL-04 plan math, membership, pilot, and stop-series contracts."""
+
+    def valid_input(
+        self,
+    ) -> tuple[list[dict[str, object]], dict[str, object]]:
+        probes = [
+            self.probe("P1", "ALPHA\nBETA\n", ["test_alpha", "test_beta"]),
+            self.probe("P2", "GAMMA\n", ["test_gamma"]),
+        ]
+        groups = [
+            self.group(
+                "G1",
+                "P1",
+                [
+                    ("assert-alpha", ["test_alpha"]),
+                    ("assert-beta", ["test_beta"]),
+                ],
+                pilot=True,
+            ),
+            self.group("G2", "P2", [("assert-gamma", ["test_gamma"])]),
+        ]
+        return probes, self.plan(groups)
+
+    def test_integer_formula_and_exact_ordered_membership_are_validated(self) -> None:
+        probes, plan = self.valid_input()
+        spec = self.load(Path("."), probes, plan)
+        self.assertEqual(spec.errors, [])
+        assert spec.evidence_plan is not None
+        self.assertEqual(spec.evidence_plan.raw_assertion_count, 9)
+        self.assertEqual(spec.evidence_plan.sample_size, 3)
+        self.assertEqual(
+            spec.evidence_plan.selected_assertions,
+            ("assert-alpha", "assert-beta", "assert-gamma"),
+        )
+        self.assertEqual(spec.evidence_plan.planned_total_actions, 3)
+        self.assertEqual(
+            [group.planned_baseline_source for group in spec.evidence_plan.groups],
+            ["measured", "inherited"],
+        )
+
+        cases: list[tuple[str, object, str]] = []
+        wrong_order = json.loads(json.dumps(plan))
+        wrong_order["selected_assertions"] = [
+            "assert-beta",
+            "assert-alpha",
+            "assert-gamma",
+        ]
+        cases.append(("ordered coverage", wrong_order, "exactly once"))
+        wrong_union = json.loads(json.dumps(plan))
+        wrong_union["groups"][0]["members"][1]["predicted_reddened_tests"] = [
+            "test_gamma"
+        ]
+        cases.append(("direct union", wrong_union, "direct union"))
+        no_safety = json.loads(json.dumps(plan))
+        del no_safety["groups"][0]["pilot_compile_safety"]
+        cases.append(("pilot rationale", no_safety, "pilot_compile_safety"))
+        non_string = json.loads(json.dumps(plan))
+        non_string["selected_assertions"][0] = 7
+        cases.append(("strict identity", non_string, "must be strings"))
+        non_string_prediction = json.loads(json.dumps(plan))
+        non_string_prediction["groups"][0]["members"][0]["predicted_reddened_tests"] = [
+            7
+        ]
+        cases.append(
+            ("strict member prediction", non_string_prediction, "must be strings")
+        )
+        non_string_group = json.loads(json.dumps(plan))
+        non_string_group["groups"][0]["group_id"] = 7
+        cases.append(("strict group identity", non_string_group, "must be strings"))
+        no_action_total = json.loads(json.dumps(plan))
+        del no_action_total["planned_total_actions"]
+        cases.append(("missing action total", no_action_total, "planned_total_actions"))
+        wrong_baseline = json.loads(json.dumps(plan))
+        wrong_baseline["groups"][1]["planned_baseline_source"] = "measured"
+        cases.append(("baseline plan", wrong_baseline, "must be inherited"))
+        wrong_mutation_cost = json.loads(json.dumps(plan))
+        wrong_mutation_cost["groups"][0]["planned_mutation_actions"] = 0
+        cases.append(("mutation action plan", wrong_mutation_cost, "must equal 1"))
+        collision = json.loads(json.dumps(plan))
+        collision["groups"][0]["members"][1]["predicted_reddened_tests"] = [
+            "other.Class.test_alpha"
+        ]
+        collision_probes = json.loads(json.dumps(probes))
+        collision_probes[0]["predicted_reddened_tests"] = [
+            "suite.Class.test_alpha",
+            "other.Class.test_alpha",
+        ]
+        cases.append(("normalization collision", collision, "collapse"))
+
+        for name, bad_plan, expected in cases:
+            with self.subTest(case=name):
+                chosen_probes = (
+                    collision_probes if name == "normalization collision" else probes
+                )
+                rejected = self.load(Path("."), chosen_probes, bad_plan)  # type: ignore[arg-type]
+                self.assertTrue(rejected.errors)
+                self.assertIn(expected, "\n".join(rejected.errors))
+
+        non_string_probe = json.loads(json.dumps(probes))
+        non_string_probe[0]["predicted_reddened_tests"] = [7]
+        rejected = self.load(Path("."), non_string_probe, plan)
+        self.assertIn("entries must be strings", "\n".join(rejected.errors))
+
+        overlapping_plan = json.loads(json.dumps(plan))
+        overlapping_plan["groups"][0]["members"][0]["predicted_reddened_tests"] = [
+            "suite.Case.test_alpha"
+        ]
+        overlapping_plan["groups"][0]["members"][1]["predicted_reddened_tests"] = [
+            "suite.Case.test_alpha"
+        ]
+        overlapping_probes = json.loads(json.dumps(probes))
+        overlapping_probes[0]["predicted_reddened_tests"] = ["suite.Case.test_alpha"]
+        rejected = self.load(Path("."), overlapping_probes, overlapping_plan)
+        self.assertIn("batch-wide disjoint", "\n".join(rejected.errors))
+
+        cross_group_plan = json.loads(json.dumps(plan))
+        cross_group_plan["groups"][0]["members"][0]["predicted_reddened_tests"] = [
+            "a.Case.test_shared"
+        ]
+        cross_group_plan["groups"][1]["members"][0]["predicted_reddened_tests"] = [
+            "b.Other.test_shared"
+        ]
+        cross_group_probes = json.loads(json.dumps(probes))
+        cross_group_probes[0]["predicted_reddened_tests"] = [
+            "a.Case.test_shared",
+            "test_beta",
+        ]
+        cross_group_probes[1]["predicted_reddened_tests"] = ["b.Other.test_shared"]
+        rejected = self.load(Path("."), cross_group_probes, cross_group_plan)
+        errors = "\n".join(rejected.errors)
+        self.assertIn("across evidence_plan", errors)
+        self.assertIn("batch-wide disjoint", errors)
+
+    def test_invalid_requested_grouping_never_projects_or_executes_singletons(
+        self,
+    ) -> None:
+        probes, _plan = self.valid_input()
+        # Explicitly supply a null top-level key to preserve the requested-grouping
+        # refusal boundary rather than invoking the legacy no-key control.
+        spec = probe_runner.parse_spec_bytes(
+            json.dumps({"probes": probes, "evidence_plan": None}).encode(),
+            "invalid-plan.json",
+        )
+
+        with mock.patch.object(probe_runner, "_run_probe") as run_probe:
+            batch = probe_runner.execute_with_evidence(spec, Path("."))
+
+        run_probe.assert_not_called()
+        evidence = batch.as_dict()
+        self.assertEqual(evidence["mode"], "grouped")
+        self.assertFalse(evidence["plan"]["valid"])
+        self.assertTrue(evidence["fail_stop"]["triggered"])
+        self.assertEqual(evidence["fail_stop"]["recommendation"], "full-singleton")
+        self.assertFalse(evidence["fail_stop"]["automatic_fallback_executed"])
+        self.assertTrue(all(row.verdict == "skipped" for row in batch.results))
+
+    def test_pathological_json_integer_is_a_named_parse_refusal(self) -> None:
+        payload = (
+            b'{"probes":[],"evidence_plan":{"raw_assertion_count":'
+            + b"9" * 5000
+            + b"}}"
+        )
+
+        spec = probe_runner.parse_spec_bytes(payload, "huge-a.json")
+
+        self.assertEqual(len(spec.errors), 1)
+        self.assertIn("unreadable probe spec", spec.errors[0])
+
+    def test_a_pilot_mismatch_stops_and_records_every_remaining_action(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = self.tree(root)
+            probes, plan = self.valid_input()
+            # The written prediction still covers both members, but this honest
+            # mutation removes only ALPHA. BETA therefore stays green.
+            probes[0]["payload_old"] = "ALPHA\n"
+            spec = self.load(root, probes, plan)
+            self.assertEqual(spec.errors, [])
+
+            with mock.patch.object(
+                probe_runner, "_run", wraps=probe_runner._run
+            ) as counted:
+                batch = probe_runner.execute_with_evidence(spec, root)
+
+            self.assertEqual(counted.call_count, 2, "pilot baseline plus mutation only")
+            self.assertEqual(
+                [row.verdict for row in batch.results], ["mismatch", "skipped"]
+            )
+            self.assertEqual((root / "target.txt").read_bytes(), before)
+            payload = batch.as_dict()
+            self.assertTrue(payload["fail_stop"]["triggered"])
+            self.assertEqual(payload["fail_stop"]["remaining_skipped"], 1)
+            self.assertEqual(payload["fail_stop"]["recommendation"], "full-singleton")
+            self.assertFalse(payload["fail_stop"]["automatic_fallback_executed"])
+            self.assertEqual(payload["economics"]["F"], 1)
+
+    def test_a_failure_from_the_wrong_module_cannot_satisfy_a_group_member(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            probes, plan = self.valid_input()
+            probes[0]["predicted_reddened_tests"] = [
+                "expected.Grouped.test_alpha",
+                "expected.Grouped.test_beta",
+            ]
+            plan["groups"][0]["members"][0]["predicted_reddened_tests"] = [
+                "expected.Grouped.test_alpha"
+            ]
+            plan["groups"][0]["members"][1]["predicted_reddened_tests"] = [
+                "expected.Grouped.test_beta"
+            ]
+            spec = self.load(root, probes, plan)
+            self.assertEqual(spec.errors, [])
+
+            batch = probe_runner.execute_with_evidence(spec, root)
+
+            self.assertEqual(batch.results[0].verdict, "mismatch")
+            self.assertEqual(
+                set(batch.results[0].reddened),
+                {"fake.Grouped.test_alpha", "fake.Grouped.test_beta"},
+            )
+            self.assertEqual(batch.results[1].verdict, "skipped")
+
+    def test_every_grouped_failure_class_skips_the_remaining_series(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            probes, plan = self.valid_input()
+            spec = self.load(root, probes, plan)
+            outcomes = (
+                probe_runner.Result("P1", "mismatch"),
+                probe_runner.Result("P1", "green-control"),
+                probe_runner.Result("P1", "refused", ("probed-uncollected: no suite",)),
+                probe_runner.Result(
+                    "P1", "refused", ("compile-failure: invalid syntax",)
+                ),
+                probe_runner.Result("P1", "refused", ("command-unrunnable: refused",)),
+                probe_runner.Result("P1", "restore-failed"),
+            )
+            for outcome in outcomes:
+                with (
+                    self.subTest(outcome=outcome.reasons or outcome.verdict),
+                    mock.patch.object(
+                        probe_runner, "_run_probe", return_value=outcome
+                    ) as run_probe,
+                ):
+                    batch = probe_runner.execute_with_evidence(spec, root)
+                    self.assertEqual(run_probe.call_count, 1)
+                    self.assertEqual(batch.results[0].verdict, outcome.verdict)
+                    self.assertEqual(batch.results[1].verdict, "skipped")
+                    self.assertFalse(batch.ok)
+                    evidence = batch.as_dict()
+                    self.assertTrue(evidence["fail_stop"]["triggered"])
+                    self.assertEqual(
+                        evidence["fail_stop"]["recommendation"], "full-singleton"
+                    )
+                    self.assertFalse(
+                        evidence["fail_stop"]["automatic_fallback_executed"]
+                    )
+
+
+class ProbeBatchEconomicsTests(_GroupedProbeFixture, unittest.TestCase):
+    """IMPL-04 observed C/G/action economics and legacy singleton control."""
+
+    def successful_input(
+        self,
+    ) -> tuple[list[dict[str, object]], dict[str, object]]:
+        probes = [
+            self.probe("P1", "ALPHA\nBETA\n", ["test_alpha", "test_beta"]),
+            self.probe("P2", "GAMMA\n", ["test_gamma"]),
+        ]
+        groups = [
+            self.group(
+                "G1",
+                "P1",
+                [("assert-alpha", ["test_alpha"]), ("assert-beta", ["test_beta"])],
+                pilot=True,
+            ),
+            self.group("G2", "P2", [("assert-gamma", ["test_gamma"])]),
+        ]
+        return probes, self.plan(groups)
+
+    def test_same_command_target_costs_C_plus_G_and_restores_each_group(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = self.tree(root)
+            probes, plan = self.successful_input()
+            spec = self.load(root, probes, plan)
+
+            batch = probe_runner.execute_with_evidence(spec, root)
+            evidence = batch.as_dict()
+
+            self.assertTrue(batch.ok, evidence)
+            self.assertEqual(evidence["economics"]["A"], 9)
+            self.assertEqual(evidence["economics"]["S"], 3)
+            self.assertEqual(evidence["economics"]["G"], 2)
+            self.assertEqual(evidence["economics"]["C"], 1)
+            self.assertEqual(evidence["economics"]["F"], 0)
+            plan = evidence["pre_run_action_plan"]
+            self.assertEqual(plan["basis"], "declared-and-validated-before-execution")
+            self.assertEqual(plan["planned_measured_baselines"], 1)
+            self.assertEqual(plan["planned_inherited_baselines"], 1)
+            self.assertEqual(plan["planned_mutation_actions"], 2)
+            self.assertEqual(plan["planned_total_actions"], 3)
+            self.assertEqual(
+                [row["planned_baseline_source"] for row in plan["groups"]],
+                ["measured", "inherited"],
+            )
+            self.assertEqual(
+                [row["planned_total_actions"] for row in plan["groups"]], [2, 1]
+            )
+            self.assertEqual(evidence["counters"]["command_actions"], 3)
+            self.assertEqual(evidence["economics"]["full_singleton_actions_2S"], 6)
+            self.assertEqual(evidence["counters"]["baselines_measured"], 1)
+            self.assertEqual(evidence["counters"]["baselines_inherited"], 1)
+            self.assertEqual(evidence["counters"]["restorations_verified"], 2)
+            self.assertEqual((root / "target.txt").read_bytes(), before)
+            self.assertGreaterEqual(evidence["duration"]["total_seconds"], 0.0)
+
+    def test_legacy_spec_stays_full_singleton_and_does_not_group_fail_stop(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = self.tree(root)
+            probes = [
+                self.probe("P1", "ALPHA\n", ["test_beta"]),
+                self.probe("P2", "GAMMA\n", ["test_gamma"]),
+            ]
+            spec = self.load(root, probes, None)
+
+            batch = probe_runner.execute_with_evidence(spec, root)
+
+            self.assertEqual(
+                [row.verdict for row in batch.results], ["mismatch", "match"]
+            )
+            self.assertEqual(batch.as_dict()["mode"], "full-singleton")
+            self.assertFalse(batch.as_dict()["fail_stop"]["triggered"])
+            self.assertEqual((root / "target.txt").read_bytes(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

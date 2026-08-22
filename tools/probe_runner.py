@@ -85,6 +85,25 @@ payload inert in the bytes on disk rather than in the decoded text
 before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
+Grouping is opt-in through a top-level ``evidence_plan``; without it every
+ordinary ``Probe`` remains one singleton group. The plan records raw
+``raw_assertion_count``, ordered ``selected_assertions``, one or two leading
+``pilot_group_ids``, and ordered ``groups``. Each group names one ``probe_id``,
+an optional ``pilot_compile_safety`` rationale (required for a pilot), and
+``members`` whose ``assertion_id`` and ``predicted_reddened_tests`` directly
+union exactly to the Probe prediction. Grouped predictions are full unittest
+IDs (``module.Class.test_method``); observations retain those IDs instead of
+collapsing them to a lossy method name. Member red sets are batch-wide disjoint
+after test-name normalization. Before execution, each group declares a
+``command_group_id``, ``planned_baseline_source`` (``measured`` or
+``inherited``), ``planned_mutation_actions`` (exactly one), and
+``planned_total_actions``; the plan declares their aggregate
+``planned_total_actions``. These values are checked against consecutive exact
+command+target identity before the first action. A grouped observation that
+cannot discriminate every member reports ``group-discrimination-mismatch:``. Any non-match reports
+``grouped-fail-stop:`` and every remaining Probe gets a
+``grouped-run-skipped:`` row; the same run never executes a singleton fallback.
+
 That last pair is the difference between a result and the absence of one. A set
 difference is evidence only when both runs actually executed the suite; when
 neither did, the two collapses cancel and the probe reads `mismatch` on a
@@ -207,6 +226,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import re
 import shlex
@@ -217,7 +237,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -235,6 +255,7 @@ REQUIRED_FIELDS = (
 # a declared green control says it expects nothing to redden.
 NON_EMPTY_FIELDS = ("probe_id", "target_path", "payload_old", "command")
 FAILING_TEST = re.compile(r"^(?:FAIL|ERROR):\s+(\S+)(?:\s+\(([\w.]+)\))?")
+CANONICAL_TEST_ID = re.compile(r"^(?:[A-Za-z_]\w*\.){2,}test_\w+$")
 TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 # The loader's stand-in for a module it could not import. Anchored to the report
@@ -325,6 +346,41 @@ class Probe:
     predicted: tuple[str, ...]
     card: str = ""
     green_control: str = ""
+    canonical_predictions: bool = False
+
+
+@dataclass(frozen=True)
+class EvidenceMember:
+    """One selected assertion and the red tests that directly discriminate it."""
+
+    assertion_id: str
+    predicted: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class EvidenceGroup:
+    """One mutation/command Probe and every selected assertion it covers."""
+
+    group_id: str
+    probe_id: str
+    members: tuple[EvidenceMember, ...]
+    pilot_compile_safety: str = ""
+    command_group_id: str = ""
+    planned_baseline_source: str = ""
+    planned_mutation_actions: int = 0
+    planned_total_actions: int = 0
+
+
+@dataclass(frozen=True)
+class EvidencePlan:
+    """Ephemeral grouping metadata validated against the ordinary Probe list."""
+
+    raw_assertion_count: int
+    sample_size: int
+    selected_assertions: tuple[str, ...]
+    groups: tuple[EvidenceGroup, ...]
+    pilot_group_ids: tuple[str, ...]
+    planned_total_actions: int
 
 
 @dataclass(frozen=True)
@@ -352,6 +408,12 @@ class Result:
     # anything. The one signal `_carry_forward` reads to decide whether the
     # *next* probe may inherit this probe's baseline.
     restore_verified: bool = False
+    # Ephemeral economics evidence. One action is one invocation of the Probe's
+    # complete command; an inherited baseline therefore contributes zero here.
+    baseline_actions: int = 0
+    mutation_actions: int = 0
+    baseline_duration_seconds: float = 0.0
+    mutation_duration_seconds: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -370,12 +432,344 @@ class Run:
 
     output: str
     error: str = ""
+    duration_seconds: float = 0.0
 
 
 @dataclass
 class Spec:
     probes: list[Probe] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    evidence_plan: EvidencePlan | None = None
+    grouping_requested: bool = False
+
+
+@dataclass(frozen=True)
+class BatchEvidence:
+    """One ephemeral execution envelope; it is printed and never persisted."""
+
+    spec: Spec
+    results: tuple[Result, ...]
+    started_monotonic_seconds: float
+    ended_monotonic_seconds: float
+
+    @property
+    def ok(self) -> bool:
+        accepted = (
+            {"match", "valid"}
+            if self.spec.grouping_requested
+            else {"match", "green-control", "valid"}
+        )
+        return not self.spec.errors and all(
+            result.verdict in accepted for result in self.results
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return _batch_evidence_payload(self)
+
+
+def _ceil_sqrt(value: int) -> int:
+    """Return ``ceil(sqrt(value))`` using integer arithmetic only."""
+    return 0 if value == 0 else math.isqrt(value - 1) + 1
+
+
+def _parse_non_empty_names(
+    raw: object, *, field_name: str, owner: str, errors: list[str]
+) -> tuple[str, ...] | None:
+    if not isinstance(raw, list):
+        errors.append(f"{owner}: {field_name} must be a list")
+        return None
+    if any(not isinstance(item, str) for item in raw):
+        errors.append(f"{owner}: {field_name} entries must be strings")
+        return None
+    names = tuple(raw)
+    if any(not name.strip() for name in names):
+        errors.append(f"{owner}: {field_name} entries must be non-empty strings")
+        return None
+    if len(set(names)) != len(names):
+        errors.append(f"{owner}: {field_name} entries must be unique")
+        return None
+    return names
+
+
+def _parse_evidence_plan(
+    raw: object, probes: list[Probe], source: str | Path, errors: list[str]
+) -> EvidencePlan | None:
+    """Validate grouping without consulting the filesystem or executing commands."""
+    owner = f"{source}: evidence_plan"
+    if not isinstance(raw, dict):
+        errors.append(f"{owner} must be an object")
+        return None
+    raw_count = raw.get("raw_assertion_count")
+    if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 1:
+        errors.append(f"{owner}: raw_assertion_count must be a positive integer")
+        return None
+    planned_total_raw = raw.get("planned_total_actions")
+    if (
+        isinstance(planned_total_raw, bool)
+        or not isinstance(planned_total_raw, int)
+        or planned_total_raw < 1
+    ):
+        errors.append(f"{owner}: planned_total_actions must be a positive integer")
+        planned_total_raw = 0
+    selected = _parse_non_empty_names(
+        raw.get("selected_assertions"),
+        field_name="selected_assertions",
+        owner=owner,
+        errors=errors,
+    )
+    raw_groups = raw.get("groups")
+    pilot_ids = _parse_non_empty_names(
+        raw.get("pilot_group_ids"),
+        field_name="pilot_group_ids",
+        owner=owner,
+        errors=errors,
+    )
+    if selected is None or pilot_ids is None:
+        return None
+    sample_size = _ceil_sqrt(raw_count)
+    if len(selected) != sample_size:
+        errors.append(
+            f"{owner}: selected_assertions has {len(selected)} entries; "
+            f"S=ceil(sqrt(A)) with raw A={raw_count} requires {sample_size}"
+        )
+    if not isinstance(raw_groups, list) or not raw_groups:
+        errors.append(f"{owner}: groups must be a non-empty list")
+        return None
+
+    groups: list[EvidenceGroup] = []
+    for index, raw_group in enumerate(raw_groups):
+        label = f"{owner}: group {index}"
+        if not isinstance(raw_group, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        group_id_raw = raw_group.get("group_id")
+        probe_id_raw = raw_group.get("probe_id")
+        if not isinstance(group_id_raw, str) or not isinstance(probe_id_raw, str):
+            errors.append(f"{label}: group_id and probe_id must be strings")
+            continue
+        group_id = group_id_raw
+        probe_id = probe_id_raw
+        if not group_id.strip() or not probe_id.strip():
+            errors.append(f"{label} requires non-empty group_id and probe_id")
+            continue
+        raw_members = raw_group.get("members")
+        if not isinstance(raw_members, list) or not raw_members:
+            errors.append(f"{group_id}: members must be a non-empty list")
+            continue
+        members: list[EvidenceMember] = []
+        for member_index, raw_member in enumerate(raw_members):
+            member_label = f"{group_id}: member {member_index}"
+            if not isinstance(raw_member, dict):
+                errors.append(f"{member_label} must be an object")
+                continue
+            assertion_id_raw = raw_member.get("assertion_id")
+            if not isinstance(assertion_id_raw, str):
+                errors.append(f"{member_label}: assertion_id must be a string")
+                continue
+            assertion_id = assertion_id_raw
+            if not assertion_id.strip():
+                errors.append(f"{member_label} requires a non-empty assertion_id")
+                continue
+            predicted = _parse_non_empty_names(
+                raw_member.get("predicted_reddened_tests"),
+                field_name="predicted_reddened_tests",
+                owner=member_label,
+                errors=errors,
+            )
+            if predicted is None or not predicted:
+                if predicted == ():
+                    errors.append(
+                        f"{member_label}: predicted_reddened_tests must not be empty"
+                    )
+                continue
+            if any(not CANONICAL_TEST_ID.fullmatch(name) for name in predicted):
+                errors.append(
+                    f"{member_label}: grouped predicted_reddened_tests require "
+                    "full unittest IDs (module.Class.test_method)"
+                )
+                continue
+            members.append(EvidenceMember(assertion_id, predicted))
+        safety_raw = raw_group.get("pilot_compile_safety", "")
+        if not isinstance(safety_raw, str):
+            errors.append(f"{group_id}: pilot_compile_safety must be a string")
+            safety_raw = ""
+        command_group_raw = raw_group.get("command_group_id")
+        baseline_source_raw = raw_group.get("planned_baseline_source")
+        mutation_actions_raw = raw_group.get("planned_mutation_actions")
+        group_total_raw = raw_group.get("planned_total_actions")
+        if not isinstance(command_group_raw, str) or not command_group_raw.strip():
+            errors.append(f"{group_id}: command_group_id must be a non-empty string")
+            command_group_raw = ""
+        if baseline_source_raw not in {"measured", "inherited"}:
+            errors.append(
+                f"{group_id}: planned_baseline_source must be measured or inherited"
+            )
+            baseline_source_raw = ""
+        if (
+            isinstance(mutation_actions_raw, bool)
+            or not isinstance(mutation_actions_raw, int)
+            or mutation_actions_raw != 1
+        ):
+            errors.append(f"{group_id}: planned_mutation_actions must equal 1")
+            mutation_actions_raw = 0
+        if (
+            isinstance(group_total_raw, bool)
+            or not isinstance(group_total_raw, int)
+            or group_total_raw < 1
+        ):
+            errors.append(
+                f"{group_id}: planned_total_actions must be a positive integer"
+            )
+            group_total_raw = 0
+        groups.append(
+            EvidenceGroup(
+                group_id,
+                probe_id,
+                tuple(members),
+                safety_raw,
+                command_group_raw,
+                baseline_source_raw,
+                mutation_actions_raw,
+                group_total_raw,
+            )
+        )
+
+    probe_by_id = {probe.probe_id: probe for probe in probes}
+    group_ids = tuple(group.group_id for group in groups)
+    group_probe_ids = tuple(group.probe_id for group in groups)
+    if len(probe_by_id) != len(probes):
+        errors.append(f"{owner}: grouped probes require unique probe_id values")
+    if len(set(group_ids)) != len(group_ids):
+        errors.append(f"{owner}: group_id values must be unique")
+    if len(set(group_probe_ids)) != len(group_probe_ids):
+        errors.append(f"{owner}: every Probe must belong to exactly one group")
+    if set(group_probe_ids) != set(probe_by_id) or len(groups) != len(probes):
+        errors.append(
+            f"{owner}: groups and probes must be a one-to-one membership with no gaps"
+        )
+    if group_probe_ids != tuple(probe.probe_id for probe in probes):
+        errors.append(
+            f"{owner}: group order must equal Probe execution order so pilots and "
+            "fail-stop evidence are unambiguous"
+        )
+    flattened = tuple(
+        member.assertion_id for group in groups for member in group.members
+    )
+    if flattened != selected:
+        errors.append(
+            f"{owner}: group members must cover selected_assertions exactly once "
+            "and in their recorded order"
+        )
+    if not 1 <= len(pilot_ids) <= 2:
+        errors.append(f"{owner}: pilot_group_ids must name one or two pilots")
+    elif group_ids[: len(pilot_ids)] != pilot_ids:
+        errors.append(
+            f"{owner}: pilot_group_ids must be the first one or two groups in order"
+        )
+    errors.extend(
+        f"{group.group_id}: every pilot requires a non-empty "
+        "pilot_compile_safety rationale"
+        for group in groups
+        if group.group_id in pilot_ids and not group.pilot_compile_safety.strip()
+    )
+    previous_key: tuple[str, str] | None = None
+    previous_command_group = ""
+    command_groups_seen: set[str] = set()
+    computed_total_actions = 0
+    for group in groups:
+        probe = probe_by_id.get(group.probe_id)
+        if probe is None:
+            previous_key = None
+            previous_command_group = ""
+            continue
+        key = (probe.command, probe.target_path)
+        expected_source = "inherited" if key == previous_key else "measured"
+        if group.planned_baseline_source != expected_source:
+            errors.append(
+                f"{group.group_id}: planned_baseline_source must be {expected_source} "
+                "for this exact consecutive command+target sequence"
+            )
+        if expected_source == "inherited":
+            if group.command_group_id != previous_command_group:
+                errors.append(
+                    f"{group.group_id}: an inherited baseline must retain its "
+                    "predecessor's command_group_id"
+                )
+        elif group.command_group_id in command_groups_seen:
+            errors.append(
+                f"{group.group_id}: a measured baseline starts a new unique "
+                "command_group_id"
+            )
+        command_groups_seen.add(group.command_group_id)
+        expected_group_total = 1 + (expected_source == "measured")
+        if group.planned_total_actions != expected_group_total:
+            errors.append(
+                f"{group.group_id}: planned_total_actions must equal its planned "
+                "baseline action plus planned_mutation_actions"
+            )
+        computed_total_actions += expected_group_total
+        previous_key = key
+        previous_command_group = group.command_group_id
+    if planned_total_raw != computed_total_actions:
+        errors.append(
+            f"{owner}: planned_total_actions must equal the pre-run measured "
+            "baselines plus mutation actions"
+        )
+    batch_member_owners: dict[str, set[tuple[str, str]]] = {}
+    batch_normalized_identities: dict[str, set[str]] = {}
+    for group in groups:
+        for member in group.members:
+            for name in member.predicted:
+                normalized_name = method_name(name)
+                batch_member_owners.setdefault(normalized_name, set()).add(
+                    (group.group_id, member.assertion_id)
+                )
+                batch_normalized_identities.setdefault(normalized_name, set()).add(name)
+    if any(len(owners) > 1 for owners in batch_member_owners.values()):
+        errors.append(
+            f"{owner}: member predicted red sets must be batch-wide disjoint after "
+            "normalization; one observed test cannot discriminate two selected "
+            "assertions or groups"
+        )
+    if any(len(names) > 1 for names in batch_normalized_identities.values()):
+        errors.append(
+            f"{owner}: distinct predicted identities across evidence_plan must not "
+            "collapse to the same normalized test name"
+        )
+    for group in groups:
+        probe = probe_by_id.get(group.probe_id)
+        if probe is None:
+            continue
+        member_names = {name for member in group.members for name in member.predicted}
+        probe_names = set(probe.predicted)
+        probe_normalized: dict[str, set[str]] = {}
+        for name in probe_names:
+            probe_normalized.setdefault(method_name(name), set()).add(name)
+        if any(len(names) > 1 for names in probe_normalized.values()):
+            errors.append(
+                f"{group.group_id}: distinct Probe predicted identities must not "
+                "collapse to the same normalized test name"
+            )
+        if not probe_names or probe.green_control:
+            errors.append(
+                f"{group.group_id}: grouped evidence requires a non-neutral Probe "
+                "with a predicted red set"
+            )
+        if member_names != probe_names:
+            errors.append(
+                f"{group.group_id}: the direct union of member predicted red sets "
+                "must exactly equal its Probe predicted_reddened_tests identities"
+            )
+    if errors:
+        return None
+    return EvidencePlan(
+        raw_assertion_count=raw_count,
+        sample_size=sample_size,
+        selected_assertions=selected,
+        groups=tuple(groups),
+        pilot_group_ids=pilot_ids,
+        planned_total_actions=planned_total_raw,
+    )
 
 
 def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
@@ -383,12 +777,13 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
     spec = Spec()
     try:
         raw = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         spec.errors.append(f"{source}: unreadable probe spec ({error})")
         return spec
     if not isinstance(raw, dict) or not isinstance(raw.get("probes"), list):
         spec.errors.append(f"{source}: spec must be an object with a `probes` list")
         return spec
+    spec.grouping_requested = "evidence_plan" in raw
     for index, item in enumerate(raw["probes"]):
         if not isinstance(item, dict):
             spec.errors.append(f"{source}: probe {index} is not an object")
@@ -414,6 +809,34 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "be a list of test names"
             )
             continue
+        if any(not isinstance(name, str) for name in predicted):
+            spec.errors.append(
+                f"{item['probe_id']}: malformed spec; predicted_reddened_tests "
+                "entries must be strings"
+            )
+            continue
+        if spec.grouping_requested and any(
+            not CANONICAL_TEST_ID.fullmatch(name) for name in predicted
+        ):
+            spec.errors.append(
+                f"{item['probe_id']}: grouped predicted_reddened_tests require "
+                "full unittest IDs (module.Class.test_method)"
+            )
+            continue
+        if spec.grouping_requested:
+            string_fields = (
+                "probe_id",
+                "target_path",
+                "payload_old",
+                "payload_new",
+                "command",
+            )
+            if any(not isinstance(item[name], str) for name in string_fields):
+                spec.errors.append(
+                    f"probe {index}: grouped Probe identity, target, payload, and "
+                    "command fields must be strings"
+                )
+                continue
         spec.probes.append(
             Probe(
                 probe_id=str(item["probe_id"]),
@@ -424,7 +847,12 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 predicted=tuple(str(name) for name in predicted),
                 card=str(item.get("card", "")),
                 green_control=str(item.get("green_control", "")),
+                canonical_predictions=spec.grouping_requested,
             )
+        )
+    if spec.grouping_requested:
+        spec.evidence_plan = _parse_evidence_plan(
+            raw.get("evidence_plan"), spec.probes, source, spec.errors
         )
     return spec
 
@@ -459,9 +887,9 @@ def method_name(test: str) -> str:
     """The bare method name of a test id, however the id was written.
 
     `unittest` prints `FAIL: test_x (module.Class.test_x)` and a ledger may
-    record either form, so both sides are compared on the last dotted segment.
-    Two classes defining the same method name would be conflated; no such case
-    exists here, and the printed result carries the full ids either way.
+    record either form. Legacy singleton specs retain this last-segment
+    comparison for compatibility; grouped plans use ``failing_test_identities``
+    and compare the complete canonical IDs instead.
     """
     return test.rsplit(".", 1)[-1].strip()
 
@@ -490,14 +918,26 @@ def test_inventory(root: Path) -> set[str]:
     return names
 
 
-def failing_tests(output: str) -> set[str]:
-    """The method names `unittest` reported as FAIL or ERROR in `output`."""
+def failing_test_identities(output: str) -> set[str]:
+    """The fullest IDs ``unittest`` reported, retaining module and class."""
     found: set[str] = set()
     for line in output.splitlines():
         match = FAILING_TEST.match(line.strip())
         if match:
-            found.add(method_name(match.group(2) or match.group(1)))
+            found.add((match.group(2) or match.group(1)).strip())
     return found
+
+
+def failing_tests(output: str) -> set[str]:
+    """Legacy bare method names reported as FAIL or ERROR in ``output``."""
+    return {method_name(name) for name in failing_test_identities(output)}
+
+
+def _probe_failures(probe: Probe, output: str) -> set[str]:
+    """Use canonical IDs for grouped opt-in and historical names for legacy specs."""
+    if probe.canonical_predictions:
+        return failing_test_identities(output)
+    return failing_tests(output)
 
 
 def reported_test_count(output: str) -> int | None:
@@ -1078,7 +1518,15 @@ class _MutationWindow:
 
 
 def _left_mutated(
-    probe: Probe, target: Path, detail: str, carried: tuple[str, ...] = ()
+    probe: Probe,
+    target: Path,
+    detail: str,
+    carried: tuple[str, ...] = (),
+    *,
+    baseline_actions: int = 0,
+    mutation_actions: int = 0,
+    baseline_duration_seconds: float = 0.0,
+    mutation_duration_seconds: float = 0.0,
 ) -> Result:
     """The verdict for a tree the runner could not put back the way it found it.
 
@@ -1102,6 +1550,10 @@ def _left_mutated(
             "restore that file before measuring anything else",
             *carried,
         ),
+        baseline_actions=baseline_actions,
+        mutation_actions=mutation_actions,
+        baseline_duration_seconds=baseline_duration_seconds,
+        mutation_duration_seconds=mutation_duration_seconds,
     )
 
 
@@ -1151,6 +1603,10 @@ class _Windowed:
     baseline: frozenset[str] = frozenset()
     baseline_count: int = 0
     baseline_source: str = ""
+    baseline_actions: int = 0
+    mutation_actions: int = 0
+    baseline_duration_seconds: float = 0.0
+    mutation_duration_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1248,10 +1704,27 @@ def measure(
         return Result(probe.probe_id, "refused", (inadmissible,))
     snapshot = target.read_bytes()
     mode = stat.S_IMODE(target.stat().st_mode)
-    with _MutationWindow(target, snapshot, mode) as window:
-        windowed = _inside_the_window(
-            probe, root, target, snapshot, mode, timeout, carried, window
+    windowed: _Windowed | None = None
+    try:
+        with _MutationWindow(target, snapshot, mode) as window:
+            windowed = _inside_the_window(
+                probe, root, target, snapshot, mode, timeout, carried, window
+            )
+    except Exception as error:
+        divergence = _restore_divergence(target, snapshot, mode)
+        if windowed is None or not divergence:
+            raise
+        return _left_mutated(
+            probe,
+            target,
+            f"restore raised {type(error).__name__}: {error}; {divergence}",
+            (windowed.refusal,) if windowed.refusal else (),
+            baseline_actions=windowed.baseline_actions,
+            mutation_actions=windowed.mutation_actions,
+            baseline_duration_seconds=windowed.baseline_duration_seconds,
+            mutation_duration_seconds=windowed.mutation_duration_seconds,
         )
+    assert windowed is not None
     # ONE read-back, on every path out of the window — the refusals included.
     # `IV-04`: five of them used to return straight from inside it, so a command
     # that destroyed its own target was reported as a plain refusal, the tree
@@ -1259,7 +1732,14 @@ def measure(
     divergence = _restore_divergence(target, snapshot, mode)
     if divergence:
         return _left_mutated(
-            probe, target, divergence, (windowed.refusal,) if windowed.refusal else ()
+            probe,
+            target,
+            divergence,
+            (windowed.refusal,) if windowed.refusal else (),
+            baseline_actions=windowed.baseline_actions,
+            mutation_actions=windowed.mutation_actions,
+            baseline_duration_seconds=windowed.baseline_duration_seconds,
+            mutation_duration_seconds=windowed.mutation_duration_seconds,
         )
     if windowed.refusal:
         # Only now may the reason say what it says about the tree. And
@@ -1272,13 +1752,27 @@ def measure(
             (windowed.refusal + windowed.clean_tail,),
             baseline_source=windowed.baseline_source,
             restore_verified=False,
+            baseline_actions=windowed.baseline_actions,
+            mutation_actions=windowed.mutation_actions,
+            baseline_duration_seconds=windowed.baseline_duration_seconds,
+            mutation_duration_seconds=windowed.mutation_duration_seconds,
         )
     run = windowed.run
     assert run is not None  # no refusal means the mutated run happened
     baseline_count = windowed.baseline_count
     baseline = windowed.baseline
     baseline_source = windowed.baseline_source
-    return _measured(probe, run, baseline, baseline_count, baseline_source)
+    return _measured(
+        probe,
+        run,
+        baseline,
+        baseline_count,
+        baseline_source,
+        windowed.baseline_actions,
+        windowed.mutation_actions,
+        windowed.baseline_duration_seconds,
+        windowed.mutation_duration_seconds,
+    )
 
 
 def _inside_the_window(
@@ -1309,12 +1803,18 @@ def _inside_the_window(
         baseline_count = carried.count
         baseline = set(carried.failing)
         baseline_source = "inherited"
+        baseline_actions = 0
+        baseline_duration_seconds = 0.0
     else:
         baseline_run = _run(probe.command, root, timeout, window)
+        baseline_actions = 1
+        baseline_duration_seconds = baseline_run.duration_seconds
         if baseline_run.error:
             return _Windowed(
                 refusal=f"{baseline_run.error}; this was the baseline run",
                 clean_tail=f", so {probe.target_path} carries no probe mutation",
+                baseline_actions=baseline_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
             )
         uncollected = uncollected_reason(baseline_run.output)
         if uncollected:
@@ -1324,6 +1824,8 @@ def _inside_the_window(
                     "ground a set difference"
                 ),
                 clean_tail=f"; {probe.target_path} carries no probe mutation",
+                baseline_actions=baseline_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
             )
         measured_count = reported_test_count(baseline_run.output)
         # `uncollected_reason` above already returned "" for this output, which
@@ -1332,7 +1834,7 @@ def _inside_the_window(
         # measured against, per `LCR-12`.
         assert measured_count is not None
         baseline_count = measured_count
-        baseline = failing_tests(baseline_run.output)
+        baseline = _probe_failures(probe, baseline_run.output)
         baseline_source = "measured"
     # The replacement is done on bytes, not on decoded text. `validate` reads
     # the target with universal newlines, so on a CRLF file a multi-line
@@ -1358,6 +1860,8 @@ def _inside_the_window(
                 "exercises neither the old rule nor the new one"
             ),
             baseline_source=baseline_source,
+            baseline_actions=baseline_actions,
+            baseline_duration_seconds=baseline_duration_seconds,
         )
     try:
         _atomic_write(target, mutated, mode, window)
@@ -1370,6 +1874,8 @@ def _inside_the_window(
                 f"mutation-failed: {probe.target_path} could not be rewritten ({error})"
             ),
             baseline_source=baseline_source,
+            baseline_actions=baseline_actions,
+            baseline_duration_seconds=baseline_duration_seconds,
         )
     run = _run(probe.command, root, timeout, window)
     return _Windowed(
@@ -1377,6 +1883,10 @@ def _inside_the_window(
         baseline=frozenset(baseline),
         baseline_count=baseline_count,
         baseline_source=baseline_source,
+        baseline_actions=baseline_actions,
+        mutation_actions=1,
+        baseline_duration_seconds=baseline_duration_seconds,
+        mutation_duration_seconds=run.duration_seconds,
     )
 
 
@@ -1386,6 +1896,10 @@ def _measured(
     baseline: frozenset[str],
     baseline_count: int,
     baseline_source: str,
+    baseline_actions: int,
+    mutation_actions: int,
+    baseline_duration_seconds: float,
+    mutation_duration_seconds: float,
 ) -> Result:
     """The verdict for a probe whose restore `measure` has just confirmed.
 
@@ -1408,6 +1922,10 @@ def _measured(
             baseline_ran=baseline_ran_str,
             baseline_source=baseline_source,
             restore_verified=True,
+            baseline_actions=baseline_actions,
+            mutation_actions=mutation_actions,
+            baseline_duration_seconds=baseline_duration_seconds,
+            mutation_duration_seconds=mutation_duration_seconds,
         )
     uncollected = uncollected_reason(run.output)
     if uncollected:
@@ -1423,6 +1941,10 @@ def _measured(
             baseline_ran=baseline_ran_str,
             baseline_source=baseline_source,
             restore_verified=True,
+            baseline_actions=baseline_actions,
+            mutation_actions=mutation_actions,
+            baseline_duration_seconds=baseline_duration_seconds,
+            mutation_duration_seconds=mutation_duration_seconds,
         )
     probed_count = reported_test_count(run.output)
     # Same proof as the baseline's `assert` above, taken on this output instead.
@@ -1444,11 +1966,19 @@ def _measured(
             baseline=baseline_tuple,
             baseline_source=baseline_source,
             restore_verified=True,
+            baseline_actions=baseline_actions,
+            mutation_actions=mutation_actions,
+            baseline_duration_seconds=baseline_duration_seconds,
+            mutation_duration_seconds=mutation_duration_seconds,
         )
-    probed = failing_tests(run.output)
+    probed = _probe_failures(probe, run.output)
     reddened = tuple(sorted(probed - baseline))
     healed = tuple(sorted(baseline - probed))
-    predicted = {method_name(name) for name in probe.predicted}
+    predicted = (
+        set(probe.predicted)
+        if probe.canonical_predictions
+        else {method_name(name) for name in probe.predicted}
+    )
     if predicted:
         verdict = "match" if set(reddened) == predicted else "mismatch"
     else:
@@ -1463,6 +1993,10 @@ def _measured(
         baseline_ran=baseline_ran_str,
         baseline_source=baseline_source,
         restore_verified=True,
+        baseline_actions=baseline_actions,
+        mutation_actions=mutation_actions,
+        baseline_duration_seconds=baseline_duration_seconds,
+        mutation_duration_seconds=mutation_duration_seconds,
     )
 
 
@@ -1497,12 +2031,17 @@ def _run(
     refusal, segments = command_argv(command)
     if refusal:
         return Run("", refusal)
+    started = time.monotonic()
+
+    def finished(output: str, error: str = "") -> Run:
+        return Run(output, error, time.monotonic() - started)
+
     deadline = time.monotonic() + timeout
     outputs: list[str] = []
     for argv in segments:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return Run(
+            return finished(
                 "\n".join(outputs),
                 f"command-timeout: {command!r} did not finish within the "
                 f"{timeout:g}s bound and was killed, so no measurement was taken",
@@ -1517,7 +2056,7 @@ def _run(
                 start_new_session=True,
             )
         except OSError as error:
-            return Run(
+            return finished(
                 "\n".join(outputs),
                 f"command-unrunnable: {command!r} could not be started ({error})",
             )
@@ -1528,7 +2067,7 @@ def _run(
         except subprocess.TimeoutExpired:
             stdout, stderr = _terminate(process)
             outputs.append(f"{stdout}\n{stderr}")
-            return Run(
+            return finished(
                 "\n".join(outputs),
                 f"command-timeout: {command!r} did not finish within the "
                 f"{timeout:g}s bound and was killed, so no measurement was taken",
@@ -1542,7 +2081,7 @@ def _run(
         # caller classifies must not contain the second half's completion line.
         if process.returncode != 0:
             break
-    return Run("\n".join(outputs))
+    return finished("\n".join(outputs))
 
 
 def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
@@ -1654,37 +2193,373 @@ def _run_probe(
         return _escaped(probe, target, snapshot, mode, error)
 
 
-def execute(
+def _group_discriminates(group: EvidenceGroup, result: Result) -> bool:
+    observed = set(result.reddened)
+    return all(set(member.predicted).issubset(observed) for member in group.members)
+
+
+def _grouped_skipped(
+    failed_group: EvidenceGroup, remaining: list[Probe]
+) -> list[Result]:
+    """Record every action barred by grouped fail-stop; execute no fallback."""
+    return [
+        Result(
+            probe.probe_id,
+            "skipped",
+            (
+                f"grouped-run-skipped: {failed_group.group_id} did not produce "
+                "accepted mutation evidence, so this action was not executed; "
+                "run a full-singleton plan separately — no automatic fallback "
+                "was executed in this run",
+            ),
+        )
+        for probe in remaining
+    ]
+
+
+def execute_with_evidence(
     spec: Spec,
     root: Path,
     validate_only: bool = False,
     timeout: float = COMMAND_TIMEOUT_SECONDS,
-) -> list[Result]:
-    """Measure every probe, and stop the moment the tree stops being the round's.
-
-    Every probe still gets a row, including the ones that were never run: the
-    table is where a round's evidence exists, and a probe silently missing from
-    it is indistinguishable from a probe that was never specified.
-
-    Consecutive probes sharing one command and one target reuse a baseline
-    rather than re-measuring it (`_reuse_eligible`, inside `measure`); what
-    the next probe may inherit is derived fresh after every probe
-    (`_carry_forward`), never simply carried past one that never verified its
-    own restore — `restore-failed` in particular resets it by construction,
-    since the loop abandons the rest of the batch right there.
-    """
+) -> BatchEvidence:
+    """Execute serially and retain the ephemeral plan, counters, and timings."""
+    started = time.monotonic()
     results: list[Result] = []
+    if spec.grouping_requested and spec.evidence_plan is None:
+        results.extend(
+            Result(
+                probe.probe_id,
+                "skipped",
+                (
+                    "grouped-run-skipped: evidence_plan validation failed before "
+                    "execution; run a corrected plan or a separate full-singleton "
+                    "plan — no automatic fallback was executed",
+                ),
+            )
+            for probe in spec.probes
+        )
+        return BatchEvidence(spec, tuple(results), started, time.monotonic())
+
+    grouped = spec.evidence_plan is not None
     carried: _CarriedBaseline | None = None
     for index, probe in enumerate(spec.probes):
         result = _run_probe(probe, root, validate_only, timeout, carried)
+        if grouped and not validate_only:
+            plan = spec.evidence_plan
+            assert plan is not None
+            group = plan.groups[index]
+            if result.verdict == "match" and not _group_discriminates(group, result):
+                result = replace(
+                    result,
+                    verdict="mismatch",
+                    reasons=(
+                        *result.reasons,
+                        "group-discrimination-mismatch: the observed red set did not "
+                        "discriminate every mapped assertion",
+                    ),
+                )
         results.append(result)
+        if grouped and not validate_only and result.verdict != "match":
+            plan = spec.evidence_plan
+            assert plan is not None
+            failed_group = plan.groups[index]
+            results[-1] = replace(
+                result,
+                reasons=(
+                    *result.reasons,
+                    "grouped-fail-stop: remaining actions were skipped; execute a "
+                    "full-singleton plan only in a separate run — no automatic "
+                    "fallback was executed",
+                ),
+            )
+            results.extend(_grouped_skipped(failed_group, spec.probes[index + 1 :]))
+            break
         if result.verdict == "restore-failed":
             results.extend(
                 _abandoned(probe, root / probe.target_path, spec.probes[index + 1 :])
             )
             break
         carried = _carry_forward(probe, result)
-    return results
+    return BatchEvidence(spec, tuple(results), started, time.monotonic())
+
+
+def execute(
+    spec: Spec,
+    root: Path,
+    validate_only: bool = False,
+    timeout: float = COMMAND_TIMEOUT_SECONDS,
+) -> list[Result]:
+    """Compatibility API returning rows while grouped specs use fail-stop.
+
+    Legacy specs still execute every Probe as one singleton group and retain
+    their historical restore-failure behavior. Only the explicit top-level
+    ``evidence_plan`` activates grouped fail-stop.
+    """
+    return list(execute_with_evidence(spec, root, validate_only, timeout).results)
+
+
+def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
+    """Build the full-singleton pre-run action plan before any command executes."""
+    previous: tuple[str, str] | None = None
+    command_group_number = 0
+    command_group_id = ""
+    groups: list[EvidenceGroup] = []
+    for probe in probes:
+        current = (probe.command, probe.target_path)
+        baseline_source = "inherited" if current == previous else "measured"
+        if current != previous:
+            command_group_number += 1
+            command_group_id = f"C{command_group_number}"
+        baseline_actions = baseline_source == "measured"
+        groups.append(
+            EvidenceGroup(
+                group_id=probe.probe_id,
+                probe_id=probe.probe_id,
+                members=(EvidenceMember(probe.probe_id, probe.predicted),),
+                command_group_id=command_group_id,
+                planned_baseline_source=baseline_source,
+                planned_mutation_actions=1,
+                planned_total_actions=1 + baseline_actions,
+            )
+        )
+        previous = current
+    return groups
+
+
+def _result_payload(result: Result) -> dict[str, Any]:
+    return {
+        "probe_id": result.probe_id,
+        "verdict": result.verdict,
+        "reasons": list(result.reasons),
+        "predicted_observed": list(result.reddened),
+        "reddened": list(result.reddened),
+        "healed": list(result.healed),
+        "baseline": list(result.baseline),
+        "ran": result.ran,
+        "baseline_ran": result.baseline_ran,
+        "baseline_source": result.baseline_source,
+        "restore_verified": result.restore_verified,
+        "actions": {
+            "baseline": result.baseline_actions,
+            "mutation": result.mutation_actions,
+            "total": result.baseline_actions + result.mutation_actions,
+        },
+        "duration": {
+            "clock": "time.monotonic",
+            "baseline_seconds": result.baseline_duration_seconds,
+            "mutation_seconds": result.mutation_duration_seconds,
+            "total_seconds": (
+                result.baseline_duration_seconds + result.mutation_duration_seconds
+            ),
+        },
+    }
+
+
+def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
+    spec = batch.spec
+    results = batch.results
+    result_by_probe = {result.probe_id: result for result in results}
+    plan = spec.evidence_plan
+    grouping_requested = spec.grouping_requested
+    grouped_plan_valid = plan is not None
+    if grouped_plan_valid:
+        assert plan is not None
+        selected: list[str] = list(plan.selected_assertions)
+        raw_count: int | None = plan.raw_assertion_count
+        sample_size = plan.sample_size
+        formula = "S=ceil(sqrt(A)) (integer arithmetic)"
+        planned_groups = list(plan.groups)
+        pilot_ids = set(plan.pilot_group_ids)
+        planned_total_actions = plan.planned_total_actions
+    elif grouping_requested:
+        selected = []
+        raw_count = None
+        sample_size = 0
+        formula = "S=ceil(sqrt(A)) unavailable: invalid evidence_plan"
+        planned_groups = []
+        pilot_ids = set()
+        planned_total_actions = 0
+    else:
+        selected = [probe.probe_id for probe in spec.probes]
+        raw_count = None
+        sample_size = len(spec.probes)
+        formula = "full-singleton (legacy spec; raw A unavailable)"
+        planned_groups = _legacy_planned_groups(spec.probes)
+        pilot_ids = set()
+        planned_total_actions = sum(
+            group.planned_total_actions for group in planned_groups
+        )
+
+    probe_by_id = {probe.probe_id: probe for probe in spec.probes}
+    group_rows: list[dict[str, Any]] = []
+    failed_group_id: str | None = None
+    for group in planned_groups:
+        probe = probe_by_id[group.probe_id]
+        result = result_by_probe.get(group.probe_id)
+        observed = set(result.reddened) if result is not None else set()
+        member_rows = [
+            {
+                "assertion_id": member.assertion_id,
+                "predicted_reddened_tests": list(member.predicted),
+                "observed_discrimination": set(member.predicted).issubset(observed),
+            }
+            for member in group.members
+        ]
+        predicted_union = sorted(
+            {name for member in group.members for name in member.predicted}
+        )
+        if (
+            grouping_requested
+            and result is not None
+            and result.verdict not in {"match", "valid", "skipped"}
+            and failed_group_id is None
+        ):
+            failed_group_id = group.group_id
+        group_rows.append(
+            {
+                "group_id": group.group_id,
+                "probe_id": group.probe_id,
+                "pilot": group.group_id in pilot_ids,
+                "pilot_compile_safety": group.pilot_compile_safety,
+                "members": member_rows,
+                "target_path": probe.target_path,
+                "command": probe.command,
+                "command_group_id": group.command_group_id,
+                "planned_actions": {
+                    "baseline_source": group.planned_baseline_source,
+                    "baseline": int(group.planned_baseline_source == "measured"),
+                    "mutation": group.planned_mutation_actions,
+                    "total": group.planned_total_actions,
+                },
+                "predicted_reddened_tests": list(probe.predicted),
+                "direct_member_prediction_union": predicted_union,
+                "observed_reddened_tests": list(result.reddened) if result else [],
+                "verdict": result.verdict if result else "unreported",
+                "baseline_source": result.baseline_source if result else "",
+                "restore_verified": result.restore_verified if result else False,
+                "actions": (
+                    {
+                        "baseline": result.baseline_actions,
+                        "mutation": result.mutation_actions,
+                        "total": result.baseline_actions + result.mutation_actions,
+                    }
+                    if result
+                    else {"baseline": 0, "mutation": 0, "total": 0}
+                ),
+            }
+        )
+
+    started_results = [result for result in results if result.verdict != "skipped"]
+    skipped_results = [result for result in results if result.verdict == "skipped"]
+    valid_groups = sum(result.verdict == "match" for result in results)
+    failed_pilots = sum(
+        result_by_probe[group.probe_id].verdict not in {"match", "valid", "skipped"}
+        for group in planned_groups
+        if group.group_id in pilot_ids and group.probe_id in result_by_probe
+    )
+    baseline_actions = sum(result.baseline_actions for result in results)
+    mutation_actions = sum(result.mutation_actions for result in results)
+    baselines_measured = sum(result.baseline_source == "measured" for result in results)
+    baselines_inherited = sum(
+        result.baseline_source == "inherited" for result in results
+    )
+    planned_c = sum(
+        group.planned_baseline_source == "measured" for group in planned_groups
+    )
+    planned_inherited = sum(
+        group.planned_baseline_source == "inherited" for group in planned_groups
+    )
+    planned_mutations = sum(group.planned_mutation_actions for group in planned_groups)
+    fail_stop = grouping_requested and (
+        bool(spec.errors) or failed_group_id is not None or bool(skipped_results)
+    )
+    return {
+        "schema_version": 1,
+        "mode": "grouped" if grouping_requested else "full-singleton",
+        "errors": list(spec.errors),
+        "plan": {
+            "valid": grouped_plan_valid if grouping_requested else True,
+            "grouping_requested": grouping_requested,
+            "raw_assertion_count": raw_count,
+            "sample_formula": formula,
+            "sample_size": sample_size,
+            "selected_assertions": selected,
+            "G": len(planned_groups),
+            "C": planned_c,
+            "pilot_group_ids": list(plan.pilot_group_ids) if plan else [],
+        },
+        "pre_run_action_plan": {
+            "basis": "declared-and-validated-before-execution",
+            "groups": [
+                {
+                    "group_id": group.group_id,
+                    "probe_id": group.probe_id,
+                    "command_group_id": group.command_group_id,
+                    "planned_baseline_source": group.planned_baseline_source,
+                    "planned_baseline_actions": int(
+                        group.planned_baseline_source == "measured"
+                    ),
+                    "planned_mutation_actions": group.planned_mutation_actions,
+                    "planned_total_actions": group.planned_total_actions,
+                }
+                for group in planned_groups
+            ],
+            "planned_measured_baselines": planned_c,
+            "planned_inherited_baselines": planned_inherited,
+            "planned_baseline_actions": planned_c,
+            "planned_mutation_actions": planned_mutations,
+            "planned_total_actions": planned_total_actions,
+        },
+        "economics": {
+            "A": raw_count,
+            "formula": formula,
+            "S": sample_size,
+            "G": valid_groups,
+            "G_planned": len(planned_groups),
+            "C": planned_c,
+            "F": failed_pilots,
+            "planned_grouped_actions_C_plus_G": planned_total_actions,
+            "full_singleton_actions_2S": 2 * sample_size,
+            "observed_command_actions": baseline_actions + mutation_actions,
+        },
+        "counters": {
+            "groups_planned": len(planned_groups),
+            "groups_started": len(started_results),
+            "groups_matched": valid_groups,
+            "groups_skipped": len(skipped_results),
+            "baselines_measured": baselines_measured,
+            "baselines_inherited": baselines_inherited,
+            "baseline_actions": baseline_actions,
+            "mutation_actions": mutation_actions,
+            "command_actions": baseline_actions + mutation_actions,
+            "restorations_verified": sum(result.restore_verified for result in results),
+        },
+        "groups": group_rows,
+        "results": [_result_payload(result) for result in results],
+        "fail_stop": {
+            "triggered": fail_stop,
+            "failed_group_id": failed_group_id,
+            "remaining_skipped": len(skipped_results),
+            "recommendation": "full-singleton" if fail_stop else None,
+            "automatic_fallback_executed": False,
+        },
+        "duration": {
+            "clock": "time.monotonic",
+            "started_seconds": batch.started_monotonic_seconds,
+            "ended_seconds": batch.ended_monotonic_seconds,
+            "total_seconds": (
+                batch.ended_monotonic_seconds - batch.started_monotonic_seconds
+            ),
+            "baseline_seconds": sum(
+                result.baseline_duration_seconds for result in results
+            ),
+            "mutation_seconds": sum(
+                result.mutation_duration_seconds for result in results
+            ),
+        },
+        "success": batch.ok,
+    }
 
 
 def report(results: list[Result], spec: Spec) -> None:
@@ -1695,6 +2570,11 @@ def report(results: list[Result], spec: Spec) -> None:
         return
     print("| Probe | Verdict | Reddened (set difference) | Detail |")
     print("|---|---|---|---|")
+    group_by_probe = (
+        {group.probe_id: group for group in spec.evidence_plan.groups}
+        if spec.evidence_plan is not None
+        else {}
+    )
     for result in results:
         reddened = ", ".join(result.reddened) or "—"
         # Both counts print whenever both are known — including alongside a
@@ -1714,14 +2594,34 @@ def report(results: list[Result], spec: Spec) -> None:
             parts.append(f"baseline {result.baseline_source}")
         if result.healed:
             parts.append(f"healed {', '.join(result.healed)}")
+        group = group_by_probe.get(result.probe_id)
+        if group is not None:
+            parts.extend(
+                (
+                    f"group={group.group_id}",
+                    f"actions={result.baseline_actions + result.mutation_actions}",
+                    "duration="
+                    f"{result.baseline_duration_seconds + result.mutation_duration_seconds:.6f}s",
+                    "restore="
+                    f"{'verified' if result.restore_verified else 'unverified'}",
+                )
+            )
         detail = "; ".join(parts) or "—"
-        print(f"| `{result.probe_id}` | {result.verdict} | {reddened} | {detail} |")
+        probe_cell = (
+            f"{result.probe_id}/{group.group_id}"
+            if group is not None
+            else result.probe_id
+        )
+        print(f"| `{probe_cell}` | {result.verdict} | {reddened} | {detail} |")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run revert probes against a spec.")
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--json", action="store_true", help="emit one stdout-only JSON evidence object"
+    )
     parser.add_argument(
         "--validate-only",
         action="store_true",
@@ -1741,24 +2641,33 @@ def main() -> int:
     args = parser.parse_args()
     root = args.root.resolve()
     if not root.is_dir():
-        print(f"ERROR: --root {root} is not an existing directory", file=sys.stderr)
+        message = f"--root {root} is not an existing directory"
+        if args.json:
+            print(
+                json.dumps({"schema_version": 1, "errors": [message], "success": False})
+            )
+        else:
+            print(f"ERROR: {message}", file=sys.stderr)
         return 1
     if args.timeout <= 0:
-        print(
-            f"ERROR: --timeout {args.timeout:g} must be a positive number of seconds; "
-            "the bound is what bounds the mutation window",
-            file=sys.stderr,
+        message = (
+            f"--timeout {args.timeout:g} must be a positive number of seconds; "
+            "the bound is what bounds the mutation window"
         )
+        if args.json:
+            print(
+                json.dumps({"schema_version": 1, "errors": [message], "success": False})
+            )
+        else:
+            print(f"ERROR: {message}", file=sys.stderr)
         return 1
     spec = load_spec(args.spec)
-    results = execute(spec, root, args.validate_only, args.timeout)
-    report(results, spec)
-    return (
-        0
-        if not spec.errors
-        and all(result.ok or result.verdict == "valid" for result in results)
-        else 1
-    )
+    batch = execute_with_evidence(spec, root, args.validate_only, args.timeout)
+    if args.json:
+        print(json.dumps(batch.as_dict(), sort_keys=True, separators=(",", ":")))
+    else:
+        report(list(batch.results), spec)
+    return 0 if batch.ok else 1
 
 
 if __name__ == "__main__":

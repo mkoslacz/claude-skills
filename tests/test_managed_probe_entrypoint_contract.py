@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from typing import Any
 from unittest import mock
 
 from references import scratch_workspace
@@ -32,6 +33,7 @@ from references.scratch_workspace import (
     recover_stale_workspaces,
     resolve_repository,
 )
+from tools import probe_runner
 
 
 def _sandbox_boundary_available() -> bool:
@@ -2147,6 +2149,580 @@ with ScratchWorkspace(
                 assert_clean=True
             )
         )
+
+
+@unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+class ManagedSpecPackingTests(unittest.TestCase):
+    """IMPL-04 serial spec packing, reset evidence, and cross-spec fail-stop."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="managed-spec-packing-")
+        self.root = Path(self.temporary.name)
+        self.repository = self.root / "foreign target"
+        self.platform_temp = self.root / "platform temp"
+        self.platform_temp.mkdir()
+        self._git("init", "-q", self.repository)
+        self._git(
+            "-C", self.repository, "config", "user.email", "tests@example.invalid"
+        )
+        self._git("-C", self.repository, "config", "user.name", "Packing Tests")
+        (self.repository / "target.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (self.repository / "test_target.py").write_text(
+            "import unittest\n"
+            "import target\n\n"
+            "class TargetTests(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        self.assertEqual(target.VALUE, 1)\n"
+            "    def test_other(self):\n"
+            "        self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
+        self.command = f"{sys.executable} -m unittest -v test_target"
+        self._write_spec("legacy-a.json", grouped=False)
+        self._write_spec("legacy-b.json", grouped=False)
+        self._write_spec("grouped-mismatch.json", grouped=True)
+        successful = json.loads(
+            (self.repository / "grouped-mismatch.json").read_text(encoding="utf-8")
+        )
+        successful["probes"][0]["predicted_reddened_tests"] = [
+            "test_target.TargetTests.test_value"
+        ]
+        successful_plan = successful["evidence_plan"]
+        successful_plan["raw_assertion_count"] = 1
+        successful_plan["selected_assertions"] = ["assert-value"]
+        successful_plan["groups"][0]["members"] = [
+            {
+                "assertion_id": "assert-value",
+                "predicted_reddened_tests": ["test_target.TargetTests.test_value"],
+            }
+        ]
+        (self.repository / "grouped-success.json").write_text(
+            json.dumps(successful), encoding="utf-8"
+        )
+        refused = json.loads(
+            (self.repository / "grouped-mismatch.json").read_text(encoding="utf-8")
+        )
+        refused["probes"][0]["payload_old"] = "VALUE = 9\n"
+        (self.repository / "grouped-refused.json").write_text(
+            json.dumps(refused), encoding="utf-8"
+        )
+        self._git("-C", self.repository, "add", ".")
+        self._git("-C", self.repository, "commit", "-qm", "base")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    @staticmethod
+    def _git(*args: str | Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *(os.fspath(arg) for arg in args)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    @staticmethod
+    def _estimate(_identity: object, _sha: str, _root: Path) -> CheckoutEstimate:
+        return CheckoutEstimate(1 << 20, 1 << 19, 0, "packing test estimate")
+
+    @staticmethod
+    def _disk_usage(_path: Path) -> tuple[int, int, int]:
+        return (1 << 34, 0, 1 << 34)
+
+    @staticmethod
+    def _limits() -> CapacityLimits:
+        return CapacityLimits(2, 1 << 30, 1)
+
+    def _write_spec(self, name: str, *, grouped: bool) -> None:
+        probe = {
+            "probe_id": "P1",
+            "target_path": "target.py",
+            "payload_old": "VALUE = 1\n",
+            "payload_new": "VALUE = 2\n",
+            "command": self.command,
+            "predicted_reddened_tests": (
+                [
+                    "test_target.TargetTests.test_value",
+                    "test_target.TargetTests.test_other",
+                ]
+                if grouped
+                else ["test_value"]
+            ),
+        }
+        payload: dict[str, object] = {"probes": [probe]}
+        if grouped:
+            payload["evidence_plan"] = {
+                "raw_assertion_count": 4,
+                "selected_assertions": ["assert-value", "assert-other"],
+                "pilot_group_ids": ["G1"],
+                "planned_total_actions": 2,
+                "groups": [
+                    {
+                        "group_id": "G1",
+                        "probe_id": "P1",
+                        "command_group_id": "C1",
+                        "planned_baseline_source": "measured",
+                        "planned_mutation_actions": 1,
+                        "planned_total_actions": 2,
+                        "pilot_compile_safety": (
+                            "changes one complete assignment; the module remains parseable"
+                        ),
+                        "members": [
+                            {
+                                "assertion_id": "assert-value",
+                                "predicted_reddened_tests": [
+                                    "test_target.TargetTests.test_value"
+                                ],
+                            },
+                            {
+                                "assertion_id": "assert-other",
+                                "predicted_reddened_tests": [
+                                    "test_target.TargetTests.test_other"
+                                ],
+                            },
+                        ],
+                    }
+                ],
+            }
+        (self.repository / name).write_text(json.dumps(payload), encoding="utf-8")
+
+    def _run(self, specs: tuple[str, ...]) -> tuple[int, dict[str, Any]]:
+        return _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="integrator:packing",
+            specs=specs,
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+    def test_each_safe_spec_gets_one_reset_and_validated_child_evidence(self) -> None:
+        before = (self.repository / "target.py").read_bytes()
+
+        status, evidence = self._run(("legacy-a.json", "legacy-b.json"))
+
+        self.assertEqual(status, 0, evidence)
+        rows = evidence["results"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["reset"]["count"] for row in rows], [1, 1])
+        self.assertTrue(
+            all(row["evidence"]["mode"] == "full-singleton" for row in rows)
+        )
+        self.assertTrue(all(json.loads(row["stdout"])["success"] for row in rows))
+        batch = evidence["batch_evidence"]
+        self.assertEqual(batch["reset_count"], 2)
+        self.assertEqual(batch["command_actions"], 4)
+        self.assertEqual(batch["specs_started"], 2)
+        self.assertEqual(batch["specs_skipped"], 0)
+        self.assertGreaterEqual(batch["duration_seconds"], 0.0)
+        self.assertGreaterEqual(batch["reset_duration_seconds"], 0.0)
+        self.assertEqual((self.repository / "target.py").read_bytes(), before)
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_grouped_failure_skips_later_specs_without_reset_or_fallback(self) -> None:
+        before = (self.repository / "target.py").read_bytes()
+
+        status, evidence = self._run(("grouped-mismatch.json", "legacy-b.json"))
+
+        self.assertEqual(status, 1)
+        rows = evidence["results"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["evidence"]["mode"], "grouped")
+        self.assertTrue(rows[0]["evidence"]["fail_stop"]["triggered"])
+        self.assertEqual(rows[1]["returncode"], None)
+        self.assertTrue(rows[1]["skipped"])
+        self.assertEqual(rows[1]["reset"]["count"], 0)
+        self.assertIn("full-singleton", rows[1]["skip_reason"])
+        batch = evidence["batch_evidence"]
+        self.assertEqual(batch["specs_started"], 1)
+        self.assertEqual(batch["specs_skipped"], 1)
+        self.assertTrue(batch["grouped_fail_stop"])
+        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertFalse(batch["automatic_fallback_executed"])
+        self.assertEqual((self.repository / "target.py").read_bytes(), before)
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_grouped_preexecution_refusal_records_all_specs_as_skipped(self) -> None:
+        status, evidence = self._run(("grouped-refused.json", "legacy-b.json"))
+
+        self.assertEqual(status, 1)
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertFalse(evidence["allocation_created"])
+        rows = evidence["results"]
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["skipped"] for row in rows))
+        self.assertTrue(all(row["reset"]["count"] == 0 for row in rows))
+        self.assertTrue(
+            all("grouped-preexecution-refusal" in row["skip_reason"] for row in rows)
+        )
+        batch = evidence["batch_evidence"]
+        self.assertEqual(batch["specs_started"], 0)
+        self.assertEqual(batch["specs_skipped"], 2)
+        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertFalse(batch["automatic_fallback_executed"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_malformed_child_json_is_a_named_refusal(self) -> None:
+        cases = (
+            ("not-json", 0, "one JSON evidence object"),
+            ("[]", 0, "must be an object"),
+            (json.dumps({"schema_version": 1}), 0, "is missing"),
+        )
+        for stdout, returncode, expected in cases:
+            with (
+                self.subTest(stdout=stdout),
+                self.assertRaisesRegex(ScratchWorkspaceSafetyError, expected),
+            ):
+                scratch_workspace._validated_probe_evidence(stdout, returncode)
+
+        spec = probe_runner.load_spec(self.repository / "legacy-a.json")
+        valid = probe_runner.execute_with_evidence(spec, self.repository).as_dict()
+        child_returncode = 0 if valid["success"] else 1
+        self.assertEqual(
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(valid),
+                child_returncode,
+                expected_mode="full-singleton",
+            ),
+            valid,
+        )
+        malformed_nested = json.loads(json.dumps(valid))
+        malformed_nested["counters"]["command_actions"] = []
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "non-negative integers"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(malformed_nested),
+                child_returncode,
+                expected_mode="full-singleton",
+            )
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "source spec"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(valid), child_returncode, expected_mode="grouped"
+            )
+        deep_cases = (
+            (
+                "inflated group actions",
+                lambda payload: payload["groups"][0]["actions"].update(total=99),
+                "group action/identity",
+            ),
+            (
+                "missing planned actions",
+                lambda payload: payload["groups"][0].update(planned_actions={}),
+                "group action/identity",
+            ),
+            (
+                "malformed result row",
+                lambda payload: payload.update(results=["malformed"]),
+                "result row/schema",
+            ),
+        )
+        for name, mutate, expected in deep_cases:
+            malformed = json.loads(json.dumps(valid))
+            mutate(malformed)
+            with (
+                self.subTest(case=name),
+                self.assertRaisesRegex(ScratchWorkspaceSafetyError, expected),
+            ):
+                scratch_workspace._validated_probe_evidence(
+                    json.dumps(malformed),
+                    child_returncode,
+                    expected_mode="full-singleton",
+                )
+
+        dropped = json.loads(json.dumps(valid))
+        dropped["results"] = []
+        dropped["counters"].update(
+            {
+                "groups_started": 0,
+                "groups_matched": 0,
+                "groups_skipped": 0,
+                "baselines_measured": 0,
+                "baselines_inherited": 0,
+                "baseline_actions": 0,
+                "mutation_actions": 0,
+                "command_actions": 0,
+                "restorations_verified": 0,
+            }
+        )
+        dropped["economics"]["G"] = 0
+        dropped["economics"]["observed_command_actions"] = 0
+        dropped["duration"]["baseline_seconds"] = 0.0
+        dropped["duration"]["mutation_seconds"] = 0.0
+        dropped["success"] = True
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "exactly cover"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(dropped), 0, expected_mode="full-singleton"
+            )
+
+    def test_malformed_grouped_child_evidence_fail_stops_with_unknown_actions(
+        self,
+    ) -> None:
+        refusal = ScratchWorkspaceSafetyError("injected malformed child JSON")
+        with mock.patch.object(
+            scratch_workspace, "_validated_probe_evidence", side_effect=refusal
+        ):
+            status, evidence = self._run(("grouped-success.json", "legacy-b.json"))
+
+        self.assertEqual(status, 1)
+        first, second = evidence["results"]
+        self.assertTrue(first["child_started"])
+        self.assertEqual(first["child_attempts"], 1)
+        self.assertIsNone(first["evidence"])
+        self.assertIn("malformed child JSON", first["evidence_error"])
+        self.assertTrue(second["skipped"])
+        batch = evidence["batch_evidence"]
+        self.assertTrue(batch["grouped_fail_stop"])
+        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertIsNone(batch["command_actions"])
+        self.assertEqual(batch["known_command_actions"], 0)
+        self.assertEqual(batch["children_without_validated_evidence"], 1)
+        self.assertEqual(batch["failed_child_attempts"], 1)
+        self.assertEqual(batch["command_action_evidence"], "partial-unavailable")
+
+    def test_grouped_child_rederives_formula_and_full_member_discrimination(
+        self,
+    ) -> None:
+        spec = probe_runner.load_spec(self.repository / "grouped-mismatch.json")
+        self.assertEqual(spec.errors, [])
+        predicted = spec.probes[0].predicted
+        full = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=predicted,
+                    ran="2",
+                    baseline_ran="2",
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        self.assertEqual(
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(full), 0, expected_mode="grouped"
+            ),
+            full,
+        )
+
+        wrong_formula = json.loads(json.dumps(full))
+        wrong_formula["plan"]["raw_assertion_count"] = 9
+        wrong_formula["economics"]["A"] = 9
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "A/S/pilot"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(wrong_formula), 0, expected_mode="grouped"
+            )
+
+        partial = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=(predicted[0],),
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        self.assertTrue(partial["success"])
+        self.assertFalse(partial["groups"][0]["members"][1]["observed_discrimination"])
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "predictions/planned actions"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(partial), 0, expected_mode="grouped"
+            )
+
+        neutral = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "green-control",
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        self.assertFalse(neutral["success"])
+        self.assertTrue(neutral["fail_stop"]["triggered"])
+        forged_neutral = json.loads(json.dumps(neutral))
+        forged_neutral["fail_stop"].update(
+            {
+                "triggered": False,
+                "failed_group_id": None,
+                "recommendation": None,
+            }
+        )
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "fail-stop"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(forged_neutral), 1, expected_mode="grouped"
+            )
+
+        validate_only = probe_runner.BatchEvidence(
+            spec, (probe_runner.Result("P1", "valid"),), 0.0, 0.0
+        ).as_dict()
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "validate-only"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(validate_only), 0, expected_mode="grouped"
+            )
+
+        no_actions = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=predicted,
+                    ran="2",
+                    baseline_ran="2",
+                    baseline_source="measured",
+                    restore_verified=True,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        self.assertTrue(no_actions["success"])
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "complete action, restore, or collection"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(no_actions), 0, expected_mode="grouped"
+            )
+
+        no_collection = json.loads(json.dumps(full))
+        no_collection["results"][0]["ran"] = ""
+        no_collection["results"][0]["baseline_ran"] = ""
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "complete action, restore, or collection"
+        ):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(no_collection), 0, expected_mode="grouped"
+            )
+
+    def test_legacy_child_allows_repeated_bare_prediction_singletons(self) -> None:
+        payload = json.loads(
+            (self.repository / "legacy-a.json").read_text(encoding="utf-8")
+        )
+        second = json.loads(json.dumps(payload["probes"][0]))
+        second["probe_id"] = "P2"
+        payload["probes"].append(second)
+        spec = probe_runner.parse_spec_bytes(
+            json.dumps(payload).encode(), "legacy.json"
+        )
+        self.assertEqual(spec.errors, [])
+        evidence = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=("test_value",),
+                    ran="1",
+                    baseline_ran="1",
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+                probe_runner.Result(
+                    "P2",
+                    "match",
+                    reddened=("test_value",),
+                    ran="1",
+                    baseline_ran="1",
+                    baseline_source="inherited",
+                    restore_verified=True,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+
+        accepted = scratch_workspace._validated_probe_evidence(
+            json.dumps(evidence), 0, expected_mode="full-singleton"
+        )
+
+        self.assertEqual(accepted["counters"]["groups_matched"], 2)
+        self.assertEqual(accepted["pre_run_action_plan"]["planned_total_actions"], 3)
+
+    def test_one_spec_grouped_failure_still_recommends_full_singleton(self) -> None:
+        status, evidence = self._run(("grouped-mismatch.json",))
+
+        self.assertEqual(status, 1)
+        batch = evidence["batch_evidence"]
+        self.assertTrue(batch["grouped_fail_stop"])
+        self.assertEqual(batch["specs_skipped"], 0)
+        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertFalse(batch["automatic_fallback_executed"])
+
+    def test_reset_failure_is_recorded_before_the_grouped_child_boundary(self) -> None:
+        original_run_git = scratch_workspace._run_git
+        resets = 0
+
+        def fail_second_reset(*args: object, **kwargs: object) -> object:
+            nonlocal resets
+            command = args[1]
+            if (
+                isinstance(command, (list, tuple))
+                and "reset" in command
+                and "--hard" in command
+            ):
+                resets += 1
+                if resets == 2:
+                    raise scratch_workspace.ScratchWorkspaceError(
+                        "injected reset failure"
+                    )
+            return original_run_git(*args, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(
+            scratch_workspace, "_run_git", side_effect=fail_second_reset
+        ):
+            status, evidence = self._run(
+                ("legacy-a.json", "grouped-success.json", "legacy-b.json")
+            )
+
+        self.assertEqual(status, 1)
+        first, failed, skipped = evidence["results"]
+        self.assertTrue(first["child_started"])
+        self.assertFalse(failed["child_started"])
+        self.assertEqual(failed["reset"]["count"], 1)
+        self.assertEqual(failed["reset"]["failures"], 1)
+        self.assertIn("injected reset failure", failed["evidence_error"])
+        self.assertTrue(skipped["skipped"])
+        batch = evidence["batch_evidence"]
+        self.assertEqual(batch["reset_count"], 2)
+        self.assertEqual(batch["reset_failures"], 1)
+        self.assertTrue(batch["grouped_fail_stop"])
+        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["command_actions"], 2)
+        self.assertEqual(batch["command_action_evidence"], "complete")
+        self.assertTrue(evidence["owner_closeout"]["clean"])
 
 
 if __name__ == "__main__":

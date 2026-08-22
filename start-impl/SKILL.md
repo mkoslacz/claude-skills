@@ -196,7 +196,7 @@ For each guide execution wave in the execution plan:
 
 ### Workstream report format (returned by each agent)
 
-A workstream report is a collection of per-card entries (same format as Progress Tracking below) plus a summary line:
+Workstream report: card entries plus:
 
 ```
 Workstream {letter}: {name} — {status}
@@ -213,7 +213,7 @@ Blocked: {list or none}
 
 ### Single-workstream fallback
 
-If the plan has one workstream, the runtime exposes no agent API, or the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the wave ran that way.
+One workstream/no agent API/user request: sequential; record it.
 
 ## HOW TO IMPLEMENT A CARD
 
@@ -253,19 +253,26 @@ If the pattern is absent, create it — that is the fix.
    Claiming a gate that was not run is a reporting defect.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
-9. **Walk every point of both card lists, and measure the walk.** Nothing makes this conditional.
-   For each bullet under the card's `#### Edge cases` and its scenarios heading, record the assertion
-   that holds it (module and name), the exact product change that makes it redden, and **what
-   applying that change actually did** — apply, run that assertion, restore. A predicted redden is
-   not a measured one, and an assertion inherited green still owes its applied result. Each bullet
-   gets exactly one `## Card walk` row; only zero bullets permit an empty table. Runner-executed rows
-   use the runner-derived verdict vocabulary: `match`, `mismatch`, `green-control`, `refused`,
-   `restore-failed`. `green-control` means a named mutation ran from a collected baseline and the
-   runner recorded an empty reddened set: mark a non-satisfied assertion gap for independent verifier
-   follow-up, never a pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and
-   repeat why in `## Deviations from plan`. If two named independent mechanisms hold the bullet so
-   no single change can redden it, write the separate non-runner disposition `cited, not covered`;
-   never call it a runner verdict.
+9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
+   record its assertion, exact change, and **what applying that change actually did**—apply, run,
+   restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`
+   row. Only ephemeral top-level `evidence_plan` opts in; legacy `Probe`s are singletons. Retain raw
+   `A`, integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint member red sets;
+   each `Probe` is one evidence group/product mutation/command/predicted red set equal to the direct
+   member union, and observation must discriminate all members. Plan: command groups, planned
+   measured/inherited baselines, mutation/total actions; cells carry actual `G`, `C`, `F`,
+   predicted/observed, reset/restore. One serial owner pilots the first one or two compile-safe groups; matches count.
+   Baseline reuse needs exact command+target+verified restore; unsafe spec boundaries reset. Any grouped mismatch, neutral,
+   uncollected, compile/refusal or restore failure stops: record remaining `skipped`, recommend a
+   later full-singleton run, never fallback in-run. No cache/store/routing state or
+   tier/verdict selection.
+   Runner-executed rows use the runner-derived verdict
+   vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
+   `green-control` means a named mutation ran from a collected baseline and the runner recorded an
+   empty reddened set: mark a non-satisfied assertion gap for independent verifier follow-up, never
+   a pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and repeat why in `## Deviations from plan`.
+   If two named independent mechanisms hold the bullet, write the separate non-runner disposition
+   `cited, not covered`; never call it a runner verdict.
 10. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
     sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
     byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
@@ -327,21 +334,18 @@ When you did not commit, say so in the workstream report and list the files you 
 
 ### Step 7: If the root cause is massive
 
-If the fix rewrites an entire layer or adds an architectural pattern, ask the user: the card has
-become a material scope decision.
+Ask before a layer rewrite or new architecture; the scope decision is material.
 
 ### When you're stuck
 
-- Card is unclear → read its source report.
-- Card conflicts with code → trust code; note the deviation.
-- Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on. An
-  impossible card is not a hard card and never escalates.
+- Unclear card → read its source report; code conflict → trust code and note the deviation.
+- Impossible (missing dependency/API) → mark ❌ and move on. An impossible card is not a hard card and never escalates.
 - Card failed at its rung but is not impossible → re-attempt it at the next calibrated rung, once, per
   `references/runtime-execution.md` Step 2; if it fails there too, mark ❌ and report both attempts.
 
 ### What NOT to do
 
-Do not broaden into unrelated classes or ignore the linter; refactor only the card's class.
+Don't broaden scope or ignore the linter; refactor only the card's class.
 - **Don't skip tests.**
 
 ## PROGRESS TRACKING
@@ -360,12 +364,7 @@ Progress: 5/7 done | Wave 1: 5/5 | Wave 2: 0/2
 ⏳ IMPL-5, IMPL-6
 ```
 
-Status symbols:
-- ✅ implemented, tests pass
-- 🔄 in progress
-- ⏳ waiting
-- ❌ failed
-- ⏸️ paused by user
+Status: ✅ implemented/tests pass; 🔄 in progress; ⏳ waiting; ❌ failed; ⏸️ user-paused.
 
 ## AFTER ALL CARDS
 
@@ -386,9 +385,8 @@ new pattern instead of recreating the old one.
 
 ### Version bump (if defined)
 
-Classify breaking/features/fixes as major/minor/patch and ask approval. Approval updates the
-manifest/display source and Keep-a-Changelog `CHANGELOG.md`, then commits and tags the version;
-otherwise leave the changelog untouched and record the skip.
+Classify major/minor/patch and ask approval. If approved, update manifest/display and
+`CHANGELOG.md`, then commit/tag; otherwise leave them untouched and record the skip.
 
 ### Implementation report
 
@@ -463,14 +461,14 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 | `edge 1` | `docs/impl-guides/{guide}.md#IMPL-01` | `tests.test_x.Klass.test_name` | `old` → `new` | `match` — that one went red, restore byte-identical |
 
 Each attempted bullet has exactly one row; only a card with zero bullets has an **empty table**.
-`Applied result` says what the change did when it ran, never a prediction. Runner-executed rows use
-the runner-derived verdict vocabulary: `match`, `mismatch`, `green-control`, `refused`,
-`restore-failed`. `green-control` means a named mutation ran from a collected baseline and the
-runner recorded an empty reddened set: it is a non-satisfied assertion gap for independent verifier follow-up, never a
-pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and
-repeat why in `## Deviations from plan`. If two named independent mechanisms hold the bullet, use
-the separate non-runner disposition `cited, not covered`, name both, and never call it a runner
-verdict. A missing row is a skipped walk.
+`Applied result` says what the change did when it ran, never a prediction. Group IDs/counters go in
+existing cells. Runner-executed rows use the runner-derived verdict
+vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
+`green-control` means a named mutation ran from a collected baseline and the runner recorded an
+empty reddened set: it is a non-satisfied assertion gap for independent verifier follow-up, never a
+pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and repeat why in `## Deviations from plan`.
+If two named independent mechanisms hold the bullet, use the separate non-runner disposition
+`cited, not covered`; never call it a runner verdict. A missing row is a skipped walk.
 
 ## Probe results
 
@@ -480,7 +478,7 @@ verdict. A missing row is a skipped walk.
 
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
-Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`.
+Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
 `Command` is only that `run-probes` call, not the inner test command.
 `Reddened` is its baseline **set difference**, never the spec's
 `predicted_reddened_tests` or a raw total; report mismatches. Name staged inputs because they

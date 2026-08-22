@@ -39,6 +39,7 @@ normalized text; a rule split across two source lines is the same rule.
 from __future__ import annotations
 
 import ast
+import json
 import re
 import unittest
 from pathlib import Path
@@ -51,6 +52,7 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
+from tools import probe_runner
 
 FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
 HEADING = re.compile(r"^(#{1,6}) +(\S.*?)\s*$")
@@ -665,6 +667,101 @@ class MandatoryCardWalkTests(unittest.TestCase):
         self.assertRegex(prose, r"(?i)a missing row is a skipped walk")
 
 
+class CardWalkEvidenceGroupTests(unittest.TestCase):
+    """IMPL-04: card-walk grouping is explicit, attributable, and fail-stopped."""
+
+    RULES = {
+        "opt-in": r"only ephemeral top-level `evidence_plan` opts in",
+        "legacy-singletons": r"legacy `Probe`s are singletons",
+        "integer-sample": r"raw `A`, integer `S = ceil\(sqrt\(A\)\)`",
+        "ordered-membership": (
+            r"full ordered assertion IDs, exactly-once membership and disjoint "
+            r"member red sets"
+        ),
+        "one-probe-one-group": (
+            r"each `Probe` is one evidence group/product mutation/command/"
+            r"predicted red set"
+        ),
+        "direct-observed": (
+            r"direct member union, and observation must discriminate all members"
+        ),
+        "pilots": r"first one or two compile-safe groups",
+        "baseline": r"exact command\+target\+verified restore",
+        "fail-stop": (
+            r"grouped mismatch, neutral, uncollected, compile/refusal or restore "
+            r"failure stops"
+        ),
+        "no-fallback": r"record remaining `skipped`.*never fallback in-run",
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = skill_text("start-impl")
+        procedure = section_outside_fences(cls.text, "## HOW TO IMPLEMENT A CARD")
+        walking = [
+            normalized(step)
+            for step in numbered_steps(procedure)
+            if "walk" in step.lower() and "redden" in step.lower()
+        ]
+        if len(walking) != 1:
+            raise AssertionError(f"expected one card-walk step, found {len(walking)}")
+        cls.walk = walking[0]
+        cls.report = template_block("start-impl", "implementation-report")
+
+    @classmethod
+    def missing_rules(cls, text: str) -> set[str]:
+        return {
+            name
+            for name, pattern in cls.RULES.items()
+            if re.search(pattern, text, re.IGNORECASE) is None
+        }
+
+    def test_the_live_walk_carries_every_grouping_truth_condition(self) -> None:
+        self.assertEqual(self.missing_rules(self.walk), set())
+
+    def test_each_grouping_rule_is_independently_load_bearing(self) -> None:
+        for name, pattern in self.RULES.items():
+            with self.subTest(rule=name):
+                mutated, count = re.subn(
+                    pattern, "REMOVED", self.walk, count=1, flags=re.IGNORECASE
+                )
+                self.assertEqual(count, 1, f"fixture cannot isolate {name}")
+                self.assertEqual(self.missing_rules(mutated), {name})
+
+    def test_group_ids_and_counters_use_existing_card_walk_cells(self) -> None:
+        section = section_of_block(self.report, "## Card walk")
+        self.assertEqual(
+            table_header_cells(section),
+            [
+                "Point",
+                "Card",
+                "Test",
+                "Change applied (old → new)",
+                "Applied result",
+            ],
+        )
+        self.assertRegex(
+            normalized(section),
+            r"(?i)group IDs/counters go in existing cells",
+        )
+
+    def test_probe_results_header_is_unchanged_and_skipped_is_a_verdict(self) -> None:
+        section = section_of_block(self.report, "## Probe results")
+        self.assertEqual(
+            table_header_cells(section),
+            [
+                "Probe",
+                "Card",
+                "Target",
+                "Payload (old → new)",
+                "Command",
+                "Verdict",
+                "Reddened (set difference)",
+            ],
+        )
+        self.assertRegex(normalized(section), r"Verdicts:.*`skipped`")
+
+
 class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
     """IMPL-03 / OP-03 — 2c asks whether a test can fail, and samples to find out.
 
@@ -796,6 +893,215 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
             prose,
             r"(?i)\*\*missing row reads as a skipped sample, not a passed one\*\*",
         )
+
+
+class FalsifiabilitySampleGroupingTests(unittest.TestCase):
+    """IMPL-04: verifier samples preserve identities and grouped evidence."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = skill_text("impl-verify")
+        cls.region = normalized(section_outside_fences(cls.text, "#### 2c. Tests"))
+        cls.report = template_block("impl-verify", "verification-report")
+
+    def test_raw_A_ordered_identities_and_integer_S_survive_sampling(self) -> None:
+        for pattern in (
+            r"raw `A` new/changed assertions",
+            r"retain full ordered assertion identities",
+            r"integer `S = ceil\(sqrt\(A\)\)`",
+            r"every identity maps once",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertRegex(self.region, re.compile(pattern, re.IGNORECASE))
+
+    def test_probe_group_prediction_and_observation_are_both_attributable(self) -> None:
+        self.assertRegex(self.region, r"(?i)disjoint member red sets")
+        self.assertRegex(
+            self.region,
+            r"(?i)each `Probe` is one evidence group/product mutation/command/"
+            r"predicted set equal to the direct member union",
+        )
+        self.assertRegex(
+            self.region,
+            r"(?i)observation must discriminate all",
+        )
+        section = normalized(section_of_block(self.report, "## Falsifiability samples"))
+        self.assertRegex(
+            section,
+            r"(?i)plan IDs, ordered membership, formula, pilots, `G/C/F`, "
+            r"actions/baselines, predicted/observed, resets and restoration in "
+            r"existing cells",
+        )
+        self.assertRegex(section, r"(?i)partial discrimination invalidates the group")
+
+    def test_pilot_failure_is_serial_and_never_falls_back_in_the_same_run(self) -> None:
+        for pattern in (
+            r"one serial owner runs one or two compile-safe pilots",
+            r"baseline reuse needs exact command\+target\+verified restore",
+            r"unsafe spec boundaries reset",
+            r"mismatch/neutral/uncollected/compile/refusal/restore failure stops",
+            r"record remaining `skipped`",
+            r"no in-run fallback",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertRegex(self.region, re.compile(pattern, re.IGNORECASE))
+
+    def test_falsifiability_sample_header_is_unchanged(self) -> None:
+        section = section_of_block(self.report, "## Falsifiability samples")
+        self.assertEqual(
+            table_header_cells(section),
+            [
+                "Card",
+                "`A`",
+                "Sampled",
+                "Mutation (old → new)",
+                "Reddened (set difference)",
+                "Restored",
+            ],
+        )
+
+
+class ProbePlanCostAndPilotTests(unittest.TestCase):
+    """IMPL-04: the written plan exposes integer cost and compile-safe pilots."""
+
+    @staticmethod
+    def payload() -> dict[str, object]:
+        return {
+            "probes": [
+                {
+                    "probe_id": "P1",
+                    "target_path": "target.py",
+                    "payload_old": "A = True\n",
+                    "payload_new": "A = False\n",
+                    "command": "python3 -m unittest tests.test_target",
+                    "predicted_reddened_tests": [
+                        "tests.test_target.TargetTests.test_a"
+                    ],
+                },
+                {
+                    "probe_id": "P2",
+                    "target_path": "target.py",
+                    "payload_old": "B = True\n",
+                    "payload_new": "B = False\n",
+                    "command": "python3 -m unittest tests.test_target",
+                    "predicted_reddened_tests": [
+                        "tests.test_target.TargetTests.test_b"
+                    ],
+                },
+            ],
+            "evidence_plan": {
+                "raw_assertion_count": 4,
+                "selected_assertions": ["assert-a", "assert-b"],
+                "pilot_group_ids": ["G1"],
+                "planned_total_actions": 3,
+                "groups": [
+                    {
+                        "group_id": "G1",
+                        "probe_id": "P1",
+                        "command_group_id": "C1",
+                        "planned_baseline_source": "measured",
+                        "planned_mutation_actions": 1,
+                        "planned_total_actions": 2,
+                        "pilot_compile_safety": (
+                            "replaces one complete assignment; syntax remains valid"
+                        ),
+                        "members": [
+                            {
+                                "assertion_id": "assert-a",
+                                "predicted_reddened_tests": [
+                                    "tests.test_target.TargetTests.test_a"
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "group_id": "G2",
+                        "probe_id": "P2",
+                        "command_group_id": "C1",
+                        "planned_baseline_source": "inherited",
+                        "planned_mutation_actions": 1,
+                        "planned_total_actions": 1,
+                        "members": [
+                            {
+                                "assertion_id": "assert-b",
+                                "predicted_reddened_tests": [
+                                    "tests.test_target.TargetTests.test_b"
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            },
+        }
+
+    def test_integer_ceil_sqrt_has_no_float_rounding_boundary(self) -> None:
+        cases = {
+            1: 1,
+            2: 2,
+            4: 2,
+            5: 3,
+            9: 3,
+            10: 4,
+            10**30: 10**15,
+            10**30 + 1: 10**15 + 1,
+        }
+        for raw_a, expected_s in cases.items():
+            with self.subTest(A=raw_a):
+                self.assertEqual(probe_runner._ceil_sqrt(raw_a), expected_s)
+
+    def test_one_compile_safe_leading_pilot_is_part_of_the_valid_plan(self) -> None:
+        payload = self.payload()
+        spec = probe_runner.parse_spec_bytes(json.dumps(payload).encode(), "plan.json")
+
+        self.assertEqual(spec.errors, [])
+        assert spec.evidence_plan is not None
+        self.assertEqual(spec.evidence_plan.sample_size, 2)
+        self.assertEqual(spec.evidence_plan.pilot_group_ids, ("G1",))
+        self.assertTrue(spec.evidence_plan.groups[0].pilot_compile_safety)
+        self.assertEqual(spec.evidence_plan.planned_total_actions, 3)
+        self.assertEqual(
+            [group.planned_baseline_source for group in spec.evidence_plan.groups],
+            ["measured", "inherited"],
+        )
+
+        evidence_plan = payload["evidence_plan"]
+        assert isinstance(evidence_plan, dict)
+        groups = evidence_plan["groups"]
+        assert isinstance(groups, list) and isinstance(groups[0], dict)
+        groups[0]["pilot_compile_safety"] = ""
+        rejected = probe_runner.parse_spec_bytes(
+            json.dumps(payload).encode(), "plan.json"
+        )
+        self.assertIn("pilot_compile_safety", "\n".join(rejected.errors))
+
+        action_payload = self.payload()
+        action_plan = action_payload["evidence_plan"]
+        assert isinstance(action_plan, dict)
+        action_groups = action_plan["groups"]
+        assert isinstance(action_groups, list) and isinstance(action_groups[1], dict)
+        action_groups[1]["planned_baseline_source"] = "measured"
+        rejected = probe_runner.parse_spec_bytes(
+            json.dumps(action_payload).encode(), "plan.json"
+        )
+        self.assertIn("must be inherited", "\n".join(rejected.errors))
+
+    def test_both_skill_surfaces_keep_G_C_F_actions_and_pilot_costs(self) -> None:
+        start_text = skill_text("start-impl")
+        procedure = section_outside_fences(start_text, "## HOW TO IMPLEMENT A CARD")
+        walk = normalized(
+            next(step for step in numbered_steps(procedure) if "evidence_plan" in step)
+        )
+        verify = normalized(
+            section_outside_fences(skill_text("impl-verify"), "#### 2c. Tests")
+        )
+        for surface_name, surface in (("start", walk), ("verify", verify)):
+            with self.subTest(surface=surface_name):
+                for token in ("`G`", "`C`", "`F`", "actions"):
+                    self.assertIn(token, surface)
+                self.assertRegex(surface, r"(?i)one or two compile-safe")
+                self.assertRegex(surface, r"(?i)matches count")
+                self.assertRegex(surface, r"(?i)planned.*measured/inherited")
+                self.assertRegex(surface, r"(?i)planned.*total actions")
 
 
 class CoverageFloorLimitTests(unittest.TestCase):

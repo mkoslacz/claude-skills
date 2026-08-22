@@ -29,6 +29,7 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path, PurePath
 import re
@@ -3096,6 +3097,11 @@ class ScratchWorkspace:
         self._allocation_attempted = False
         self._allocation_created: bool | None = False
         self._admission_evidence: AdmissionEvidence | None = None
+        self._reset_count = 0
+        self._reset_failures = 0
+        self._reset_duration_seconds = 0.0
+        self._last_reset_duration_seconds = 0.0
+        self._child_start_count = 0
         self._closed = False
         self._entered = False
         self._previous_handlers: dict[int, Any] = {}
@@ -3126,6 +3132,31 @@ class ScratchWorkspace:
     def allocation_created(self) -> bool | None:
         """Whether add created path/registry state; ``None`` means inspection failed."""
         return self._allocation_created
+
+    @property
+    def reset_count(self) -> int:
+        """Number of serial checkout reset attempts in this ephemeral owner."""
+        return self._reset_count
+
+    @property
+    def reset_failures(self) -> int:
+        """Number of reset attempts that raised before the child could start."""
+        return self._reset_failures
+
+    @property
+    def reset_duration_seconds(self) -> float:
+        """Cumulative ``time.monotonic`` duration of reset attempts."""
+        return self._reset_duration_seconds
+
+    @property
+    def last_reset_duration_seconds(self) -> float:
+        """Duration of the most recent reset attempt."""
+        return self._last_reset_duration_seconds
+
+    @property
+    def child_start_count(self) -> int:
+        """Number of managed children whose process launch succeeded."""
+        return self._child_start_count
 
     def __enter__(self) -> ScratchWorkspace:
         if self._closed:
@@ -3489,17 +3520,15 @@ class ScratchWorkspace:
                 raise
         return path
 
-    def _materialize_overlay(
-        self, path: Path, overlays: Sequence[Path], *, reset: bool
-    ) -> None:
-        if reset:
+    def _reset_checkout(self, path: Path) -> None:
+        """Reset/clean once while recording monotonic ephemeral evidence."""
+        started = time.monotonic()
+        failed = False
+        try:
             # A previous operation may have installed a live `.gitattributes`
-            # leaf.  Git reads worktree attributes while resetting, so allowing
+            # leaf. Git reads worktree attributes while resetting, so allowing
             # that leaf to survive until `reset --hard` could activate a
-            # repository-configured filter before the immutable snapshots are
-            # restored.  Remove every admitted live leaf first; declarations
-            # have already been proven prefix-free, so this is leaf-only and
-            # never recursive.
+            # repository-configured filter before immutable snapshots return.
             for relative in sorted(self._overlay_snapshots, key=os.fspath):
                 target = _ensure_non_symlink_parents(path, relative)
                 _remove_overlay_leaf(target)
@@ -3521,6 +3550,22 @@ class ScratchWorkspace:
                 ],
             )
             _run_git(path, [*_TRUSTED_MUTATION_CONFIG, "clean", "-ffdx"])
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            duration = time.monotonic() - started
+            self._reset_count += 1
+            self._reset_duration_seconds += duration
+            self._last_reset_duration_seconds = duration
+            if failed:
+                self._reset_failures += 1
+
+    def _materialize_overlay(
+        self, path: Path, overlays: Sequence[Path], *, reset: bool
+    ) -> None:
+        if reset:
+            self._reset_checkout(path)
         required = set(self._required_checkout_paths)
         for relative in overlays:
             snapshot = self._overlay_snapshots.get(relative)
@@ -3813,6 +3858,7 @@ class ScratchWorkspace:
                 close_fds=True,
                 start_new_session=True,
             )
+            self._child_start_count += 1
         except BaseException:
             with contextlib.suppress(Exception):
                 self.close()
@@ -4029,6 +4075,890 @@ def _probe_spec_tools(
     return requirements, validate
 
 
+def _validated_probe_evidence(
+    stdout: str, returncode: int, *, expected_mode: str | None = None
+) -> dict[str, Any]:
+    """Accept exactly one runner JSON object with internally consistent status."""
+    try:
+        raw = json.loads(stdout)
+    except (ValueError, RecursionError) as error:
+        raise ScratchWorkspaceSafetyError(
+            f"probe runner did not emit one JSON evidence object ({error})"
+        ) from error
+    if not isinstance(raw, dict):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON evidence must be an object"
+        )
+    required = {
+        "schema_version",
+        "mode",
+        "errors",
+        "plan",
+        "pre_run_action_plan",
+        "economics",
+        "counters",
+        "groups",
+        "results",
+        "fail_stop",
+        "duration",
+        "success",
+    }
+    missing = sorted(required - raw.keys())
+    if missing:
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON evidence is missing: " + ", ".join(missing)
+        )
+    if raw["schema_version"] != 1 or raw["mode"] not in {
+        "grouped",
+        "full-singleton",
+    }:
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON evidence has an unsupported schema or mode"
+        )
+    if expected_mode is not None and raw["mode"] != expected_mode:
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON mode disagrees with the source spec"
+        )
+    if not isinstance(raw["success"], bool) or raw["success"] != (returncode == 0):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON success disagrees with its process return code"
+        )
+    if not all(
+        isinstance(raw[key], expected)
+        for key, expected in (
+            ("plan", dict),
+            ("pre_run_action_plan", dict),
+            ("economics", dict),
+            ("counters", dict),
+            ("groups", list),
+            ("results", list),
+            ("fail_stop", dict),
+            ("duration", dict),
+        )
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON evidence contains an invalid batch field type"
+        )
+    if not isinstance(raw["errors"], list) or any(
+        not isinstance(error, str) for error in raw["errors"]
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON errors must be a list of strings"
+        )
+    plan = raw["plan"]
+    pre_run = raw["pre_run_action_plan"]
+    economics = raw["economics"]
+    counters = raw["counters"]
+    fail_stop = raw["fail_stop"]
+    duration = raw["duration"]
+    nested_required = {
+        "plan": (
+            plan,
+            {
+                "raw_assertion_count",
+                "valid",
+                "grouping_requested",
+                "sample_formula",
+                "sample_size",
+                "selected_assertions",
+                "G",
+                "C",
+                "pilot_group_ids",
+            },
+        ),
+        "pre_run_action_plan": (
+            pre_run,
+            {
+                "basis",
+                "groups",
+                "planned_measured_baselines",
+                "planned_inherited_baselines",
+                "planned_baseline_actions",
+                "planned_mutation_actions",
+                "planned_total_actions",
+            },
+        ),
+        "economics": (
+            economics,
+            {
+                "A",
+                "formula",
+                "S",
+                "G",
+                "G_planned",
+                "C",
+                "F",
+                "planned_grouped_actions_C_plus_G",
+                "full_singleton_actions_2S",
+                "observed_command_actions",
+            },
+        ),
+        "counters": (
+            counters,
+            {
+                "groups_planned",
+                "groups_started",
+                "groups_matched",
+                "groups_skipped",
+                "baselines_measured",
+                "baselines_inherited",
+                "baseline_actions",
+                "mutation_actions",
+                "command_actions",
+                "restorations_verified",
+            },
+        ),
+        "fail_stop": (
+            fail_stop,
+            {
+                "triggered",
+                "failed_group_id",
+                "remaining_skipped",
+                "recommendation",
+                "automatic_fallback_executed",
+            },
+        ),
+        "duration": (
+            duration,
+            {
+                "clock",
+                "started_seconds",
+                "ended_seconds",
+                "total_seconds",
+                "baseline_seconds",
+                "mutation_seconds",
+            },
+        ),
+    }
+    for name, (section, names) in nested_required.items():
+        missing_nested = sorted(names - section.keys())
+        if missing_nested:
+            raise ScratchWorkspaceSafetyError(
+                f"probe runner JSON {name} is missing: " + ", ".join(missing_nested)
+            )
+
+    def non_negative_integer(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    def string_list(value: object) -> bool:
+        return isinstance(value, list) and all(
+            isinstance(item, str) and bool(item.strip()) for item in value
+        )
+
+    if (
+        not isinstance(plan["valid"], bool)
+        or not isinstance(plan["grouping_requested"], bool)
+        or not isinstance(plan["sample_formula"], str)
+        or not non_negative_integer(plan["sample_size"])
+        or not non_negative_integer(plan["G"])
+        or not non_negative_integer(plan["C"])
+        or not string_list(plan["selected_assertions"])
+        or not string_list(plan["pilot_group_ids"])
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON plan contains invalid formula, identities, or counts"
+        )
+    if plan["grouping_requested"] != (raw["mode"] == "grouped"):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON plan mode/request evidence is inconsistent"
+        )
+    expected_formula = (
+        "S=ceil(sqrt(A)) (integer arithmetic)"
+        if raw["mode"] == "grouped" and plan["valid"]
+        else (
+            "S=ceil(sqrt(A)) unavailable: invalid evidence_plan"
+            if raw["mode"] == "grouped"
+            else "full-singleton (legacy spec; raw A unavailable)"
+        )
+    )
+    if plan["sample_formula"] != expected_formula:
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON plan formula does not match its execution mode"
+        )
+    if raw["mode"] == "grouped" and plan["valid"]:
+        if (
+            not non_negative_integer(plan["raw_assertion_count"])
+            or plan["raw_assertion_count"] == 0
+            or plan["sample_size"] != math.isqrt(plan["raw_assertion_count"] - 1) + 1
+            or len(plan["selected_assertions"]) != plan["sample_size"]
+            or not 1 <= len(plan["pilot_group_ids"]) <= 2
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "grouped probe runner JSON plan has invalid A/S/pilot evidence"
+            )
+    elif raw["mode"] == "grouped":
+        if (
+            plan["raw_assertion_count"] is not None
+            or plan["sample_size"] != 0
+            or plan["selected_assertions"]
+            or plan["pilot_group_ids"]
+            or plan["G"] != 0
+            or plan["C"] != 0
+            or not raw["errors"]
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "invalid grouped JSON must expose an empty refused plan and errors"
+            )
+    elif not plan["valid"] or plan["raw_assertion_count"] is not None:
+        raise ScratchWorkspaceSafetyError(
+            "legacy singleton JSON must carry a valid plan without raw A"
+        )
+    integer_economics = (
+        "S",
+        "G",
+        "G_planned",
+        "C",
+        "F",
+        "planned_grouped_actions_C_plus_G",
+        "full_singleton_actions_2S",
+        "observed_command_actions",
+    )
+    if not isinstance(economics["formula"], str) or any(
+        not non_negative_integer(economics[key]) for key in integer_economics
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON economics contains invalid formula or counters"
+        )
+    pre_integer_fields = (
+        "planned_measured_baselines",
+        "planned_inherited_baselines",
+        "planned_baseline_actions",
+        "planned_mutation_actions",
+        "planned_total_actions",
+    )
+    if (
+        pre_run["basis"] != "declared-and-validated-before-execution"
+        or not isinstance(pre_run["groups"], list)
+        or any(not non_negative_integer(pre_run[key]) for key in pre_integer_fields)
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON pre-run action plan has invalid fields"
+        )
+    planned_group_rows = pre_run["groups"]
+    planned_required = {
+        "group_id",
+        "probe_id",
+        "command_group_id",
+        "planned_baseline_source",
+        "planned_baseline_actions",
+        "planned_mutation_actions",
+        "planned_total_actions",
+    }
+    if len(planned_group_rows) != plan["G"] or not all(
+        isinstance(row, dict)
+        and planned_required.issubset(row)
+        and all(
+            isinstance(row[key], str) and bool(row[key].strip())
+            for key in ("group_id", "probe_id", "command_group_id")
+        )
+        and row["planned_baseline_source"] in {"measured", "inherited"}
+        and all(
+            non_negative_integer(row[key])
+            for key in (
+                "planned_baseline_actions",
+                "planned_mutation_actions",
+                "planned_total_actions",
+            )
+        )
+        and row["planned_baseline_actions"]
+        == int(row["planned_baseline_source"] == "measured")
+        and row["planned_mutation_actions"] == 1
+        and row["planned_total_actions"]
+        == row["planned_baseline_actions"] + row["planned_mutation_actions"]
+        for row in planned_group_rows
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON pre-run group action plan is invalid"
+        )
+    if (
+        pre_run["planned_measured_baselines"]
+        != sum(row["planned_baseline_actions"] for row in planned_group_rows)
+        or pre_run["planned_inherited_baselines"]
+        != sum(
+            row["planned_baseline_source"] == "inherited" for row in planned_group_rows
+        )
+        or pre_run["planned_baseline_actions"] != pre_run["planned_measured_baselines"]
+        or pre_run["planned_mutation_actions"]
+        != sum(row["planned_mutation_actions"] for row in planned_group_rows)
+        or pre_run["planned_total_actions"]
+        != sum(row["planned_total_actions"] for row in planned_group_rows)
+        or pre_run["planned_measured_baselines"] != plan["C"]
+        or economics["planned_grouped_actions_C_plus_G"]
+        != pre_run["planned_total_actions"]
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON pre-run action totals are internally inconsistent"
+        )
+    if any(not non_negative_integer(value) for value in counters.values()):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON execution counters must be non-negative integers"
+        )
+    if (
+        counters["command_actions"]
+        != counters["baseline_actions"] + counters["mutation_actions"]
+        or counters["groups_planned"] != plan["G"]
+        or economics["observed_command_actions"] != counters["command_actions"]
+        or economics["G_planned"] != plan["G"]
+        or economics["C"] != plan["C"]
+        or economics["A"] != plan["raw_assertion_count"]
+        or economics["S"] != plan["sample_size"]
+        or economics["formula"] != plan["sample_formula"]
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON action/group counters are internally inconsistent"
+        )
+    if (
+        not isinstance(fail_stop["triggered"], bool)
+        or not non_negative_integer(fail_stop["remaining_skipped"])
+        or fail_stop["failed_group_id"] is not None
+        and not isinstance(fail_stop["failed_group_id"], str)
+        or fail_stop["recommendation"] is not None
+        and not isinstance(fail_stop["recommendation"], str)
+        or not isinstance(fail_stop["automatic_fallback_executed"], bool)
+        or fail_stop["automatic_fallback_executed"]
+        or fail_stop["triggered"]
+        and fail_stop["recommendation"] != "full-singleton"
+        or not fail_stop["triggered"]
+        and (
+            fail_stop["failed_group_id"] is not None
+            or fail_stop["remaining_skipped"] != 0
+            or fail_stop["recommendation"] is not None
+        )
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON fail-stop evidence is invalid"
+        )
+    timing_values = (
+        duration["started_seconds"],
+        duration["ended_seconds"],
+        duration["total_seconds"],
+        duration["baseline_seconds"],
+        duration["mutation_seconds"],
+    )
+    if (
+        duration["clock"] != "time.monotonic"
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or value != value
+            or abs(value) == float("inf")
+            for value in timing_values
+        )
+        or duration["ended_seconds"] < duration["started_seconds"]
+        or any(value < 0 for value in timing_values[2:])
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON monotonic duration evidence is invalid"
+        )
+
+    def valid_actions(value: object) -> bool:
+        return (
+            isinstance(value, dict)
+            and {"baseline", "mutation", "total"}.issubset(value)
+            and all(
+                non_negative_integer(value[key])
+                for key in ("baseline", "mutation", "total")
+            )
+            and value["total"] == value["baseline"] + value["mutation"]
+        )
+
+    group_required = {
+        "group_id",
+        "probe_id",
+        "pilot",
+        "pilot_compile_safety",
+        "members",
+        "target_path",
+        "command",
+        "predicted_reddened_tests",
+        "direct_member_prediction_union",
+        "observed_reddened_tests",
+        "verdict",
+        "baseline_source",
+        "restore_verified",
+        "actions",
+        "command_group_id",
+        "planned_actions",
+    }
+    if len(raw["groups"]) != plan["G"] or not all(
+        isinstance(group, dict) and group_required.issubset(group)
+        for group in raw["groups"]
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON group rows do not match the planned group count/schema"
+        )
+    group_by_probe: dict[str, dict[str, Any]] = {}
+    previous_key: tuple[str, str] | None = None
+    previous_command_group = ""
+    command_groups_seen: set[str] = set()
+    for index, group in enumerate(raw["groups"]):
+        planned = planned_group_rows[index]
+        members = group["members"]
+        actual_actions = group["actions"]
+        planned_actions = group["planned_actions"]
+        if (
+            not all(
+                isinstance(group[key], str) and bool(group[key].strip())
+                for key in (
+                    "group_id",
+                    "probe_id",
+                    "target_path",
+                    "command",
+                    "verdict",
+                    "command_group_id",
+                )
+            )
+            or not isinstance(group["pilot"], bool)
+            or not isinstance(group["pilot_compile_safety"], str)
+            or not isinstance(group["restore_verified"], bool)
+            or not isinstance(group["baseline_source"], str)
+            or group["baseline_source"] not in {"", "measured", "inherited"}
+            or not isinstance(members, list)
+            or not string_list(group["predicted_reddened_tests"])
+            or not string_list(group["direct_member_prediction_union"])
+            or not string_list(group["observed_reddened_tests"])
+            or not valid_actions(actual_actions)
+            or not isinstance(planned_actions, dict)
+            or not {
+                "baseline_source",
+                "baseline",
+                "mutation",
+                "total",
+            }.issubset(planned_actions)
+            or not isinstance(planned_actions["baseline_source"], str)
+            or planned_actions["baseline_source"] not in {"measured", "inherited"}
+            or not valid_actions(
+                {
+                    "baseline": planned_actions["baseline"],
+                    "mutation": planned_actions["mutation"],
+                    "total": planned_actions["total"],
+                }
+            )
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group action/identity evidence is invalid"
+            )
+        member_required = {
+            "assertion_id",
+            "predicted_reddened_tests",
+            "observed_discrimination",
+        }
+        if not members or not all(
+            isinstance(member, dict)
+            and member_required.issubset(member)
+            and isinstance(member["assertion_id"], str)
+            and bool(member["assertion_id"].strip())
+            and string_list(member["predicted_reddened_tests"])
+            and isinstance(member["observed_discrimination"], bool)
+            for member in members
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group member evidence is invalid"
+            )
+        member_union = {
+            name for member in members for name in member["predicted_reddened_tests"]
+        }
+        observed = set(group["observed_reddened_tests"])
+        if (
+            set(group["predicted_reddened_tests"]) != member_union
+            or set(group["direct_member_prediction_union"]) != member_union
+            or any(
+                member["observed_discrimination"]
+                != set(member["predicted_reddened_tests"]).issubset(observed)
+                for member in members
+            )
+            or group["group_id"] != planned["group_id"]
+            or group["probe_id"] != planned["probe_id"]
+            or group["command_group_id"] != planned["command_group_id"]
+            or planned_actions["baseline_source"] != planned["planned_baseline_source"]
+            or planned_actions["baseline"] != planned["planned_baseline_actions"]
+            or planned_actions["mutation"] != planned["planned_mutation_actions"]
+            or planned_actions["total"] != planned["planned_total_actions"]
+            or group["pilot"] != (group["group_id"] in plan["pilot_group_ids"])
+            or group["pilot"]
+            and not group["pilot_compile_safety"].strip()
+            or raw["mode"] == "grouped"
+            and group["verdict"] == "match"
+            and (
+                observed != member_union
+                or not all(member["observed_discrimination"] for member in members)
+            )
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group predictions/planned actions are inconsistent"
+            )
+        key = (group["command"], group["target_path"])
+        expected_source = "inherited" if key == previous_key else "measured"
+        if (
+            planned_actions["baseline_source"] != expected_source
+            or expected_source == "inherited"
+            and group["command_group_id"] != previous_command_group
+            or expected_source == "measured"
+            and group["command_group_id"] in command_groups_seen
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON baseline inheritance plan is unsafe"
+            )
+        if group["baseline_source"] == "inherited" and (
+            expected_source != "inherited"
+            or index == 0
+            or not raw["groups"][index - 1]["restore_verified"]
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON inherited baseline lacks an exact restored predecessor"
+            )
+        if group["probe_id"] in group_by_probe:
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group probe identities must be unique"
+            )
+        group_by_probe[group["probe_id"]] = group
+        command_groups_seen.add(group["command_group_id"])
+        previous_key = key
+        previous_command_group = group["command_group_id"]
+
+    group_ids = [group["group_id"] for group in raw["groups"]]
+    assertion_ids = [
+        member["assertion_id"] for group in raw["groups"] for member in group["members"]
+    ]
+    grouped_predictions = [
+        name
+        for group in raw["groups"]
+        for member in group["members"]
+        for name in member["predicted_reddened_tests"]
+    ]
+    normalized_prediction_owners: dict[str, set[str]] = {}
+    normalized_prediction_ids: dict[str, set[str]] = {}
+    for group in raw["groups"]:
+        for member in group["members"]:
+            for name in member["predicted_reddened_tests"]:
+                normalized = name.rsplit(".", 1)[-1]
+                normalized_prediction_owners.setdefault(normalized, set()).add(
+                    member["assertion_id"]
+                )
+                normalized_prediction_ids.setdefault(normalized, set()).add(name)
+    if (
+        len(set(group_ids)) != len(group_ids)
+        or len(set(plan["selected_assertions"])) != len(plan["selected_assertions"])
+        or group_ids[: len(plan["pilot_group_ids"])] != plan["pilot_group_ids"]
+        or plan["valid"]
+        and assertion_ids != plan["selected_assertions"]
+        or raw["mode"] == "grouped"
+        and plan["valid"]
+        and any(
+            re.fullmatch(r"(?:[A-Za-z_]\w*\.){2,}test_\w+", name) is None
+            for name in grouped_predictions
+        )
+        or raw["mode"] == "grouped"
+        and any(len(owners) > 1 for owners in normalized_prediction_owners.values())
+        or raw["mode"] == "grouped"
+        and any(len(names) > 1 for names in normalized_prediction_ids.values())
+        or fail_stop["failed_group_id"] is not None
+        and fail_stop["failed_group_id"] not in group_ids
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON group identities/pilots are inconsistent"
+        )
+
+    result_required = {
+        "probe_id",
+        "verdict",
+        "reasons",
+        "predicted_observed",
+        "reddened",
+        "healed",
+        "baseline",
+        "ran",
+        "baseline_ran",
+        "baseline_source",
+        "restore_verified",
+        "actions",
+        "duration",
+    }
+    result_rows: list[dict[str, Any]] = []
+    for result in raw["results"]:
+        if not isinstance(result, dict) or not result_required.issubset(result):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON result row/schema is invalid"
+            )
+        result_duration = result["duration"]
+        if (
+            not all(
+                isinstance(result[key], str)
+                for key in (
+                    "probe_id",
+                    "verdict",
+                    "ran",
+                    "baseline_ran",
+                    "baseline_source",
+                )
+            )
+            or not result["probe_id"].strip()
+            or result["verdict"]
+            not in {
+                "match",
+                "mismatch",
+                "green-control",
+                "refused",
+                "restore-failed",
+                "valid",
+                "skipped",
+                "abandoned",
+            }
+            or result["baseline_source"] not in {"", "measured", "inherited"}
+            or not isinstance(result["restore_verified"], bool)
+            or any(
+                not string_list(result[key])
+                for key in (
+                    "reasons",
+                    "predicted_observed",
+                    "reddened",
+                    "healed",
+                    "baseline",
+                )
+            )
+            or result["predicted_observed"] != result["reddened"]
+            or not valid_actions(result["actions"])
+            or not isinstance(result_duration, dict)
+            or not {
+                "clock",
+                "baseline_seconds",
+                "mutation_seconds",
+                "total_seconds",
+            }.issubset(result_duration)
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON result row evidence is invalid"
+            )
+        result_times = (
+            result_duration["baseline_seconds"],
+            result_duration["mutation_seconds"],
+            result_duration["total_seconds"],
+        )
+        if (
+            result_duration["clock"] != "time.monotonic"
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value != value
+                or abs(value) == float("inf")
+                or value < 0
+                for value in result_times
+            )
+            or abs(result_times[2] - result_times[0] - result_times[1]) > 1e-9
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON result duration evidence is invalid"
+            )
+        group = group_by_probe.get(result["probe_id"])
+        if group is not None and (
+            group["verdict"] != result["verdict"]
+            or group["baseline_source"] != result["baseline_source"]
+            or group["restore_verified"] != result["restore_verified"]
+            or group["actions"] != result["actions"]
+            or group["observed_reddened_tests"] != result["reddened"]
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "probe runner JSON group/result evidence disagrees"
+            )
+        result_rows.append(result)
+
+    if plan["valid"] and [result["probe_id"] for result in result_rows] != list(
+        group_by_probe
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON result identities must exactly cover planned groups once"
+        )
+    if any(result["verdict"] == "valid" for result in result_rows):
+        raise ScratchWorkspaceSafetyError(
+            "managed probe execution must not accept validate-only result evidence"
+        )
+    if raw["success"] and any(
+        result["baseline_source"]
+        != planned_group_rows[index]["planned_baseline_source"]
+        or result["actions"]["baseline"]
+        != planned_group_rows[index]["planned_baseline_actions"]
+        or result["actions"]["mutation"]
+        != planned_group_rows[index]["planned_mutation_actions"]
+        or result["actions"]["total"]
+        != planned_group_rows[index]["planned_total_actions"]
+        or not result["restore_verified"]
+        or re.fullmatch(r"[1-9][0-9]*", result["ran"]) is None
+        or re.fullmatch(r"[1-9][0-9]*", result["baseline_ran"]) is None
+        for index, result in enumerate(result_rows)
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "successful managed probe execution lacks complete action, restore, or "
+            "collection evidence"
+        )
+    if raw["success"] and (
+        counters["groups_started"] != plan["G"]
+        or counters["groups_skipped"] != 0
+        or counters["command_actions"] != pre_run["planned_total_actions"]
+        or counters["restorations_verified"] != plan["G"]
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "successful managed probe aggregate does not complete its pre-run plan"
+        )
+
+    if raw["mode"] == "full-singleton" and fail_stop["triggered"]:
+        raise ScratchWorkspaceSafetyError(
+            "legacy singleton JSON must not invent grouped fail-stop evidence"
+        )
+    if raw["mode"] == "grouped" and plan["valid"]:
+        failed_indices = [
+            index
+            for index, result in enumerate(result_rows)
+            if result["verdict"] not in {"match", "valid", "skipped"}
+        ]
+        if failed_indices:
+            failed_index = failed_indices[0]
+            if (
+                len(failed_indices) != 1
+                or not fail_stop["triggered"]
+                or fail_stop["failed_group_id"] != group_ids[failed_index]
+                or any(
+                    result["verdict"] != "skipped"
+                    for result in result_rows[failed_index + 1 :]
+                )
+            ):
+                raise ScratchWorkspaceSafetyError(
+                    "grouped probe runner JSON did not fail-stop at its first failure"
+                )
+        elif fail_stop["triggered"] or any(
+            result["verdict"] == "skipped" for result in result_rows
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "grouped probe runner JSON invented a fail-stop without a failure"
+            )
+    elif raw["mode"] == "grouped" and (
+        not fail_stop["triggered"]
+        or fail_stop["failed_group_id"] is not None
+        or any(
+            result["verdict"] != "skipped"
+            or result["baseline_source"]
+            or result["restore_verified"]
+            or result["actions"]["total"] != 0
+            or result["ran"]
+            or result["baseline_ran"]
+            for result in result_rows
+        )
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "invalid grouped JSON must retain a fail-stopped no-action skipped shape"
+        )
+
+    skipped_count = sum(result["verdict"] == "skipped" for result in result_rows)
+    if (
+        counters["groups_started"]
+        != sum(result["verdict"] != "skipped" for result in result_rows)
+        or counters["groups_matched"]
+        != sum(result["verdict"] == "match" for result in result_rows)
+        or counters["groups_skipped"] != skipped_count
+        or counters["baselines_measured"]
+        != sum(result["baseline_source"] == "measured" for result in result_rows)
+        or counters["baselines_inherited"]
+        != sum(result["baseline_source"] == "inherited" for result in result_rows)
+        or counters["baseline_actions"]
+        != sum(result["actions"]["baseline"] for result in result_rows)
+        or counters["mutation_actions"]
+        != sum(result["actions"]["mutation"] for result in result_rows)
+        or counters["restorations_verified"]
+        != sum(result["restore_verified"] for result in result_rows)
+        or fail_stop["remaining_skipped"] != skipped_count
+        or economics["G"] != counters["groups_matched"]
+        or economics["F"]
+        != sum(
+            group["pilot"] and group["verdict"] not in {"match", "valid", "skipped"}
+            for group in raw["groups"]
+        )
+        or economics["full_singleton_actions_2S"] != 2 * economics["S"]
+        or abs(
+            duration["total_seconds"]
+            - (duration["ended_seconds"] - duration["started_seconds"])
+        )
+        > 1e-9
+        or abs(
+            duration["baseline_seconds"]
+            - sum(result["duration"]["baseline_seconds"] for result in result_rows)
+        )
+        > 1e-9
+        or abs(
+            duration["mutation_seconds"]
+            - sum(result["duration"]["mutation_seconds"] for result in result_rows)
+        )
+        > 1e-9
+        or raw["success"]
+        != (
+            not raw["errors"]
+            and all(
+                result["verdict"]
+                in (
+                    {"match"}
+                    if raw["mode"] == "grouped"
+                    else {"match", "green-control"}
+                )
+                for result in result_rows
+            )
+        )
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON results/counters are internally inconsistent"
+        )
+    return raw
+
+
+def _skipped_spec_evidence(
+    spec: Path,
+    reason: str,
+    moment: float,
+    *,
+    grouping_requested: bool = False,
+) -> dict[str, Any]:
+    """One explicit no-action row for a grouped batch stopped before this spec."""
+    return {
+        "spec": spec.as_posix(),
+        "returncode": None,
+        "stdout": "",
+        "stderr": "",
+        "evidence": None,
+        "grouping_requested": grouping_requested,
+        "expected_mode": "grouped" if grouping_requested else "full-singleton",
+        "child_started": False,
+        "child_attempts": 0,
+        "skipped": True,
+        "skip_reason": reason,
+        "reset": {"count": 0, "failures": 0, "duration_seconds": 0.0},
+        "duration": {
+            "clock": "time.monotonic",
+            "started_seconds": moment,
+            "ended_seconds": moment,
+            "total_seconds": 0.0,
+        },
+        "evidence_error": None,
+    }
+
+
+def _spec_requests_grouping(source_root: Path, spec: Path) -> bool:
+    """Retain an opt-in key even when the requested plan is itself refused."""
+    try:
+        text = (source_root / spec).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    try:
+        raw = json.loads(text)
+    except (ValueError, RecursionError):
+        # A malformed source will be refused by the pure validator. Conservatively
+        # retain a visible opt-in token so that refusal can never look like a legacy
+        # full-singleton execution or trigger an automatic fallback.
+        return '"evidence_plan"' in text
+    return isinstance(raw, dict) and "evidence_plan" in raw
+
+
+def _source_requests_grouping(source_root: Path, specs: Sequence[Path]) -> bool:
+    """Read only the already-safe spec leaves to retain opt-in refusal evidence."""
+    return any(_spec_requests_grouping(source_root, spec) for spec in specs)
+
+
 def _run_probes(
     *,
     repository: str | os.PathLike[str],
@@ -4043,6 +4973,7 @@ def _run_probes(
     disk_usage_reader: DiskUsageReader = shutil.disk_usage,
 ) -> tuple[int, dict[str, Any]]:
     """Run one serial spec batch through the sole managed child boundary."""
+    batch_started = time.monotonic()
     raw_specs = [os.fspath(path) for path in specs]
     raw_overlays = [os.fspath(path) for path in overlays]
     repository_value: str | None = None
@@ -4059,8 +4990,33 @@ def _run_probes(
     allocation_created: bool | None = False
     identity: RepositoryIdentity | None = None
     workspace: ScratchWorkspace | None = None
+    grouped_specs: dict[Path, bool] = {}
 
     def payload() -> dict[str, Any]:
+        batch_ended = time.monotonic()
+        child_evidence = [
+            row["evidence"] for row in results if isinstance(row.get("evidence"), dict)
+        ]
+        skipped_specs = sum(bool(row.get("skipped")) for row in results)
+        child_starts = sum(int(row.get("child_attempts", 0)) for row in results)
+        unvalidated_child_starts = sum(
+            int(row.get("child_attempts", 0))
+            for row in results
+            if not isinstance(row.get("evidence"), dict)
+        )
+        known_command_actions = sum(
+            int(child["counters"]["command_actions"]) for child in child_evidence
+        )
+        grouped_fail_stop = any(
+            bool(row.get("grouping_requested"))
+            and (
+                row.get("returncode") not in {None, 0}
+                or bool(row.get("skipped"))
+                or isinstance(row.get("evidence"), dict)
+                and bool(row["evidence"]["fail_stop"]["triggered"])
+            )
+            for row in results
+        )
         return {
             "schema_version": RUN_PROBES_SCHEMA_VERSION,
             "command": "run-probes",
@@ -4084,6 +5040,54 @@ def _run_probes(
             "allocation_attempted": allocation_attempted,
             "allocation_created": allocation_created,
             "error": run_error,
+            "batch_evidence": {
+                "clock": "time.monotonic",
+                "started_seconds": batch_started,
+                "ended_seconds": batch_ended,
+                "duration_seconds": batch_ended - batch_started,
+                "specs_planned": len(raw_specs),
+                "specs_started": sum(bool(row.get("child_started")) for row in results),
+                "specs_skipped": skipped_specs,
+                "reset_count": (
+                    workspace.reset_count
+                    if workspace is not None
+                    else sum(
+                        int(row.get("reset", {}).get("count", 0)) for row in results
+                    )
+                ),
+                "reset_failures": (
+                    workspace.reset_failures
+                    if workspace is not None
+                    else sum(
+                        int(row.get("reset", {}).get("failures", 0)) for row in results
+                    )
+                ),
+                "reset_duration_seconds": (
+                    workspace.reset_duration_seconds
+                    if workspace is not None
+                    else sum(
+                        float(row.get("reset", {}).get("duration_seconds", 0.0))
+                        for row in results
+                    )
+                ),
+                "children_started": child_starts,
+                "children_without_validated_evidence": unvalidated_child_starts,
+                "failed_child_attempts": unvalidated_child_starts,
+                "known_command_actions": known_command_actions,
+                "command_actions": (
+                    None if unvalidated_child_starts else known_command_actions
+                ),
+                "command_action_evidence": (
+                    "partial-unavailable" if unvalidated_child_starts else "complete"
+                ),
+                "restorations_verified": sum(
+                    int(child["counters"].get("restorations_verified", 0))
+                    for child in child_evidence
+                ),
+                "grouped_fail_stop": grouped_fail_stop,
+                "recommendation": "full-singleton" if grouped_fail_stop else None,
+                "automatic_fallback_executed": False,
+            },
             "success": False,
         }
 
@@ -4104,6 +5108,10 @@ def _run_probes(
             raise ScratchWorkspaceSafetyError(
                 "spec and overlay paths must be declared exactly once"
             )
+        grouped_specs = {
+            spec: _spec_requests_grouping(identity.source_root, spec)
+            for spec in spec_paths
+        }
         workspace = ScratchWorkspace(
             repository,
             validated_owner,
@@ -4142,29 +5150,172 @@ def _run_probes(
     assert workspace is not None
     try:
         with workspace:
-            for spec in spec_paths:
-                completed = workspace.run(
-                    (
-                        sys.executable,
-                        os.fspath(runner),
-                        "--spec",
-                        os.fspath(spec),
-                        "--root",
-                        ".",
-                    ),
-                    overlay=declared_paths,
-                    timeout=child_timeout,
-                    check=False,
-                )
+            for index, spec in enumerate(spec_paths):
+                grouping_requested = grouped_specs.get(spec, False)
+                expected_mode = "grouped" if grouping_requested else "full-singleton"
+                reset_count_before = workspace.reset_count
+                reset_failures_before = workspace.reset_failures
+                reset_duration_before = workspace.reset_duration_seconds
+                child_starts_before = workspace.child_start_count
+                spec_started = time.monotonic()
+                try:
+                    completed = workspace.run(
+                        (
+                            sys.executable,
+                            os.fspath(runner),
+                            "--spec",
+                            os.fspath(spec),
+                            "--root",
+                            ".",
+                            "--json",
+                        ),
+                        overlay=declared_paths,
+                        timeout=child_timeout,
+                        check=False,
+                    )
+                except BaseException as error:
+                    spec_ended = time.monotonic()
+                    run_error = f"probe-child-boundary:{type(error).__name__}:{error}"
+                    reset_delta = workspace.reset_count - reset_count_before
+                    reset_failure_delta = (
+                        workspace.reset_failures - reset_failures_before
+                    )
+                    child_attempt_delta = (
+                        workspace.child_start_count - child_starts_before
+                    )
+                    if (
+                        not grouping_requested
+                        and child_attempt_delta == 0
+                        and reset_failure_delta == 0
+                    ):
+                        # Preserve the established legacy preallocation/setup
+                        # contract: no child action means no result row. Grouped
+                        # opt-in needs explicit skipped rows to prevent fallback.
+                        raise
+                    preexecution_refusal = (
+                        grouping_requested
+                        and child_attempt_delta == 0
+                        and reset_delta == 0
+                        and reset_failure_delta == 0
+                    )
+                    refusal_reason = (
+                        "grouped-preexecution-refusal: no action ran; correct the "
+                        "refusal or run full-singleton separately — no automatic "
+                        "fallback was executed"
+                        if preexecution_refusal
+                        else None
+                    )
+                    results.append(
+                        {
+                            "spec": spec.as_posix(),
+                            "returncode": None if preexecution_refusal else 1,
+                            "stdout": "",
+                            "stderr": "",
+                            "evidence": None,
+                            "grouping_requested": grouping_requested,
+                            "expected_mode": expected_mode,
+                            "child_started": (child_attempt_delta > 0),
+                            "child_attempts": child_attempt_delta,
+                            "skipped": preexecution_refusal,
+                            "skip_reason": refusal_reason,
+                            "reset": {
+                                "count": reset_delta,
+                                "failures": reset_failure_delta,
+                                "duration_seconds": (
+                                    workspace.reset_duration_seconds
+                                    - reset_duration_before
+                                ),
+                            },
+                            "duration": {
+                                "clock": "time.monotonic",
+                                "started_seconds": spec_started,
+                                "ended_seconds": spec_ended,
+                                "total_seconds": spec_ended - spec_started,
+                            },
+                            "evidence_error": run_error,
+                        }
+                    )
+                    if grouping_requested:
+                        skipped_at = time.monotonic()
+                        results.extend(
+                            _skipped_spec_evidence(
+                                remaining,
+                                refusal_reason
+                                or (
+                                    f"grouped-spec-fail-stop: {spec.as_posix()} "
+                                    "failed before child execution; run "
+                                    "full-singleton separately — no automatic "
+                                    "fallback was executed"
+                                ),
+                                skipped_at,
+                                grouping_requested=grouped_specs.get(remaining, False),
+                            )
+                            for remaining in spec_paths[index + 1 :]
+                        )
+                    break
+                spec_ended = time.monotonic()
+                child_error: str | None = None
+                try:
+                    evidence = _validated_probe_evidence(
+                        completed.stdout,
+                        completed.returncode,
+                        expected_mode=expected_mode,
+                    )
+                except ScratchWorkspaceSafetyError as error:
+                    evidence = None
+                    child_error = str(error)
+                returncode = completed.returncode if child_error is None else 1
                 results.append(
                     {
                         "spec": spec.as_posix(),
-                        "returncode": completed.returncode,
+                        "returncode": returncode,
                         "stdout": completed.stdout,
                         "stderr": completed.stderr,
+                        "evidence": evidence,
+                        "grouping_requested": grouping_requested,
+                        "expected_mode": expected_mode,
+                        "child_started": (
+                            workspace.child_start_count > child_starts_before
+                        ),
+                        "child_attempts": (
+                            workspace.child_start_count - child_starts_before
+                        ),
+                        "skipped": False,
+                        "skip_reason": None,
+                        "reset": {
+                            "count": workspace.reset_count - reset_count_before,
+                            "failures": (
+                                workspace.reset_failures - reset_failures_before
+                            ),
+                            "duration_seconds": (
+                                workspace.reset_duration_seconds - reset_duration_before
+                            ),
+                        },
+                        "duration": {
+                            "clock": "time.monotonic",
+                            "started_seconds": spec_started,
+                            "ended_seconds": spec_ended,
+                            "total_seconds": spec_ended - spec_started,
+                        },
+                        "evidence_error": child_error,
                     }
                 )
-                if completed.returncode:
+                if returncode:
+                    if grouping_requested:
+                        skipped_at = time.monotonic()
+                        results.extend(
+                            _skipped_spec_evidence(
+                                remaining,
+                                (
+                                    f"grouped-spec-fail-stop: {spec.as_posix()} "
+                                    "failed; run full-singleton separately — no "
+                                    "automatic fallback was executed"
+                                ),
+                                skipped_at,
+                                grouping_requested=grouped_specs.get(remaining, False),
+                            )
+                            for remaining in spec_paths[index + 1 :]
+                        )
                     break
     except CapacityAdmissionError as error:
         capacity_refused = True
@@ -4205,6 +5356,24 @@ def _run_probes(
             limits, "execution-failed-before-capacity-admission"
         )
     )
+
+    if (
+        not results
+        and run_error is not None
+        and source_root is not None
+        and _source_requests_grouping(Path(source_root), spec_paths)
+    ):
+        skipped_at = time.monotonic()
+        results.extend(
+            _skipped_spec_evidence(
+                spec,
+                "grouped-preexecution-refusal: no action ran; correct the refusal "
+                "or run full-singleton separately — no automatic fallback was executed",
+                skipped_at,
+                grouping_requested=grouped_specs.get(spec, False),
+            )
+            for spec in spec_paths
+        )
 
     succeeded = (
         run_error is None

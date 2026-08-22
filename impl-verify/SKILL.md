@@ -222,20 +222,28 @@ For each point in the Definition of Done:
 #### 2c. Tests
 - Treat the implementation report as a claim set to re-measure, not current evidence. Run the
   readings yourself; where your current measurement disagrees, your measurement is the finding.
-- Do the tests from the "Test scenarios" section exist, cover unit / integration / e2e as specified in the card, and cover the card's edge cases
-- Do the tests PASS (run if possible: `npm test`, `pytest`, etc.) — redirect the run to a file and read the **exit code** and the **failure block** from that file, never grepping a live pipe, whose interleaved output splits result lines and reports a clean run that failed. A runner already writing a results file needs no redirect; read it the same way.
-- **Can they fail?** Existence plus a green run is the control that already failed: a test that exists, passes and cannot be reddened satisfies both. Sample and measure.
+- Do required scenario/edge unit/integration/e2e tests exist?
+- Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
+  files likewise.
+- **Can they fail?** A green test that cannot be reddened clears those checks; sample it.
 
-**The falsifiability sample — mandatory for every card this pass walks.** With `A` = the card's new
-or changed assertions, sample `ceil(sqrt(A))` of them, never fewer than 1 while `A > 0`, and record
-four parts: the **sample** (which assertions, out of `A`), the **mutation** (the byte-exact product
-change per sampled assertion), the **reddened set** (that run's own measured set difference, never a
-prediction), and the **restoration** (the tree byte-identical afterwards). Use the
-`## MUTATION-PROBE WORKSPACE` CLI above, never a hand-rolled driver, and write one
-`## Falsifiability samples` row per walked card.
+**The falsifiability sample — mandatory for every card this pass walks.** For raw `A` new/changed
+assertions, retain full ordered assertion identities and integer `S = ceil(sqrt(A))`, never fewer than 1 while
+`A > 0`. In one `## Falsifiability samples` row record the **sample**, byte-exact product
+**mutation**, **reddened set** (this run's measured set difference, never a prediction), and
+byte-identical **restoration**. Only ephemeral top-level `evidence_plan` opts in; legacy
+specs stay full-singleton. Every identity maps once to disjoint member red sets; each `Probe` is one evidence
+group/product mutation/command/predicted set equal to the direct member union; observation must
+discriminate all. Plan: command groups, planned measured/inherited baselines, mutation/total actions;
+cells hold IDs/members/predicted/observed, actual `G`, `C`, `F` and reset/restore. One serial owner runs one or two
+compile-safe pilots; matches count. Baseline reuse needs exact command+target+verified restore;
+unsafe spec boundaries reset. First grouped mismatch/neutral/uncollected/compile/refusal/restore
+failure stops; record remaining `skipped`, recommend later full-singleton—no in-run fallback. No
+cache/store/routing state or tier/verdict selection. Use
+`## MUTATION-PROBE WORKSPACE`, not a custom driver.
 
-- `A = 0` — a documentation-only card with nothing to mutate — is a **recorded zero**: the row says `0` and names why. A walked card with **no row** is a *skipped* sample, never a passed one; the row set is derivable from `## Card verification`, so a third party sees the skip without rerunning anything.
-- A sampled mutation that reddens nothing is a finding **about that test**, not a failed verification step: the card keeps the outcome its DoD earns, and the inert assertion becomes an `IV-nn` row.
+- `A = 0` — a documentation-only card with nothing to mutate — is a **recorded zero**: the row says `0` and names why. A walked card with **no row** is a *skipped* sample, never a passed one; its row set derives from `## Card verification`.
+- A sampled mutation that reddens nothing is a finding **about that test**, not a failed verification step: keep the card outcome, emit `IV-nn`; grouped neutral fail-stops.
 
 #### 2d. Layer and architecture
 - Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
@@ -407,7 +415,7 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
-Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`.
+Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
 `Command` is only that `run-probes` call, not the inner test command.
 `Reddened` is this run's baseline **set difference**, never the spec's
 `predicted_reddened_tests` or the tested row; keep the exact invocation, not only `ran=`.
@@ -422,9 +430,10 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 | `docs/impl-guides/{guide}.md#IMPL-01` | 9 | 3 — `test_a`, `test_b`, `test_c` | `src/foo.ts:42` `>=` → `>` | `test_a` | byte-identical |
 | `docs/impl-guides/{guide}.md#IMPL-02` | 0 | 0 — documentation-only card, nothing to mutate | — | — | — |
 
-One row per card whose `## Card verification` outcome is not `not checked` — that table derives the
-expected row set, so a **missing row reads as a skipped sample, not a passed one**. `Reddened` is
-this run's own measured set difference, never a prediction.
+One row per card whose `## Card verification` outcome is not `not checked`; a **missing row reads as
+a skipped sample, not a passed one**. Keep headers; encode plan IDs, ordered membership,
+formula, pilots, `G/C/F`, actions/baselines, predicted/observed, resets and restoration in existing
+cells. `Reddened` is measured, never predicted; partial discrimination invalidates the group.
 
 ---
 
