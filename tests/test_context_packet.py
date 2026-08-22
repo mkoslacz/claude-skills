@@ -879,5 +879,175 @@ class LosslessContextPacketTests(unittest.TestCase):
         self.assertNotIn(self.commit, prefix)
 
 
+class DefaultOptimizationAdmissionTests(unittest.TestCase):
+    """OP-03: compact transport is explicit evidence, never an implicit default."""
+
+    def setUp(self) -> None:
+        self.fixture = LosslessContextPacketTests(
+            "test_exact_committed_bytes_digests_coverage_and_package_tuple"
+        )
+        self.fixture.setUp()
+
+    def tearDown(self) -> None:
+        self.fixture.tearDown()
+
+    @property
+    def root(self) -> Path:
+        return self.fixture.root
+
+    @property
+    def commit(self) -> str:
+        return self.fixture.commit
+
+    @property
+    def request(self) -> str:
+        return self.fixture.request
+
+    def test_verified_packet_transport_default_requires_admitted_shadow(self) -> None:
+        full = context_packet.build_transport_manifest(
+            self.root, self.commit, [self.request]
+        )
+        self.assertEqual(full["route"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertEqual(full["decision"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertNotIn("packet", full)
+        self.assertEqual(
+            full["full_read_paths"],
+            ["docs/impl-guides/guide.md", "docs/audits/source.md"],
+        )
+        self.assertIn(context_packet.RECOVERY_CONTRACT, full["recovery_contract"])
+
+        candidate = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+        )
+        self.assertEqual(candidate["route"], context_packet.COMPACT_TRANSPORT_ROUTE)
+        self.assertEqual(candidate["decision"], "packet")
+        self.assertEqual(candidate["full_read_paths"], full["full_read_paths"])
+        self.assertEqual(
+            candidate["protected_reopen_paths"], candidate["full_read_paths"]
+        )
+        self.assertEqual(candidate["protocol"]["path"], context_packet.PROTOCOL_PATH)
+        self.assertEqual(
+            candidate["transport_bytes"]["verification_input"],
+            candidate["transport_bytes"]["packet"],
+        )
+        self.assertIsInstance(candidate["transport_bytes"]["candidate_total"], int)
+        self.assertEqual(
+            context_packet.verify_transport_manifest(
+                self.root,
+                self.commit,
+                [self.request],
+                candidate,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            ),
+            candidate,
+        )
+
+    def test_one_byte_manifest_or_required_original_change_reverts_to_full_route(
+        self,
+    ) -> None:
+        candidate = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+        )
+        mutated = copy.deepcopy(candidate)
+        mutated["protocol"]["sha256"] = "0" * 64
+        fallback = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            mutated,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+        )
+        self.assertEqual(fallback["route"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertEqual(fallback["decision"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertEqual(
+            fallback["full_read_paths"],
+            ["docs/impl-guides/guide.md", "docs/audits/source.md"],
+        )
+
+        incomplete = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            original_paths=["docs/impl-guides/guide.md"],
+        )
+        self.assertEqual(incomplete["route"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertIn("originals differ", "\n".join(incomplete["reasons"]))
+
+    def test_transport_manifest_binds_one_protocol_snapshot(self) -> None:
+        """A raced second read cannot mix its bytes into one advertised manifest."""
+        first = b"# canonical protocol first snapshot\n"
+        second = b"# raced replacement\n"
+        with patch.object(
+            context_packet, "protocol_bytes", side_effect=(first, second)
+        ) as protocol_reader:
+            candidate = context_packet.build_transport_manifest(
+                self.root,
+                self.commit,
+                [self.request],
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                toolkit_root=self.root,
+            )
+
+        self.assertEqual(protocol_reader.call_count, 1)
+        stable = context_packet._stable_worker_prefix(
+            self.root.resolve(), first
+        ).encode("utf-8")
+        full = stable + b"\n" + first
+        self.assertEqual(candidate["route"], context_packet.COMPACT_TRANSPORT_ROUTE)
+        self.assertEqual(
+            candidate["protocol"]["sha256"], hashlib.sha256(first).hexdigest()
+        )
+        self.assertEqual(
+            candidate["protocol"]["stable_prefix_sha256"],
+            hashlib.sha256(stable).hexdigest(),
+        )
+        self.assertEqual(
+            candidate["protocol"]["full_prefix_sha256"],
+            hashlib.sha256(full).hexdigest(),
+        )
+
+    def test_code_vault_and_cross_file_inputs_keep_full_prefix(self) -> None:
+        self.fixture.write("src/worker.py", "VALUE = 1\n")
+        self.fixture.git("add", "src/worker.py")
+        self.fixture.git("commit", "-qm", "code input")
+        commit = self.fixture.git("rev-parse", "HEAD").stdout.strip()
+
+        code = context_packet.build_transport_manifest(
+            self.root,
+            commit,
+            ["src/worker.py#OP-01"],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+        )
+        cross_file = context_packet.build_transport_manifest(
+            self.root,
+            commit,
+            [self.request, "docs/audits/source.md#OP-01"],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+        )
+        vault = context_packet.build_transport_manifest(
+            self.root,
+            commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            source_kind="vault",
+        )
+        for label, decision in (
+            ("code", code),
+            ("cross", cross_file),
+            ("vault", vault),
+        ):
+            with self.subTest(input=label):
+                self.assertEqual(decision["route"], context_packet.FULL_PREFIX_ROUTE)
+                self.assertEqual(decision["decision"], context_packet.FULL_PREFIX_ROUTE)
+                self.assertNotIn("packet", decision)
+
+
 if __name__ == "__main__":
     unittest.main()

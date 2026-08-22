@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -25,7 +25,11 @@ from markdown_it.common.utils import normalizeReference
 
 
 SCHEMA_VERSION = 1
+TRANSPORT_SCHEMA_VERSION = 1
 PROTOCOL_PATH = "references/worker-execution-protocol.md"
+FULL_PREFIX_ROUTE = "full-prefix"
+COMPACT_TRANSPORT_ROUTE = "candidate-compact-transport-v3"
+TARGET_MARKDOWN_TRANSPORT_KIND = "target-markdown"
 RECOVERY_CONTRACT = (
     "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge "
     "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
@@ -1085,6 +1089,370 @@ def full_worker_prefix(toolkit_root: Path | None = None) -> bytes:
     return _stable_worker_prefix(root, data).encode() + b"\n" + data
 
 
+def _canonical_json_bytes(value: Any) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def _safe_full_read_path(raw: str) -> str:
+    """Validate a generic committed original for the retained full route.
+
+    Packet extraction deliberately accepts only Markdown.  The fallback must
+    still name a safe original when an explicit candidate request mentions code
+    or an external/vault-like input, so this narrower helper validates path
+    containment without pretending non-Markdown can be packetized.
+    """
+    if (
+        not raw
+        or "\\" in raw
+        or ":" in raw
+        or any(ord(character) < 32 or ord(character) == 127 for character in raw)
+    ):
+        _refuse(f"unsupported original-read path {raw!r}")
+    candidate = PurePosixPath(raw)
+    if candidate.is_absolute() or any(
+        part in {"", ".", ".."} for part in candidate.parts
+    ):
+        _refuse(f"original-read path is not contained: {raw!r}")
+    if not candidate.parts or candidate.parts[0] == ".git":
+        _refuse(f"unsupported original-read path {raw!r}")
+    canonical = candidate.as_posix()
+    if canonical != raw:
+        _refuse(f"original-read path is not canonical: {raw!r}")
+    return canonical
+
+
+def _full_read_path_from_request(raw: Any) -> str:
+    if not isinstance(raw, str):
+        _refuse("transport requests must be strings")
+    path, _separator, _identity = raw.partition("#")
+    return _safe_full_read_path(path)
+
+
+def _ordered_unique(values: Sequence[str]) -> list[str]:
+    ordered: list[str] = []
+    for value in values:
+        if value not in ordered:
+            ordered.append(value)
+    return ordered
+
+
+def _transport_protocol_binding(toolkit_root: Path | None) -> dict[str, Any]:
+    root = (toolkit_root or Path(__file__).resolve().parents[1]).resolve()
+    data = protocol_bytes(root)
+    # Read the canonical protocol once.  A manifest cannot truthfully advertise a
+    # digest from one read and prefixes derived from another if the file changes
+    # between calls.
+    stable = _stable_worker_prefix(root, data).encode("utf-8")
+    full = stable + b"\n" + data
+    return {
+        "path": PROTOCOL_PATH,
+        "sha256": _sha256(data),
+        "stable_prefix_sha256": _sha256(stable),
+        "stable_prefix_bytes": len(stable),
+        "full_prefix_sha256": _sha256(full),
+        "full_prefix_bytes": len(full),
+    }
+
+
+def _committed_originals(
+    root: Path, commit: str, paths: Sequence[str]
+) -> tuple[list[str], dict[str, bytes]]:
+    canonical = _ordered_unique([_safe_full_read_path(path) for path in paths])
+    blobs = {path: _blob_at(root, commit, path) for path in canonical}
+    return canonical, blobs
+
+
+def _transport_envelope(
+    *,
+    requested_route: Any,
+    route: str,
+    decision: str,
+    source_kind: Any,
+    commit: str,
+    requests: Sequence[Any],
+    protocol: dict[str, Any],
+    full_read_paths: Sequence[str],
+    original_bytes: Mapping[str, bytes],
+    reasons: Sequence[str],
+    packet: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    full_original_bytes = sum(len(blob) for blob in original_bytes.values())
+    result: dict[str, Any] = {
+        "schema_version": TRANSPORT_SCHEMA_VERSION,
+        "requested_route": requested_route,
+        "route": route,
+        "decision": decision,
+        "source_kind": source_kind,
+        "commit": commit,
+        "requests": list(requests),
+        "protocol": protocol,
+        "recovery_contract": RECOVERY_CONTRACT,
+        "full_read_paths": list(full_read_paths),
+        "protected_reopen_paths": list(full_read_paths),
+        "transport_bytes": {
+            "full_prefix": protocol["full_prefix_bytes"],
+            "complete_originals": full_original_bytes,
+            "control_total": protocol["full_prefix_bytes"] + full_original_bytes,
+            "stable_prefix": protocol["stable_prefix_bytes"],
+            "packet": 0,
+            "verification_input": 0,
+            "candidate_total": None,
+        },
+        "reasons": list(reasons),
+    }
+    if packet is not None:
+        packet_bytes = _canonical_json_bytes(packet)
+        result["packet"] = packet
+        result["packet_sha256"] = _sha256(packet_bytes)
+        result["transport_bytes"] = {
+            **result["transport_bytes"],
+            "packet": len(packet_bytes),
+            # The packet is emitted once and consumed once by verification.  This
+            # is a byte count, not a token/spend/model-savings assertion.
+            "verification_input": len(packet_bytes),
+            "candidate_total": (
+                protocol["stable_prefix_bytes"] + 2 * len(packet_bytes)
+            ),
+        }
+    return result
+
+
+def _transport_blocked(
+    *,
+    requested_route: Any,
+    source_kind: Any,
+    commit: str,
+    requests: Sequence[Any],
+    reasons: Sequence[str],
+    full_read_paths: Sequence[str] = (),
+    toolkit_root: Path | None = None,
+) -> dict[str, Any]:
+    try:
+        protocol = _transport_protocol_binding(toolkit_root)
+    except PacketRefused as error:
+        protocol = {
+            "path": PROTOCOL_PATH,
+            "sha256": None,
+            "stable_prefix_sha256": None,
+            "stable_prefix_bytes": 0,
+            "full_prefix_sha256": None,
+            "full_prefix_bytes": 0,
+        }
+        reasons = [*reasons, str(error)]
+    return _transport_envelope(
+        requested_route=requested_route,
+        route=FULL_PREFIX_ROUTE,
+        decision="blocked",
+        source_kind=source_kind,
+        commit=commit,
+        requests=requests,
+        protocol=protocol,
+        full_read_paths=full_read_paths,
+        original_bytes={},
+        reasons=reasons,
+    )
+
+
+def _candidate_markdown_tuple(requests: Sequence[str]) -> tuple[str, ...]:
+    """Accept one exact committed Markdown artifact's ordered request tuple."""
+    if not requests:
+        _refuse("candidate compact transport requires at least one exact request")
+    canonical = tuple("#".join(parse_ref(request)) for request in requests)
+    if len(set(canonical)) != len(canonical):
+        _refuse("candidate compact transport rejects duplicate requests")
+    paths = {parse_ref(request)[0] for request in canonical}
+    if len(paths) != 1:
+        _refuse(
+            "candidate compact transport rejects cross-file request tuples; "
+            "use full-prefix with complete originals"
+        )
+    return canonical
+
+
+def build_transport_manifest(
+    root: Path,
+    commit: str,
+    requests: Sequence[str],
+    *,
+    route: str = FULL_PREFIX_ROUTE,
+    source_kind: str = TARGET_MARKDOWN_TRANSPORT_KIND,
+    original_paths: Sequence[str] = (),
+    toolkit_root: Path | None = None,
+) -> dict[str, Any]:
+    """Select a stateless worker transport route for one pinned launch tuple.
+
+    The unflagged route is always ``full-prefix``.  The compact route is an
+    explicit prospective V3 candidate only; this function builds evidence and
+    never records admission or changes a launch default.
+    """
+    requested_route: Any = route
+    try:
+        target_root = _validate_repository_and_commit(root, commit)
+        protocol = _transport_protocol_binding(toolkit_root)
+        requested_paths = [
+            _full_read_path_from_request(request) for request in requests
+        ]
+        supplied_paths = [_safe_full_read_path(path) for path in original_paths]
+    except PacketRefused as error:
+        fallback_paths: list[str] = []
+        for request in requests:
+            try:
+                fallback_paths.append(_full_read_path_from_request(request))
+            except PacketRefused:
+                continue
+        for path in original_paths:
+            try:
+                fallback_paths.append(_safe_full_read_path(path))
+            except PacketRefused:
+                continue
+        return _transport_blocked(
+            requested_route=requested_route,
+            source_kind=source_kind,
+            commit=commit,
+            requests=requests,
+            reasons=[str(error)],
+            full_read_paths=_ordered_unique(fallback_paths),
+            toolkit_root=toolkit_root,
+        )
+
+    packet_result = build_or_refuse(target_root, commit, requests)
+    packet_paths = packet_result.get("full_read_paths", [])
+    if not isinstance(packet_paths, list) or any(
+        not isinstance(path, str) for path in packet_paths
+    ):
+        return _transport_blocked(
+            requested_route=requested_route,
+            source_kind=source_kind,
+            commit=commit,
+            requests=requests,
+            reasons=["packet fallback paths are malformed"],
+            full_read_paths=_ordered_unique([*requested_paths, *supplied_paths]),
+            toolkit_root=toolkit_root,
+        )
+    try:
+        full_read_paths, originals = _committed_originals(
+            target_root,
+            commit,
+            [*requested_paths, *supplied_paths, *packet_paths],
+        )
+    except PacketRefused as error:
+        return _transport_blocked(
+            requested_route=requested_route,
+            source_kind=source_kind,
+            commit=commit,
+            requests=requests,
+            reasons=[str(error), *packet_result.get("reasons", [])],
+            full_read_paths=_ordered_unique([*requested_paths, *supplied_paths]),
+            toolkit_root=toolkit_root,
+        )
+
+    fallback_reasons: list[str] = []
+    if route != COMPACT_TRANSPORT_ROUTE:
+        fallback_reasons.append("full-prefix remains the unflagged default route")
+        if route != FULL_PREFIX_ROUTE:
+            fallback_reasons.append(
+                "unknown compact transport route selected full-prefix"
+            )
+    elif source_kind != TARGET_MARKDOWN_TRANSPORT_KIND:
+        fallback_reasons.append(
+            "candidate compact transport supports only target-markdown inputs"
+        )
+    elif packet_result.get("decision") != "packet":
+        fallback_reasons.extend(
+            [
+                "candidate compact transport packet was refused; full originals retained",
+                *packet_result.get("reasons", []),
+            ]
+        )
+    else:
+        try:
+            canonical_requests = _candidate_markdown_tuple(requests)
+        except PacketRefused as error:
+            fallback_reasons.append(str(error))
+        else:
+            packet = packet_result
+            packet_full_paths = packet.get("full_read_paths")
+            if packet_full_paths != full_read_paths:
+                fallback_reasons.append(
+                    "candidate compact transport original-read tuple is incomplete or ambiguous"
+                )
+            elif supplied_paths and supplied_paths != full_read_paths:
+                fallback_reasons.append(
+                    "candidate compact transport caller originals differ from the verified full-read tuple"
+                )
+            else:
+                return _transport_envelope(
+                    requested_route=requested_route,
+                    route=COMPACT_TRANSPORT_ROUTE,
+                    decision="packet",
+                    source_kind=source_kind,
+                    commit=commit,
+                    requests=canonical_requests,
+                    protocol=protocol,
+                    full_read_paths=full_read_paths,
+                    original_bytes=originals,
+                    reasons=[],
+                    packet=packet,
+                )
+
+    return _transport_envelope(
+        requested_route=requested_route,
+        route=FULL_PREFIX_ROUTE,
+        decision=FULL_PREFIX_ROUTE,
+        source_kind=source_kind,
+        commit=commit,
+        requests=requests,
+        protocol=protocol,
+        full_read_paths=full_read_paths,
+        original_bytes=originals,
+        reasons=fallback_reasons,
+    )
+
+
+def verify_transport_manifest(
+    root: Path,
+    commit: str,
+    requests: Sequence[str],
+    manifest: Any,
+    *,
+    route: str = FULL_PREFIX_ROUTE,
+    source_kind: str = TARGET_MARKDOWN_TRANSPORT_KIND,
+    original_paths: Sequence[str] = (),
+    toolkit_root: Path | None = None,
+) -> dict[str, Any]:
+    """Recompute the exact candidate manifest after recovery or retain full reads."""
+    expected = build_transport_manifest(
+        root,
+        commit,
+        requests,
+        route=route,
+        source_kind=source_kind,
+        original_paths=original_paths,
+        toolkit_root=toolkit_root,
+    )
+    if expected["decision"] != "packet":
+        return expected
+    if manifest == expected:
+        return expected
+    fallback = build_transport_manifest(
+        root,
+        commit,
+        requests,
+        route=FULL_PREFIX_ROUTE,
+        source_kind=source_kind,
+        original_paths=expected["full_read_paths"],
+        toolkit_root=toolkit_root,
+    )
+    fallback["requested_route"] = route
+    fallback["reasons"] = [
+        "candidate compact transport manifest differs from recomputed pinned bytes",
+        *fallback["reasons"],
+    ]
+    return fallback
+
+
 def _emit(payload: Any) -> None:
     sys.stdout.write(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -1103,6 +1471,15 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--root", type=Path, required=True)
         command.add_argument("--commit", required=True)
         command.add_argument("--request", action="append", required=True)
+    for name in ("transport-build", "transport-verify"):
+        command = subparsers.add_parser(name)
+        command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--commit", required=True)
+        command.add_argument("--request", action="append", required=True)
+        command.add_argument("--route", default=FULL_PREFIX_ROUTE)
+        command.add_argument("--source-kind", default=TARGET_MARKDOWN_TRANSPORT_KIND)
+        command.add_argument("--original-path", action="append", default=[])
+        command.add_argument("--toolkit-root", type=Path)
     return parser
 
 
@@ -1126,7 +1503,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     if arguments.command == "build":
         payload = build_or_refuse(arguments.root, arguments.commit, arguments.request)
-    else:
+    elif arguments.command == "verify":
         try:
             incoming = json.load(sys.stdin)
         except (json.JSONDecodeError, OSError) as error:
@@ -1138,8 +1515,42 @@ def main(argv: Sequence[str] | None = None) -> int:
             payload = verify_packet(
                 arguments.root, arguments.commit, arguments.request, incoming
             )
+    elif arguments.command == "transport-build":
+        payload = build_transport_manifest(
+            arguments.root,
+            arguments.commit,
+            arguments.request,
+            route=arguments.route,
+            source_kind=arguments.source_kind,
+            original_paths=arguments.original_path,
+            toolkit_root=arguments.toolkit_root,
+        )
+    else:
+        try:
+            incoming = json.load(sys.stdin)
+        except (json.JSONDecodeError, OSError) as error:
+            incoming = None
+            parse_reason = f"transport manifest stdin is invalid: {error}"
+        else:
+            parse_reason = ""
+        payload = verify_transport_manifest(
+            arguments.root,
+            arguments.commit,
+            arguments.request,
+            incoming,
+            route=arguments.route,
+            source_kind=arguments.source_kind,
+            original_paths=arguments.original_path,
+            toolkit_root=arguments.toolkit_root,
+        )
+        if parse_reason:
+            payload["reasons"] = [parse_reason, *payload["reasons"]]
     _emit(payload)
-    return 0 if payload.get("decision") in {"packet", "full-read"} else 2
+    return (
+        0
+        if payload.get("decision") in {"packet", "full-read", FULL_PREFIX_ROUTE}
+        else 2
+    )
 
 
 if __name__ == "__main__":

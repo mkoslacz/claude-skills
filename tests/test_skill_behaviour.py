@@ -106,7 +106,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from tests.support import load_guard
 from tools import context_packet
@@ -152,6 +152,7 @@ LCR_11_AUDIT = ROOT / "docs" / "audits" / "latest-changes-review-20260816-0922.m
 
 
 class DeliveryRemeasurement(TypedDict):
+    previous_ceiling_bytes: NotRequired[int]
     previous_measured_max_bytes: int
     current_measured_max_bytes: int
     delta_bytes: int
@@ -259,7 +260,7 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # Default-optimization B0 adds mandatory V3 shadow-envelope evidence to the two
     # shared references. impl-guide remains the maximum, so the delta is the two files
     # themselves and the existing ceiling stays because the new maximum does not breach it.
-    "latest": {
+    "Default-optimization B0 V3 shadow envelope": {
         "previous_ceiling_bytes": 128_000,
         "previous_measured_max_bytes": 115_952,
         "current_measured_max_bytes": 122_184,
@@ -267,6 +268,19 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
         "component_deltas": {
             "references/review-lifecycle.md": 786,
             "references/runtime-execution.md": 5_446,
+        },
+    },
+    # B1/B2 adds the V3 reader/gate candidate contract and the compact transport plus
+    # grouping procedure. The delivery maximum remains impl-guide and remains below the
+    # existing ceiling, so its receipt is another re-measurement, not a re-floor.
+    "latest": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 122_184,
+        "current_measured_max_bytes": 123_375,
+        "delta_bytes": 1_191,
+        "component_deltas": {
+            "references/review-lifecycle.md": 945,
+            "impl-guide/SKILL.md": 246,
         },
     },
 }
@@ -308,15 +322,34 @@ def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
     return defects
 
 
-def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate every family's B0 receipt against arithmetic and the live maximum."""
+B0_CONTEXT_REMEASUREMENT_KEYS = {
+    "review": "b0_shadow_envelope_remeasurement",
+    "delivery": "latest_remeasurement",
+    "experience": "b0_shadow_envelope_remeasurement",
+    "design": "b0_shadow_envelope_remeasurement",
+    "memory": "b0_shadow_envelope_remeasurement",
+}
+
+B2_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "b2_transport_grouping_remeasurement",
+)
+
+
+def context_remeasurement_defects(
+    budget: dict[str, Any],
+    *,
+    keys: dict[str, str],
+    require_live_maximum: bool,
+    successor_keys: dict[str, str] | None = None,
+) -> list[str]:
+    """Validate a context receipt and, when requested, its live continuation."""
     defects: list[str] = []
     for family, spec in budget.get("families", {}).items():
-        key = (
-            "latest_remeasurement"
-            if family == "delivery"
-            else "b0_shadow_envelope_remeasurement"
-        )
+        key = keys.get(family)
+        if key is None:
+            defects.append(f"{family}: missing receipt-key declaration")
+            continue
         record = spec.get(key)
         if not isinstance(record, dict):
             defects.append(f"{family}: missing {key}")
@@ -331,6 +364,10 @@ def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
         ):
             defects.append(f"{family}: malformed measurement values")
             continue
+        assert type(previous) is int
+        assert type(current) is int
+        assert type(delta) is int
+        assert type(previous_ceiling) is int
         if not isinstance(components, dict) or any(
             not isinstance(name, str) or type(value) is not int
             for name, value in components.items()
@@ -341,23 +378,55 @@ def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
             defects.append(f"{family}: transition does not equal delta")
         if sum(components.values()) != delta:
             defects.append(f"{family}: components do not sum to delta")
-        if current != spec.get("measured_max_bytes"):
-            defects.append(f"{family}: receipt does not reach recorded maximum")
         inflated = (current * 11 + 9) // 10
         refloored = ((inflated + 999) // 1000) * 1000
         expected_ceiling = refloored if current > previous_ceiling else previous_ceiling
-        if spec.get("ceiling_bytes") != expected_ceiling:
-            defects.append(f"{family}: ceiling does not follow the headroom rule")
-        skill = spec.get("measured_max_skill")
-        if not isinstance(skill, str) or current != invocation_bytes(skill):
-            defects.append(f"{family}: receipt does not equal live maximum")
-        if "previous_measured_max_skill" in record and (
-            record.get("current_measured_max_skill") != skill
-            or not isinstance(record.get("previous_measured_max_skill"), str)
-            or record.get("previous_measured_max_skill") == skill
-        ):
-            defects.append(f"{family}: maximum handover fields are invalid")
+        if require_live_maximum:
+            if current != spec.get("measured_max_bytes"):
+                defects.append(f"{family}: receipt does not reach recorded maximum")
+            if spec.get("ceiling_bytes") != expected_ceiling:
+                defects.append(f"{family}: ceiling does not follow the headroom rule")
+            skill = spec.get("measured_max_skill")
+            if not isinstance(skill, str) or current != invocation_bytes(skill):
+                defects.append(f"{family}: receipt does not equal live maximum")
+            if "previous_measured_max_skill" in record and (
+                record.get("current_measured_max_skill") != skill
+                or not isinstance(record.get("previous_measured_max_skill"), str)
+                or record.get("previous_measured_max_skill") == skill
+            ):
+                defects.append(f"{family}: maximum handover fields are invalid")
+        if successor_keys is not None:
+            successor_key = successor_keys.get(family)
+            successor = spec.get(successor_key) if successor_key else None
+            if not isinstance(successor, dict):
+                defects.append(f"{family}: missing successor receipt {successor_key}")
+            elif (
+                successor.get("previous_measured_max_bytes") != current
+                or successor.get("previous_ceiling_bytes") != expected_ceiling
+            ):
+                defects.append(
+                    f"{family}: successor receipt does not continue this receipt"
+                )
     return defects
+
+
+def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate retained B0 arithmetic and its exact handoff to the B2 receipt."""
+    return context_remeasurement_defects(
+        budget,
+        keys=B0_CONTEXT_REMEASUREMENT_KEYS,
+        require_live_maximum=False,
+        successor_keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+    )
+
+
+def b2_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate every B2 receipt against arithmetic, ceilings, and live maxima."""
+    return context_remeasurement_defects(
+        budget,
+        keys=B2_CONTEXT_REMEASUREMENT_KEYS,
+        require_live_maximum=True,
+    )
 
 
 def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1442,7 +1511,10 @@ class ContextCostTests(unittest.TestCase):
         """LCR-11: retain the audited history, not merely self-consistent sums."""
         delivery = self.budget["families"]["delivery"]
         records = {
-            "latest": delivery["latest_remeasurement"],
+            "latest": delivery["b2_transport_grouping_remeasurement"],
+            "Default-optimization B0 V3 shadow envelope": delivery[
+                "latest_remeasurement"
+            ],
             "Review Cycle economics B6": delivery[
                 "review_cycle_economics_b6_remeasurement"
             ],
@@ -1551,8 +1623,11 @@ class ContextCostTests(unittest.TestCase):
                     "transition from the other documented rationale",
                 )
 
-    def test_b0_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
+    def test_b0_remeasurement_receipts_preserve_arithmetic_and_continuity(self) -> None:
         self.assertEqual(b0_context_remeasurement_defects(self.budget), [])
+
+    def test_b2_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
+        self.assertEqual(b2_context_remeasurement_defects(self.budget), [])
 
     def test_b0_remeasurement_receipts_are_mutation_sensitive(self) -> None:
         for mutation in (
@@ -1571,12 +1646,28 @@ class ContextCostTests(unittest.TestCase):
                     "changing a B0 transition or component must invalidate its receipt",
                 )
 
+        for mutation in (
+            lambda budget: budget["families"]["review"][
+                "b2_transport_grouping_remeasurement"
+            ].__setitem__("delta_bytes", 0),
+            lambda budget: budget["families"]["review"][
+                "b2_transport_grouping_remeasurement"
+            ]["component_deltas"].__setitem__("redo-code-review/SKILL.md", 0),
+        ):
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    b2_context_remeasurement_defects(mutated),
+                    "changing a B2 transition or component must invalidate its receipt",
+                )
+
         for family in ("review", "design"):
             with self.subTest(ceiling_mutation=family):
                 mutated = copy.deepcopy(self.budget)
                 mutated["families"][family]["ceiling_bytes"] += 1_000
                 self.assertTrue(
-                    b0_context_remeasurement_defects(mutated),
+                    b2_context_remeasurement_defects(mutated),
                     "over-raising a breached ceiling or moving an unbreached ceiling "
                     "must invalidate the receipt",
                 )

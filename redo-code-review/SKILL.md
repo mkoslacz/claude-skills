@@ -74,6 +74,10 @@ cluster's checklist (the AI cluster records N/A when absent). Each launched agen
 - then the expected base, full current-tree source set, checklist sections,
   `references/untrusted-content.md`, and requested finding shape, never a protocol copy.
 
+`candidate-compact-transport-v3` is explicit shadow evidence only for one committed Markdown
+tuple. A redo's code, prior-audit, cross-file, ambiguous, or mismatched inputs retain full-prefix
+plus complete originals until a separate D2 admission.
+
 The volatile tail contains no prior-audit path, bytes, IDs, or candidate matches. When agents
 launch, resolve each semantic agent at `standard/promoted` or stronger via
 `references/runtime-execution.md`. For area 17, run available quality scripts and report actual

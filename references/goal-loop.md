@@ -81,6 +81,8 @@ overwriting or forking immutable acceptance criteria.
   - then its mechanical launch envelope from `references/runtime-execution.md`; and
   - as semantic input only, its exact invocation and paths, `references/untrusted-content.md`, and
     a ban on passing implementation reasoning.
+  No-history verification/outcome/re-audit stays on `full-prefix` plus complete originals:
+  `candidate-compact-transport-v3` is not an implicit replacement and needs its own D2 shadow.
   If fresh execution is unavailable, end `BLOCKED` rather than weakening independence.
 
 Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide

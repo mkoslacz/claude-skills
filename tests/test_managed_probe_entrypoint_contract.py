@@ -2256,6 +2256,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         }
         payload: dict[str, object] = {"probes": [probe]}
         if grouped:
+            payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
             payload["evidence_plan"] = {
                 "raw_assertion_count": 4,
                 "selected_assertions": ["assert-value", "assert-other"],
@@ -2326,6 +2327,119 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertGreaterEqual(batch["reset_duration_seconds"], 0.0)
         self.assertEqual((self.repository / "target.py").read_bytes(), before)
         self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_static_invalid_candidate_selects_singleton_before_allocation(self) -> None:
+        payload = json.loads(
+            (self.repository / "legacy-a.json").read_text(encoding="utf-8")
+        )
+        payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
+        payload["evidence_plan"] = None
+        (self.repository / "candidate-invalid.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+        status, evidence = self._run(("candidate-invalid.json",))
+
+        self.assertEqual(status, 0, evidence)
+        self.assertTrue(evidence["allocation_attempted"])
+        selection = evidence["selections"]["candidate-invalid.json"]
+        self.assertEqual(selection["selected_route"], "full-singleton")
+        self.assertEqual(
+            selection["reason"], "candidate-plan-invalid-before-allocation"
+        )
+        row = evidence["results"][0]
+        self.assertEqual(row["expected_mode"], "full-singleton")
+        self.assertEqual(row["selection"], selection)
+        self.assertEqual(row["evidence"]["selection"], selection)
+        self.assertEqual(row["evidence"]["mode"], "full-singleton")
+
+    def test_selection_drift_refuses_before_child_or_action(self) -> None:
+        """A changed source cannot swap a selected singleton for a grouped child."""
+        source = self.repository / "legacy-a.json"
+        replacement = (self.repository / "grouped-success.json").read_bytes()
+        mutated = False
+
+        def mutate_before_snapshot(
+            _identity: object, _sha: str, _root: Path
+        ) -> CheckoutEstimate:
+            nonlocal mutated
+            self.assertFalse(mutated, "the estimator is called once per allocation")
+            source.write_bytes(replacement)
+            mutated = True
+            return self._estimate(_identity, _sha, _root)
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="integrator:selection-drift",
+            specs=("legacy-a.json",),
+            overlays=(),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=mutate_before_snapshot,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertTrue(mutated)
+        self.assertEqual(status, 1)
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertEqual(evidence["results"], [])
+        self.assertEqual(evidence["batch_evidence"]["children_started"], 0)
+        self.assertEqual(evidence["batch_evidence"]["known_command_actions"], 0)
+        self.assertEqual(
+            evidence["selections"]["legacy-a.json"]["selected_route"],
+            "full-singleton",
+        )
+        self.assertIn("grouping selection drifted before allocation", evidence["error"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_unknown_candidate_route_refuses_before_allocation(self) -> None:
+        payload = json.loads(
+            (self.repository / "legacy-a.json").read_text(encoding="utf-8")
+        )
+        payload["grouping_route"] = "group-everything"
+        (self.repository / "bad-route.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+        status, evidence = self._run(("bad-route.json",))
+
+        self.assertEqual(status, 1)
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertEqual(evidence["results"], [])
+        self.assertEqual(
+            evidence["selections"]["bad-route.json"]["selected_route"], "refused"
+        )
+
+    def test_child_selection_must_exactly_echo_the_preallocation_digest(self) -> None:
+        spec = probe_runner.load_spec(self.repository / "grouped-success.json")
+        full = probe_runner.BatchEvidence(
+            spec,
+            (
+                probe_runner.Result(
+                    "P1",
+                    "match",
+                    reddened=spec.probes[0].predicted,
+                    ran="2",
+                    baseline_ran="2",
+                    baseline_source="measured",
+                    restore_verified=True,
+                    baseline_actions=1,
+                    mutation_actions=1,
+                ),
+            ),
+            0.0,
+            0.0,
+        ).as_dict()
+        forged = json.loads(json.dumps(full))
+        forged["selection"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "selection"):
+            scratch_workspace._validated_probe_evidence(
+                json.dumps(forged),
+                0,
+                expected_mode="grouped",
+                expected_selection=spec.selection,
+            )
 
     def test_grouped_failure_skips_later_specs_without_reset_or_fallback(self) -> None:
         before = (self.repository / "target.py").read_bytes()

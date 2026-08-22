@@ -31,8 +31,9 @@ blocks; prompt-prefix caching is optional and never an admission dependency.
 
 `full-prefix` emits the path/digest prefix followed by this file's exact bytes. This is full-route
 transport from the canonical file, not a copied procedure. The path/digest-only `prefix` command
-is the candidate optimized arm and cannot replace those bytes until its prospective shadow is
-admitted; no CLI flag claims or manufactures that admission.
+is only the compact arm's bootstrap; an explicit `candidate-compact-transport-v3` request cannot
+replace full bytes until its prospective shadow is admitted; no CLI flag claims or manufactures
+that admission.
 
 ## Context packet admission
 
@@ -51,6 +52,14 @@ complete reads of every original artifact named by `full_read_paths` before work
 a summary or a degraded semantic route. The CLI exits zero for either usable route (`packet` or
 `full-read`) so the caller consumes stdout, and nonzero only for `blocked`; `decision: blocked`
 means an original cannot be read, so no worker launches.
+
+`candidate-compact-transport-v3` is shadow-only and uses the same primitives through
+`transport-build` and `transport-verify` with that exact `--route`. It accepts only one exact
+committed target-Markdown request tuple and binds request order, base, packet, protocol digest,
+the recovery sentence, and every `full_read_paths` / protected-reopen path. A code, vault,
+cross-file, ambiguous, changed, malformed, or protocol-mismatched input selects `full-prefix`
+plus complete originals instead. Its byte fields include packet verification input; they are a
+mechanical measurement, never a token, price, or model-savings claim.
 
 Packets carry no authority over intent, security, correctness, closure, outcomes, routing, or
 default admission. A planner, implementer making semantic decisions, reviewer, verifier, or outcome
@@ -107,7 +116,9 @@ If the pattern is absent, create it — that is the fix.
 9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
    record its assertion, exact change, and **what applying that change actually did**—apply, run,
    restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`
-   row. Only ephemeral top-level `evidence_plan` opts in; legacy `Probe`s are singletons. Retain raw
+   row. Only explicit `grouping_route: candidate-grouped-v3` with a valid ephemeral top-level
+   `evidence_plan` opts in; legacy `Probe`s with absent routes are full-singleton, while a static
+   invalid plan selects singleton before allocation and an unknown/malformed route refuses. Retain raw
    `A`, integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint member red sets;
    each `Probe` is one evidence group/product mutation/command/predicted red set equal to the direct
    member union, and observation must discriminate all members. Plan: command groups, planned

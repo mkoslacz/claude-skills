@@ -115,10 +115,10 @@ a replacement guide.
 ### Step 1: Gather materials
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
-2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
+2. Read source reports for each finding's INTENT, not just the card text.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
-5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
+4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a missing file is a finding.
+5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`; focus on `feedback` (verification preferences and known deviations).
 
 **Re-measurement of an original guide, a second time, is a first-class mode.** When the argument
 names an already-verified guide and a prior `partial` card is believed repaired, re-run this
@@ -205,15 +205,17 @@ For each point in the Definition of Done:
 assertions, retain full ordered assertion identities and integer `S = ceil(sqrt(A))`, never fewer than 1 while
 `A > 0`. In one `## Falsifiability samples` row record the **sample**, byte-exact product
 **mutation**, **reddened set** (this run's measured set difference, never a prediction), and
-byte-identical **restoration**. Only ephemeral top-level `evidence_plan` opts in; legacy
-specs stay full-singleton. Every identity maps once to disjoint member red sets; each `Probe` is one evidence
+byte-identical **restoration**. Only `grouping_route: candidate-grouped-v3` with valid
+`evidence_plan` groups. An absent route, or an explicit candidate with a static-invalid plan but
+valid ordinary probes, uses full-singleton before allocation; an unknown/malformed `grouping_route`
+refuses. Every identity maps once to disjoint member red sets; each `Probe` is one evidence
 group/product mutation/command/predicted set equal to the direct member union; observation must
-discriminate all. Plan: command groups, planned measured/inherited baselines, mutation/total actions;
-cells hold IDs/members/predicted/observed, actual `G`, `C`, `F` and reset/restore. One serial owner runs one or two
+discriminate all. Planned command groups, measured/inherited baselines, mutations/actions, total actions; record
+IDs/members/predicted/observed, `G`/`C`/`F`, reset/restore. One serial owner runs one or two
 compile-safe pilots; matches count. Baseline reuse needs exact command+target+verified restore;
 unsafe spec boundaries reset. First grouped mismatch/neutral/uncollected/compile/refusal/restore
-failure stops; record remaining `skipped`, recommend later full-singleton—no in-run fallback. No
-cache/store/routing state or tier/verdict selection. Use
+failure stops; record remaining `skipped`, recommend later full-singleton—no
+in-run fallback. Use
 `## MUTATION-PROBE WORKSPACE`, not a custom driver.
 
 - `A = 0` — a documentation-only card with nothing to mutate — is a **recorded zero**: the row says `0` and names why. A walked card with **no row** is a *skipped* sample, never a passed one; its row set derives from `## Card verification`.

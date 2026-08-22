@@ -606,6 +606,7 @@ ProbeSpecRequirements = Callable[[bytes, str], tuple[tuple[str, ...], tuple[str,
 ProbeSpecValidator = Callable[
     [bytes, str, Mapping[str, tuple[str, bytes]]], tuple[str, ...]
 ]
+ProbeGroupingSelector = Callable[[bytes, str], dict[str, Any]]
 
 
 def _host_git_invocation(
@@ -3045,6 +3046,8 @@ class ScratchWorkspace:
         required_regular_paths: Sequence[str | os.PathLike[str]] = (),
         _probe_spec_requirements: ProbeSpecRequirements | None = None,
         _probe_spec_validator: ProbeSpecValidator | None = None,
+        _preselected_probe_selections: Mapping[Path, Mapping[str, Any]] | None = None,
+        _probe_grouping_selector: ProbeGroupingSelector | None = None,
         _capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
         _disk_usage_reader: DiskUsageReader = shutil.disk_usage,
     ) -> None:
@@ -3088,6 +3091,25 @@ class ScratchWorkspace:
         self._required_regular_paths = required_paths
         self._probe_spec_requirements = _probe_spec_requirements
         self._probe_spec_validator = _probe_spec_validator
+        preselected_selections: dict[Path, dict[str, Any]] = {}
+        for raw_path, selection in (_preselected_probe_selections or {}).items():
+            path = _safe_relative_path(raw_path)
+            if path not in required_paths:
+                raise ScratchWorkspaceSafetyError(
+                    "preselected probe selection names a non-required input: "
+                    f"{path.as_posix()}"
+                )
+            if not isinstance(selection, Mapping):
+                raise ScratchWorkspaceSafetyError(
+                    "preselected probe selection must be an object"
+                )
+            preselected_selections[path] = dict(selection)
+        if preselected_selections and _probe_grouping_selector is None:
+            raise ScratchWorkspaceSafetyError(
+                "preselected probe selections require the pure grouping selector"
+            )
+        self._preselected_probe_selections = preselected_selections
+        self._probe_grouping_selector = _probe_grouping_selector
         self._overlay_snapshots: dict[Path, _OverlaySnapshot] = {}
         self._pinned_attribute_snapshots: tuple[_PinnedAttributeSnapshot, ...] = ()
         self._pinned_directories: frozenset[Path] = frozenset()
@@ -3257,6 +3279,29 @@ class ScratchWorkspace:
                     allocation_root,
                     required_regular_paths=self._required_regular_paths,
                 )
+                snapshot_by_path = {
+                    snapshot.relative: snapshot for snapshot in snapshots
+                }
+                if self._preselected_probe_selections:
+                    assert self._probe_grouping_selector is not None
+                    for required, expected_selection in sorted(
+                        self._preselected_probe_selections.items(),
+                        key=lambda item: item[0],
+                    ):
+                        snapshot = snapshot_by_path.get(required)
+                        if snapshot is None or snapshot.kind != "regular":
+                            raise ScratchWorkspaceSafetyError(
+                                "preselected probe selection did not materialize as a "
+                                f"regular source file before allocation: {required.as_posix()}"
+                            )
+                        actual_selection = self._probe_grouping_selector(
+                            snapshot.data, required.as_posix()
+                        )
+                        if actual_selection != expected_selection:
+                            raise ScratchWorkspaceSafetyError(
+                                "preselected probe grouping selection drifted before "
+                                f"allocation: {required.as_posix()}"
+                            )
                 if self._required_regular_paths:
                     if (
                         self._probe_spec_requirements is None
@@ -3265,9 +3310,6 @@ class ScratchWorkspace:
                         raise ScratchWorkspaceSafetyError(
                             "required probe specs need the toolkit's pure semantic validator"
                         )
-                    snapshot_by_path = {
-                        snapshot.relative: snapshot for snapshot in snapshots
-                    }
                     target_paths: list[str] = []
                     for required in sorted(self._required_regular_paths, key=os.fspath):
                         snapshot = snapshot_by_path[required]
@@ -3484,6 +3526,7 @@ class ScratchWorkspace:
                         self.lease.to_reason(),
                     )
                     self._overlay_snapshots.clear()
+                    self._preselected_probe_selections.clear()
                     self._pinned_attribute_snapshots = ()
                     self._pinned_directories = frozenset()
                     self._filter_config = ()
@@ -3513,6 +3556,7 @@ class ScratchWorkspace:
                 _empty_parent_if_safe(self.managed_root)
                 self._path = None
                 self._overlay_snapshots.clear()
+                self._preselected_probe_selections.clear()
                 self._pinned_attribute_snapshots = ()
                 self._pinned_directories = frozenset()
                 self._filter_config = ()
@@ -3908,6 +3952,7 @@ class ScratchWorkspace:
         path = self._path
         self._closed = True
         self._overlay_snapshots.clear()
+        self._preselected_probe_selections.clear()
         self._pinned_attribute_snapshots = ()
         self._pinned_directories = frozenset()
         self._filter_config = ()
@@ -4012,7 +4057,7 @@ def _resolved_probe_runner() -> Path:
 
 def _probe_spec_tools(
     runner: Path,
-) -> tuple[ProbeSpecRequirements, ProbeSpecValidator]:
+) -> tuple[ProbeSpecRequirements, ProbeSpecValidator, ProbeGroupingSelector]:
     """Load the installed runner's pure preflight functions, never its CLI route."""
     module_name = "_codex_managed_probe_runner_schema"
     module_spec = importlib.util.spec_from_file_location(module_name, runner)
@@ -4036,9 +4081,14 @@ def _probe_spec_tools(
             sys.modules[module_name] = previous
     requirements_candidate = getattr(module, "spec_requirements", None)
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
-    if not callable(requirements_candidate) or not callable(validator_candidate):
+    selector_candidate = getattr(module, "select_grouping_route", None)
+    if (
+        not callable(requirements_candidate)
+        or not callable(validator_candidate)
+        or not callable(selector_candidate)
+    ):
         raise ScratchWorkspaceSafetyError(
-            "installed toolkit probe runner lacks the pure preflight validators"
+            "installed toolkit probe runner lacks the pure preflight selection validators"
         )
 
     def requirements(
@@ -4072,11 +4122,79 @@ def _probe_spec_tools(
             )
         return result
 
-    return requirements, validate
+    def select(data: bytes, source: str) -> dict[str, Any]:
+        result = selector_candidate(data, source)
+        if not isinstance(result, dict):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner grouping selector returned invalid evidence"
+            )
+        required = {
+            "schema_version",
+            "requested_route",
+            "selected_route",
+            "reason",
+            "input_sha256",
+            "evidence_plan_sha256",
+            "sha256",
+        }
+        if set(result) != required:
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner grouping selector returned an invalid schema"
+            )
+        if (
+            result["schema_version"] != 1
+            or result["requested_route"] is not None
+            and not isinstance(result["requested_route"], str)
+            or result["selected_route"]
+            not in {"full-singleton", "candidate-grouped-v3", "refused"}
+            or not isinstance(result["reason"], str)
+            or not result["reason"].strip()
+            or not isinstance(result["input_sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", result["input_sha256"]) is None
+            or result["evidence_plan_sha256"] is not None
+            and (
+                not isinstance(result["evidence_plan_sha256"], str)
+                or re.fullmatch(r"[0-9a-f]{64}", result["evidence_plan_sha256"]) is None
+            )
+            or not isinstance(result["sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", result["sha256"]) is None
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner grouping selector returned invalid values"
+            )
+        if hashlib.sha256(data).hexdigest() != result["input_sha256"]:
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner grouping selector lost its input binding"
+            )
+        expected_digest = hashlib.sha256(
+            json.dumps(
+                {key: value for key, value in result.items() if key != "sha256"},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        if expected_digest != result["sha256"]:
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner grouping selector has an invalid digest"
+            )
+        if result["selected_route"] == "candidate-grouped-v3" and (
+            result["requested_route"] != "candidate-grouped-v3"
+        ):
+            raise ScratchWorkspaceSafetyError(
+                "installed toolkit probe runner selected grouping without its closed request"
+            )
+        return result
+
+    return requirements, validate, select
 
 
 def _validated_probe_evidence(
-    stdout: str, returncode: int, *, expected_mode: str | None = None
+    stdout: str,
+    returncode: int,
+    *,
+    expected_mode: str | None = None,
+    expected_selection: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Accept exactly one runner JSON object with internally consistent status."""
     try:
@@ -4118,6 +4236,12 @@ def _validated_probe_evidence(
     if expected_mode is not None and raw["mode"] != expected_mode:
         raise ScratchWorkspaceSafetyError(
             "probe runner JSON mode disagrees with the source spec"
+        )
+    if expected_selection is not None and raw.get("selection") != dict(
+        expected_selection
+    ):
+        raise ScratchWorkspaceSafetyError(
+            "probe runner JSON grouping selection does not exactly echo the pre-allocation digest"
         )
     if not isinstance(raw["success"], bool) or raw["success"] != (returncode == 0):
         raise ScratchWorkspaceSafetyError(
@@ -4913,6 +5037,7 @@ def _skipped_spec_evidence(
     moment: float,
     *,
     grouping_requested: bool = False,
+    selection: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One explicit no-action row for a grouped batch stopped before this spec."""
     return {
@@ -4923,6 +5048,7 @@ def _skipped_spec_evidence(
         "evidence": None,
         "grouping_requested": grouping_requested,
         "expected_mode": "grouped" if grouping_requested else "full-singleton",
+        "selection": dict(selection) if selection is not None else None,
         "child_started": False,
         "child_attempts": 0,
         "skipped": True,
@@ -4938,25 +5064,21 @@ def _skipped_spec_evidence(
     }
 
 
-def _spec_requests_grouping(source_root: Path, spec: Path) -> bool:
-    """Retain an opt-in key even when the requested plan is itself refused."""
-    try:
-        text = (source_root / spec).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return False
-    try:
-        raw = json.loads(text)
-    except (ValueError, RecursionError):
-        # A malformed source will be refused by the pure validator. Conservatively
-        # retain a visible opt-in token so that refusal can never look like a legacy
-        # full-singleton execution or trigger an automatic fallback.
-        return '"evidence_plan"' in text
-    return isinstance(raw, dict) and "evidence_plan" in raw
+def _read_regular_source_spec(source_root: Path, spec: Path) -> bytes:
+    """Take the existing safe regular-file snapshot before selecting a route.
 
-
-def _source_requests_grouping(source_root: Path, specs: Sequence[Path]) -> bool:
-    """Read only the already-safe spec leaves to retain opt-in refusal evidence."""
-    return any(_spec_requests_grouping(source_root, spec) for spec in specs)
+    This deliberately reuses the source-side snapshot primitive rather than making a
+    second, subtly weaker reader for the candidate selector.  In particular, it
+    preserves the established refusal vocabulary for missing, symlinked, sparse, or
+    changing probe specs while doing no scratch allocation.
+    """
+    snapshots, _ = _snapshot_declared_overlays(
+        source_root,
+        (spec,),
+        source_root,
+        required_regular_paths=frozenset({spec}),
+    )
+    return snapshots[0].data
 
 
 def _run_probes(
@@ -4991,6 +5113,7 @@ def _run_probes(
     identity: RepositoryIdentity | None = None
     workspace: ScratchWorkspace | None = None
     grouped_specs: dict[Path, bool] = {}
+    selections: dict[Path, dict[str, Any]] = {}
 
     def payload() -> dict[str, Any]:
         batch_ended = time.monotonic()
@@ -5034,6 +5157,12 @@ def _run_probes(
                 if overlay_paths
                 else raw_overlays
             ),
+            "selections": {
+                path.as_posix(): selection
+                for path, selection in sorted(
+                    selections.items(), key=lambda item: item[0]
+                )
+            },
             "admission": admission,
             "results": results,
             "owner_closeout": closeout.as_dict() if closeout is not None else None,
@@ -5098,7 +5227,7 @@ def _run_probes(
         validated_owner = _safe_owner(owner)
         base_sha = resolve_full_sha(identity, ref)
         runner = _resolved_probe_runner()
-        spec_requirements, spec_validator = _probe_spec_tools(runner)
+        spec_requirements, spec_validator, grouping_selector = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
         if not spec_paths:
@@ -5108,9 +5237,30 @@ def _run_probes(
             raise ScratchWorkspaceSafetyError(
                 "spec and overlay paths must be declared exactly once"
             )
+        selections = {}
+        for spec in spec_paths:
+            source_spec = _read_regular_source_spec(identity.source_root, spec)
+            # Selection is independently exported by the runner and happens before
+            # any workspace allocation.  Keep the established structural refusal
+            # reason when the same bytes are not a usable ordinary probe spec.
+            selections[spec] = grouping_selector(source_spec, spec.as_posix())
+            errors, _ = spec_requirements(source_spec, spec.as_posix())
+            if errors:
+                raise ScratchWorkspaceSafetyError(
+                    "invalid probe spec before allocation: " + "; ".join(errors)
+                )
+        refused = [
+            spec.as_posix()
+            for spec, selection in selections.items()
+            if selection["selected_route"] == "refused"
+        ]
+        if refused:
+            raise ScratchWorkspaceSafetyError(
+                "grouping route refused before allocation: " + ", ".join(refused)
+            )
         grouped_specs = {
-            spec: _spec_requests_grouping(identity.source_root, spec)
-            for spec in spec_paths
+            spec: selection["selected_route"] == "candidate-grouped-v3"
+            for spec, selection in selections.items()
         }
         workspace = ScratchWorkspace(
             repository,
@@ -5122,6 +5272,8 @@ def _run_probes(
             required_regular_paths=spec_paths,
             _probe_spec_requirements=spec_requirements,
             _probe_spec_validator=spec_validator,
+            _preselected_probe_selections=selections,
+            _probe_grouping_selector=grouping_selector,
             _capacity_estimator=capacity_estimator,
             _disk_usage_reader=disk_usage_reader,
         )
@@ -5153,6 +5305,7 @@ def _run_probes(
             for index, spec in enumerate(spec_paths):
                 grouping_requested = grouped_specs.get(spec, False)
                 expected_mode = "grouped" if grouping_requested else "full-singleton"
+                expected_selection = selections.get(spec)
                 reset_count_before = workspace.reset_count
                 reset_failures_before = workspace.reset_failures
                 reset_duration_before = workspace.reset_duration_seconds
@@ -5214,6 +5367,7 @@ def _run_probes(
                             "evidence": None,
                             "grouping_requested": grouping_requested,
                             "expected_mode": expected_mode,
+                            "selection": expected_selection,
                             "child_started": (child_attempt_delta > 0),
                             "child_attempts": child_attempt_delta,
                             "skipped": preexecution_refusal,
@@ -5249,6 +5403,7 @@ def _run_probes(
                                 ),
                                 skipped_at,
                                 grouping_requested=grouped_specs.get(remaining, False),
+                                selection=selections.get(remaining),
                             )
                             for remaining in spec_paths[index + 1 :]
                         )
@@ -5260,6 +5415,7 @@ def _run_probes(
                         completed.stdout,
                         completed.returncode,
                         expected_mode=expected_mode,
+                        expected_selection=expected_selection,
                     )
                 except ScratchWorkspaceSafetyError as error:
                     evidence = None
@@ -5274,6 +5430,7 @@ def _run_probes(
                         "evidence": evidence,
                         "grouping_requested": grouping_requested,
                         "expected_mode": expected_mode,
+                        "selection": expected_selection,
                         "child_started": (
                             workspace.child_start_count > child_starts_before
                         ),
@@ -5313,6 +5470,7 @@ def _run_probes(
                                 ),
                                 skipped_at,
                                 grouping_requested=grouped_specs.get(remaining, False),
+                                selection=selections.get(remaining),
                             )
                             for remaining in spec_paths[index + 1 :]
                         )
@@ -5357,12 +5515,7 @@ def _run_probes(
         )
     )
 
-    if (
-        not results
-        and run_error is not None
-        and source_root is not None
-        and _source_requests_grouping(Path(source_root), spec_paths)
-    ):
+    if not results and run_error is not None and any(grouped_specs.values()):
         skipped_at = time.monotonic()
         results.extend(
             _skipped_spec_evidence(
@@ -5371,6 +5524,7 @@ def _run_probes(
                 "or run full-singleton separately — no automatic fallback was executed",
                 skipped_at,
                 grouping_requested=grouped_specs.get(spec, False),
+                selection=selections.get(spec),
             )
             for spec in spec_paths
         )

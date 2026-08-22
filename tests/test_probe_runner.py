@@ -3292,6 +3292,7 @@ print("Ran 3 tests")
     ) -> probe_runner.Spec:
         payload: dict[str, object] = {"probes": probes}
         if plan is not None:
+            payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
             payload["evidence_plan"] = plan
         return probe_runner.parse_spec_bytes(
             json.dumps(payload).encode(), "fixture.json"
@@ -3394,8 +3395,8 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
                     collision_probes if name == "normalization collision" else probes
                 )
                 rejected = self.load(Path("."), chosen_probes, bad_plan)  # type: ignore[arg-type]
-                self.assertTrue(rejected.errors)
-                self.assertIn(expected, "\n".join(rejected.errors))
+                self.assertTrue(rejected.plan_errors)
+                self.assertIn(expected, "\n".join(rejected.plan_errors))
 
         non_string_probe = json.loads(json.dumps(probes))
         non_string_probe[0]["predicted_reddened_tests"] = [7]
@@ -3412,7 +3413,7 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
         overlapping_probes = json.loads(json.dumps(probes))
         overlapping_probes[0]["predicted_reddened_tests"] = ["suite.Case.test_alpha"]
         rejected = self.load(Path("."), overlapping_probes, overlapping_plan)
-        self.assertIn("batch-wide disjoint", "\n".join(rejected.errors))
+        self.assertIn("batch-wide disjoint", "\n".join(rejected.plan_errors))
 
         cross_group_plan = json.loads(json.dumps(plan))
         cross_group_plan["groups"][0]["members"][0]["predicted_reddened_tests"] = [
@@ -3424,36 +3425,51 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
         cross_group_probes = json.loads(json.dumps(probes))
         cross_group_probes[0]["predicted_reddened_tests"] = [
             "a.Case.test_shared",
-            "test_beta",
+            "fake.Grouped.test_beta",
         ]
         cross_group_probes[1]["predicted_reddened_tests"] = ["b.Other.test_shared"]
         rejected = self.load(Path("."), cross_group_probes, cross_group_plan)
-        errors = "\n".join(rejected.errors)
+        errors = "\n".join(rejected.plan_errors)
         self.assertIn("across evidence_plan", errors)
         self.assertIn("batch-wide disjoint", errors)
 
-    def test_invalid_requested_grouping_never_projects_or_executes_singletons(
+    def test_invalid_candidate_plan_selects_singletons_before_execution(
         self,
     ) -> None:
         probes, _plan = self.valid_input()
-        # Explicitly supply a null top-level key to preserve the requested-grouping
-        # refusal boundary rather than invoking the legacy no-key control.
         spec = probe_runner.parse_spec_bytes(
-            json.dumps({"probes": probes, "evidence_plan": None}).encode(),
+            json.dumps(
+                {
+                    "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
+                    "probes": probes,
+                    "evidence_plan": None,
+                }
+            ).encode(),
             "invalid-plan.json",
         )
 
-        with mock.patch.object(probe_runner, "_run_probe") as run_probe:
+        with mock.patch.object(
+            probe_runner,
+            "_run_probe",
+            side_effect=(
+                probe_runner.Result("P1", "match"),
+                probe_runner.Result("P2", "match"),
+            ),
+        ) as run_probe:
             batch = probe_runner.execute_with_evidence(spec, Path("."))
 
-        run_probe.assert_not_called()
+        self.assertEqual(run_probe.call_count, 2)
         evidence = batch.as_dict()
-        self.assertEqual(evidence["mode"], "grouped")
-        self.assertFalse(evidence["plan"]["valid"])
-        self.assertTrue(evidence["fail_stop"]["triggered"])
-        self.assertEqual(evidence["fail_stop"]["recommendation"], "full-singleton")
+        self.assertEqual(evidence["mode"], "full-singleton")
+        self.assertTrue(evidence["plan"]["valid"])
+        self.assertEqual(evidence["selection"]["selected_route"], "full-singleton")
+        self.assertEqual(
+            evidence["selection"]["reason"],
+            "candidate-plan-invalid-before-allocation",
+        )
+        self.assertFalse(evidence["fail_stop"]["triggered"])
         self.assertFalse(evidence["fail_stop"]["automatic_fallback_executed"])
-        self.assertTrue(all(row.verdict == "skipped" for row in batch.results))
+        self.assertTrue(all(row.verdict == "match" for row in batch.results))
 
     def test_pathological_json_integer_is_a_named_parse_refusal(self) -> None:
         payload = (
@@ -3640,6 +3656,99 @@ class ProbeBatchEconomicsTests(_GroupedProbeFixture, unittest.TestCase):
             self.assertEqual(batch.as_dict()["mode"], "full-singleton")
             self.assertFalse(batch.as_dict()["fail_stop"]["triggered"])
             self.assertEqual((root / "target.txt").read_bytes(), before)
+
+
+class DefaultOptimizationAdmissionTests(_GroupedProbeFixture, unittest.TestCase):
+    """OP-04: grouping has a closed V3 selector before any future admission."""
+
+    def valid_input(
+        self,
+    ) -> tuple[list[dict[str, object]], dict[str, object]]:
+        probes = [
+            self.probe("P1", "ALPHA\nBETA\n", ["test_alpha", "test_beta"]),
+            self.probe("P2", "GAMMA\n", ["test_gamma"]),
+        ]
+        groups = [
+            self.group(
+                "G1",
+                "P1",
+                [("assert-alpha", ["test_alpha"]), ("assert-beta", ["test_beta"])],
+                pilot=True,
+            ),
+            self.group("G2", "P2", [("assert-gamma", ["test_gamma"])]),
+        ]
+        return probes, self.plan(groups)
+
+    def test_valid_grouping_is_default_only_for_attributable_plan(self) -> None:
+        probes, plan = self.valid_input()
+        candidate = self.load(Path("."), probes, plan)
+        self.assertEqual(candidate.errors, [])
+        self.assertTrue(candidate.grouping_requested)
+        self.assertEqual(
+            candidate.selection["selected_route"],
+            probe_runner.CANDIDATE_GROUPED_ROUTE,
+        )
+        self.assertEqual(
+            candidate.selection["reason"], "valid-attributable-evidence-plan"
+        )
+
+        omitted = probe_runner.parse_spec_bytes(
+            json.dumps({"probes": probes, "evidence_plan": plan}).encode(),
+            "omitted-route.json",
+        )
+        self.assertEqual(omitted.errors, [])
+        self.assertFalse(omitted.grouping_requested)
+        self.assertIsNone(omitted.evidence_plan)
+        self.assertEqual(
+            omitted.selection["selected_route"], probe_runner.FULL_SINGLETON_ROUTE
+        )
+        self.assertEqual(omitted.selection["reason"], "default-route-omitted")
+
+        invalid = json.loads(json.dumps(plan))
+        del invalid["planned_total_actions"]
+        fallback = self.load(Path("."), probes, invalid)
+        self.assertEqual(fallback.errors, [])
+        self.assertTrue(fallback.plan_errors)
+        self.assertFalse(fallback.grouping_requested)
+        self.assertEqual(
+            fallback.selection["selected_route"], probe_runner.FULL_SINGLETON_ROUTE
+        )
+        self.assertEqual(
+            fallback.selection["reason"], "candidate-plan-invalid-before-allocation"
+        )
+
+    def test_unknown_or_malformed_route_is_refused_and_digest_binds_input(self) -> None:
+        probes, plan = self.valid_input()
+        cases = (
+            {"grouping_route": "group-everything", "probes": probes},
+            {
+                "grouping_route": [probe_runner.CANDIDATE_GROUPED_ROUTE],
+                "probes": probes,
+            },
+        )
+        for payload in cases:
+            with self.subTest(route=payload["grouping_route"]):
+                raw = json.dumps(payload).encode()
+                spec = probe_runner.parse_spec_bytes(raw, "bad-route.json")
+                self.assertTrue(spec.errors)
+                self.assertEqual(spec.selection["selected_route"], "refused")
+                self.assertEqual(
+                    spec.selection,
+                    probe_runner.select_grouping_route(raw, "bad-route.json"),
+                )
+
+        first = json.dumps(
+            {
+                "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
+                "probes": probes,
+                "evidence_plan": plan,
+            }
+        ).encode()
+        second = first.replace(b"assert-alpha", b"assert-ALPHA", 1)
+        self.assertNotEqual(
+            probe_runner.select_grouping_route(first, "plan.json")["sha256"],
+            probe_runner.select_grouping_route(second, "plan.json")["sha256"],
+        )
 
 
 if __name__ == "__main__":

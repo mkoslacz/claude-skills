@@ -119,7 +119,7 @@ For the fan-out path:
    tree and show the evaluated `1 + N = total sessions`, not only the formula or an adjective.
 3. Wait for explicit operator opt-in in the current turn before any fan-out spend. Approval from a
    previous turn or run does not carry over.
-4. Use this launch brief as a hard contract: prepend the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>` and validate it before volatile fields. Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit. Never copy the canonical protocol into the tail.
+4. Use this launch brief as a hard contract: prepend the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>` and validate it before volatile fields. Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit. Never copy the canonical protocol into the tail. `candidate-compact-transport-v3` is shadow-only for one committed target-Markdown tuple; discovery slices stay full-prefix plus complete originals until its separate D2 admission.
 
    When agents launch, resolve every semantic slice agent at `standard/promoted` or stronger via
    `references/runtime-execution.md`.

@@ -181,12 +181,14 @@ For each guide execution wave in the execution plan:
    before that exact admission, `prefix` remains only a candidate shadow arm.
  - The context route selected before launch. Full original reads remain the route until the
    canonical D2 contract has admitted this packet revision through a prospective same-commit
-   shadow. That full route uses `full-prefix` plus every complete original; before
-   cutover, a path/digest-only protocol plus verified packet may accompany it only as shadow evidence.
-   After cutover, `python3 <resolved-toolkit>/tools/context_packet.py verify --root
-   <target-repository> --commit <expected-base> --request <exact-path#ID>` (repeat `--request` in
-   caller order; packet JSON on stdin) selects the packet or its `full_read_paths` complete-read
-   fallback. The worker revalidates after recovery; packets are
+   shadow. That full route's `full_read_paths` use `full-prefix` plus every complete original. Only explicit
+   `candidate-compact-transport-v3` `transport-build`/`transport-verify` may carry a verified
+   packet as shadow evidence. Code, vault, cross-file, ambiguous, changed, or mismatched inputs
+   retain that full route. Its check is `python3 <resolved-toolkit>/tools/context_packet.py
+   transport-verify --root <target-repository> --commit <expected-base> --request
+   <exact-path#ID> --route candidate-compact-transport-v3` (repeat `--request` in caller order;
+   manifest JSON on stdin); it returns the packet only for that candidate evidence or the
+   `full-prefix` complete-original fallback. The worker revalidates after recovery; packets are
    mechanical inventory only, so protected semantic decisions reopen the exact original rows.
  - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
  - The **expected base commit** and the complete `## Mandatory HEAD precondition` block.

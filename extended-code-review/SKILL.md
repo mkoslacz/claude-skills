@@ -68,6 +68,8 @@ otherwise, or hand the whole question to `/pragmatic-review`, which owns this le
       --toolkit-root <resolved-toolkit>`, validated before any volatile field;
     - then the expected base, full codebase source set, its checklist sections,
       `references/untrusted-content.md`, and requested findings table, never a protocol copy.
+  `candidate-compact-transport-v3` is an explicit same-commit Markdown shadow only; a code review's
+  code, cross-file, ambiguous, or mismatched inputs keep full-prefix plus complete originals.
   When agents launch, resolve every semantic agent at `standard/promoted` or stronger through
   `references/runtime-execution.md`.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.

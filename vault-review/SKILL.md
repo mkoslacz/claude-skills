@@ -115,6 +115,8 @@ Read only the files containing selected areas; all 20 areas means all five:
       --toolkit-root <resolved-toolkit>`, validated before any volatile field;
     - then vault/bot-workspace paths, `references/untrusted-content.md`, conventions, writer map,
       its vault-area file, SCAN/SAFETY rules, and output shape, never a protocol copy.
+  Vault inputs are not eligible for `candidate-compact-transport-v3`; retain full-prefix plus
+  complete originals rather than treating a packet as a vault authority.
   When agents launch, resolve each semantic agent at `standard/promoted` or stronger through
   `references/runtime-execution.md`. Smaller vaults or fewer than five selected areas run
   sequentially at the same protected floor.

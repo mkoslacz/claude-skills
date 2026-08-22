@@ -2183,12 +2183,33 @@ print("nested-config-stable", config_path.read_bytes() == before)
             seen.append(kwargs.get("timeout"))  # type: ignore[arg-type]
             raise ScratchWorkspaceError("probe child stopped before execution")
 
+        # `run-probes` is a probe-spec boundary, so keep this plumbing control
+        # schema-valid: pre-allocation selection now deliberately reads every
+        # supplied spec before the mocked child boundary is reached.
+        (self.repository / "timeout-spec.json").write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "timeout-plumbing",
+                            "target_path": "owned.txt",
+                            "payload_old": "committed owner bytes\n",
+                            "payload_new": "changed owner bytes\n",
+                            "command": "python3 -m unittest",
+                            "predicted_reddened_tests": [],
+                            "green_control": "the timeout reaches the child",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
         with mock.patch.object(_ScratchWorkspace, "run", record):
             status, payload = scratch_workspace._run_probes(
                 repository=self.repository,
                 ref=self.base_sha,
                 owner="worker:timeout-plumbing",
-                specs=("owned.txt",),
+                specs=("timeout-spec.json",),
                 overlays=(),
                 limits=_TEST_CAPACITY,
                 child_timeout=3.5,

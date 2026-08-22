@@ -680,8 +680,13 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
     """IMPL-04: card-walk grouping is explicit, attributable, and fail-stopped."""
 
     RULES = {
-        "opt-in": r"only ephemeral top-level `evidence_plan` opts in",
-        "legacy-singletons": r"legacy `Probe`s are singletons",
+        "opt-in": (
+            r"only explicit `grouping_route: candidate-grouped-v3` with a valid "
+            r"ephemeral top-level `evidence_plan` opts in"
+        ),
+        "legacy-singletons": r"legacy `Probe`s with absent routes are full-singleton",
+        "static-fallback": r"static invalid plan selects singleton before allocation",
+        "bad-route": r"unknown/malformed route refuses",
         "integer-sample": r"raw `A`, integer `S = ceil\(sqrt\(A\)\)`",
         "ordered-membership": (
             r"full ordered assertion IDs, exactly-once membership and disjoint "
@@ -976,6 +981,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
     @staticmethod
     def payload() -> dict[str, object]:
         return {
+            "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
             "probes": [
                 {
                     "probe_id": "P1",
@@ -1081,7 +1087,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
         rejected = probe_runner.parse_spec_bytes(
             json.dumps(payload).encode(), "plan.json"
         )
-        self.assertIn("pilot_compile_safety", "\n".join(rejected.errors))
+        self.assertIn("pilot_compile_safety", "\n".join(rejected.plan_errors))
 
         action_payload = self.payload()
         action_plan = action_payload["evidence_plan"]
@@ -1092,7 +1098,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
         rejected = probe_runner.parse_spec_bytes(
             json.dumps(action_payload).encode(), "plan.json"
         )
-        self.assertIn("must be inherited", "\n".join(rejected.errors))
+        self.assertIn("must be inherited", "\n".join(rejected.plan_errors))
 
     def test_both_skill_surfaces_keep_G_C_F_actions_and_pilot_costs(self) -> None:
         procedure = section_outside_fences(

@@ -85,8 +85,12 @@ payload inert in the bytes on disk rather than in the decoded text
 before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
-Grouping is opt-in through a top-level ``evidence_plan``; without it every
-ordinary ``Probe`` remains one singleton group. The plan records raw
+Grouping is a closed explicit route: only top-level
+``grouping_route: "candidate-grouped-v3"`` together with a valid
+``evidence_plan`` selects grouped execution. An omitted route, including an
+otherwise valid legacy plan, remains full-singleton. A statically invalid plan
+with valid ordinary probes is selected as full-singleton *before* any checkout
+is allocated; malformed or unknown routes are refused. The plan records raw
 ``raw_assertion_count``, ordered ``selected_assertions``, one or two leading
 ``pilot_group_ids``, and ordered ``groups``. Each group names one ``probe_id``,
 an optional ``pilot_compile_safety`` rationale (required for a pilot), and
@@ -225,6 +229,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -250,6 +255,13 @@ REQUIRED_FIELDS = (
     "command",
     "predicted_reddened_tests",
 )
+FULL_SINGLETON_ROUTE = "full-singleton"
+"""The retained no-grouping route and the default when no route is supplied."""
+
+CANDIDATE_GROUPED_ROUTE = "candidate-grouped-v3"
+"""The only explicit V3 grouping arm; it is not a global default selector."""
+
+GROUPING_SELECTION_SCHEMA_VERSION = 1
 # Two fields are legitimately empty and must not read as missing: `payload_new`
 # is empty whenever the probe deletes its payload, and an empty prediction is how
 # a declared green control says it expects nothing to redden.
@@ -384,6 +396,37 @@ class EvidencePlan:
 
 
 @dataclass(frozen=True)
+class GroupingSelection:
+    """A pure, pre-allocation route choice bound to the exact spec bytes.
+
+    The caller can compare this compact echo with the child JSON without trusting
+    a top-level `evidence_plan` key or a worker's interpretation of it.  The
+    digest intentionally covers only the stable selection fields: it is not a
+    lifecycle receipt and it never persists outside the emitted evidence.
+    """
+
+    requested_route: str | None
+    selected_route: str
+    reason: str
+    input_sha256: str
+    evidence_plan_sha256: str | None
+
+    def as_dict(self) -> dict[str, Any]:
+        payload = {
+            "schema_version": GROUPING_SELECTION_SCHEMA_VERSION,
+            "requested_route": self.requested_route,
+            "selected_route": self.selected_route,
+            "reason": self.reason,
+            "input_sha256": self.input_sha256,
+            "evidence_plan_sha256": self.evidence_plan_sha256,
+        }
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        return {**payload, "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+@dataclass(frozen=True)
 class Result:
     probe_id: str
     verdict: str
@@ -440,7 +483,10 @@ class Spec:
     probes: list[Probe] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     evidence_plan: EvidencePlan | None = None
+    plan_errors: list[str] = field(default_factory=list)
+    grouping_route: str | None = None
     grouping_requested: bool = False
+    selection: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -772,6 +818,67 @@ def _parse_evidence_plan(
     )
 
 
+def _canonical_json_sha256(value: object) -> str | None:
+    """Digest one JSON value exactly as the route-selection echo does."""
+    try:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _selection_from_spec(spec: Spec, data: bytes) -> dict[str, Any]:
+    """Build the one pure selection echo from an already-parsed spec."""
+    input_sha256 = hashlib.sha256(data).hexdigest()
+    evidence_plan_sha256: str | None = None
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raw = None
+    if isinstance(raw, dict) and "evidence_plan" in raw:
+        evidence_plan_sha256 = _canonical_json_sha256(raw["evidence_plan"])
+
+    if spec.errors:
+        selection = GroupingSelection(
+            requested_route=spec.grouping_route,
+            selected_route="refused",
+            reason="invalid-or-unknown-grouping-route-or-probe",
+            input_sha256=input_sha256,
+            evidence_plan_sha256=evidence_plan_sha256,
+        )
+    elif spec.grouping_requested:
+        selection = GroupingSelection(
+            requested_route=CANDIDATE_GROUPED_ROUTE,
+            selected_route=CANDIDATE_GROUPED_ROUTE,
+            reason="valid-attributable-evidence-plan",
+            input_sha256=input_sha256,
+            evidence_plan_sha256=evidence_plan_sha256,
+        )
+    elif spec.grouping_route == CANDIDATE_GROUPED_ROUTE:
+        selection = GroupingSelection(
+            requested_route=CANDIDATE_GROUPED_ROUTE,
+            selected_route=FULL_SINGLETON_ROUTE,
+            reason="candidate-plan-invalid-before-allocation",
+            input_sha256=input_sha256,
+            evidence_plan_sha256=evidence_plan_sha256,
+        )
+    else:
+        selection = GroupingSelection(
+            requested_route=None,
+            selected_route=FULL_SINGLETON_ROUTE,
+            reason="default-route-omitted",
+            input_sha256=input_sha256,
+            evidence_plan_sha256=evidence_plan_sha256,
+        )
+    return selection.as_dict()
+
+
 def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
     """Purely parse and validate one spec payload without filesystem access."""
     spec = Spec()
@@ -779,11 +886,29 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
         raw = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         spec.errors.append(f"{source}: unreadable probe spec ({error})")
+        spec.selection = _selection_from_spec(spec, data)
         return spec
     if not isinstance(raw, dict) or not isinstance(raw.get("probes"), list):
         spec.errors.append(f"{source}: spec must be an object with a `probes` list")
+        spec.selection = _selection_from_spec(spec, data)
         return spec
-    spec.grouping_requested = "evidence_plan" in raw
+    route_raw = raw.get("grouping_route")
+    if "grouping_route" not in raw:
+        spec.grouping_route = None
+    elif isinstance(route_raw, str):
+        spec.grouping_route = route_raw
+        if route_raw != CANDIDATE_GROUPED_ROUTE:
+            spec.errors.append(
+                f"{source}: grouping_route must be exactly "
+                f"{CANDIDATE_GROUPED_ROUTE!r} when supplied"
+            )
+    else:
+        spec.errors.append(
+            f"{source}: grouping_route must be exactly "
+            f"{CANDIDATE_GROUPED_ROUTE!r} when supplied"
+        )
+    candidate_requested = spec.grouping_route == CANDIDATE_GROUPED_ROUTE
+    candidate_plan_errors: list[str] = []
     for index, item in enumerate(raw["probes"]):
         if not isinstance(item, dict):
             spec.errors.append(f"{source}: probe {index} is not an object")
@@ -815,15 +940,7 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "entries must be strings"
             )
             continue
-        if spec.grouping_requested and any(
-            not CANONICAL_TEST_ID.fullmatch(name) for name in predicted
-        ):
-            spec.errors.append(
-                f"{item['probe_id']}: grouped predicted_reddened_tests require "
-                "full unittest IDs (module.Class.test_method)"
-            )
-            continue
-        if spec.grouping_requested:
+        if candidate_requested:
             string_fields = (
                 "probe_id",
                 "target_path",
@@ -832,11 +949,15 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "command",
             )
             if any(not isinstance(item[name], str) for name in string_fields):
-                spec.errors.append(
+                candidate_plan_errors.append(
                     f"probe {index}: grouped Probe identity, target, payload, and "
                     "command fields must be strings"
                 )
-                continue
+            if any(not CANONICAL_TEST_ID.fullmatch(name) for name in predicted):
+                candidate_plan_errors.append(
+                    f"{item['probe_id']}: grouped predicted_reddened_tests require "
+                    "full unittest IDs (module.Class.test_method)"
+                )
         spec.probes.append(
             Probe(
                 probe_id=str(item["probe_id"]),
@@ -847,14 +968,37 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 predicted=tuple(str(name) for name in predicted),
                 card=str(item.get("card", "")),
                 green_control=str(item.get("green_control", "")),
-                canonical_predictions=spec.grouping_requested,
+                canonical_predictions=False,
             )
         )
-    if spec.grouping_requested:
-        spec.evidence_plan = _parse_evidence_plan(
-            raw.get("evidence_plan"), spec.probes, source, spec.errors
-        )
+    if candidate_requested and not spec.errors:
+        plan_errors = list(candidate_plan_errors)
+        if not plan_errors:
+            spec.evidence_plan = _parse_evidence_plan(
+                raw.get("evidence_plan"), spec.probes, source, plan_errors
+            )
+        if spec.evidence_plan is not None:
+            spec.probes = [
+                replace(probe, canonical_predictions=True) for probe in spec.probes
+            ]
+            spec.grouping_requested = True
+        else:
+            # An invalid static plan is not an execution failure.  The caller can
+            # select an ordinary full-singleton batch before any checkout exists;
+            # a runtime grouped mismatch remains fail-stop below.
+            spec.plan_errors.extend(plan_errors)
+    spec.selection = _selection_from_spec(spec, data)
     return spec
+
+
+def select_grouping_route(data: bytes, source: str | Path) -> dict[str, Any]:
+    """Choose the closed grouping route without touching a checkout or command.
+
+    This is deliberately exported for ``scratch_workspace``.  It is the one
+    source of the pre-allocation choice and the child emits the exact same JSON
+    object, including the digest, after its pinned source has been materialised.
+    """
+    return parse_spec_bytes(data, source).selection
 
 
 def validate_spec_bytes(data: bytes, source: str | Path) -> tuple[str, ...]:
@@ -879,6 +1023,7 @@ def load_spec(path: Path) -> Spec:
     except OSError as error:
         spec = Spec()
         spec.errors.append(f"{path}: unreadable probe spec ({error})")
+        spec.selection = _selection_from_spec(spec, b"")
         return spec
     return parse_spec_bytes(data, path)
 
@@ -2478,6 +2623,8 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
         "schema_version": 1,
         "mode": "grouped" if grouping_requested else "full-singleton",
         "errors": list(spec.errors),
+        "plan_errors": list(spec.plan_errors),
+        "selection": spec.selection,
         "plan": {
             "valid": grouped_plan_valid if grouping_requested else True,
             "grouping_requested": grouping_requested,
