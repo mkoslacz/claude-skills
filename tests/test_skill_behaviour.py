@@ -244,7 +244,7 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # Whole-block detail was first extracted to a conditional on-demand reference and
     # payload trimmed below target; the remaining shared lifecycle/runtime growth is
     # binding, while the handover offset prices the old 948 B gap exactly.
-    "latest": {
+    "Review Cycle economics B6": {
         "previous_ceiling_bytes": 111_000,
         "previous_measured_max_bytes": 108_283,
         "current_measured_max_bytes": 115_952,
@@ -254,6 +254,19 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
             "references/review-lifecycle.md": 1_398,
             "references/runtime-execution.md": 6_170,
             "the delivery maximum changing hands from impl-verify to impl-guide": -948,
+        },
+    },
+    # Default-optimization B0 adds mandatory V3 shadow-envelope evidence to the two
+    # shared references. impl-guide remains the maximum, so the delta is the two files
+    # themselves and the existing ceiling stays because the new maximum does not breach it.
+    "latest": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 115_952,
+        "current_measured_max_bytes": 122_184,
+        "delta_bytes": 6_232,
+        "component_deltas": {
+            "references/review-lifecycle.md": 786,
+            "references/runtime-execution.md": 5_446,
         },
     },
 }
@@ -295,11 +308,15 @@ def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
     return defects
 
 
-def b6_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate every family's B6 receipt against arithmetic and the live maximum."""
+def b0_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate every family's B0 receipt against arithmetic and the live maximum."""
     defects: list[str] = []
     for family, spec in budget.get("families", {}).items():
-        key = "latest_remeasurement" if family == "delivery" else "b6_remeasurement"
+        key = (
+            "latest_remeasurement"
+            if family == "delivery"
+            else "b0_shadow_envelope_remeasurement"
+        )
         record = spec.get(key)
         if not isinstance(record, dict):
             defects.append(f"{family}: missing {key}")
@@ -1426,6 +1443,9 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "Review Cycle economics B6": delivery[
+                "review_cycle_economics_b6_remeasurement"
+            ],
             "Cycle A integration": delivery["cycle_a_integration_remeasurement"],
             "falsifiable card contract wave 2": delivery[
                 "falsifiable_card_contract_wave_2_remeasurement"
@@ -1531,27 +1551,24 @@ class ContextCostTests(unittest.TestCase):
                     "transition from the other documented rationale",
                 )
 
-    def test_b6_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
-        self.assertEqual(b6_context_remeasurement_defects(self.budget), [])
+    def test_b0_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
+        self.assertEqual(b0_context_remeasurement_defects(self.budget), [])
 
-    def test_b6_remeasurement_receipts_are_mutation_sensitive(self) -> None:
+    def test_b0_remeasurement_receipts_are_mutation_sensitive(self) -> None:
         for mutation in (
-            lambda budget: budget["families"]["review"]["b6_remeasurement"].__setitem__(
-                "delta_bytes", 0
-            ),
-            lambda budget: budget["families"]["review"]["b6_remeasurement"][
-                "component_deltas"
-            ].__setitem__(
-                "references/runtime-execution.md newly mandatory for closing admission",
-                0,
-            ),
+            lambda budget: budget["families"]["review"][
+                "b0_shadow_envelope_remeasurement"
+            ].__setitem__("delta_bytes", 0),
+            lambda budget: budget["families"]["review"][
+                "b0_shadow_envelope_remeasurement"
+            ]["component_deltas"].__setitem__("references/runtime-execution.md", 0),
         ):
             with self.subTest(mutation=mutation):
                 mutated = copy.deepcopy(self.budget)
                 mutation(mutated)
                 self.assertTrue(
-                    b6_context_remeasurement_defects(mutated),
-                    "changing a B6 transition or component must invalidate its receipt",
+                    b0_context_remeasurement_defects(mutated),
+                    "changing a B0 transition or component must invalidate its receipt",
                 )
 
         for family in ("review", "design"):
@@ -1559,7 +1576,7 @@ class ContextCostTests(unittest.TestCase):
                 mutated = copy.deepcopy(self.budget)
                 mutated["families"][family]["ceiling_bytes"] += 1_000
                 self.assertTrue(
-                    b6_context_remeasurement_defects(mutated),
+                    b0_context_remeasurement_defects(mutated),
                     "over-raising a breached ceiling or moving an unbreached ceiling "
                     "must invalidate the receipt",
                 )

@@ -338,6 +338,17 @@ full/superset; foreign/unsafe/unreadable input refuses before subprocess. `gate-
 evidence-only. The dispatcher maps closed IDs to frozen argv with `shell=False`; Markdown
 (including `Read how`) is inert data.
 
+### V3 shadow-result handoff
+
+`references/runtime-execution.md` → `### V3 prospective B0 shadow contract` is the sole policy
+for a V3 observation. Before its candidate arm starts, the implementation report carries the frozen
+prospective B0 declaration; it cannot call that candidate admitted or default. The later fresh
+protected verification report embeds the external result's raw JSON and SHA-256, records its exact
+cleanup, and checks the declaration-to-observation binding. This temporary transport creates no
+repository artifact, lifecycle state, registry, sidecar, or cache. Until a separate admitted
+selector-only guide changes one route, every table fallback in that contract remains the live default;
+an economy collector cannot own the verdict or make that default claim.
+
 ### Node gate carry-forward
 
 The Node repository-file subject set is `design-prototype/**` plus cited

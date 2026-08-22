@@ -1686,6 +1686,27 @@ def execution_plan_assignments(
 
 TASK_CLASS_POLICY_HEADING = "## Task-class routing policy"
 CYCLE_ECONOMICS_HEADING = "## Cycle economics receipt and admission"
+V3_SHADOW_CONTRACT_HEADING = "### V3 prospective B0 shadow contract"
+V3_SHADOW_SCENARIOS = (
+    "`memoized-reader-v3`",
+    "`executed-role-gate-v3`",
+    "`compact-transport-v3`",
+    "`grouped-probes-v3`",
+    "`extended-review-route-v3`",
+    "`redo-review-route-v3`",
+    "`latest-review-route-v3`",
+    "`deterministic-node-reuse-v3`",
+)
+V3_SHADOW_CONTROL_ROUTES = {
+    "`memoized-reader-v3`": "`full-no-cache-v2`",
+    "`executed-role-gate-v3`": "`full-staged-v2`",
+    "`compact-transport-v3`": "`full-prefix`",
+    "`grouped-probes-v3`": "`full-singleton`",
+    "`extended-review-route-v3`": "`full-extended-review-v2`",
+    "`redo-review-route-v3`": "`full-redo-review-v2`",
+    "`latest-review-route-v3`": "`full-latest-review-v2`",
+    "`deterministic-node-reuse-v3`": "`full-node-execution-v2`",
+}
 TASK_CLASSES = (
     "planning",
     "implementation",
@@ -1697,6 +1718,114 @@ TASK_CLASSES = (
     "gates",
 )
 COST_DIMENSIONS = ("tokens", "money", "wall clock", "coordination")
+
+
+def v3_shadow_contract_body(text: str) -> str:
+    """Return exactly the V3 contract, rather than its whole economics parent section."""
+
+    lines = text.splitlines()
+    try:
+        start = lines.index(V3_SHADOW_CONTRACT_HEADING)
+    except ValueError:
+        return ""
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ") or lines[index].startswith("### ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def v3_shadow_contract_defects(text: str) -> list[str]:
+    """Read the prospective V3 evidence contract as a closed, mutation-testable shape."""
+
+    body = v3_shadow_contract_body(text)
+    collapsed = " ".join(body.split())
+    header, rows = markdown_table(body, "Scenario")
+    defects: list[str] = []
+    if header != [
+        "Scenario",
+        "Retained full control/default route",
+        "Explicit candidate arm",
+    ]:
+        defects.append("V3 shadow scenario table header is not canonical")
+    scenarios = tuple(row[0] for row in rows if len(row) == 3)
+    if scenarios != V3_SHADOW_SCENARIOS:
+        defects.append(
+            "V3 shadow scenario table is not the closed ordered eight-scenario set"
+        )
+    for row in rows:
+        if len(row) != 3:
+            defects.append("V3 shadow scenario row is malformed")
+            continue
+        scenario, control, candidate = row
+        if not control or not candidate:
+            defects.append(f"V3 shadow scenario {scenario} lacks an explicit route")
+            continue
+        expected_control = V3_SHADOW_CONTROL_ROUTES.get(scenario)
+        if expected_control is not None and expected_control not in control:
+            defects.append(
+                f"V3 shadow scenario {scenario} does not retain {expected_control}"
+            )
+    required_fragments = (
+        "It creates evidence only; it does not admit a candidate, switch a selector, or change a default.",
+        "Before either arm starts, a committed implementation report freezes one prospective B0 declaration",
+        "`schema = optimization-shadow-v3`",
+        "`scenario`, `revision`, `route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
+        "`head`, `head_tree`, `index_tree`, `seed_sha256`, `primary_dimension`, `noise`, `tolerances`, and `one_shadow`",
+        "`noise` and `tolerances` each name exactly `tokens`, `money`, `wall clock`, and `coordination`",
+        "a missing field, implicit value, or result-selected field refuses",
+        "one clean detached worktree before seeding at the committed `head`",
+        "same deliberately seeded `index_tree` (which must differ from `head_tree`) for both arms",
+        "same `seed_sha256`, source bytes, seeded defect, assertion, and acceptance criteria.",
+        "fresh protected verifier reconstructs that clean detached base",
+        "recomputes `head_tree` as the declared `head^{tree}`",
+        "verifies the staged `index_tree` differs from it",
+        "requires both arms to bind the same `head`, `head_tree`, `index_tree`, and `seed_sha256`.",
+        "There is no retry, replacement arm, or second observation.",
+        "an observation cannot add, replace, or relax its revision, route, seed, primary dimension, noise rule, or tolerance.",
+        "Only a changed revision or an operator-recorded repeat decision can make a new B0 declaration.",
+        "The result transport is mandatory and ephemeral for every successful observed envelope",
+        "create one external `mktemp -d` directory",
+        "mode-0600 result file atomically and fsync it",
+        "raw JSON and its SHA-256 verbatim into the immutable verification report",
+        "before deleting that exact directory.",
+        "`external_result.used` must be `true`",
+        "a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED`",
+        "external result's `declaration_sha256` to the committed report declaration before accepting it",
+        "an arm substitution or post-result resealing is `BLOCKED`",
+        "same `head`/`head_tree`/`index_tree`/`seed_sha256` bindings.",
+        "neither a lifecycle store, registry, sidecar, nor cache.",
+        "The verifier independently checks the frozen declaration",
+        "An economy runner may collect mechanics but cannot issue the economy verdict, an admission, or a default claim.",
+        "Only that fresh no-history protected verifier can say a revision is eligible for a later selector-only re-plan",
+        "B0 declaration's scenario-specific semantic parity holds",
+        "raw logs retain provenance but need not be byte-identical.",
+        "predeclared primary dimension improves strictly beyond its predeclared noise rule",
+        "none of the four dimensions materially regresses beyond its predeclared tolerance",
+        "A missing, malformed, neutral, retrying, mismatched, or materially regressive observation is `BLOCKED` for admission",
+        "Even a passing protected observation does not cut over the current default",
+    )
+    defects.extend(
+        f"V3 shadow contract missing {fragment}"
+        for fragment in required_fragments
+        if fragment not in collapsed
+    )
+    return defects
+
+
+def replace_one_normalized_phrase(text: str, old: str, new: str) -> str:
+    """Replace one phrase while treating document wrapping as insignificant."""
+
+    pattern = re.compile(r"\s+".join(re.escape(part) for part in old.split()))
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        raise ValueError(f"expected one occurrence of {old!r}, found {len(matches)}")
+    match = matches[0]
+    return f"{text[: match.start()]}{new}{text[match.end() :]}"
 
 
 def task_class_policy_defects(text: str) -> list[str]:
@@ -1843,9 +1972,8 @@ def cycle_economics_defects(text: str) -> list[str]:
         "failed pilot/shadow keeps full route",
         "B1/B2 observations made before a durable B0 receipt",
         "historical and inadmissible for cutover",
-        "`candidate-memoized-v2` against the default `full-no-cache-v2`",
-        "`candidate-role-aware-v2` against the default `full-staged-v2`",
-        "Neither candidate, its shadow, nor this implementation changes a default",
+        "former `candidate-memoized-v2` and `candidate-role-aware-v2` observations remain historical",
+        "Neither a legacy candidate, its shadow, nor this implementation changes a default",
         "distinct observed and admitted transition",
     )
     defects.extend(
@@ -1853,6 +1981,7 @@ def cycle_economics_defects(text: str) -> list[str]:
         for fragment in d2_fragments
         if fragment not in collapsed
     )
+    defects.extend(v3_shadow_contract_defects(text))
     return defects
 
 
@@ -2016,8 +2145,6 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         reference = self.reference()
         mutations = (
             ("same commit/defect", "different commits/defects"),
-            ("primary dimension", "selected dimension"),
-            ("noise rule", "observed noise"),
             ("written materiality tolerance", "observed materiality"),
             (
                 "one controlled shadow per unchanged revision",
@@ -2036,17 +2163,174 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                 "historical and admitted for cutover",
             ),
             (
-                "Neither candidate, its shadow, nor this implementation changes a default",
-                "This candidate changes the default",
+                "Neither a legacy candidate, its shadow, nor this implementation "
+                "changes a default",
+                "A legacy candidate changes the default",
             ),
         )
         for old, new in mutations:
             with self.subTest(shortcut=old):
-                self.assertEqual(reference.count(old), 1)
                 self.assertNotEqual(
-                    cycle_economics_defects(reference.replace(old, new, 1)),
+                    cycle_economics_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
                     [],
                 )
+
+
+class V3ShadowAdmissionContractTests(unittest.TestCase):
+    """The prospective V3 helper is evidence transport, never a hidden default switch."""
+
+    def reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    def test_the_eight_scenarios_and_b0_shape_are_closed(self) -> None:
+        self.assertEqual(v3_shadow_contract_defects(self.reference()), [])
+
+    def test_missing_b0_route_noise_or_tolerance_refuses(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "`scenario`, `revision`, `route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
+                "`scenario`, `revision`, and a selected candidate",
+            ),
+            (
+                "`head`, `head_tree`, `index_tree`, `seed_sha256`, `primary_dimension`, `noise`, `tolerances`, and `one_shadow`",
+                "`head`, `index_tree`, `seed_sha256`, `primary_dimension`, and `one_shadow`",
+            ),
+            (
+                "`noise` and `tolerances` each name exactly `tokens`, `money`, `wall clock`, and `coordination`",
+                "only a reported dimension needs a tolerance",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_retry_or_post_result_binding_cannot_be_relaxed(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "There is no retry, replacement arm, or second observation.",
+                "A retry is allowed after a transient failure.",
+            ),
+            (
+                "an observation cannot add, replace, or relax its revision, route, seed, primary dimension, noise rule, or tolerance.",
+                "an observation may select its route and tolerance after it runs.",
+            ),
+            (
+                "same deliberately seeded `index_tree` (which must differ from `head_tree`) for both arms",
+                "a clean index equal to the head tree for both arms",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_successful_observation_requires_external_raw_result_handoff(self) -> None:
+        reference = self.reference()
+        old = "`external_result.used` must be `true`"
+        self.assertNotEqual(
+            v3_shadow_contract_defects(
+                replace_one_normalized_phrase(
+                    reference,
+                    old,
+                    "`external_result.used` may be `false` for a successful observation",
+                )
+            ),
+            [],
+        )
+
+    def test_external_result_cannot_replace_a_declared_arm_or_declaration(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "external result's `declaration_sha256` to the committed report declaration before accepting it",
+                "external result's declaration after it is received",
+            ),
+            (
+                "an arm substitution or post-result resealing is `BLOCKED`",
+                "an arm substitution is accepted after result collection",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_protected_verifier_recomputes_the_clean_base_and_seed_bindings(
+        self,
+    ) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "recomputes `head_tree` as the declared `head^{tree}`",
+                "accepts a reported head tree without recomputing it",
+            ),
+            (
+                "requires both arms to bind the same `head`, `head_tree`, `index_tree`, and `seed_sha256`.",
+                "allows each arm to name its own staged index",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_economy_and_candidate_cannot_own_the_verdict_or_default(self) -> None:
+        reference = self.reference()
+        mutations = (
+            (
+                "An economy runner may collect mechanics but cannot issue the economy verdict, an admission, or a default claim.",
+                "An economy runner may issue the economy verdict and admission.",
+            ),
+            (
+                "Even a passing protected observation does not cut over the current default",
+                "A passing observation cuts over the current default",
+            ),
+        )
+        for old, new in mutations:
+            with self.subTest(removed=old):
+                self.assertNotEqual(
+                    v3_shadow_contract_defects(
+                        replace_one_normalized_phrase(reference, old, new)
+                    ),
+                    [],
+                )
+
+    def test_lifecycle_handoff_carries_evidence_without_a_second_policy(self) -> None:
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        collapsed = " ".join(lifecycle.split())
+        for fragment in (
+            "`references/runtime-execution.md` → `### V3 prospective B0 shadow contract` is the sole policy",
+            "it cannot call that candidate admitted or default",
+            "raw JSON and SHA-256",
+            "creates no repository artifact, lifecycle state, registry, sidecar, or cache",
+            "every table fallback in that contract remains the live default",
+            "an economy collector cannot own the verdict or make that default claim",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, collapsed)
 
 
 class RuntimeExecutionContractTests(unittest.TestCase):
