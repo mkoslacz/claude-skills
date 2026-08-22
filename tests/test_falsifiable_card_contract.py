@@ -48,6 +48,7 @@ from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
     active_instruction_markdown,
+    contains_vendor_model,
     markdown_blocks,
     tracked_markdown_records,
     tracked_records,
@@ -1389,6 +1390,185 @@ class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
             ["append"],
             "the managed probe CLI no longer accepts several specs per invocation; "
             "either the batching rule lost its subject or the CLI lost a feature",
+        )
+
+
+class RoutingPolicyProbeContractTests(unittest.TestCase):
+    """IMPL-07: every handover/routing rule has a disjoint reversible probe."""
+
+    HANDOVER = ROOT / "handover" / "SKILL.md"
+    OPERATOR = ROOT / "operator-brief" / "SKILL.md"
+    CYCLE = ROOT / "review-cycle" / "SKILL.md"
+    FIXTURE = ROOT / "tests" / "fixtures" / "skill-behaviour" / "routing-briefs.json"
+
+    def defects(self, texts: dict[Path, str], fixture: dict[str, object]) -> set[str]:
+        handover = texts[self.HANDOVER]
+        operator = " ".join(texts[self.OPERATOR].split())
+        cycle_raw = texts[self.CYCLE]
+        cycle = " ".join(cycle_raw.split())
+        defects: set[str] = set()
+        required = {
+            "precedence": "A future Review Cycle handover stays handover",
+            "pre-receiving side-effect boundary": "gate run",
+            "wrap-up-first preservation": "**Run `session-wrap-up` first, then this skill.**",
+            "urgent exception": "**One exception: a session that has to end now**",
+        }
+        for invariant, required_text in required.items():
+            if required_text not in handover:
+                defects.add(invariant)
+        if "admits no package, gate run, or lifecycle artifact" not in operator:
+            defects.add("operator-brief redirect")
+        if "create a package, admission, gate run, or lifecycle artifact" not in cycle:
+            defects.add("review-cycle redirect")
+        if (
+            "references/runtime-execution.md` → `## Task-class routing policy"
+            not in cycle
+        ):
+            defects.add("canonical policy citation")
+        if "This orchestrator defines no class rows" not in cycle:
+            defects.add("consumer-only declaration")
+        if re.search(r"(?im)^\|\s*Task class\s*\|", cycle_raw):
+            defects.add("consumer-only policy")
+        if cycle_raw.count("resolver") != 1:
+            defects.add("local resolver")
+        if cycle_raw.count("routing state") != 1:
+            defects.add("routing state")
+        if contains_vendor_model(cycle_raw):
+            defects.add("vendor model mapping")
+        rows = {
+            row.get("contract"): row
+            for row in fixture["briefs"]  # type: ignore[index,union-attr]
+        }
+        for contract in ("future-cycle-handover-en", "future-cycle-handover-pl"):
+            row = rows.get(contract, {})
+            if row.get("expected") != ["handover"]:
+                defects.add(f"{contract} fixture")
+        return defects
+
+    def test_each_routing_invariant_has_one_byte_restored_mutation(self) -> None:
+        probes = (
+            (
+                "text",
+                self.HANDOVER,
+                "A future Review Cycle handover stays handover",
+                "A future Review Cycle handover may be admitted",
+                "precedence",
+            ),
+            (
+                "text",
+                self.HANDOVER,
+                "gate run",
+                "gate-run",
+                "pre-receiving side-effect boundary",
+            ),
+            (
+                "text",
+                self.HANDOVER,
+                "**Run `session-wrap-up` first, then this skill.**",
+                "**Run this skill first.**",
+                "wrap-up-first preservation",
+            ),
+            (
+                "text",
+                self.HANDOVER,
+                "**One exception: a session that has to end now**",
+                "**No exception applies**",
+                "urgent exception",
+            ),
+            (
+                "text",
+                self.OPERATOR,
+                "it admits no package, gate run, or\nlifecycle artifact",
+                "it admits no package, gate-run, or\nlifecycle artifact",
+                "operator-brief redirect",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "create a package, admission, gate run, or lifecycle artifact",
+                "create a package, admission, gate-run, or lifecycle artifact",
+                "review-cycle redirect",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "references/runtime-execution.md` → `## Task-class routing\npolicy",
+                "references/runtime-execution.md` → `## Runtime notes",
+                "canonical policy citation",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "This orchestrator defines no class rows",
+                "This orchestrator defines class rows",
+                "consumer-only declaration",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "## Input",
+                "| Task class | local copy |\n|---|---|\n| planning | local |\n\n## Input",
+                "consumer-only policy",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "## The four pipelines",
+                "A local resolver selects the route.\n\n## The four pipelines",
+                "local resolver",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "## Termination",
+                "Codex uses Luna for route selection.\n\n## Termination",
+                "vendor model mapping",
+            ),
+            (
+                "text",
+                self.CYCLE,
+                "## Operator gates — the loop stops and asks; it never decides",
+                "Persist routing state before execution.\n\n"
+                "## Operator gates — the loop stops and asks; it never decides",
+                "routing state",
+            ),
+        )
+        loci = {(kind, path, old) for kind, path, old, _, _ in probes}
+        self.assertEqual(
+            len(loci), len(probes), "routing probes share a mutation locus"
+        )
+        originals = {
+            path: path.read_text(encoding="utf-8") for _, path, _, _, _ in probes
+        }
+        fixture = json.loads(self.FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(self.defects(originals, fixture), set())
+
+        for _, path, old, new, invariant in probes:
+            with self.subTest(invariant=invariant):
+                original = originals[path]
+                mutated = original.replace(old, new, 1)
+                self.assertNotEqual(mutated, original)
+                probed = dict(originals)
+                probed[path] = mutated
+                self.assertEqual(self.defects(probed, fixture), {invariant})
+                self.assertIn(
+                    old, path.read_text(encoding="utf-8"), "byte-restored probe"
+                )
+
+        for contract in ("future-cycle-handover-en", "future-cycle-handover-pl"):
+            with self.subTest(contract=contract):
+                probed_fixture = json.loads(json.dumps(fixture))
+                row = next(
+                    row
+                    for row in probed_fixture["briefs"]
+                    if row.get("contract") == contract
+                )
+                row["expected"] = ["review-cycle"]
+                self.assertEqual(
+                    self.defects(originals, probed_fixture), {f"{contract} fixture"}
+                )
+        self.assertEqual(
+            self.defects(originals, fixture), set(), "byte-restored probes"
         )
 
 

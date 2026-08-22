@@ -1138,5 +1138,154 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                     getattr(case, method_name)()
 
 
+class HandoverExclusionContractTests(unittest.TestCase):
+    """IMPL-07: precedence is insufficient unless it also prevents side effects."""
+
+    BOUNDARY = "## Future Review Cycle handover boundary"
+    FORBIDDEN = (
+        "specification",
+        "operator source",
+        "implementation guide",
+        "Goal",
+        "parent cycle",
+        "decision report",
+        "admission",
+        "gate run",
+        "any lifecycle side effect",
+    )
+
+    def handover_text(self) -> str:
+        return read(ROOT / "handover" / "SKILL.md")
+
+    def defects(self, texts: dict[Path, str]) -> set[str]:
+        handover = texts[ROOT / "handover" / "SKILL.md"]
+        operator = normalized(texts[OPERATOR_BRIEF_PATH])
+        cycle = normalized(texts[SKILL_PATH])
+        defects: set[str] = set()
+        boundary = handover.split(self.BOUNDARY, 1)
+        if len(boundary) != 2:
+            defects.add("handover boundary")
+        else:
+            text = normalized(boundary[1].split("## Step 1", 1)[0])
+            if not all(item in text for item in self.FORBIDDEN):
+                defects.add("handover boundary")
+        if not all(
+            token in operator
+            for token in (
+                "Future Review Cycle handover",
+                "`handover`",
+                "creates no specification or source",
+                "admits no package, gate run, or lifecycle artifact",
+            )
+        ):
+            defects.add("operator-brief redirect")
+        if not all(
+            token in cycle
+            for token in (
+                "Future Review Cycle handover",
+                "`handover`",
+                "create a package, admission, gate run, or lifecycle artifact",
+            )
+        ):
+            defects.add("review-cycle redirect")
+        return defects
+
+    def test_future_cycle_handover_refuses_every_pre_receiving_side_effect(
+        self,
+    ) -> None:
+        texts = {
+            ROOT / "handover" / "SKILL.md": self.handover_text(),
+            OPERATOR_BRIEF_PATH: read(OPERATOR_BRIEF_PATH),
+            SKILL_PATH: read(SKILL_PATH),
+        }
+        self.assertEqual(self.defects(texts), set())
+        text = texts[ROOT / "handover" / "SKILL.md"]
+        self.assertIn(self.BOUNDARY, text)
+        boundary = normalized(text.split(self.BOUNDARY, 1)[1].split("## Step 1", 1)[0])
+        self.assertIn("Before that session begins", boundary)
+        self.assertIn("cannot create", boundary)
+        for redirect in (OPERATOR_BRIEF_PATH, SKILL_PATH):
+            with self.subTest(redirect=redirect.name):
+                self.assertIn("Future Review Cycle handover", read(redirect))
+                self.assertIn("`handover`", read(redirect))
+        for item in self.FORBIDDEN:
+            with self.subTest(item=item):
+                self.assertIn(item, boundary)
+
+    def test_one_byte_restored_boundary_mutation_reddens_without_changing_precedence(
+        self,
+    ) -> None:
+        originals = {
+            ROOT / "handover" / "SKILL.md": self.handover_text(),
+            OPERATOR_BRIEF_PATH: read(OPERATOR_BRIEF_PATH),
+            SKILL_PATH: read(SKILL_PATH),
+        }
+        probes = (
+            (ROOT / "handover" / "SKILL.md", "handover boundary"),
+            (OPERATOR_BRIEF_PATH, "operator-brief redirect"),
+            (SKILL_PATH, "review-cycle redirect"),
+        )
+        for path, expected in probes:
+            with self.subTest(path=path.name):
+                mutated = dict(originals)
+                mutated[path] = mutated[path].replace("gate run", "gate-run", 1)
+                self.assertNotEqual(mutated[path], originals[path])
+                self.assertEqual(self.defects(mutated), {expected})
+        self.assertEqual(
+            self.defects(originals), set(), "byte-restored exclusion probes"
+        )
+
+
+class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
+    """IMPL-07: Review Cycle points to the policy owner and does not recreate one."""
+
+    POLICY = "references/runtime-execution.md` → `## Task-class routing\npolicy"
+    CONSUMER = (
+        "This orchestrator defines no class rows,\nresolver, fallback/escalation, "
+        "vendor/model matrix, or routing state."
+    )
+
+    def defects(self, text: str) -> set[str]:
+        defects: set[str] = set()
+        if self.POLICY not in text:
+            defects.add("canonical policy citation")
+        if self.CONSUMER not in text:
+            defects.add("consumer-only declaration")
+        if re.search(
+            r"(?im)^\|\s*(?:Task class|planning|implementation|mechanical evidence "
+            r"gathering|semantic review|independent verification|outcome measurement|"
+            r"synthesis/integration|gates)\s*\|",
+            text,
+        ):
+            defects.add("copied task-class matrix")
+        if text.count("resolver") != 1 or text.count("vendor/model matrix") != 1:
+            defects.add("local resolver or vendor matrix")
+        if contains_vendor_model(text):
+            defects.add("vendor model mapping")
+        return defects
+
+    def test_review_cycle_consumes_the_single_runtime_policy_home(self) -> None:
+        text = read(SKILL_PATH)
+        self.assertEqual(self.defects(text), set())
+
+    def test_one_byte_restored_consumer_mutation_reddens_without_changing_policy_citation(
+        self,
+    ) -> None:
+        original = read(SKILL_PATH)
+        mutated = original.replace(
+            "## Input",
+            "| Task class | Minimum route, authority, capability |\n"
+            "|---|---|\n"
+            "| planning | local copy |\n\n"
+            "## Input",
+            1,
+        )
+        self.assertNotEqual(mutated, original)
+        self.assertEqual(self.defects(mutated), {"copied task-class matrix"})
+        self.assertEqual(
+            self.defects(read(SKILL_PATH)), set(), "byte-restored consumer probe"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

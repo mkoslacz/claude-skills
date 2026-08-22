@@ -7025,5 +7025,82 @@ class StableWorkerProtocolTests(unittest.TestCase):
                 self.assertNotIn(forbidden, self.start)
 
 
+class HandoverIntentPrecedenceTests(unittest.TestCase):
+    """IMPL-07: a future-cycle prompt remains a handover, before any intake exists."""
+
+    FUTURE_ROWS = {
+        "future-cycle-handover-en": "Give me a handover prompt for a future Review Cycle",
+        "future-cycle-handover-pl": (
+            "Przygotuj prompt do przekazania pracy dla przyszłego Review Cycle."
+        ),
+    }
+    PRECEDENCE = "A future Review Cycle handover stays handover"
+    WRAP_UP = "**Run `session-wrap-up` first, then this skill.**"
+    URGENT = "**One exception: a session that has to end now**"
+
+    def setUp(self) -> None:
+        self.fixture = load_fixture("routing-briefs.json")
+        self.handover = read(skill_files()["handover"])
+        self.corpus = {
+            skill: tokens(frontmatter_description(read(path)))
+            for skill, path in skill_files().items()
+        }
+
+    def defects(self, fixture: dict[str, Any], handover: str) -> set[str]:
+        rows = {
+            row.get("contract"): row
+            for row in fixture["briefs"]
+            if row.get("contract") in self.FUTURE_ROWS
+        }
+        defects: set[str] = set()
+        for contract, brief in self.FUTURE_ROWS.items():
+            row = rows.get(contract, {})
+            if row.get("brief") != brief or row.get("expected") != ["handover"]:
+                defects.add(f"{contract} fixture")
+            elif rank_skills(brief, self.corpus)[0][0] != "handover":
+                defects.add(f"{contract} live ranking")
+        for name, required in (
+            ("precedence", self.PRECEDENCE),
+            ("wrap-up-first", self.WRAP_UP),
+            ("urgent exception", self.URGENT),
+        ):
+            if required not in handover:
+                defects.add(name)
+        return defects
+
+    def test_exact_future_cycle_collision_rows_have_handover_as_sole_owner(
+        self,
+    ) -> None:
+        self.assertEqual(self.defects(self.fixture, self.handover), set())
+
+    def test_precedence_and_wrap_up_exception_are_separate_load_bearing_rules(
+        self,
+    ) -> None:
+        probes: list[tuple[str, str, str]] = [
+            ("precedence", self.PRECEDENCE, "future-cycle handover may admit"),
+            ("wrap-up-first", self.WRAP_UP, "**Run this skill first.**"),
+            ("urgent exception", self.URGENT, "**No exception applies**"),
+        ]
+        for expected, old, new in probes:
+            with self.subTest(invariant=expected):
+                mutated = self.handover.replace(old, new, 1)
+                self.assertNotEqual(mutated, self.handover)
+                self.assertEqual(self.defects(self.fixture, mutated), {expected})
+
+        for contract in self.FUTURE_ROWS:
+            with self.subTest(contract=contract):
+                fixture = json.loads(json.dumps(self.fixture))
+                row = next(
+                    row for row in fixture["briefs"] if row.get("contract") == contract
+                )
+                row["expected"] = ["review-cycle"]
+                self.assertEqual(
+                    self.defects(fixture, self.handover), {f"{contract} fixture"}
+                )
+        self.assertEqual(
+            self.defects(self.fixture, self.handover), set(), "byte-restored probes"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

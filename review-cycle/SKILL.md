@@ -44,6 +44,13 @@ lifecycle decision; pre-package intake gates and runtime-resolution questions re
 prerequisites owned by their cited references, while an unavailable independent executor ends
 `BLOCKED`. The longer review-to-re-audit route still needs explicit current-turn opt-in.
 
+**Future Review Cycle handover:** a request for a handover prompt belongs to `handover`; do not
+create a package, admission, gate run, or lifecycle artifact before the receiving session begins.
+
+When resolving execution, consume `references/runtime-execution.md` → `## Task-class routing
+policy` for the route, authority, and capability. This orchestrator defines no class rows,
+resolver, fallback/escalation, vendor/model matrix, or routing state.
+
 ## Input
 
 | Argument | Values | Default | Notes |

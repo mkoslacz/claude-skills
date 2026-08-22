@@ -30,6 +30,11 @@ Two things belong to this skill and to nothing else: a **specification the opera
 change**, and a **labelled expansion** that separates what was asked for from what is proposed.
 Everything the operator finally accepts leaves here as one ordinary source report.
 
+**Future Review Cycle handover:** a request for a handover prompt for a future Review Cycle belongs
+to `handover`, not to specification authoring. This skill creates no specification or source before
+the receiving session has begun and independently chosen intake; it admits no package, gate run, or
+lifecycle artifact.
+
 ## The specification is not a lifecycle artifact
 
 Write it to `docs/specs/{short-scope}-YYYYMMDD-HHMM.md`.

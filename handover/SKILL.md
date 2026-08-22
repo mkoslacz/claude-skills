@@ -9,8 +9,9 @@ description: >
   Trigger for "handover", "hand this over", "hand off the work", "park the WIP", "WIP branch",
   "continue this on another machine", "continue on my laptop", "prompt for the next session",
   "przekaż pracę", "przekazanie pracy", "kontynuuj na drugiej maszynie", "odłóż niedokończone na
-  branch". It commits nothing finished and writes no memory or CLAUDE.md — `session-wrap-up` owns
-  that half and runs first.
+  branch", "Handover prompt for a future Review Cycle", "Przygotuj prompt do przekazania pracy
+  dla przyszłego Review Cycle". A future Review Cycle handover stays handover: it commits nothing
+  finished and writes no memory or CLAUDE.md — `session-wrap-up` owns that half and runs first.
 ---
 
 # Handover — park the WIP, hand the session on
@@ -50,6 +51,15 @@ that the wrap-up did not run, so CLAUDE.md and memory are one session stale.
 This skill writes no CLAUDE.md, no memory, no vault note, no allowlist entry and no lifecycle
 artifact. Nothing here repeats a wrap-up phase. `brain-memory`'s second-machine prompt is a
 different thing again — it bootstraps the shared memory on a new host, not the work.
+
+## Future Review Cycle handover boundary
+
+A request for a handover prompt for a future Review Cycle belongs here, before the receiving
+session exists. This route emits the handover only. Before that session begins, it cannot create a
+specification, operator source, implementation guide, Goal, parent cycle, decision report,
+admission, gate run, or any lifecycle side effect. The receiving session may independently choose
+an intake or delivery route after it receives the prompt; this handover neither starts nor decides
+that later work.
 
 ## Step 1 — Read the ground
 
