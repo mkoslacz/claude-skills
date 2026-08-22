@@ -96,6 +96,98 @@ class ReviewRoutePlanTests(unittest.TestCase):
             result["route"] = route
         return result
 
+    def accounting_candidate_payload(
+        self,
+        consumer: str,
+        sources: list[dict[str, object]],
+        *,
+        full_prefix_bytes_per_brief: int = 0,
+        control_assignments: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Build one consumer's bound candidate receipt input."""
+
+        paths: list[str] = []
+        for source in sources:
+            path = source["path"]
+            self.assertIsInstance(path, str)
+            paths.append(path)
+        controls = (
+            control_assignments if control_assignments is not None else [planner.FULL]
+        )
+        payload = self.payload(
+            consumer=consumer,
+            route=planner.CONSUMER_ROUTES[consumer][1],
+            sources=sources,
+            expected_paths=sorted(paths),
+        )
+        payload["delivery"] = {
+            "full_prefix_bytes_per_brief": full_prefix_bytes_per_brief,
+            "control_routes": [
+                {"path": path, "assignments": list(controls)} for path in sorted(paths)
+            ],
+        }
+        return payload
+
+    def latest_candidate_payload(
+        self,
+        sources: list[dict[str, object]],
+        *,
+        full_prefix_bytes_per_brief: int = 0,
+        control_assignments: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Build the latest candidate's closed input without aggregate bytes."""
+
+        return self.accounting_candidate_payload(
+            "latest",
+            sources,
+            full_prefix_bytes_per_brief=full_prefix_bytes_per_brief,
+            control_assignments=control_assignments,
+        )
+
+    def positive_latest_candidate_payload(self) -> dict[str, object]:
+        """Make real route savings larger than the planner's exact stdout cost."""
+
+        return self.positive_payback_candidate_payload("latest")
+
+    def positive_redo_candidate_payload(self) -> dict[str, object]:
+        """Build the redo receipt only when its actual delivery is cheaper."""
+
+        return self.positive_payback_candidate_payload("redo")
+
+    def positive_payback_candidate_payload(self, consumer: str) -> dict[str, object]:
+        """Make real source-byte savings larger than planner accounting overhead."""
+
+        self.write("src/safe.py", "S" * 10_000)
+        self.write("src/unknown.py", "U" * 10_000)
+        return self.accounting_candidate_payload(
+            consumer,
+            [
+                self.source("src/safe.py", assignments=["C3"]),
+                self.source("src/unknown.py", assignments=["C4"]),
+                self.source("config/secrets.yml", "sensitive", ["C3"]),
+            ],
+            full_prefix_bytes_per_brief=97,
+        )
+
+    def canonical_briefs(self, result: dict[str, object]) -> list[dict[str, object]]:
+        """Assert the output's one-per-cluster worker plan is closed and sorted."""
+
+        raw_routes = result["routes"]
+        self.assertIsInstance(raw_routes, list)
+        routes = [row for row in raw_routes if isinstance(row, dict)]
+        self.assertEqual(len(routes), len(raw_routes))
+        expected: list[dict[str, object]] = []
+        for cluster in planner.CLUSTERS:
+            sources = [
+                {"path": row["path"], "sha256": row["sha256"]}
+                for row in routes
+                if cluster in row["clusters"]
+            ]
+            if sources:
+                expected.append({"cluster": cluster, "sources": sources})
+        self.assertEqual(result["briefs"], expected)
+        return expected
+
     def full_rows(
         self, result: dict[str, object], expected_paths: tuple[str, ...]
     ) -> list[dict[str, object]]:
@@ -110,6 +202,7 @@ class ReviewRoutePlanTests(unittest.TestCase):
             self.assertIsInstance(row["path"], str)
             paths.append(row["path"])
         self.assertEqual(paths, sorted(set(expected_paths)))
+        self.canonical_briefs(result)
         return typed
 
     def test_candidate_routes_only_covered_rows_and_keeps_full_reopen_access(
@@ -144,6 +237,7 @@ class ReviewRoutePlanTests(unittest.TestCase):
         self.assertEqual(
             set(result),
             {
+                "briefs",
                 "consumer",
                 "decision",
                 "expected_head",
@@ -159,6 +253,8 @@ class ReviewRoutePlanTests(unittest.TestCase):
         )
         self.assertEqual(set(reopen), {"bytes", "paths"})
         self.assertEqual(set(result["route_bytes"]), set(planner.CLUSTERS))
+        briefs = self.canonical_briefs(result)
+        self.assertEqual([brief["cluster"] for brief in briefs], list(planner.CLUSTERS))
         for row in result["routes"]:
             self.assertEqual(set(row), {"byte_count", "clusters", "path", "sha256"})
         for prohibited in (
@@ -185,7 +281,511 @@ class ReviewRoutePlanTests(unittest.TestCase):
             result["selected_route"], planner.CONSUMER_ROUTES["extended"][0]
         )
         self.assertEqual(result["reasons"], [])
+        self.assertNotIn("delivery_bytes", result)
+        self.assertNotIn("delivery_input", result)
+        self.assertNotIn("delivery_input_sha256", result)
         self.full_rows(result, self.DEFAULT_PATHS)
+
+    def test_all_consumers_use_only_their_closed_route_pairs(self) -> None:
+        for consumer in planner.CLOSED_CONSUMER_ROUTES:
+            with self.subTest(consumer=consumer):
+                control, candidate = planner.CONSUMER_ROUTES[consumer]
+                candidate_payload = (
+                    self.positive_latest_candidate_payload()
+                    if consumer == "latest"
+                    else self.positive_redo_candidate_payload()
+                    if consumer == "redo"
+                    else self.payload(consumer=consumer, route=candidate)
+                )
+                expected_paths_raw = candidate_payload["expected_paths"]
+                self.assertIsInstance(expected_paths_raw, list)
+                expected_paths = tuple(expected_paths_raw)
+                candidate_result = planner.build_route_plan(
+                    self.root, candidate_payload
+                )
+                self.assertEqual(candidate_result["decision"], "routed")
+                self.assertEqual(candidate_result["requested_route"], candidate)
+                self.assertEqual(candidate_result["selected_route"], candidate)
+
+                control_payload = copy.deepcopy(candidate_payload)
+                control_payload.pop("route")
+                control_payload.pop("sources")
+                control_payload.pop("delivery", None)
+                control_result = planner.build_route_plan(self.root, control_payload)
+                self.assertEqual(control_result["decision"], "full")
+                self.assertEqual(control_result["requested_route"], control)
+                self.assertEqual(control_result["selected_route"], control)
+                self.full_rows(control_result, expected_paths)
+
+                for foreign_consumer, (
+                    _,
+                    foreign_candidate,
+                ) in planner.CLOSED_CONSUMER_ROUTES.items():
+                    if foreign_consumer == consumer:
+                        continue
+                    with self.subTest(
+                        consumer=consumer, foreign_consumer=foreign_consumer
+                    ):
+                        wrong_pair = copy.deepcopy(candidate_payload)
+                        wrong_pair["route"] = foreign_candidate
+                        wrong_result = planner.build_route_plan(self.root, wrong_pair)
+                        self.assertEqual(wrong_result["decision"], "full-fallback")
+                        self.assertEqual(wrong_result["selected_route"], control)
+                        self.full_rows(wrong_result, expected_paths)
+
+    def test_mutated_public_route_maps_cannot_retarget_any_candidate(self) -> None:
+        payload = self.positive_latest_candidate_payload()
+        expected_control = planner._canonical_consumer_pair("latest")
+        self.assertIsNotNone(expected_control)
+        assert expected_control is not None
+        retargeted_payload = copy.deepcopy(payload)
+        retargeted_payload["route"] = "candidate-redo-review-route-v3"
+        with patch.dict(
+            planner.CONSUMER_ROUTES,
+            {"latest": ("full-latest-review-v2", "candidate-redo-review-route-v3")},
+        ):
+            result = planner.build_route_plan(self.root, retargeted_payload)
+
+        self.assertEqual(result["decision"], "full-fallback")
+        self.assertEqual(result["selected_route"], expected_control[0])
+        self.assertIn("consumer route pairs are not closed", result["reasons"])
+
+        with (
+            patch.dict(
+                planner.CLOSED_CONSUMER_ROUTES,
+                {
+                    "latest": (
+                        "full-latest-review-v2",
+                        "candidate-redo-review-route-v3",
+                    )
+                },
+            ),
+            patch.dict(
+                planner.CONSUMER_ROUTES,
+                {
+                    "latest": (
+                        "full-latest-review-v2",
+                        "candidate-redo-review-route-v3",
+                    )
+                },
+            ),
+        ):
+            both_mutated = planner.build_route_plan(self.root, retargeted_payload)
+
+        self.assertEqual(both_mutated["decision"], "full-fallback")
+        self.assertEqual(both_mutated["selected_route"], expected_control[0])
+        self.assertIn("consumer route pairs are not closed", both_mutated["reasons"])
+
+    def test_latest_candidate_adds_c1_c2_and_uses_a_separate_full_receipt(
+        self,
+    ) -> None:
+        candidate_payload = self.positive_latest_candidate_payload()
+
+        candidate_result = planner.build_route_plan(self.root, candidate_payload)
+
+        self.assertEqual(candidate_result["decision"], "routed")
+        rows = {row["path"]: row for row in candidate_result["routes"]}
+        self.assertEqual(rows["src/safe.py"]["clusters"], ["C1", "C2", "C3"])
+        self.assertEqual(rows["src/unknown.py"]["clusters"], ["C1", "C2", "C4"])
+        self.assertEqual(rows["config/secrets.yml"]["clusters"], list(planner.CLUSTERS))
+        candidate_briefs = self.canonical_briefs(candidate_result)
+        candidate_delivery = candidate_result["delivery_bytes"]
+        self.assertEqual(
+            set(candidate_delivery),
+            {
+                "candidate",
+                "candidate_brief_count",
+                "candidate_prefix",
+                "candidate_prompt",
+                "full_prefix_bytes_per_brief",
+                "planner_stdout",
+            },
+        )
+        self.assertEqual(
+            candidate_delivery["candidate_brief_count"], len(candidate_briefs)
+        )
+        self.assertEqual(
+            candidate_delivery["candidate_prefix"],
+            candidate_delivery["full_prefix_bytes_per_brief"]
+            * candidate_delivery["candidate_brief_count"],
+        )
+        self.assertEqual(
+            candidate_delivery["candidate_prompt"],
+            sum(candidate_result["route_bytes"].values()),
+        )
+        self.assertEqual(
+            candidate_delivery["planner_stdout"],
+            len(planner.canonical_json_bytes(candidate_result)) + 1,
+        )
+        self.assertEqual(
+            candidate_delivery["candidate"],
+            candidate_delivery["candidate_prefix"]
+            + candidate_delivery["candidate_prompt"]
+            + candidate_delivery["planner_stdout"],
+        )
+
+        full_payload = copy.deepcopy(candidate_payload)
+        full_payload["route"] = planner.CONSUMER_ROUTES["latest"][0]
+        full_result = planner.build_route_plan(self.root, full_payload)
+
+        self.assertEqual(full_result["decision"], "full")
+        self.assertEqual(
+            full_result["selected_route"], planner.CONSUMER_ROUTES["latest"][0]
+        )
+        full_briefs = self.canonical_briefs(full_result)
+        full_delivery = full_result["delivery_bytes"]
+        self.assertEqual(
+            set(full_delivery),
+            {
+                "control",
+                "control_brief_count",
+                "control_prefix",
+                "control_prompt",
+                "full_prefix_bytes_per_brief",
+            },
+        )
+        self.assertEqual(full_delivery["control_brief_count"], len(full_briefs))
+        self.assertEqual(full_delivery["control_brief_count"], len(planner.CLUSTERS))
+        self.assertEqual(
+            full_delivery["control_prefix"],
+            full_delivery["full_prefix_bytes_per_brief"]
+            * full_delivery["control_brief_count"],
+        )
+        self.assertEqual(
+            full_delivery["control_prompt"], sum(full_result["route_bytes"].values())
+        )
+        self.assertEqual(
+            full_delivery["control"],
+            full_delivery["control_prefix"] + full_delivery["control_prompt"],
+        )
+        self.assertNotIn("planner_stdout", full_delivery)
+
+        expected_delivery_input = {
+            "full_prefix_bytes_per_brief": 97,
+            "control_routes": [
+                {"assignments": list(planner.CLUSTERS), "path": path}
+                for path in full_result["protected_reopen"]["paths"]
+            ],
+        }
+        self.assertEqual(candidate_result["delivery_input"], expected_delivery_input)
+        self.assertEqual(full_result["delivery_input"], expected_delivery_input)
+        expected_delivery_sha = hashlib.sha256(
+            planner.canonical_json_bytes(expected_delivery_input)
+        ).hexdigest()
+        self.assertEqual(
+            candidate_result["delivery_input_sha256"], expected_delivery_sha
+        )
+        self.assertEqual(full_result["delivery_input_sha256"], expected_delivery_sha)
+        self.assertEqual(
+            candidate_result["protected_reopen"], full_result["protected_reopen"]
+        )
+        self.assertNotEqual(
+            planner.canonical_json_bytes(candidate_result),
+            planner.canonical_json_bytes(full_result),
+        )
+        self.assertTrue(
+            planner._has_strict_latest_payback(
+                full_delivery["control"], candidate_delivery["candidate"]
+            )
+        )
+
+    def test_every_review_consumer_has_cross_bound_distinct_arm_receipts(self) -> None:
+        for consumer, (
+            control_route,
+            candidate_route,
+        ) in planner.CLOSED_CONSUMER_ROUTES.items():
+            with self.subTest(consumer=consumer):
+                candidate_payload = (
+                    self.positive_latest_candidate_payload()
+                    if consumer == "latest"
+                    else self.positive_redo_candidate_payload()
+                    if consumer == "redo"
+                    else self.accounting_candidate_payload(
+                        consumer,
+                        [
+                            self.source("src/safe.py", assignments=["C3"]),
+                            self.source("src/unknown.py", assignments=["C3"]),
+                        ],
+                        full_prefix_bytes_per_brief=23,
+                    )
+                )
+                full_payload = copy.deepcopy(candidate_payload)
+                full_payload["route"] = control_route
+
+                candidate_result = planner.build_route_plan(
+                    self.root, candidate_payload
+                )
+                full_result = planner.build_route_plan(self.root, full_payload)
+
+                self.assertEqual(candidate_result["decision"], "routed")
+                self.assertEqual(candidate_result["selected_route"], candidate_route)
+                self.assertEqual(full_result["decision"], "full")
+                self.assertEqual(full_result["selected_route"], control_route)
+                candidate_briefs = self.canonical_briefs(candidate_result)
+                full_briefs = self.canonical_briefs(full_result)
+                self.assertEqual(len(full_briefs), len(planner.CLUSTERS))
+                self.assertEqual(
+                    [brief["cluster"] for brief in full_briefs],
+                    list(planner.CLUSTERS),
+                )
+
+                candidate_delivery = candidate_result["delivery_bytes"]
+                full_delivery = full_result["delivery_bytes"]
+                self.assertEqual(
+                    set(candidate_delivery),
+                    {
+                        "candidate",
+                        "candidate_brief_count",
+                        "candidate_prefix",
+                        "candidate_prompt",
+                        "full_prefix_bytes_per_brief",
+                        "planner_stdout",
+                    },
+                )
+                self.assertEqual(
+                    set(full_delivery),
+                    {
+                        "control",
+                        "control_brief_count",
+                        "control_prefix",
+                        "control_prompt",
+                        "full_prefix_bytes_per_brief",
+                    },
+                )
+                self.assertEqual(
+                    candidate_delivery["candidate_brief_count"], len(candidate_briefs)
+                )
+                self.assertEqual(full_delivery["control_brief_count"], len(full_briefs))
+                self.assertEqual(
+                    candidate_delivery["candidate_prefix"],
+                    candidate_delivery["full_prefix_bytes_per_brief"]
+                    * candidate_delivery["candidate_brief_count"],
+                )
+                self.assertEqual(
+                    full_delivery["control_prefix"],
+                    full_delivery["full_prefix_bytes_per_brief"]
+                    * full_delivery["control_brief_count"],
+                )
+                self.assertEqual(
+                    candidate_delivery["candidate_prompt"],
+                    sum(candidate_result["route_bytes"].values()),
+                )
+                self.assertEqual(
+                    full_delivery["control_prompt"],
+                    sum(full_result["route_bytes"].values()),
+                )
+                self.assertEqual(
+                    candidate_delivery["candidate"],
+                    candidate_delivery["candidate_prefix"]
+                    + candidate_delivery["candidate_prompt"]
+                    + candidate_delivery["planner_stdout"],
+                )
+                self.assertEqual(
+                    full_delivery["control"],
+                    full_delivery["control_prefix"] + full_delivery["control_prompt"],
+                )
+                self.assertEqual(
+                    candidate_delivery["planner_stdout"],
+                    len(planner.canonical_json_bytes(candidate_result)) + 1,
+                )
+                self.assertNotIn("control", candidate_delivery)
+                self.assertNotIn("candidate", full_delivery)
+                self.assertNotIn("planner_stdout", full_delivery)
+
+                self.assertEqual(
+                    candidate_result["delivery_input"], full_result["delivery_input"]
+                )
+                self.assertEqual(
+                    candidate_result["delivery_input_sha256"],
+                    full_result["delivery_input_sha256"],
+                )
+                self.assertEqual(
+                    candidate_result["protected_reopen"],
+                    full_result["protected_reopen"],
+                )
+                candidate_inventory = [
+                    (row["path"], row["sha256"], row["byte_count"])
+                    for row in candidate_result["routes"]
+                ]
+                full_inventory = [
+                    (row["path"], row["sha256"], row["byte_count"])
+                    for row in full_result["routes"]
+                ]
+                self.assertEqual(candidate_inventory, full_inventory)
+                self.assertNotEqual(
+                    planner.canonical_json_bytes(candidate_result),
+                    planner.canonical_json_bytes(full_result),
+                )
+
+    def test_same_cluster_sources_use_one_brief_per_cluster_not_per_source(
+        self,
+    ) -> None:
+        sources = [
+            self.source("src/safe.py", assignments=["C3"]),
+            self.source("src/unknown.py", assignments=["C3"]),
+        ]
+        payload = self.latest_candidate_payload(
+            sources, full_prefix_bytes_per_brief=300
+        )
+
+        result = planner.build_route_plan(self.root, payload)
+
+        self.assertEqual(result["decision"], "full-fallback")
+        self.assertIn(
+            "not strictly lower than control delivery bytes",
+            " ".join(result["reasons"]),
+        )
+        candidate_routes = [
+            (
+                planner.LiveSource(
+                    path=str(source["path"]),
+                    sha256=str(source["sha256"]),
+                    byte_count=(self.root / str(source["path"])).stat().st_size,
+                ),
+                planner._candidate_clusters(
+                    "latest",
+                    planner.CandidateSource(
+                        path=str(source["path"]),
+                        sha256=str(source["sha256"]),
+                        classification="covered",
+                        assignments=("C3",),
+                    ),
+                ),
+            )
+            for source in sources
+        ]
+        briefs = planner._briefs(candidate_routes)
+        self.assertEqual([brief["cluster"] for brief in briefs], ["C1", "C2", "C3"])
+        self.assertEqual(
+            [len(brief["sources"]) for brief in briefs], [len(sources)] * 3
+        )
+
+    def test_redo_missing_or_nonpositive_delivery_stays_full(self) -> None:
+        sources = [
+            self.source("src/safe.py", assignments=["C3"]),
+            self.source("src/unknown.py", assignments=["C4"]),
+        ]
+        missing_delivery = self.payload(
+            consumer="redo",
+            route=planner.CONSUMER_ROUTES["redo"][1],
+            sources=sources,
+            expected_paths=["src/safe.py", "src/unknown.py"],
+        )
+        nonpositive = self.accounting_candidate_payload(
+            "redo", sources, full_prefix_bytes_per_brief=0
+        )
+
+        for label, payload, reason in (
+            ("missing delivery", missing_delivery, "delivery must be a JSON object"),
+            (
+                "nonpositive delivery",
+                nonpositive,
+                "redo candidate delivery bytes are not strictly lower",
+            ),
+        ):
+            with self.subTest(label=label):
+                result = planner.build_route_plan(self.root, payload)
+                self.assertEqual(result["decision"], "full-fallback")
+                self.assertEqual(
+                    result["selected_route"],
+                    planner._canonical_consumer_pair("redo")[0],
+                )
+                self.assertIn(reason, " ".join(result["reasons"]))
+                self.assertNotIn("delivery_bytes", result)
+                self.full_rows(result, ("src/safe.py", "src/unknown.py"))
+
+    def test_latest_one_source_bad_control_and_nonpositive_payback_stay_full(
+        self,
+    ) -> None:
+        one_source = self.latest_candidate_payload(
+            [self.source("src/safe.py", assignments=["C3"])]
+        )
+        two_small_sources = self.latest_candidate_payload(
+            [
+                self.source("src/safe.py", assignments=["C3"]),
+                self.source("src/unknown.py", assignments=["C4"]),
+            ]
+        )
+        bad_control = copy.deepcopy(two_small_sources)
+        delivery = bad_control["delivery"]
+        self.assertIsInstance(delivery, dict)
+        controls = delivery["control_routes"]
+        self.assertIsInstance(controls, list)
+        first_control = controls[0]
+        self.assertIsInstance(first_control, dict)
+        first_control["assignments"] = ["C3"]
+        missing_delivery = self.payload(
+            consumer="latest",
+            route=planner.CONSUMER_ROUTES["latest"][1],
+        )
+
+        cases = (
+            ("one source", one_source, "at least two changed sources"),
+            ("bad control", bad_control, "complete C1-C5 route"),
+            ("missing delivery", missing_delivery, "delivery must be a JSON object"),
+            (
+                "nonpositive",
+                two_small_sources,
+                "not strictly lower than control delivery bytes",
+            ),
+        )
+        for label, payload, reason in cases:
+            with self.subTest(label=label):
+                result = planner.build_route_plan(self.root, payload)
+                self.assertEqual(result["decision"], "full-fallback")
+                self.assertEqual(
+                    result["selected_route"],
+                    planner.CLOSED_CONSUMER_ROUTES["latest"][0],
+                )
+                self.assertIn(reason, " ".join(result["reasons"]))
+                expected_paths = payload["expected_paths"]
+                self.assertIsInstance(expected_paths, list)
+                self.full_rows(result, tuple(expected_paths))
+
+        self.assertFalse(planner._has_strict_latest_payback(100, 100))
+        self.assertFalse(planner._has_strict_latest_payback(99, 100))
+        self.assertTrue(planner._has_strict_latest_payback(100, 99))
+
+    def test_latest_rejects_aggregate_or_ambiguous_prefix_totals(self) -> None:
+        sources = [
+            self.source("src/safe.py", assignments=["C3"]),
+            self.source("src/unknown.py", assignments=["C4"]),
+        ]
+        aggregate_only = self.latest_candidate_payload(
+            sources, full_prefix_bytes_per_brief=31
+        )
+        aggregate_delivery = aggregate_only["delivery"]
+        self.assertIsInstance(aggregate_delivery, dict)
+        aggregate_delivery.pop("full_prefix_bytes_per_brief")
+        aggregate_delivery["full_prefix_bytes"] = (
+            31 * len(sources) * len(planner.CLUSTERS)
+        )
+
+        mismatched_total = self.latest_candidate_payload(
+            sources, full_prefix_bytes_per_brief=31
+        )
+        mismatched_delivery = mismatched_total["delivery"]
+        self.assertIsInstance(mismatched_delivery, dict)
+        mismatched_delivery["full_prefix_bytes"] = 1
+
+        ambiguous_total = self.latest_candidate_payload(
+            sources, full_prefix_bytes_per_brief=31
+        )
+        ambiguous_delivery = ambiguous_total["delivery"]
+        self.assertIsInstance(ambiguous_delivery, dict)
+        ambiguous_delivery["full_prefix_bytes"] = 31
+
+        for label, payload in (
+            ("aggregate only", aggregate_only),
+            ("mismatched aggregate", mismatched_total),
+            ("ambiguous aggregate", ambiguous_total),
+        ):
+            with self.subTest(label=label):
+                result = planner.build_route_plan(self.root, payload)
+                self.assertEqual(result["decision"], "full-fallback")
+                self.assertIn(
+                    "delivery has missing or unknown fields", result["reasons"]
+                )
 
     def test_changed_byte_or_head_mismatch_expands_every_expected_source(self) -> None:
         for label, mutate in (

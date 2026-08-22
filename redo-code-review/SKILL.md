@@ -66,6 +66,40 @@ for their exact revision. An optional economy pass may collect inventory and exa
 receives no prior audit content and emits no findings, clean/security verdict, deduplication, or
 root-cause claim.
 
+`full-redo-review-v2` remains the active default: every protected semantic worker receives the
+full current-tree source set and its canonical checklist. The only routed V3 arm is the explicit
+`candidate-redo-review-route-v3` shadow. Under that label alone, a protected caller may send the
+exact current HEAD, current-tree source inventory, digests, classifications, and assignments to
+`python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin with
+`consumer: "redo"`. The planner is routes-and-bytes evidence only; it never launches a review or
+owns a semantic result. Every planned source remains available in its original bytes to protected
+synthesis, and an unknown, ambiguous, sensitive, changed, malformed, or non-positive-payback plan
+uses `full-redo-review-v2` for every source instead.
+
+For a prospective same-commit shadow receipt, the explicit candidate requires a closed `delivery`
+input: full-prefix bytes per brief plus a complete C1--C5 control route for every source. Invoke the
+explicit full and candidate routes separately with the same bound source inventory and delivery
+input; an absent, malformed, or non-positive receipt stays full. The planner emits canonical
+non-empty cluster briefs with ordered path/digest rows, one brief per cluster rather than per
+source-cluster pair. Its full call emits only the control receipt; its candidate call emits only the
+candidate receipt with candidate planner stdout. Both expose the normalized delivery input and
+SHA-256, so B0 can bind the pair without making either V3 route a default.
+
+The coordinator may retain the opaque prior-audit path found in Step 1 only for Step 5. Before the
+fresh finding set freezes, it must omit that path and every prior-audit byte, ID, finding,
+statistic, and audited commit from route construction and every semantic worker brief. A route
+candidate therefore sees current-tree rows only; it cannot use a prior match to choose fresh
+coverage. Missing, failed, or unadmitted shadow evidence keeps `full-redo-review-v2`; no candidate
+use changes the default.
+
+`D2-REVIEW-REDO-v1` is a later same-commit controlled shadow, not a release selector. Its one
+control/candidate pair must carry its prospective B0 receipt, include covered, ambiguous, and
+sensitive current-tree sources, hold a prior-audit fixture until after the fresh freeze, and check
+an orchestrator-held seeded defect without revealing it in the worker brief. The candidate must
+preserve the frozen fresh finding and the protected comparison; a seeded miss invalidates `clean`
+and requires one fresh stronger semantic review. Only protected synthesis after the freeze may read
+the prior report and apply the complete ten-status taxonomy.
+
 **Execution strategy** — for projects with >10 source files, the pre-admission full route launches
 one protected semantic agent per canonical cluster with the full codebase source set and that
 cluster's checklist (the AI cluster records N/A when absent). Each launched agent receives:

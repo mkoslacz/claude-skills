@@ -2322,13 +2322,80 @@ def extended_route_candidate_defects(reference: str, extended: str) -> list[str]
     return defects
 
 
+def redo_route_candidate_defects(redo: str) -> list[str]:
+    """Return selector or fresh-first drift for redo's explicit V3 shadow."""
+    collapsed = " ".join(redo.split())
+    requirements = (
+        "`full-redo-review-v2` remains the active default",
+        "`candidate-redo-review-route-v3` shadow",
+        '`consumer: "redo"`',
+        "The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic result",
+        "Every planned source remains available in its original bytes to protected synthesis",
+        "unknown, ambiguous, sensitive, changed, malformed, or non-positive-payback plan uses `full-redo-review-v2` for every source instead",
+        "explicit candidate requires a closed `delivery` input",
+        "same bound source inventory and delivery input",
+        "an absent, malformed, or non-positive receipt stays full",
+        "one brief per cluster rather than per source-cluster pair",
+        "full call emits only the control receipt; its candidate call emits only the candidate receipt with candidate planner stdout",
+        "normalized delivery input and SHA-256",
+        "must omit that path and every prior-audit byte, ID, finding, statistic, and audited commit from route construction and every semantic worker brief",
+        "A route candidate therefore sees current-tree rows only",
+        "no candidate use changes the default",
+        "`D2-REVIEW-REDO-v1` is a later same-commit controlled shadow, not a release selector",
+        "control/candidate pair must carry its prospective B0 receipt",
+        "covered, ambiguous, and sensitive current-tree sources",
+        "a seeded miss invalidates `clean` and requires one fresh stronger semantic review",
+        "Only protected synthesis after the freeze may read the prior report and apply the complete ten-status taxonomy",
+    )
+    return [
+        f"redo route-plan contract lost {phrase!r}"
+        for phrase in requirements
+        if phrase not in collapsed
+    ]
+
+
+def latest_route_candidate_defects(latest: str) -> list[str]:
+    """Return selector, coverage, or payback drift for latest's V3 shadow."""
+    collapsed = " ".join(latest.split())
+    requirements = (
+        "`full-latest-review-v2` remains the active default",
+        "`candidate-latest-review-route-v3` shadow",
+        '`consumer: "latest"`',
+        "The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic result",
+        "validated plan containing at least two changed sources",
+        "strictly positive same-run delivery-byte saving",
+        "closed `delivery` input names the full-prefix bytes per brief and an exact C1--C5 control route for every changed source",
+        "canonical non-empty cluster briefs with ordered path/digest rows: one brief per cluster, never one per source-cluster pair",
+        "explicit `full-latest-review-v2` and the candidate route separately with the same bound inventory and normalized delivery input",
+        "full call emits a control-only receipt; the candidate call emits a candidate-only receipt, including its own canonical stdout",
+        "Both expose that delivery input and its SHA-256, so the B0 observer cannot substitute arms",
+        "Each receipt derives its prefix from its own brief count rather than trusting a caller-supplied aggregate",
+        "full observer command itself is coordination overhead, not control delivery",
+        "Every changed source must still receive mandatory C1 and C2 coverage plus its valid route-specific clusters",
+        "An unknown, ambiguous, or sensitive source expands to C1 through C5",
+        "complete original bytes for every changed source",
+        "A one-source scope, invalid or malformed plan, non-positive payback, missing shadow, failed shadow, or unadmitted shadow uses `full-latest-review-v2`",
+        "no candidate use changes the default",
+        "`D2-REVIEW-LATEST-v1` is a later same-commit controlled shadow, not a release selector",
+        "control/candidate pair must carry its prospective B0 receipt",
+        "a separate admitted selector-only guide would be required before any default changes",
+    )
+    return [
+        f"latest route-plan contract lost {phrase!r}"
+        for phrase in requirements
+        if phrase not in collapsed
+    ]
+
+
 class DefaultOptimizationAdmissionTests(unittest.TestCase):
-    """OP-05: the V3 routed arm is explicit evidence, not the default selector."""
+    """OP-05..07: V3 routes are explicit evidence, never default selectors."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.reference = read(REFERENCES / "review-areas.md")
         cls.extended = read(skill_files()["extended-code-review"])
+        cls.redo = read(skill_files()["redo-code-review"])
+        cls.latest = read(skill_files()["latest-changes-review"])
 
     def test_extended_routed_coverage_default_requires_admitted_shadow(self) -> None:
         self.assertEqual(
@@ -2360,6 +2427,104 @@ class DefaultOptimizationAdmissionTests(unittest.TestCase):
         for label, mutated in mutations.items():
             with self.subTest(label=label):
                 defects = extended_route_candidate_defects(self.reference, mutated)
+                self.assertTrue(defects, defects)
+
+    def test_redo_routed_coverage_default_requires_admitted_shadow(self) -> None:
+        self.assertEqual(
+            review_route_plan.CONSUMER_ROUTES["redo"],
+            ("full-redo-review-v2", "candidate-redo-review-route-v3"),
+        )
+        self.assertEqual(redo_route_candidate_defects(self.redo), [])
+
+    def test_redo_default_prior_boundary_and_seeded_escalation_are_load_bearing(
+        self,
+    ) -> None:
+        mutations = {
+            "default": self.redo.replace(
+                "`full-redo-review-v2` remains the active default",
+                "`candidate-redo-review-route-v3` remains the active default",
+                1,
+            ),
+            "prior input": self.redo.replace(
+                "from route construction and every semantic worker brief",
+                "in route construction and every semantic worker brief",
+                1,
+            ),
+            "seeded escalation": self.redo.replace(
+                "a seeded miss invalidates `clean`",
+                "a seeded miss preserves `clean`",
+                1,
+            ),
+            "receipt pairing": self.redo.replace(
+                "one brief per cluster rather than per\nsource-cluster pair",
+                "one brief per source-cluster pair",
+                1,
+            ),
+            "payback binding": self.redo.replace(
+                "an absent, malformed, or non-positive receipt stays full",
+                "an absent receipt still routes",
+                1,
+            ),
+        }
+        for label, mutated in mutations.items():
+            with self.subTest(label=label):
+                defects = redo_route_candidate_defects(mutated)
+                self.assertTrue(defects, defects)
+
+    def test_latest_routed_coverage_default_requires_admitted_shadow(self) -> None:
+        self.assertEqual(
+            review_route_plan.CONSUMER_ROUTES["latest"],
+            ("full-latest-review-v2", "candidate-latest-review-route-v3"),
+        )
+        self.assertEqual(latest_route_candidate_defects(self.latest), [])
+
+    def test_latest_minimum_scope_payback_and_coverage_are_load_bearing(self) -> None:
+        mutations = {
+            "default": self.latest.replace(
+                "`full-latest-review-v2` remains the active default",
+                "`candidate-latest-review-route-v3` remains the active default",
+                1,
+            ),
+            "minimum source count": self.latest.replace(
+                "at least two changed sources", "one changed source", 1
+            ),
+            "payback": self.latest.replace(
+                "strictly positive same-run delivery-byte saving",
+                "estimated later delivery-byte saving",
+                1,
+            ),
+            "derived bytes": self.latest.replace(
+                "rather than trusting a caller-supplied\naggregate",
+                "from a caller",
+                1,
+            ),
+            "per-brief prefix": self.latest.replace(
+                "full-prefix\nbytes per brief",
+                "one aggregate full-prefix total",
+                1,
+            ),
+            "brief multiplicity": self.latest.replace(
+                "from its own brief count",
+                "from one full-prefix count",
+                1,
+            ),
+            "independent full receipt": self.latest.replace(
+                "full call emits a\ncontrol-only receipt",
+                "candidate call emits the control receipt",
+                1,
+            ),
+            "cross binding": self.latest.replace(
+                "its SHA-256, so the B0 observer cannot substitute arms",
+                "no cross-arm binding",
+                1,
+            ),
+            "mandatory coverage": self.latest.replace(
+                "mandatory C1 and C2", "optional C1 and C2", 1
+            ),
+        }
+        for label, mutated in mutations.items():
+            with self.subTest(label=label):
+                defects = latest_route_candidate_defects(mutated)
                 self.assertTrue(defects, defects)
 
 

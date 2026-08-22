@@ -44,6 +44,28 @@ Input schema ``review-route-plan-v3``:
 ``sensitive``.  The latter three always expand that source alone to C1--C5;
 safe covered sources retain their narrow assignments.  ``FULL`` is an allowed
 assignment only by itself and expands losslessly to every cluster.
+
+Any review consumer may attach this closed ``delivery`` object to make a
+measurement receipt. It is mandatory for the explicit ``latest`` candidate:
+
+    {
+      "full_prefix_bytes_per_brief": 123,
+      "control_routes": [
+        {"path": "src/a.py", "assignments": ["FULL"]}
+      ]
+    }
+
+It names every source exactly once and makes each control source C1--C5. The
+planner always emits canonical cluster briefs, each with its ordered path and
+digest rows. With a delivery object, the explicit full route emits a control
+receipt and the candidate route emits a separate candidate receipt. Both bind
+the normalized delivery input and its SHA-256. Prefix bytes are multiplied by
+the number of actual cluster briefs, never source-times-cluster memberships.
+Only candidate planner stdout is delivery overhead and is fixed to its actual
+canonical length. Only a strict all-in candidate saving selects a latest or
+redo candidate; the latest candidate additionally needs at least two sources.
+A malformed, zero-saving, or negative-saving plan returns the complete full
+route.
 """
 
 from __future__ import annotations
@@ -67,13 +89,22 @@ CLUSTERS = ("C1", "C2", "C3", "C4", "C5")
 FULL = "FULL"
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-CONSUMER_ROUTES: dict[str, tuple[str, str]] = {
-    "extended": ("full-extended-review-v2", "candidate-extended-review-route-v3"),
-    "redo": ("full-redo-review-v2", "candidate-redo-review-route-v3"),
-    "latest": ("full-latest-review-v2", "candidate-latest-review-route-v3"),
+_CANONICAL_CONSUMER_ROUTE_PAIRS = (
+    ("extended", "full-extended-review-v2", "candidate-extended-review-route-v3"),
+    ("redo", "full-redo-review-v2", "candidate-redo-review-route-v3"),
+    ("latest", "full-latest-review-v2", "candidate-latest-review-route-v3"),
+)
+# These concrete maps remain observable for callers and mutation tests. They
+# are never the authority that selects a route; the private tuple above is.
+CLOSED_CONSUMER_ROUTES: dict[str, tuple[str, str]] = {
+    consumer: (control, candidate)
+    for consumer, control, candidate in _CANONICAL_CONSUMER_ROUTE_PAIRS
 }
+CONSUMER_ROUTES = dict(CLOSED_CONSUMER_ROUTES)
 FULL_FALLBACK_ROUTE = "full-fallback"
 CLASSIFICATIONS = frozenset({"covered", "unknown", "ambiguous", "sensitive"})
+PAYBACK_REQUIRED_CONSUMERS = frozenset({"latest", "redo"})
+MAX_DELIVERY_BYTES = (1 << 63) - 1
 
 
 class RoutePlanRefused(ValueError):
@@ -97,6 +128,14 @@ class CandidateSource:
     sha256: str
     classification: str
     assignments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReviewDelivery:
+    """Byte-pinned complete full-route delivery for a review consumer."""
+
+    full_prefix_bytes_per_brief: int
+    control_routes: tuple[tuple[str, tuple[str, ...]], ...]
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -143,6 +182,14 @@ def _sha256(value: object, label: str) -> str:
     if not SHA256_RE.fullmatch(candidate):
         raise RoutePlanRefused(f"{label} must be a lowercase SHA-256")
     return candidate
+
+
+def _byte_count(value: object, label: str) -> int:
+    if type(value) is not int or value < 0 or value > MAX_DELIVERY_BYTES:
+        raise RoutePlanRefused(
+            f"{label} must be a non-negative integer no greater than {MAX_DELIVERY_BYTES}"
+        )
+    return value
 
 
 def _safe_path(value: object, label: str) -> str:
@@ -337,23 +384,9 @@ def _candidate_sources(
             if classification not in CLASSIFICATIONS:
                 errors.append("source classification is not closed")
                 continue
-            assignments_raw = data["assignments"]
-            if not isinstance(assignments_raw, list) or not assignments_raw:
-                errors.append("source assignments must be a non-empty array")
-                continue
-            assignments = tuple(
-                _string(item, f"sources[{index}].assignments")
-                for item in assignments_raw
+            assignments = _assignments(
+                data["assignments"], f"sources[{index}].assignments"
             )
-            if len(assignments) != len(set(assignments)):
-                errors.append("source assignments contain a duplicate cluster")
-                continue
-            if any(item not in {*CLUSTERS, FULL} for item in assignments):
-                errors.append("source assignments are not closed C1-C5/FULL values")
-                continue
-            if FULL in assignments and assignments != (FULL,):
-                errors.append("FULL must be the only source assignment")
-                continue
         except RoutePlanRefused as error:
             errors.append(str(error))
             continue
@@ -369,12 +402,199 @@ def _candidate_sources(
     return result, errors
 
 
+def _assignments(value: object, label: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise RoutePlanRefused(f"{label} must be a non-empty array")
+    assignments = tuple(_string(item, label) for item in value)
+    if len(assignments) != len(set(assignments)):
+        raise RoutePlanRefused(f"{label} contains a duplicate cluster")
+    if any(item not in {*CLUSTERS, FULL} for item in assignments):
+        raise RoutePlanRefused(f"{label} is not closed C1-C5/FULL values")
+    if FULL in assignments and assignments != (FULL,):
+        raise RoutePlanRefused("FULL must be the only source assignment")
+    return assignments
+
+
+def _clusters_from_assignments(assignments: Sequence[str]) -> tuple[str, ...]:
+    if tuple(assignments) == (FULL,):
+        return CLUSTERS
+    return tuple(cluster for cluster in CLUSTERS if cluster in assignments)
+
+
+def _review_delivery(
+    value: object, expected_paths: Sequence[str]
+) -> tuple[ReviewDelivery | None, list[str]]:
+    """Validate one complete full-route receipt input without aggregate totals."""
+
+    try:
+        data = _object(value, "delivery")
+    except RoutePlanRefused as error:
+        return None, [str(error)]
+    errors: list[str] = []
+    if set(data) != {"full_prefix_bytes_per_brief", "control_routes"}:
+        errors.append("delivery has missing or unknown fields")
+    try:
+        full_prefix_bytes_per_brief = _byte_count(
+            data.get("full_prefix_bytes_per_brief"),
+            "delivery.full_prefix_bytes_per_brief",
+        )
+    except RoutePlanRefused as error:
+        full_prefix_bytes_per_brief = 0
+        errors.append(str(error))
+
+    controls_raw = data.get("control_routes")
+    controls: dict[str, tuple[str, ...]] = {}
+    expected = set(expected_paths)
+    if not isinstance(controls_raw, list):
+        errors.append("delivery.control_routes must be a JSON array")
+    else:
+        for index, raw in enumerate(controls_raw):
+            try:
+                record = _object(raw, f"delivery.control_routes[{index}]")
+                if set(record) != {"path", "assignments"}:
+                    errors.append(
+                        "delivery control route has missing or unknown fields"
+                    )
+                    continue
+                path = _safe_path(
+                    record["path"], f"delivery.control_routes[{index}].path"
+                )
+                clusters = _clusters_from_assignments(
+                    _assignments(
+                        record["assignments"],
+                        f"delivery.control_routes[{index}].assignments",
+                    )
+                )
+            except RoutePlanRefused as error:
+                errors.append(str(error))
+                continue
+            if path not in expected:
+                errors.append("delivery control route is outside expected_paths")
+                continue
+            if path in controls:
+                errors.append("delivery control routes contain a duplicate source")
+                continue
+            if clusters != CLUSTERS:
+                errors.append("delivery control route must be the complete C1-C5 route")
+                continue
+            controls[path] = clusters
+    if set(controls) != expected:
+        errors.append(
+            "delivery control routes do not cover expected_paths exactly once"
+        )
+    if errors:
+        return None, errors
+    return (
+        ReviewDelivery(
+            full_prefix_bytes_per_brief=full_prefix_bytes_per_brief,
+            control_routes=tuple(sorted(controls.items())),
+        ),
+        [],
+    )
+
+
+def _delivery_input(delivery: ReviewDelivery) -> dict[str, object]:
+    """Return the only canonical input that binds a pair of arm receipts."""
+
+    return {
+        "full_prefix_bytes_per_brief": delivery.full_prefix_bytes_per_brief,
+        "control_routes": [
+            {"assignments": list(clusters), "path": path}
+            for path, clusters in delivery.control_routes
+        ],
+    }
+
+
+def _delivery_input_sha256(delivery: ReviewDelivery) -> str:
+    """Hash the normalized, path-sorted complete full-route input."""
+
+    return hashlib.sha256(canonical_json_bytes(_delivery_input(delivery))).hexdigest()
+
+
 def _clusters_for(source: CandidateSource) -> tuple[str, ...]:
     if source.classification in {"unknown", "ambiguous", "sensitive"}:
         return CLUSTERS
-    if source.assignments == (FULL,):
-        return CLUSTERS
-    return tuple(cluster for cluster in CLUSTERS if cluster in source.assignments)
+    return _clusters_from_assignments(source.assignments)
+
+
+def _candidate_clusters(consumer: str, source: CandidateSource) -> tuple[str, ...]:
+    """Return the closed consumer's candidate clusters for one pinned source."""
+
+    clusters = _clusters_for(source)
+    if consumer != "latest" or clusters == CLUSTERS:
+        return clusters
+    return tuple(cluster for cluster in CLUSTERS if cluster in {*clusters, "C1", "C2"})
+
+
+def _canonical_consumer_routes() -> dict[str, tuple[str, str]]:
+    """Materialize a comparison map from the immutable private route tuple."""
+
+    return {
+        consumer: (control, candidate)
+        for consumer, control, candidate in _CANONICAL_CONSUMER_ROUTE_PAIRS
+    }
+
+
+def _canonical_consumer_pair(consumer: str) -> tuple[str, str] | None:
+    """Look up one pair without consulting a mutable public mapping."""
+
+    for name, control, candidate in _CANONICAL_CONSUMER_ROUTE_PAIRS:
+        if name == consumer:
+            return control, candidate
+    return None
+
+
+def _closed_consumer_routes(consumer: str) -> tuple[str, str] | None:
+    """Return a route pair only while the entire live mapping is still closed."""
+
+    canonical = _canonical_consumer_routes()
+    if canonical != CLOSED_CONSUMER_ROUTES or canonical != CONSUMER_ROUTES:
+        return None
+    return _canonical_consumer_pair(consumer)
+
+
+def _briefs(
+    routes: Sequence[tuple[LiveSource, tuple[str, ...]]],
+) -> list[dict[str, object]]:
+    """Build the closed per-cluster launch plan from route memberships.
+
+    One semantic worker receives every source in its cluster. A source present
+    in three clusters therefore contributes three prompt copies but only those
+    three cluster briefs, even when several sources share one cluster.
+    """
+
+    ordered = sorted(routes, key=lambda row: row[0].path)
+    paths: set[str] = set()
+    for source, clusters in ordered:
+        if source.path in paths:
+            raise RoutePlanRefused("brief plan contains a duplicate source")
+        paths.add(source.path)
+        if not clusters or tuple(clusters) != tuple(
+            cluster for cluster in CLUSTERS if cluster in clusters
+        ):
+            raise RoutePlanRefused("brief plan has a non-canonical cluster route")
+    return [
+        {
+            "cluster": cluster,
+            "sources": [
+                {"path": source.path, "sha256": source.sha256}
+                for source, clusters in ordered
+                if cluster in clusters
+            ],
+        }
+        for cluster in CLUSTERS
+        if any(cluster in clusters for _, clusters in ordered)
+    ]
+
+
+def _brief_metrics(
+    routes: Sequence[tuple[LiveSource, tuple[str, ...]]],
+) -> tuple[list[dict[str, object]], int]:
+    """Return the canonical launch plan and source bytes delivered to its briefs."""
+
+    briefs = _briefs(routes)
+    prompt_bytes = sum(source.byte_count * len(clusters) for source, clusters in routes)
+    return briefs, prompt_bytes
 
 
 def _payload(
@@ -388,6 +608,7 @@ def _payload(
     reasons: Sequence[str],
     routes: Sequence[tuple[LiveSource, tuple[str, ...]]],
 ) -> dict[str, Any]:
+    briefs = _briefs(routes)
     serialized_routes = [
         {
             "byte_count": source.byte_count,
@@ -404,6 +625,7 @@ def _payload(
         for cluster in CLUSTERS
     }
     return {
+        "briefs": briefs,
         "consumer": consumer,
         "decision": decision,
         "expected_head": expected_head,
@@ -421,10 +643,107 @@ def _payload(
     }
 
 
+def _has_strict_latest_payback(control_bytes: int, candidate_bytes: int) -> bool:
+    """Return whether the candidate saves a positive number of delivery bytes."""
+
+    return control_bytes > candidate_bytes
+
+
+def _control_delivery_components(
+    delivery: ReviewDelivery,
+    live_sources: Sequence[LiveSource],
+) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """Derive the full arm's per-cluster prompt and prefix components."""
+
+    controls = dict(delivery.control_routes)
+    control_routes = [(source, controls[source.path]) for source in live_sources]
+    briefs, prompt = _brief_metrics(control_routes)
+    if len(briefs) != len(CLUSTERS):
+        raise RoutePlanRefused("delivery control brief plan is not complete C1-C5")
+    brief_count = len(briefs)
+    prefix = delivery.full_prefix_bytes_per_brief * brief_count
+    return (
+        briefs,
+        {
+            "control": prefix + prompt,
+            "control_brief_count": brief_count,
+            "control_prefix": prefix,
+            "control_prompt": prompt,
+            "full_prefix_bytes_per_brief": delivery.full_prefix_bytes_per_brief,
+        },
+    )
+
+
+def _full_delivery_payload(
+    payload: dict[str, Any],
+    delivery: ReviewDelivery,
+    live_sources: Sequence[LiveSource],
+) -> dict[str, Any]:
+    """Attach a control-only full-arm receipt with no observer overhead."""
+
+    briefs, components = _control_delivery_components(delivery, live_sources)
+    if payload.get("briefs") != briefs:
+        raise RoutePlanRefused("full receipt does not bind the complete control briefs")
+    return {
+        **payload,
+        "delivery_bytes": components,
+        "delivery_input": _delivery_input(delivery),
+        "delivery_input_sha256": _delivery_input_sha256(delivery),
+    }
+
+
+def _candidate_delivery_payload(
+    payload: dict[str, Any],
+    delivery: ReviewDelivery,
+    live_sources: Sequence[LiveSource],
+    candidate_routes: Sequence[tuple[LiveSource, tuple[str, ...]]],
+) -> tuple[dict[str, Any], int, int]:
+    """Attach a candidate-only receipt, including its planner stdout fixed point.
+
+    The candidate planner's canonical stdout is part of that arm's delivery.
+    The separately invoked full receipt is a coordination observer, so it does
+    not add its own stdout to the control arm's delivered review bytes.
+    """
+
+    _, control = _control_delivery_components(delivery, live_sources)
+    briefs, candidate_prompt = _brief_metrics(candidate_routes)
+    if payload.get("briefs") != briefs:
+        raise RoutePlanRefused("candidate receipt does not bind its route briefs")
+    candidate_brief_count = len(briefs)
+    if candidate_brief_count <= 0:
+        raise RoutePlanRefused("candidate delivery has no review briefs")
+    candidate_prefix = delivery.full_prefix_bytes_per_brief * candidate_brief_count
+    delivery_input = _delivery_input(delivery)
+    delivery_input_sha256 = _delivery_input_sha256(delivery)
+    planner_stdout = 0
+    for _ in range(32):
+        candidate = candidate_prefix + candidate_prompt + planner_stdout
+        receipt = {
+            "candidate": candidate,
+            "candidate_brief_count": candidate_brief_count,
+            "candidate_prefix": candidate_prefix,
+            "candidate_prompt": candidate_prompt,
+            "full_prefix_bytes_per_brief": delivery.full_prefix_bytes_per_brief,
+            "planner_stdout": planner_stdout,
+        }
+        result = {
+            **payload,
+            "delivery_bytes": receipt,
+            "delivery_input": delivery_input,
+            "delivery_input_sha256": delivery_input_sha256,
+        }
+        observed_stdout = len(canonical_json_bytes(result)) + 1
+        if observed_stdout == planner_stdout:
+            return result, control["control"], candidate
+        planner_stdout = observed_stdout
+    raise RoutePlanRefused("candidate delivery stdout accounting did not stabilize")
+
+
 def _refused(reason: str) -> dict[str, Any]:
     """Return a non-actionable response without any untrusted path data."""
 
     return {
+        "briefs": [],
         "consumer": "refused",
         "decision": "refused",
         "expected_head": "",
@@ -481,22 +800,28 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
 
     raw_consumer = data.get("consumer")
     consumer = raw_consumer if type(raw_consumer) is str and raw_consumer else "unknown"
-    consumer_routes = CONSUMER_ROUTES.get(consumer)
+    declared_pair = _canonical_consumer_pair(consumer)
+    consumer_routes = _closed_consumer_routes(consumer)
     control_route = (
-        consumer_routes[0] if consumer_routes is not None else FULL_FALLBACK_ROUTE
+        declared_pair[0] if declared_pair is not None else FULL_FALLBACK_ROUTE
     )
     candidate_route = consumer_routes[1] if consumer_routes is not None else None
     requested_route = control_route
-    if consumer_routes is None:
+    if declared_pair is None:
         structural_errors.append("consumer is not one of extended/redo/latest")
-    if set(data) - {
+    elif consumer_routes is None:
+        structural_errors.append("consumer route pairs are not closed")
+    allowed_fields = {
         "schema",
         "expected_head",
         "expected_paths",
         "consumer",
         "route",
         "sources",
-    }:
+    }
+    if declared_pair is not None:
+        allowed_fields.add("delivery")
+    if set(data) - allowed_fields:
         structural_errors.append("input has unknown fields")
     if data.get("schema") != SCHEMA:
         structural_errors.append("input schema is not review-route-plan-v3")
@@ -505,12 +830,15 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
 
     raw_route = data.get("route")
     candidate_requested = False
+    control_requested = False
     if raw_route is None:
-        pass
+        if "delivery" in data:
+            structural_errors.append("delivery receipt requires an explicit route")
     elif type(raw_route) is not str:
         structural_errors.append("route must be a string when supplied")
     elif raw_route == control_route:
         requested_route = control_route
+        control_requested = True
     elif candidate_route is not None and raw_route == candidate_route:
         requested_route = candidate_route
         candidate_requested = True
@@ -518,7 +846,9 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
         structural_errors.append("route is not the closed route for its consumer")
 
     full_routes = [(source, CLUSTERS) for source in live_sources]
-    if not candidate_requested:
+    receipt_requested = control_requested and "delivery" in data
+    bound_input_requested = candidate_requested or receipt_requested
+    if not bound_input_requested:
         return _payload(
             consumer=consumer,
             expected_head=expected_head,
@@ -555,7 +885,19 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
         declared = sources.get(source.path)
         if declared is not None and declared.sha256 != source.sha256:
             structural_errors.append("source digest does not match its current bytes")
-    if structural_errors:
+    delivery: ReviewDelivery | None = None
+    if "delivery" in data:
+        delivery, delivery_errors = _review_delivery(
+            data.get("delivery"), expected_paths
+        )
+        structural_errors.extend(delivery_errors)
+    elif consumer in PAYBACK_REQUIRED_CONSUMERS and candidate_requested:
+        structural_errors.append("delivery must be a JSON object")
+    if candidate_requested and consumer == "latest" and len(expected_paths) < 2:
+        structural_errors.append(
+            "latest candidate requires at least two changed sources"
+        )
+    if structural_errors or (receipt_requested and delivery is None):
         return _payload(
             consumer=consumer,
             expected_head=expected_head,
@@ -567,8 +909,50 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
             routes=full_routes,
         )
 
-    routes = [(source, _clusters_for(sources[source.path])) for source in live_sources]
-    return _payload(
+    if receipt_requested:
+        if delivery is None:
+            return _payload(
+                consumer=consumer,
+                expected_head=expected_head,
+                observed_head=observed_head,
+                requested_route=requested_route,
+                selected_route=control_route,
+                decision="full-fallback",
+                reasons=("delivery receipt is unavailable",),
+                routes=full_routes,
+            )
+        try:
+            return _full_delivery_payload(
+                _payload(
+                    consumer=consumer,
+                    expected_head=expected_head,
+                    observed_head=observed_head,
+                    requested_route=requested_route,
+                    selected_route=control_route,
+                    decision="full",
+                    reasons=(),
+                    routes=full_routes,
+                ),
+                delivery,
+                live_sources,
+            )
+        except RoutePlanRefused as error:
+            return _payload(
+                consumer=consumer,
+                expected_head=expected_head,
+                observed_head=observed_head,
+                requested_route=requested_route,
+                selected_route=control_route,
+                decision="full-fallback",
+                reasons=(str(error),),
+                routes=full_routes,
+            )
+
+    routes = [
+        (source, _candidate_clusters(consumer, sources[source.path]))
+        for source in live_sources
+    ]
+    candidate_payload = _payload(
         consumer=consumer,
         expected_head=expected_head,
         observed_head=observed_head,
@@ -578,6 +962,44 @@ def build_route_plan(root: Path, incoming: object) -> dict[str, Any]:
         reasons=(),
         routes=routes,
     )
+    if delivery is not None:
+        try:
+            candidate_payload, control_bytes, candidate_bytes = (
+                _candidate_delivery_payload(
+                    candidate_payload,
+                    delivery,
+                    live_sources,
+                    routes,
+                )
+            )
+        except RoutePlanRefused as error:
+            return _payload(
+                consumer=consumer,
+                expected_head=expected_head,
+                observed_head=observed_head,
+                requested_route=requested_route,
+                selected_route=control_route,
+                decision="full-fallback",
+                reasons=(str(error),),
+                routes=full_routes,
+            )
+        if consumer in PAYBACK_REQUIRED_CONSUMERS and not _has_strict_latest_payback(
+            control_bytes, candidate_bytes
+        ):
+            return _payload(
+                consumer=consumer,
+                expected_head=expected_head,
+                observed_head=observed_head,
+                requested_route=requested_route,
+                selected_route=control_route,
+                decision="full-fallback",
+                reasons=(
+                    f"{consumer} candidate delivery bytes are not strictly lower than control delivery bytes",
+                ),
+                routes=full_routes,
+            )
+        return candidate_payload
+    return candidate_payload
 
 
 def _parser() -> argparse.ArgumentParser:

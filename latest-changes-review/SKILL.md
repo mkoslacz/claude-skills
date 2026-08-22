@@ -110,6 +110,37 @@ protocol-plus-evidence cost does not show a same-run saving. Candidate routed co
 as a same-commit controlled shadow; missing/failed shadow keeps this route, and only prospective
 admission for that revision may replace it later.
 
+`full-latest-review-v2` remains the active default: it gives every changed source the complete
+relevant-area route from the table and the always-included areas. The only routed V3 arm is the
+explicit `candidate-latest-review-route-v3` shadow. Under that label alone, a protected caller may
+send the exact current HEAD, complete changed-source inventory, digests, classifications, and
+assignments to `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>`
+on stdin with `consumer: "latest"`. The planner is routes-and-bytes evidence only; it never
+launches a review or owns a semantic result.
+
+The candidate is eligible only for a validated plan containing at least two changed sources and a
+strictly positive same-run delivery-byte saving. Its closed `delivery` input names the full-prefix
+bytes per brief and an exact C1--C5 control route for every changed source. The planner emits
+canonical non-empty cluster briefs with ordered path/digest rows: one brief per cluster, never one
+per source-cluster pair. A measurement calls explicit `full-latest-review-v2` and the candidate
+route separately with the same bound inventory and normalized delivery input. The full call emits a
+control-only receipt; the candidate call emits a candidate-only receipt, including its own canonical
+stdout. Both expose that delivery input and its SHA-256, so the B0 observer cannot substitute arms.
+Each receipt derives its prefix from its own brief count rather than trusting a caller-supplied
+aggregate; the full observer command itself is coordination overhead, not control delivery. Equality
+is not a saving. Every changed source must still receive mandatory C1 and C2 coverage plus its valid
+route-specific clusters. An unknown, ambiguous, or sensitive source expands to C1 through C5, while
+the protected reviewer keeps the complete original bytes for every changed source. A one-source
+scope, invalid or malformed plan, non-positive payback, missing shadow, failed shadow, or unadmitted
+shadow uses `full-latest-review-v2`; no candidate use changes the default.
+
+`D2-REVIEW-LATEST-v1` is a later same-commit controlled shadow, not a release selector. Its one
+control/candidate pair must carry its prospective B0 receipt, include safely covered and unsafe
+changed sources, bind the exact delivery-byte calculation, and require protected synthesis to
+preserve all semantic results. The candidate never hides a source or creates a
+clean/security/root-cause conclusion; a separate admitted selector-only guide would be required
+before any default changes.
+
 ### Step 4: Quality gates (opt-in)
 
 **Only run if** the diff touches ≤3 files AND quality scripts exist (see `references/quality-feedback-loop.md` > How to Detect Quality Scripts). Mutation testing on 1-3 files is fast; on 10+ files it dominates the review time. For larger diffs, skip — full quality gates run during `/start-impl` and `/impl-verify`.
