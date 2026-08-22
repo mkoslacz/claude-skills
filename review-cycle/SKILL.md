@@ -144,9 +144,11 @@ very repair made for a `partial` one.
 
 ### Verification gate reuse
 
-For whole-block reuse, apply `impl-verify/SKILL.md` → `### Whole-block evidence reuse`; it is the
-sole permission and fail-closed evidence contract. Every verifier still stages only its own report
-and independently runs its report-staged Markdown-reader gate.
+If a verifier is offered whole-block evidence for reuse, apply
+`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; it is the sole
+detailed contract. A protected verifier admits only
+a current-batch complete pre-report log after recomputing every binding fact. Every verifier still
+stages only its own report and independently runs its report-staged Markdown-reader gate.
 
 For Node, apply `references/review-lifecycle.md` → `### Node gate carry-forward`: carry the prior
 deterministic-local-command results only when that section admits them. Its live/setup,
@@ -322,7 +324,10 @@ legitimate guide, not just a wasteful one.
 6. Save `docs/impl-guides/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`, embedding that same condition,
    never a second one. `plan-only` prints the package and stops before `/start-impl`.
 7. `run` activates Goal or drives phases directly through outcome and IV/EFF work. Stop only at a
-   terminator; print every snapshot and write the terminal ledger.
+   terminator. Persist every complete snapshot in its authoritative report; return only the
+   eight-field compact projection after staged-role check, commit, and digest. At the terminator,
+   write the accumulated full ledger exactly once before the protected owner mints its frozen v1
+   attestation.
 
 ## Cycle plan format
 
@@ -360,10 +365,13 @@ Each row uses `{PROFILE}`: empty for `default`, exact ` --runtime-profile promot
 planner is vendor-neutral. Row 5's `{floor}` maps a non-native vocabulary via
 `references/severity-mapping.md` when present.
 
-A `Fresh session: yes` row is executed by a launched **no-history** agent receiving only its
-exact invocation and paths, `references/untrusted-content.md`, and a ban on passing
-implementation reasoning; `references/goal-loop.md` owns that contract. Where no independent
-executor exists the run ends `BLOCKED`, never inline.
+A `Fresh session: yes` row is executed by a launched **no-history** agent. Its generated brief
+begins with the validated exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py
+full-prefix --toolkit-root <resolved-toolkit>` and therefore carries the canonical recovery sentence
+verbatim. Its semantic tail contains only the exact invocation and paths,
+`references/untrusted-content.md`, and a ban on implementation reasoning;
+`references/goal-loop.md` owns that contract. Where no independent executor exists the run ends
+`BLOCKED`, never inline.
 
 For a convergent dirty card, skip only re-planning: repair on the same guide, emit a newer exact
 implementation report, then run the gate-appropriate verification — Goal and direct drivers agree.
@@ -387,9 +395,12 @@ cumulative clean and consumes no round; an IV/EFF row 1 only prepares its later 
 | invocation interface | open — every named interface card is independently verified, phase tests green |
 
 ## Delivery phase snapshot
-{When the phase machine dispatches, print every exact pointer: pending implementation admission,
-ordered queue, global `O(n)`/`left(n)`/`entered(n)`, target subset, and per-entering-ref
-subject/cycle/cost, per `references/prototype-delivery-phase-machine.md`. `delivery_round` is one
+{When the phase machine dispatches, persist every exact pointer in the authoritative report/ledger:
+pending implementation admission, ordered queue, global `O(n)`/`left(n)`/`entered(n)`, target
+subset, and per-entering-ref subject/cycle/cost, per
+`references/prototype-delivery-phase-machine.md`. After staged-role check, commit, and digest, chat
+returns only the exact eight-field compact projection from `references/review-lifecycle.md`.
+`delivery_round` is one
 `/start-impl` → fresh independent verify attempt — never a guide, wave, workstream, phase, outcome,
 or `O(n)` observation.}
 
@@ -435,21 +446,24 @@ and outcome sessions = `{total}`. For either change entry, write the first resol
 the pre-implementation checkpoint for every dirty repair or later IV/EFF guide rather than inventing
 agent counts.
 
-## Iteration ledger — one row per open-set observation, printed into the reply as it runs
+## Iteration ledger — one row per open-set observation, accumulated for one terminal artifact
 `Iter` is the `O(n)` observation, never the delivery-round counter.
 | Iter | Delivery round | Phase | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 
 ```
 
-The ledger is printed into the reply on every observation: a goal-loop evaluator reads the
-transcript and cannot see a file it was never shown. It is never appended to this plan file — the
-plan is a committed lifecycle artifact and the immutability guard forbids rewriting one, so an
-instruction to append to it could never be carried out. When the loop reaches a terminator (floor
-met, stall, bound, or gate), write the accumulated rows once to a new, separate ledger artifact,
+The ledger is accumulated in memory while every observation's complete evidence remains in its
+authoritative immutable report; it is not duplicated into each reply. It is never appended to this
+plan file. The plan is a committed lifecycle artifact and the immutability guard forbids rewriting
+one. When the loop reaches a terminator (floor met, stall, bound, or gate), write the accumulated
+rows exactly once to a new, separate ledger artifact,
 `docs/impl-guides/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
 this repository's repeatable-artifact convention, never a day stamp, and itself never appended to
-again.
+again. Stage-role check, commit, and digest that full artifact before the protected phase owner mints
+the frozen v1 terminal attestation. The direct driver calls `terminal_goal_handoff` with the sealed
+expected object and observed marker; only its reserved matched line joins the compact projection in
+chat. The evaluator exact-matches that line and never interprets ledger, projection, or raw marker.
 
 ## Edge cases
 

@@ -162,28 +162,10 @@ Local vault availability never implies MCP/network health.
 - Keep generated caches outside the repository when practical.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
-- The launch call is itself a tier lever, checked before every round, not assumed: a call carrying
-  a per-agent `effort` (this round's `Workflow`) resolves it per card; one without (`Agent`)
-  collapses the effort coordinate to the orchestrator's own session-wide value instead. The choice
-  is stated, never silent, and the finer call needs an explicit user opt-in to multi-agent
-  orchestration — per turn, never carried over from a previous round. An active Review Cycle `run`
-  directive supplies that opt-in in every driven turn of its bounded cycle. Emitting `plan-only` or
-  a standalone Goal package does not; a later explicit activation is a new run request and supplies
-  opt-in from that point.
-  `references/runtime-execution.md` Step 2 owns the rule.
-- `--runtime-profile promoted` is the runtime-neutral, explicit override for `standard` cards. On
-  Codex the default rung is Luna at its strongest accepted effort; the promoted rung is Terra at
-  its strongest accepted effort. The active 2026-08-15 launch API names those effort values `max`
-  and `ultra` respectively. On Claude the ordered pair is Sonnet 5 `xhigh` default → Opus 5
-  `medium` promoted. Live enumeration always wins. The guide records this global profile even when
-  it has zero standard cards; only standard card/agent projections carry the optional promoted
-  field, and cards never name a vendor model. `references/runtime-execution.md` owns the mapping.
-- A failed card is re-attempted one calibrated rung up, once. On Codex `standard/default` therefore
-  goes Luna → Terra; an explicitly promoted standard card goes Terra → high/Sol. An impossible card
-  (missing dependency, an API that does not exist) never escalates and stays terminal. On Claude,
-  `standard/default` goes Sonnet 5 `xhigh` → Opus 5 `medium`, while `standard/promoted` goes Opus 5
-  `medium` → high/Opus 5 `xhigh`; the arrow's destination is the sole retry, not an alternative.
-  `start-impl/SKILL.md` and `references/runtime-execution.md` own the ladder.
+- Runtime task-class routes, authority/capability floors, live launch-coordinate resolution,
+  profiles, workspace/recovery mechanics, retry rungs, and fail-closed fallback are owned solely by
+  `references/runtime-execution.md`. Top-level entrypoints remain neutral pointers; live adapter
+  enumeration wins, and no vendor/model/effort or retry matrix is duplicated here.
 - A Review Cycle owns one stable Goal package: exact Goal doc, First guide, Parent cycle, severity
   floor, and Start profile. The first guide and every IV/EFF/full replacement guide plus its
   implementation and verification reports copy that identity; a parent plan need not pre-name
@@ -225,11 +207,18 @@ Local vault availability never implies MCP/network health.
   tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
   can't collect it) — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-`
   alike, so both report kinds are equally a subject of `NamedModelInReportsTests`.
-- `impl-verify/SKILL.md`'s `### Whole-block evidence reuse` is the sole reuse contract: it binds a
-  current-batch, pre-report log to full output/status evidence and freshly compared canonical
-  checkout, HEAD, index, tracked-diff, and untracked state. Each report still owns its staged reader.
+- Conditional whole-block reuse is owned by
+  `references/protected-delivery-evidence.md#whole-block-evidence-reuse`: it binds exact subject
+  digests, runtime/tool/environment, terminal writers, producer route/authority and separate
+  execution/verdict ownership. Missing or partial evidence reruns the full block; it creates no
+  cache, registry, or second state store. Each report still owns its staged reader.
   Verification dispatch follows `references/runtime-execution.md` Step 3: real runtime isolation or
   serialization, never a probe checkout.
+- Durable full evidence and compact chat projection are owned by
+  `references/review-lifecycle.md#durable-evidence-and-compact-projection`; protected terminal
+  ordering and frozen v1 attestation are owned by
+  `references/prototype-delivery-phase-machine.md#frozen-v1-terminal-attestation` and its executable
+  oracle. A projection never becomes lifecycle authority.
 - `references/review-lifecycle.md`'s `### Node gate carry-forward` owns the Node split. Live setup,
   audit/policy, tests, and coverage always rerun; only fully evidenced deterministic format/lint
   results can carry. The Python whole-tree rule is unchanged.

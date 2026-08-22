@@ -209,7 +209,11 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             calls.append(argv)
             return SimpleNamespace(returncode=0)
 
-        plan, _results = dispatch.dispatch_staged(root, runner=runner)
+        plan, _results = dispatch.dispatch_staged(
+            root,
+            runner=runner,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+        )
 
         self.assertEqual(plan.evidence[0].role, finding_guard.StagedRole.SOURCE)
         self.assertEqual(
@@ -235,6 +239,8 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 str(root),
                 "--path",
                 "docs/audits/review.md",
+                "--gate-route",
+                finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
             ],
             check=False,
             capture_output=True,
@@ -244,6 +250,10 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         evidence = json.loads(result.stdout)
         self.assertEqual(evidence["disposition"], "exact")
+        self.assertEqual(
+            evidence["route"],
+            finding_guard.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
+        )
         self.assertIn("lossless", evidence["gates"])
         self.assertNotIn("argv", evidence)
         self.assertFalse((root / "MARKER").exists())
@@ -401,6 +411,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         )
         payload = json.loads(dispatch._plan_json(plan))
         self.assertEqual(payload["gates"], ["lossless"])
+        self.assertEqual(payload["route"], finding_guard.StagedGateRoute.FULL_V2.value)
         self.assertEqual(payload["paths"][0]["role"], "source")
         self.assertNotIn("argv", payload)
 
@@ -498,6 +509,81 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             ):
                 self.assertEqual(dispatch.main(), 1)
             self.assertIn("dispatcher refused: closed", stderr.getvalue())
+
+    def test_dispatch_default_is_full_and_candidate_requires_explicit_route(
+        self,
+    ) -> None:
+        directory, root = self.staged_source()
+        self.addCleanup(directory.cleanup)
+        calls: list[tuple[str, ...]] = []
+
+        def runner(argv: tuple[str, ...], **_kwargs: object) -> object:
+            calls.append(argv)
+            return SimpleNamespace(returncode=0)
+
+        control, _ = dispatch.dispatch_staged(root, runner=runner)
+        self.assertEqual(control.route, dispatch.StagedGateRoute.FULL_V2)
+        expected_full = (
+            dispatch.GateId.LOSSLESS,
+            dispatch.GateId.FINDING_READER,
+            dispatch.GateId.FALSIFIABILITY_READER,
+            dispatch.GateId.GOAL_READER,
+            dispatch.GateId.LIGHTWEIGHT_READER,
+            dispatch.GateId.REPORT_READER,
+            dispatch.GateId.REVIEW_CYCLE_READER,
+            dispatch.GateId.RUNTIME_READER,
+        )
+        self.assertEqual(control.gates, expected_full)
+        control_calls = len(calls)
+
+        calls.clear()
+        candidate, _ = dispatch.dispatch_staged(
+            root,
+            runner=runner,
+            route=dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+        )
+        self.assertEqual(
+            candidate.route,
+            dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+        )
+        self.assertEqual(candidate.evidence[0].role, finding_guard.StagedRole.SOURCE)
+        self.assertLess(len(calls), control_calls)
+
+    def test_dispatch_cli_omission_selects_full_and_candidate_needs_a_flag(
+        self,
+    ) -> None:
+        observed: list[object] = []
+
+        def derive(_root: Path, _paths: object, *, route: object) -> object:
+            observed.append(route)
+            return finding_guard.StagedGatePlan("refused", (), (), ("control",), route)
+
+        with tempfile.TemporaryDirectory() as directory:
+            for extra, expected in (
+                ((), dispatch.StagedGateRoute.FULL_V2),
+                (
+                    (
+                        "--route",
+                        dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2.value,
+                    ),
+                    dispatch.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+                ),
+            ):
+                with (
+                    self.subTest(extra=extra),
+                    patch.object(
+                        sys,
+                        "argv",
+                        ["dispatch", "--root", directory, *extra],
+                    ),
+                    patch.object(
+                        dispatch, "derive_staged_gate_plan", side_effect=derive
+                    ),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(dispatch.main(), 1)
+                self.assertIs(observed[-1], expected)
 
 
 if __name__ == "__main__":

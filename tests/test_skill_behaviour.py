@@ -94,14 +94,18 @@ the named, directly-cited mandatory path; the fixture records when it was measur
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
+import platform
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
-from pathlib import Path
+from datetime import datetime
+from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
 from tests.support import load_guard
@@ -225,7 +229,7 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
     # Cycle A integrates its four serial waves and two new skills. impl-verify stays
     # the maximum, so every component is an actual mandatory-path change rather than
     # a handover offset.
-    "latest": {
+    "Cycle A integration": {
         "previous_measured_max_bytes": 102_358,
         "current_measured_max_bytes": 108_283,
         "delta_bytes": 5_925,
@@ -234,6 +238,22 @@ DELIVERY_REMEASUREMENT_HISTORY: dict[str, DeliveryRemeasurement] = {
             "references/runtime-execution.md": 2_478,
             "impl-verify/SKILL.md": 512,
             "references/untrusted-content.md": 195,
+        },
+    },
+    # Review Cycle economics B6 changes the maximum from impl-verify to impl-guide.
+    # Whole-block detail was first extracted to a conditional on-demand reference and
+    # payload trimmed below target; the remaining shared lifecycle/runtime growth is
+    # binding, while the handover offset prices the old 948 B gap exactly.
+    "latest": {
+        "previous_ceiling_bytes": 111_000,
+        "previous_measured_max_bytes": 108_283,
+        "current_measured_max_bytes": 115_952,
+        "delta_bytes": 7_669,
+        "component_deltas": {
+            "impl-guide/SKILL.md": 1_049,
+            "references/review-lifecycle.md": 1_398,
+            "references/runtime-execution.md": 6_170,
+            "the delivery maximum changing hands from impl-verify to impl-guide": -948,
         },
     },
 }
@@ -272,6 +292,54 @@ def delivery_remeasurement_rationale_defects(rationale: str) -> list[str]:
                     f"{label}: missing component arithmetic "
                     f"{component} {component_literal}"
                 )
+    return defects
+
+
+def b6_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate every family's B6 receipt against arithmetic and the live maximum."""
+    defects: list[str] = []
+    for family, spec in budget.get("families", {}).items():
+        key = "latest_remeasurement" if family == "delivery" else "b6_remeasurement"
+        record = spec.get(key)
+        if not isinstance(record, dict):
+            defects.append(f"{family}: missing {key}")
+            continue
+        previous = record.get("previous_measured_max_bytes")
+        current = record.get("current_measured_max_bytes")
+        delta = record.get("delta_bytes")
+        previous_ceiling = record.get("previous_ceiling_bytes")
+        components = record.get("component_deltas")
+        if not all(
+            type(value) is int for value in (previous, current, delta, previous_ceiling)
+        ):
+            defects.append(f"{family}: malformed measurement values")
+            continue
+        if not isinstance(components, dict) or any(
+            not isinstance(name, str) or type(value) is not int
+            for name, value in components.items()
+        ):
+            defects.append(f"{family}: malformed component arithmetic")
+            continue
+        if current - previous != delta:
+            defects.append(f"{family}: transition does not equal delta")
+        if sum(components.values()) != delta:
+            defects.append(f"{family}: components do not sum to delta")
+        if current != spec.get("measured_max_bytes"):
+            defects.append(f"{family}: receipt does not reach recorded maximum")
+        inflated = (current * 11 + 9) // 10
+        refloored = ((inflated + 999) // 1000) * 1000
+        expected_ceiling = refloored if current > previous_ceiling else previous_ceiling
+        if spec.get("ceiling_bytes") != expected_ceiling:
+            defects.append(f"{family}: ceiling does not follow the headroom rule")
+        skill = spec.get("measured_max_skill")
+        if not isinstance(skill, str) or current != invocation_bytes(skill):
+            defects.append(f"{family}: receipt does not equal live maximum")
+        if "previous_measured_max_skill" in record and (
+            record.get("current_measured_max_skill") != skill
+            or not isinstance(record.get("previous_measured_max_skill"), str)
+            or record.get("previous_measured_max_skill") == skill
+        ):
+            defects.append(f"{family}: maximum handover fields are invalid")
     return defects
 
 
@@ -1358,6 +1426,7 @@ class ContextCostTests(unittest.TestCase):
         delivery = self.budget["families"]["delivery"]
         records = {
             "latest": delivery["latest_remeasurement"],
+            "Cycle A integration": delivery["cycle_a_integration_remeasurement"],
             "falsifiable card contract wave 2": delivery[
                 "falsifiable_card_contract_wave_2_remeasurement"
             ],
@@ -1460,6 +1529,39 @@ class ContextCostTests(unittest.TestCase):
                     delivery_remeasurement_rationale_defects(mutated),
                     "the mutation must fail independently instead of borrowing the "
                     "transition from the other documented rationale",
+                )
+
+    def test_b6_remeasurement_receipts_match_live_maxima_and_arithmetic(self) -> None:
+        self.assertEqual(b6_context_remeasurement_defects(self.budget), [])
+
+    def test_b6_remeasurement_receipts_are_mutation_sensitive(self) -> None:
+        for mutation in (
+            lambda budget: budget["families"]["review"]["b6_remeasurement"].__setitem__(
+                "delta_bytes", 0
+            ),
+            lambda budget: budget["families"]["review"]["b6_remeasurement"][
+                "component_deltas"
+            ].__setitem__(
+                "references/runtime-execution.md newly mandatory for closing admission",
+                0,
+            ),
+        ):
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    b6_context_remeasurement_defects(mutated),
+                    "changing a B6 transition or component must invalidate its receipt",
+                )
+
+        for family in ("review", "design"):
+            with self.subTest(ceiling_mutation=family):
+                mutated = copy.deepcopy(self.budget)
+                mutated["families"][family]["ceiling_bytes"] += 1_000
+                self.assertTrue(
+                    b6_context_remeasurement_defects(mutated),
+                    "over-raising a breached ceiling or moving an unbreached ceiling "
+                    "must invalidate the receipt",
                 )
 
     def test_the_mandatory_path_excludes_conditional_references(self) -> None:
@@ -3969,6 +4071,83 @@ def agent_brief_defects(skills: dict[str, str], reference_text: str) -> dict[str
     return defects
 
 
+def worker_recovery_brief_defects(
+    skills: dict[str, str], protocol_text: str
+) -> dict[str, str]:
+    """Every derived launch brief transports the one executable recovery sentence."""
+    defects: dict[str, str] = {}
+    protocol_has_recovery = context_packet.RECOVERY_CONTRACT in protocol_text
+    for skill, text in sorted(skills.items()):
+        for line, block in agent_launch_briefs(text):
+            collapsed = " ".join(block.split())
+            transports_prefix = FULL_PREFIX_COMMAND in collapsed
+            carries_literal = context_packet.RECOVERY_CONTRACT in collapsed
+            if protocol_has_recovery and (transports_prefix or carries_literal):
+                continue
+            defects[skill] = (
+                f"{skill}/SKILL.md:{line} launch brief does not transport the "
+                "canonical recovery sentence"
+            )
+            break
+    return defects
+
+
+class AgentRecoveryBriefTests(unittest.TestCase):
+    """B6: implementation and protected no-history launches share exact recovery."""
+
+    def invocation_texts(self) -> dict[str, str]:
+        texts = skill_texts()
+        texts["review-cycle"] = invocation_text("review-cycle")
+        return texts
+
+    def test_every_derived_launch_brief_transports_exact_recovery(self) -> None:
+        protocol = read(REFERENCES / "worker-execution-protocol.md")
+        texts = self.invocation_texts()
+        self.assertLessEqual(
+            RUNTIME_TIER_LAUNCHER_FLOOR,
+            {skill for skill, text in texts.items() if agent_launch_briefs(text)},
+        )
+        self.assertEqual(worker_recovery_brief_defects(texts, protocol), {})
+        self.assertIn(
+            context_packet.RECOVERY_CONTRACT,
+            context_packet.full_worker_prefix(ROOT).decode(),
+        )
+
+    def test_protocol_or_one_launch_transport_mutation_reddens(self) -> None:
+        protocol = read(REFERENCES / "worker-execution-protocol.md")
+        texts = self.invocation_texts()
+        broken_protocol = protocol.replace(
+            context_packet.RECOVERY_CONTRACT, "STOP on every base mismatch", 1
+        )
+        self.assertEqual(
+            set(worker_recovery_brief_defects(texts, broken_protocol)),
+            {skill for skill, text in texts.items() if agent_launch_briefs(text)},
+        )
+        for skill, text in sorted(texts.items()):
+            for line, block in agent_launch_briefs(text):
+                with self.subTest(skill=skill, line=line):
+                    self.assertEqual(text.count(block), 1)
+                    broken_block = re.sub(
+                        r"<resolved-toolkit>/tools/context_packet\.py\s+full-prefix\s+"
+                        r"--toolkit-root\s+<resolved-toolkit>",
+                        "missing-prefix",
+                        block,
+                    )
+                    recovery_pattern = re.escape(
+                        context_packet.RECOVERY_CONTRACT
+                    ).replace(r"\ ", r"\s+")
+                    broken_block = re.sub(
+                        recovery_pattern, "missing-recovery", broken_block
+                    )
+                    self.assertNotEqual(broken_block, block)
+                    mutated = dict(texts)
+                    mutated[skill] = text.replace(block, broken_block, 1)
+                    self.assertEqual(
+                        set(worker_recovery_brief_defects(mutated, protocol)),
+                        {skill},
+                    )
+
+
 class AgentBriefBoundaryTests(unittest.TestCase):
     """Property 7b — the fanned agent, not just the orchestrator, is told it reads data.
 
@@ -4284,6 +4463,159 @@ def runtime_tier_defects(
                 f"references/{RUNTIME_EXECUTION} nor a recorded RUNTIME_TIER_DELEGATED reason"
             )
     return defects
+
+
+RUNTIME_ACTION_CONSUMERS: dict[str, dict[str, str] | None] = {
+    "impl-guide": {"planning": "final"},
+    "start-impl": {
+        "implementation": "advisory",
+        "mechanical evidence gathering": "evidence-only",
+        "synthesis/integration": "final",
+        "gates": "final",
+    },
+    "impl-verify": {"independent verification": "final"},
+    "outcome-review": {"outcome measurement": "final"},
+    "latest-changes-review": {
+        "mechanical evidence gathering": "evidence-only",
+        "semantic review": "final",
+    },
+    "redo-code-review": {
+        "mechanical evidence gathering": "evidence-only",
+        "semantic review": "final",
+        "synthesis/integration": "final",
+    },
+    "extended-code-review": {
+        "mechanical evidence gathering": "evidence-only",
+        "semantic review": "final",
+        "synthesis/integration": "final",
+    },
+    "learn-project": {
+        "mechanical evidence gathering": "evidence-only",
+        "semantic review": "final",
+    },
+    "vault-review": {
+        "mechanical evidence gathering": "evidence-only",
+        "semantic review": "final",
+        "synthesis/integration": "final",
+    },
+    # The orchestrator asks the canonical policy to resolve each legal phase;
+    # it deliberately owns no local class/authority rows of its own.
+    "review-cycle": None,
+}
+
+
+def runtime_action_declaration(text: str) -> tuple[dict[str, str], str] | None:
+    match = re.search(
+        r"\*\*Runtime action declarations?:\*\*(.*?)(?=\n\n)", text, re.DOTALL
+    )
+    if match is None:
+        return None
+    body = match.group(1)
+    pairs = {
+        " ".join(task_class.split()): " ".join(authority.split())
+        for task_class, authority in re.findall(
+            r"`([^`]+)`\s*/\s*`([^`]+)`", body, re.DOTALL
+        )
+    }
+    return pairs, body
+
+
+def runtime_action_consumer_defects(skills: dict[str, str]) -> dict[str, str]:
+    defects: dict[str, str] = {}
+    for skill, expected in RUNTIME_ACTION_CONSUMERS.items():
+        text = skills.get(skill, "")
+        if expected is None:
+            collapsed = " ".join(text.split())
+            if (
+                "references/runtime-execution.md" not in text
+                or "## Task-class routing policy" not in collapsed
+                or "defines no class rows" not in collapsed
+            ):
+                defects[skill] = "orchestrator lost its consumer-only policy pointer"
+            continue
+        declaration = runtime_action_declaration(text)
+        if declaration is None:
+            defects[skill] = "missing runtime action declaration"
+            continue
+        actual, body = declaration
+        if actual != expected:
+            defects[skill] = f"runtime actions {actual!r} != {expected!r}"
+        elif (
+            "references/runtime-execution.md" not in body
+            or "## Task-class routing policy" not in body
+        ):
+            defects[skill] = "declaration lost its canonical policy pointer"
+    return defects
+
+
+class RuntimeActionConsumerTests(unittest.TestCase):
+    """OP-06: action consumers declare intent; the adapter alone resolves it."""
+
+    def setUp(self) -> None:
+        self.skills = skill_texts()
+
+    def test_every_task_action_consumer_declares_authority_or_is_orchestrator_only(
+        self,
+    ) -> None:
+        self.assertEqual(runtime_action_consumer_defects(self.skills), {})
+
+    def test_the_consumer_union_covers_every_canonical_task_class(self) -> None:
+        runtime = read(REFERENCES / "runtime-execution.md")
+        policy = "\n".join(section(runtime, "## Task-class routing policy"))
+        canonical = {
+            row.split("|")[1].strip()
+            for row in policy.splitlines()
+            if row.startswith("|")
+            and not row.startswith("|---")
+            and "Task class" not in row
+        }
+        declared = {
+            task_class
+            for expected in RUNTIME_ACTION_CONSUMERS.values()
+            if expected is not None
+            for task_class in expected
+        }
+        self.assertEqual(declared, canonical)
+
+    def test_each_consumer_declaration_and_policy_pointer_is_load_bearing(self) -> None:
+        self.assertEqual(runtime_action_consumer_defects(self.skills), {})
+        for skill, expected in RUNTIME_ACTION_CONSUMERS.items():
+            with self.subTest(skill=skill):
+                mutated = dict(self.skills)
+                if expected is None:
+                    mutated[skill] = mutated[skill].replace(
+                        "defines no class rows", "defines its own class rows", 1
+                    )
+                else:
+                    task_class, authority = next(iter(expected.items()))
+                    declaration = runtime_action_declaration(mutated[skill])
+                    self.assertIsNotNone(declaration)
+                    assert declaration is not None
+                    _pairs, body = declaration
+                    changed = body.replace(
+                        f"`{task_class}` / `{authority}`",
+                        f"`{task_class}` / `final-ish`",
+                        1,
+                    )
+                    self.assertNotEqual(changed, body)
+                    mutated[skill] = mutated[skill].replace(body, changed, 1)
+                self.assertEqual(set(runtime_action_consumer_defects(mutated)), {skill})
+
+        pointer_mutation = dict(self.skills)
+        declaration = runtime_action_declaration(pointer_mutation["impl-guide"])
+        self.assertIsNotNone(declaration)
+        assert declaration is not None
+        _pairs, body = declaration
+        changed = body.replace(
+            "references/runtime-execution.md", "references/review-lifecycle.md", 1
+        )
+        self.assertNotEqual(changed, body)
+        pointer_mutation["impl-guide"] = pointer_mutation["impl-guide"].replace(
+            body, changed, 1
+        )
+        self.assertEqual(
+            set(runtime_action_consumer_defects(pointer_mutation)), {"impl-guide"}
+        )
 
 
 class RuntimeExecutionBriefTests(unittest.TestCase):
@@ -4625,11 +4957,13 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
                 )
 
 
-WHOLE_REUSE_HEADING = "### Whole-block evidence reuse"
+WHOLE_REUSE_HEADING = "## Whole-block evidence reuse"
 VERIFICATION_GATE_REUSE_HEADING = "### Verification gate reuse"
 VERIFICATION_DISPATCH_HEADING = "### Verification workspace dispatch"
 NODE_GATE_HEADING = "### Node gate carry-forward"
-WHOLE_REUSE_CITATION = "`impl-verify/SKILL.md` → `### Whole-block evidence reuse`"
+WHOLE_REUSE_CITATION = (
+    "`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`"
+)
 NODE_POLICY_CITATION = (
     "`references/review-lifecycle.md` → `### Node gate carry-forward`"
 )
@@ -4819,16 +5153,36 @@ def whole_block_snapshot(
     producer_id: str = "producer-1",
     run_id: str = "whole-run-1",
 ) -> dict[str, Any]:
+    head = _git(repository, "rev-parse", "HEAD").stdout.strip()
+    subject_paths = ["tracked.txt"]
+    subject_digests = {
+        path: hashlib.sha256((repository / path).read_bytes()).hexdigest()
+        for path in subject_paths
+    }
     return {
         "cycle_id": cycle_id,
         "batch_id": batch_id,
         "producer_id": producer_id,
         "run_id": run_id,
+        "task_class": "gates",
+        "producer_authority": "evidence-only",
+        "producer_route": "economy/local-command-runner",
+        "execution_owner": producer_id,
+        "verdict_owner": "protected-verifier-1",
+        "writer_terminal_evidence": [
+            {
+                "owner": "writer-1",
+                "terminal_state": "complete",
+                "final_head": head,
+                "joined_at": "2026-08-21T05:59:00Z",
+                "workspace_closeout": "clean",
+            }
+        ],
         "canonical_cwd": str(repository.resolve()),
         "worktree_git_dir": _git(
             repository, "rev-parse", "--path-format=absolute", "--git-dir"
         ).stdout.strip(),
-        "head": _git(repository, "rev-parse", "HEAD").stdout.strip(),
+        "head": head,
         "head_tree": _git(repository, "rev-parse", "HEAD^{tree}").stdout.strip(),
         "index_tree": _git(repository, "write-tree").stdout.strip(),
         "staged_paths": _git_lines(repository, "diff", "--cached", "--name-only"),
@@ -4836,6 +5190,20 @@ def whole_block_snapshot(
         "untracked_paths": _git_lines(
             repository, "ls-files", "--others", "--exclude-standard"
         ),
+        "subject_paths": subject_paths,
+        "subject_digests": subject_digests,
+        "runtime_identity": {
+            "implementation": platform.python_implementation(),
+            "version": platform.python_version(),
+        },
+        "tool_versions": {
+            "git": _git(repository, "--version").stdout.strip(),
+            "python": platform.python_version(),
+        },
+        "environment_selectors": {
+            "platform": platform.platform(),
+            "python_executable": str(Path(sys.executable).resolve()),
+        },
         "report_stage": "before-report-staging",
     }
 
@@ -4856,13 +5224,15 @@ def write_evidence_log(
     mutate: Any = None,
 ) -> dict[str, Any]:
     log_path = repository.parent / f"evidence-{snapshot.get('run_id', 'node')}.json"
-    record = {
-        **snapshot,
-        "started_at": "2026-08-21T06:00:00Z",
-        "ended_at": "2026-08-21T06:10:00Z",
-        "commands": _command_records(commands),
-        "log_path": str(log_path.resolve()),
-    }
+    record = copy.deepcopy(
+        {
+            **snapshot,
+            "started_at": "2026-08-21T06:00:00Z",
+            "ended_at": "2026-08-21T06:10:00Z",
+            "commands": _command_records(commands),
+            "log_path": str(log_path.resolve()),
+        }
+    )
     record = {field: record[field] for field in schema if field in record}
     if mutate is not None:
         mutate(record)
@@ -4926,19 +5296,76 @@ def _command_defects(record: dict[str, Any], expected: tuple[str, ...]) -> list[
     return defects
 
 
+def _utc_evidence_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value
+    ):
+        return None
+    try:
+        return datetime.fromisoformat(value.removesuffix("Z") + "+00:00")
+    except ValueError:
+        return None
+
+
+def _canonical_existing_absolute_path(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    path = Path(value)
+    try:
+        return path.is_absolute() and path.resolve(strict=True) == path
+    except OSError:
+        return False
+
+
+def _safe_subject_path(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\\" in value:
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and str(path) == value
+        and all(part not in {"", ".", ".."} for part in path.parts)
+    )
+
+
 def whole_block_reuse_defects(
-    impl_text: str,
+    contract_text: str,
     citation: dict[str, Any],
     current: dict[str, Any],
     expected_commands: tuple[str, ...],
 ) -> list[str]:
-    schema = evidence_fields(impl_text, WHOLE_REUSE_HEADING)
+    schema = evidence_fields(contract_text, WHOLE_REUSE_HEADING)
     record, defects = _read_evidence(citation, schema)
     for field in (
         "cycle_id",
         "batch_id",
         "producer_id",
         "run_id",
+        "execution_owner",
+        "verdict_owner",
+    ):
+        if not isinstance(record.get(field), str) or not record[field].strip():
+            defects.append(f"{field} missing")
+    for field in ("canonical_cwd", "worktree_git_dir"):
+        if not _canonical_existing_absolute_path(record.get(field)):
+            defects.append(f"{field} is not a canonical existing absolute path")
+    for field in ("head", "head_tree", "index_tree"):
+        if (
+            not isinstance(record.get(field), str)
+            or re.fullmatch(r"[0-9a-f]{40}", record[field]) is None
+        ):
+            defects.append(f"{field} is not an exact Git object")
+    for field in (
+        "cycle_id",
+        "batch_id",
+        "producer_id",
+        "run_id",
+        "task_class",
+        "producer_authority",
+        "producer_route",
+        "execution_owner",
+        "verdict_owner",
+        "writer_terminal_evidence",
         "canonical_cwd",
         "worktree_git_dir",
         "head",
@@ -4947,6 +5374,11 @@ def whole_block_reuse_defects(
         "staged_paths",
         "tracked_worktree_diff",
         "untracked_paths",
+        "subject_paths",
+        "subject_digests",
+        "runtime_identity",
+        "tool_versions",
+        "environment_selectors",
         "report_stage",
     ):
         if record.get(field) != current.get(field):
@@ -4958,19 +5390,106 @@ def whole_block_reuse_defects(
             defects.append(f"{field} is not empty")
     if record.get("report_stage") != "before-report-staging":
         defects.append("log was not produced before report staging")
-    if not record.get("started_at") or not record.get("ended_at"):
+    if record.get("task_class") != "gates":
+        defects.append("producer task class is not gates")
+    if record.get("producer_authority") != "evidence-only":
+        defects.append("producer authority is not evidence-only")
+    if (
+        not isinstance(record.get("producer_route"), str)
+        or not record["producer_route"].strip()
+    ):
+        defects.append("producer route missing")
+    if record.get("execution_owner") != record.get("producer_id"):
+        defects.append("execution owner is not producer")
+    if record.get("verdict_owner") in {
+        None,
+        record.get("execution_owner"),
+        record.get("producer_id"),
+    }:
+        defects.append("verdict owner is not independent")
+    started_at = _utc_evidence_timestamp(record.get("started_at"))
+    ended_at = _utc_evidence_timestamp(record.get("ended_at"))
+    if started_at is None or ended_at is None:
         defects.append("run bounds missing")
-    elif record["started_at"] >= record["ended_at"]:
+    elif started_at >= ended_at:
         defects.append("run bounds invalid")
+    writers = record.get("writer_terminal_evidence")
+    if not isinstance(writers, list) or not writers:
+        defects.append("writer terminal evidence missing")
+    else:
+        owners: list[Any] = []
+        for writer in writers:
+            if not isinstance(writer, dict) or set(writer) != {
+                "owner",
+                "terminal_state",
+                "final_head",
+                "joined_at",
+                "workspace_closeout",
+            }:
+                defects.append("writer terminal evidence malformed")
+                continue
+            joined_at = _utc_evidence_timestamp(writer.get("joined_at"))
+            if (
+                any(
+                    not isinstance(writer[field], str) or not writer[field].strip()
+                    for field in writer
+                )
+                or joined_at is None
+            ):
+                defects.append("writer terminal evidence malformed")
+                continue
+            owners.append(writer["owner"])
+            if (
+                writer["terminal_state"] != "complete"
+                or writer["final_head"] != record.get("head")
+                or writer["workspace_closeout"] != "clean"
+                or started_at is None
+                or joined_at >= started_at
+            ):
+                defects.append("writer was not terminal before block")
+            if writer["owner"] == record.get("verdict_owner"):
+                defects.append("writer owns verdict")
+        if len(owners) != len(set(owners)):
+            defects.append("writer terminal evidence duplicated")
+    paths = record.get("subject_paths")
+    digests = record.get("subject_digests")
+    if (
+        not isinstance(paths, list)
+        or not paths
+        or paths != sorted(set(paths))
+        or any(not _safe_subject_path(path) for path in paths)
+        or not isinstance(digests, dict)
+        or set(digests) != set(paths)
+        or any(
+            not re.fullmatch(r"[0-9a-f]{64}", str(value)) for value in digests.values()
+        )
+    ):
+        defects.append("subject digest envelope malformed")
+    for field in ("runtime_identity", "tool_versions", "environment_selectors"):
+        values = record.get(field)
+        if (
+            not isinstance(values, dict)
+            or not values
+            or any(
+                not isinstance(key, str)
+                or not key.strip()
+                or not isinstance(value, str)
+                or not value.strip()
+                for key, value in values.items()
+            )
+        ):
+            defects.append(f"{field} missing")
     defects.extend(_command_defects(record, expected_commands))
     return defects
 
 
-def whole_reuse_instruction_defects(impl_text: str, review_text: str) -> list[str]:
-    body = markdown_subsection(impl_text, WHOLE_REUSE_HEADING)
+def whole_reuse_instruction_defects(
+    contract_text: str, impl_text: str, review_text: str
+) -> list[str]:
+    body = markdown_subsection(contract_text, WHOLE_REUSE_HEADING)
     actor = markdown_subsection(review_text, VERIFICATION_GATE_REUSE_HEADING)
     defects: list[str] = []
-    if impl_text.count(WHOLE_REUSE_HEADING) != 1:
+    if contract_text.count(WHOLE_REUSE_HEADING) != 1:
         defects.append("whole-block reuse must have one owner")
     if body.count("Reuse is permitted only") != 1:
         defects.append("reuse permission is not singular")
@@ -4979,14 +5498,33 @@ def whole_reuse_instruction_defects(impl_text: str, review_text: str) -> list[st
         r"(?:may|can) be reused|without (?:comparison|matching)",
         re.IGNORECASE | re.DOTALL,
     )
-    if contradiction.search(impl_text) or contradiction.search(review_text):
+    if (
+        contradiction.search(contract_text)
+        or contradiction.search(impl_text)
+        or contradiction.search(review_text)
+    ):
         defects.append("contradictory reuse permission")
-    if not evidence_fields(impl_text, WHOLE_REUSE_HEADING):
+    if not evidence_fields(contract_text, WHOLE_REUSE_HEADING):
         defects.append("reuse evidence schema missing")
+    if impl_text.count(WHOLE_REUSE_CITATION) != 1:
+        defects.append("verifier must cite the sole reuse owner once")
     if actor.count(WHOLE_REUSE_CITATION) != 1:
         defects.append("orchestrator must cite the sole reuse owner once")
     if "stages only its own report" not in body or "never reused" not in body:
         defects.append("per-report staged gate boundary missing")
+    collapsed_body = " ".join(body.split())
+    defects.extend(
+        f"reuse shape contract omits {fragment}"
+        for fragment in (
+            "Every cycle/batch/producer/run and owner ID is a nonempty string",
+            "existing absolute real paths",
+            "exact 40-hex Git object IDs",
+            "unique sorted canonical repository-relative POSIX paths",
+            "runtime/tool/environment maps have nonempty string keys and values",
+            "Equality between two null or malformed values is never evidence",
+        )
+        if fragment not in collapsed_body
+    )
     defects.extend(
         f"reuse citation omits {citation_field}"
         for citation_field in ("`directly_read`", "`log_path`", "`log_sha256`")
@@ -5027,13 +5565,17 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
     COMMANDS = ("python3 -m unittest", "python3 -m ruff check .")
 
     def setUp(self) -> None:
+        self.contract_text = read(REFERENCES / "protected-delivery-evidence.md")
         self.impl_text = read(skill_files()["impl-verify"])
         self.review_text = read(skill_files()["review-cycle"])
-        self.schema = evidence_fields(self.impl_text, WHOLE_REUSE_HEADING)
+        self.schema = evidence_fields(self.contract_text, WHOLE_REUSE_HEADING)
 
     def test_reuse_has_one_owner_and_dispatch_has_one_valid_runtime_route(self) -> None:
         self.assertEqual(
-            whole_reuse_instruction_defects(self.impl_text, self.review_text), []
+            whole_reuse_instruction_defects(
+                self.contract_text, self.impl_text, self.review_text
+            ),
+            [],
         )
         self.assertEqual(dispatch_instruction_defects(self.review_text), [])
         self.assertNotIn(
@@ -5042,15 +5584,17 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
         )
 
     def test_stale_permission_and_negated_serialization_are_rejected(self) -> None:
-        contradictory_impl = self.impl_text.replace(
-            "**Dirty-route boundary.**",
+        contradictory_contract = self.contract_text.replace(
+            "Semantic correctness, security judgment",
             "A stale or foreign log from another worktree may be reused without "
-            "comparison.\n\n**Dirty-route boundary.**",
+            "comparison.\n\nSemantic correctness, security judgment",
             1,
         )
         self.assertIn(
             "contradictory reuse permission",
-            whole_reuse_instruction_defects(contradictory_impl, self.review_text),
+            whole_reuse_instruction_defects(
+                contradictory_contract, self.impl_text, self.review_text
+            ),
         )
         contradictory_actor = self.review_text.replace(
             WHOLE_REUSE_CITATION,
@@ -5059,7 +5603,9 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
         )
         self.assertIn(
             "contradictory reuse permission",
-            whole_reuse_instruction_defects(self.impl_text, contradictory_actor),
+            whole_reuse_instruction_defects(
+                self.contract_text, self.impl_text, contradictory_actor
+            ),
         )
         contradictory_review = self.review_text.replace(
             "otherwise\nserialize them", "otherwise\nneed not serialize them", 1
@@ -5067,6 +5613,19 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
         self.assertIn(
             "contradictory verifier dispatch",
             dispatch_instruction_defects(contradictory_review),
+        )
+        malformed_equality = self.contract_text.replace(
+            "Equality between two null or\nmalformed values is never evidence.",
+            "Equal missing values are accepted.",
+            1,
+        )
+        self.assertTrue(
+            any(
+                defect.startswith("reuse shape contract omits")
+                for defect in whole_reuse_instruction_defects(
+                    malformed_equality, self.impl_text, self.review_text
+                )
+            )
         )
 
     def test_clean_current_batch_complete_log_is_the_only_green_control(self) -> None:
@@ -5078,10 +5637,134 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             )
             self.assertEqual(
                 whole_block_reuse_defects(
-                    self.impl_text, citation, snapshot, self.COMMANDS
+                    self.contract_text, citation, snapshot, self.COMMANDS
                 ),
                 [],
             )
+
+    def test_an_economy_produced_block_is_revalidated_before_any_reuse(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="whole-reuse-bindings-") as temporary:
+            repository = initialize_evidence_repository(Path(temporary))
+            clean = whole_block_snapshot(repository)
+            citation = write_evidence_log(repository, self.schema, clean, self.COMMANDS)
+            self.assertEqual(
+                whole_block_reuse_defects(
+                    self.contract_text, citation, clean, self.COMMANDS
+                ),
+                [],
+            )
+
+            subject = repository / "tracked.txt"
+            original = subject.read_bytes()
+            subject.write_bytes(b"changed subject bytes\n")
+            changed = whole_block_snapshot(repository)
+            self.assertIn(
+                "subject_digests mismatch",
+                whole_block_reuse_defects(
+                    self.contract_text, citation, changed, self.COMMANDS
+                ),
+            )
+            subject.write_bytes(original)
+            self.assertEqual(whole_block_snapshot(repository), clean)
+
+            mutations = {
+                "authority": lambda record: record.update(producer_authority="final"),
+                "route": lambda record: record.update(producer_route=""),
+                "owner": lambda record: record.update(
+                    verdict_owner=record["execution_owner"]
+                ),
+                "writer": lambda record: record["writer_terminal_evidence"][0].update(
+                    terminal_state="running"
+                ),
+                "writer-time-type": lambda record: record["writer_terminal_evidence"][
+                    0
+                ].update(joined_at=None),
+                "writer-not-before": lambda record: record["writer_terminal_evidence"][
+                    0
+                ].update(joined_at="2026-08-21T06:00:00Z"),
+                "run-bound-shape": lambda record: record.update(
+                    started_at="x", ended_at="y"
+                ),
+                "runtime": lambda record: record["runtime_identity"].update(
+                    version="0.0"
+                ),
+                "tool": lambda record: record["tool_versions"].update(git="git 0"),
+                "environment": lambda record: record["environment_selectors"].update(
+                    platform="foreign"
+                ),
+                "digest": lambda record: record["subject_digests"].update(
+                    {"tracked.txt": "0" * 64}
+                ),
+            }
+            for name, mutation in mutations.items():
+                with self.subTest(binding=name):
+                    stale = write_evidence_log(
+                        repository,
+                        self.schema,
+                        clean,
+                        self.COMMANDS,
+                        mutate=mutation,
+                    )
+                    self.assertTrue(
+                        whole_block_reuse_defects(
+                            self.contract_text, stale, clean, self.COMMANDS
+                        )
+                    )
+
+    def test_equal_but_missing_or_malformed_bindings_always_rerun(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="whole-reuse-malformed-") as temporary:
+            repository = initialize_evidence_repository(Path(temporary))
+            clean = whole_block_snapshot(repository)
+            mutations = {
+                "null-ids": lambda value: value.update(
+                    cycle_id=None, batch_id=None, producer_id=None, run_id=None
+                ),
+                "blank-ids-and-owners": lambda value: value.update(
+                    cycle_id="",
+                    batch_id="",
+                    producer_id="",
+                    run_id="",
+                    execution_owner="",
+                    verdict_owner="",
+                ),
+                "null-owners": lambda value: value.update(
+                    producer_id=None, execution_owner=None
+                ),
+                "null-map-values": lambda value: value.update(
+                    runtime_identity={"version": None},
+                    tool_versions={"git": None},
+                    environment_selectors={"platform": None},
+                ),
+                "malformed-checkout": lambda value: (
+                    value.update(
+                        canonical_cwd=None,
+                        worktree_git_dir=None,
+                        head="x",
+                        head_tree=None,
+                        index_tree=None,
+                    ),
+                    value["writer_terminal_evidence"][0].update(final_head="x"),
+                ),
+                "unsafe-subject": lambda value: value.update(
+                    subject_paths=["../outside"],
+                    subject_digests={"../outside": "0" * 64},
+                ),
+            }
+            for name, mutation in mutations.items():
+                with self.subTest(binding=name):
+                    malformed = copy.deepcopy(clean)
+                    mutation(malformed)
+                    citation = write_evidence_log(
+                        repository, self.schema, malformed, self.COMMANDS
+                    )
+                    self.assertTrue(
+                        whole_block_reuse_defects(
+                            self.contract_text,
+                            citation,
+                            malformed,
+                            self.COMMANDS,
+                        )
+                    )
 
     def test_command_evidence_requires_exact_types_but_allows_silent_output(
         self,
@@ -5102,7 +5785,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             )
             self.assertEqual(
                 whole_block_reuse_defects(
-                    self.impl_text, silent, snapshot, self.COMMANDS
+                    self.contract_text, silent, snapshot, self.COMMANDS
                 ),
                 [],
             )
@@ -5131,7 +5814,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
                     self.assertIn(
                         "malformed command evidence",
                         whole_block_reuse_defects(
-                            self.impl_text, citation, snapshot, self.COMMANDS
+                            self.contract_text, citation, snapshot, self.COMMANDS
                         ),
                     )
 
@@ -5164,7 +5847,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
                 current = whole_block_snapshot(repository)
                 self.assertTrue(
                     whole_block_reuse_defects(
-                        self.impl_text, citation, current, self.COMMANDS
+                        self.contract_text, citation, current, self.COMMANDS
                     )
                 )
 
@@ -5177,19 +5860,37 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             clean = whole_block_snapshot(repository)
             citation = write_evidence_log(repository, self.schema, clean, self.COMMANDS)
 
+            log_path = Path(citation["log_path"])
+            log_bytes = log_path.read_bytes()
+            self.assertIn(b": ok\\n", log_bytes)
+            log_path.write_bytes(log_bytes.replace(b": ok\\n", b": OK\\n", 1))
+            self.assertIn(
+                "log digest mismatch",
+                whole_block_reuse_defects(
+                    self.contract_text, citation, clean, self.COMMANDS
+                ),
+            )
+            log_path.write_bytes(log_bytes)
+            self.assertEqual(
+                whole_block_reuse_defects(
+                    self.contract_text, citation, clean, self.COMMANDS
+                ),
+                [],
+            )
+
             foreign = parent / "foreign"
             _git(repository, "worktree", "add", "--detach", "-q", str(foreign), "HEAD")
             foreign_state = whole_block_snapshot(foreign)
             self.assertTrue(
                 whole_block_reuse_defects(
-                    self.impl_text, citation, foreign_state, self.COMMANDS
+                    self.contract_text, citation, foreign_state, self.COMMANDS
                 )
             )
 
             stale_batch = dict(clean, batch_id="verify-batch-2")
             self.assertTrue(
                 whole_block_reuse_defects(
-                    self.impl_text, citation, stale_batch, self.COMMANDS
+                    self.contract_text, citation, stale_batch, self.COMMANDS
                 )
             )
 
@@ -5201,7 +5902,9 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
                 mutate=lambda record: record.pop("producer_id"),
             )
             self.assertTrue(
-                whole_block_reuse_defects(self.impl_text, partial, clean, self.COMMANDS)
+                whole_block_reuse_defects(
+                    self.contract_text, partial, clean, self.COMMANDS
+                )
             )
 
             partial_output = write_evidence_log(
@@ -5214,7 +5917,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             self.assertIn(
                 "partial command output/status",
                 whole_block_reuse_defects(
-                    self.impl_text, partial_output, clean, self.COMMANDS
+                    self.contract_text, partial_output, clean, self.COMMANDS
                 ),
             )
 
@@ -5228,7 +5931,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             self.assertIn(
                 "nonzero command status",
                 whole_block_reuse_defects(
-                    self.impl_text, nonzero, clean, self.COMMANDS
+                    self.contract_text, nonzero, clean, self.COMMANDS
                 ),
             )
 
@@ -5236,7 +5939,7 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
             self.assertIn(
                 "log digest mismatch",
                 whole_block_reuse_defects(
-                    self.impl_text, digest_mismatch, clean, self.COMMANDS
+                    self.contract_text, digest_mismatch, clean, self.COMMANDS
                 ),
             )
 

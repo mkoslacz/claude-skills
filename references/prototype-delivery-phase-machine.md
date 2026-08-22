@@ -312,3 +312,38 @@ clean cumulative chain, an empty target OP/IV/EFF set, all global checks, both i
 and a fully drained effect queue whose latest measurement on every branch emits no further EFF.
 Unrelated legacy refs may remain in global `O(n)`; they are reported, not adopted and not a success
 condition.
+
+## Frozen v1 terminal attestation
+
+The full terminal artifact remains authoritative. After the oracle first reaches `success` or
+`blocked`, the protected phase owner writes exactly one new immutable terminal ledger. A SUCCESS
+ledger contains the complete phase snapshot, exact report inventory, routing/admission receipt, all
+BC and global-gate rows, target proof, and four-dimension cost evidence. A BLOCKED ledger is the
+complete `BlockedHandover` plus the same retained evidence. Stage-role check and commit that ledger,
+then digest-read it and every report before constructing `TerminalAttestationEvidence`. No terminal
+compact output or marker for that terminator, and no evaluator verdict, may precede those steps;
+earlier committed nonterminal projections remain legal.
+
+`DeliveryPhaseMachine.mint_terminal_attestation` is the only mint. Its frozen v1 payload binds the
+protected final owner and admission HEAD/Goal, ledger and exact phase-report SHA-256 inventory,
+canonical BC inventory/results, canonical global gates, and exact target/open-target proof. It
+rejects a nonterminal phase, missing/extra report, red SUCCESS row, open SUCCESS target, stale Goal
+or admission HEAD, weak owner, and a BLOCKED proof differing from the frozen handover. Repeating the
+call with identical evidence deterministically returns the same marker; it authorizes neither a
+second ledger nor another lifecycle artifact. The machine stores no attestation registry or cache.
+
+In v1, `target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity,
+including the original roots; an IV/EFF/full replan may change the active guide but never replaces
+that lineage. `target_open_refs` is the exact terminal open snapshot within the union. The terminal
+ledger and compact `target_refs_and_counts` derive total/open/closed counts from those two values, so
+a branch-local replan cannot make an original root disappear from closure evidence.
+
+Only after that mint may the reply carry the eight-field compact projection and exact marker. The
+direct phase driver retains the sealed in-memory `TerminalAttestation` just long enough to call
+`terminal_goal_handoff(expected, observed_marker, required_state)`, which first calls
+`match_terminal_attestation`; it then discards the object. Only a successful call emits the reserved
+`review-cycle-terminal-goal-handoff/v1:<state>:<digest>` line into the transcript. Agents never
+author that line, and a raw or well-shaped fabricated marker cannot satisfy Goal. The cheap evaluator
+exact-matches only this driver-emitted line and interprets no report/projection. BLOCKED can end the
+binary loop only as BLOCKED and never matches required SUCCESS. This is process-local handoff, not a
+registry, cache, sidecar, or lifecycle artifact.

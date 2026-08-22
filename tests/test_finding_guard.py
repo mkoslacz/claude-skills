@@ -4301,6 +4301,7 @@ class FindingGuardTests(unittest.TestCase):
 
         self.assertIsNot(fresh._MARKDOWN_CONTENT_CACHE, cache)
         self.assertEqual(fresh._MARKDOWN_CONTENT_CACHE, {})
+        fresh._MARKDOWN_READER_ROUTE = fresh.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
         with patch.object(
             fresh._CANONICAL_BLOCK_ONLY.core,
             "process",
@@ -4322,6 +4323,7 @@ class FindingGuardTests(unittest.TestCase):
             "sys.modules[spec.name] = module\n"
             "spec.loader.exec_module(module)\n"
             "assert module._MARKDOWN_CONTENT_CACHE == {}\n"
+            "module._MARKDOWN_READER_ROUTE = module.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2\n"
             "module._read_markdown('# fresh process\\n')\n"
             "assert set(module._MARKDOWN_CONTENT_CACHE) == {'# fresh process\\n'}\n"
             "print('fresh-cache-empty')\n"
@@ -8875,6 +8877,15 @@ class MarkdownReadMemoizationTests(unittest.TestCase):
     # These checks stay beside the parser differential they extend, but expose
     # one dedicated, runnable B2 test scope without duplicating the corpus
     # measurement in the full guard class.
+    def setUp(self) -> None:
+        route = patch.object(
+            GUARD,
+            "_MARKDOWN_READER_ROUTE",
+            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+        )
+        route.start()
+        self.addCleanup(route.stop)
+
     test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count = FindingGuardTests._test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count
     test_content_cache_uses_equal_bytes_across_different_paths_once = FindingGuardTests._test_content_cache_uses_equal_bytes_across_different_paths_once
     test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key = FindingGuardTests._test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key
@@ -8883,6 +8894,123 @@ class MarkdownReadMemoizationTests(unittest.TestCase):
     )
     test_content_cache_bypasses_lookup_and_fill_for_parser_differentials = FindingGuardTests._test_content_cache_bypasses_lookup_and_fill_for_parser_differentials
     test_a_fresh_guard_module_starts_with_no_markdown_content_cache = FindingGuardTests._test_a_fresh_guard_module_starts_with_no_markdown_content_cache
+
+    def test_parse_artifact_treats_lf_to_crlf_as_changed_bytes(self) -> None:
+        """The real file reader cannot normalize a byte change into a cache hit."""
+        cache = GUARD._MARKDOWN_CONTENT_CACHE
+        cache.clear()
+        self.addCleanup(cache.clear)
+        lf = SOURCE.encode("utf-8")
+        crlf = lf.replace(b"\n", b"\r\n")
+        self.assertNotEqual(lf, crlf)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "docs/audits/review.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(lf)
+            with patch.object(
+                GUARD._CANONICAL_BLOCK_ONLY.core,
+                "process",
+                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+            ) as parse:
+                lf_artifact = GUARD.parse_artifact(root, path)
+                path.write_bytes(crlf)
+                crlf_artifact = GUARD.parse_artifact(root, path)
+                repeated_crlf_artifact = GUARD.parse_artifact(root, path)
+
+        self.assertEqual(lf_artifact, crlf_artifact)
+        self.assertEqual(crlf_artifact, repeated_crlf_artifact)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual(len(cache), 2)
+        self.assertEqual(set(cache), {lf.decode("utf-8"), crlf.decode("utf-8")})
+
+
+class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
+    """B6: B2 is a candidate revision until a prospective D2 admission."""
+
+    def setUp(self) -> None:
+        GUARD._MARKDOWN_CONTENT_CACHE.clear()
+        self.addCleanup(GUARD._MARKDOWN_CONTENT_CACHE.clear)
+        self.addCleanup(
+            setattr,
+            GUARD,
+            "_MARKDOWN_READER_ROUTE",
+            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
+        )
+
+    def test_full_no_cache_is_the_actual_default_and_candidate_is_explicit(
+        self,
+    ) -> None:
+        self.assertIs(
+            GUARD._MARKDOWN_READER_ROUTE,
+            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
+        )
+        with patch.object(
+            GUARD._CANONICAL_BLOCK_ONLY.core,
+            "process",
+            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+        ) as parse:
+            control_one = GUARD._read_markdown(SOURCE)
+            control_two = GUARD._read_markdown(SOURCE)
+        self.assertEqual(control_one, control_two)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual(GUARD._MARKDOWN_CONTENT_CACHE, {})
+
+        with (
+            patch.object(
+                GUARD,
+                "_MARKDOWN_READER_ROUTE",
+                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+            ),
+            patch.object(
+                GUARD._CANONICAL_BLOCK_ONLY.core,
+                "process",
+                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
+            ) as parse,
+        ):
+            candidate_one = GUARD._read_markdown(SOURCE)
+            candidate_two = GUARD._read_markdown(SOURCE)
+        self.assertEqual(candidate_one, candidate_two)
+        self.assertEqual(candidate_one, control_one)
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(set(GUARD._MARKDOWN_CONTENT_CACHE), {SOURCE})
+
+    def test_cli_omission_selects_full_reader_and_candidate_needs_a_flag(self) -> None:
+        plan = GUARD.StagedGatePlan(
+            "refused",
+            (),
+            (),
+            ("control",),
+            GUARD.StagedGateRoute.FULL_V2,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for argv, expected in (
+                (
+                    ["finding_guard.py", "gate-plan", "--root", directory],
+                    GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
+                ),
+                (
+                    [
+                        "finding_guard.py",
+                        "gate-plan",
+                        "--root",
+                        directory,
+                        "--reader-route",
+                        GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2.value,
+                    ],
+                    GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2,
+                ),
+            ):
+                with (
+                    self.subTest(argv=argv),
+                    patch.object(sys, "argv", argv),
+                    patch.object(GUARD, "derive_staged_gate_plan", return_value=plan),
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(GUARD.main(), 1)
+                self.assertIs(GUARD._MARKDOWN_READER_ROUTE, expected)
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
@@ -8907,7 +9035,11 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
     def staged_plan(
-        self, files: dict[str, str], requested: tuple[str, ...] | None = None
+        self,
+        files: dict[str, str],
+        requested: tuple[str, ...] | None = None,
+        *,
+        route: object = GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
     ) -> object:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -8916,7 +9048,42 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         for path, content in files.items():
             self.write(root, path, content)
         self.git(root, "add", "--", *files)
-        return GUARD.derive_staged_gate_plan(root, requested)
+        return GUARD.derive_staged_gate_plan(
+            root,
+            requested,
+            route=route,
+        )
+
+    def test_full_staged_route_is_default_and_role_route_is_candidate_only(
+        self,
+    ) -> None:
+        control = self.staged_plan(
+            {"docs/audits/review.md": SOURCE},
+            route=GUARD.StagedGateRoute.FULL_V2,
+        )
+        candidate = self.staged_plan({"docs/audits/review.md": SOURCE})
+
+        self.assertEqual(control.route, GUARD.StagedGateRoute.FULL_V2)
+        self.assertEqual(control.disposition, "full")
+        expected_full = (
+            GUARD.GateId.LOSSLESS,
+            GUARD.GateId.FINDING_READER,
+            GUARD.GateId.FALSIFIABILITY_READER,
+            GUARD.GateId.GOAL_READER,
+            GUARD.GateId.LIGHTWEIGHT_READER,
+            GUARD.GateId.REPORT_READER,
+            GUARD.GateId.REVIEW_CYCLE_READER,
+            GUARD.GateId.RUNTIME_READER,
+        )
+        self.assertEqual(control.gates, expected_full)
+        self.assertEqual(control.evidence[0].role, GUARD.StagedRole.UNKNOWN)
+        self.assertEqual(
+            candidate.route,
+            GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+        )
+        self.assertEqual(candidate.disposition, "exact")
+        self.assertEqual(candidate.evidence[0].role, GUARD.StagedRole.SOURCE)
+        self.assertLess(len(candidate.gates), len(control.gates))
 
     def test_exact_roles_select_closed_reader_sets(self) -> None:
         cases = (
@@ -9101,7 +9268,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             path.write_bytes(b"# invalid\n\xff\xfe\n")
             self.git(root, "add", "--", "docs/audits/invalid.md")
 
-            plan = GUARD.derive_staged_gate_plan(root)
+            plan = GUARD.derive_staged_gate_plan(
+                root,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            )
 
         self.assertFalse(plan.executable)
         self.assertEqual(plan.gates, ())
@@ -9126,7 +9296,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             self.git(root, "commit", "-qm", "baseline")
             self.git(root, "mv", "docs/audits/review.md", "docs/audits/renamed.md")
 
-            renamed = GUARD.derive_staged_gate_plan(root)
+            renamed = GUARD.derive_staged_gate_plan(
+                root,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            )
 
             self.assertEqual(renamed.disposition, "safe-superset")
             self.assertEqual(renamed.evidence[0].change, "R")
@@ -9140,7 +9313,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             self.git(root, "commit", "-qm", "baseline")
             self.git(root, "rm", "-q", "--", "docs/audits/review.md")
 
-            deleted = GUARD.derive_staged_gate_plan(root)
+            deleted = GUARD.derive_staged_gate_plan(
+                root,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            )
 
             self.assertEqual(deleted.disposition, "safe-superset")
             self.assertEqual(deleted.evidence[0].change, "deleted")
@@ -9156,7 +9332,10 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             os.symlink("elsewhere.md", root / "docs/audits/review.md")
             self.git(root, "add", "--", "docs/audits/review.md")
 
-            typechanged = GUARD.derive_staged_gate_plan(root)
+            typechanged = GUARD.derive_staged_gate_plan(
+                root,
+                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V2,
+            )
 
             self.assertFalse(typechanged.executable)
             self.assertIn("typechanged staged path", " ".join(typechanged.reasons))

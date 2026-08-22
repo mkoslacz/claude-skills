@@ -14,6 +14,10 @@ description: >
 
 # Extended Code Review
 
+**Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
+review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
+`references/runtime-execution.md` → `## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
 use stable `CR-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
 

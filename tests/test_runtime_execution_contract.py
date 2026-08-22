@@ -1841,12 +1841,55 @@ def cycle_economics_defects(text: str) -> list[str]:
         "repeat only after revision change/operator decision",
         "Post-result dimension/noise/tolerance selection refuses",
         "failed pilot/shadow keeps full route",
+        "B1/B2 observations made before a durable B0 receipt",
+        "historical and inadmissible for cutover",
+        "`candidate-memoized-v2` against the default `full-no-cache-v2`",
+        "`candidate-role-aware-v2` against the default `full-staged-v2`",
+        "Neither candidate, its shadow, nor this implementation changes a default",
+        "distinct observed and admitted transition",
     )
     defects.extend(
         f"D2 admission missing {fragment}"
         for fragment in d2_fragments
         if fragment not in collapsed
     )
+    return defects
+
+
+def measurement_barrier_defects(text: str) -> list[str]:
+    body = " ".join(section_body(text, "## Protected independent admission").split())
+    return [
+        f"protected measurement barrier omits {fragment}"
+        for fragment in (
+            "All implementation/evidence writers join in a terminal state before protected measurement begins",
+            "After that writer barrier",
+            "global gates that read one checkout's tree/index run serially on that same tree",
+            "no same-tree global gate overlaps a writer or another global gate",
+            "economy runner still cannot own their meaning or final verdict",
+        )
+        if fragment not in body
+    ]
+
+
+def top_level_runtime_pointer_defects(claude: str, agents: str) -> list[str]:
+    defects: list[str] = []
+    for name, text in (("CLAUDE.md", claude), ("AGENTS.md", agents)):
+        if contains_vendor_model(text):
+            defects.append(f"{name} duplicates a vendor/model routing table")
+        defects.extend(
+            f"{name} omits neutral pointer {pointer}"
+            for pointer in (
+                "references/runtime-execution.md",
+                "references/review-lifecycle.md",
+                "references/prototype-delivery-phase-machine.md",
+            )
+            if pointer not in text
+        )
+    if (
+        "owned solely by" not in claude
+        or "keeps no vendor or retry matrix" not in agents
+    ):
+        defects.append("top-level one-home boundary is missing")
     return defects
 
 
@@ -1906,6 +1949,43 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         mutated = reference.replace("seeded-defect miss", "seeded-defect pass", 1)
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
+    def test_measurement_waits_for_writers_and_serializes_same_tree_global_gates(
+        self,
+    ) -> None:
+        reference = self.reference()
+        self.assertEqual(measurement_barrier_defects(reference), [])
+        for old, new in (
+            (
+                "writers join in a terminal state before protected measurement begins",
+                "writers may remain live during protected measurement",
+            ),
+            (
+                "run serially on that\nsame tree",
+                "may overlap on the same tree",
+            ),
+            (
+                "no same-tree global gate overlaps a writer or another global gate",
+                "same-tree global gates may overlap",
+            ),
+        ):
+            with self.subTest(mutation=old):
+                self.assertEqual(reference.count(old), 1)
+                self.assertNotEqual(
+                    measurement_barrier_defects(reference.replace(old, new, 1)),
+                    [],
+                )
+
+    def test_top_level_entrypoints_are_neutral_pointers_not_routing_tables(
+        self,
+    ) -> None:
+        claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(top_level_runtime_pointer_defects(claude, agents), [])
+        missing = claude.replace("references/runtime-execution.md", "runtime adapter")
+        self.assertNotEqual(top_level_runtime_pointer_defects(missing, agents), [])
+        duplicated = agents + "\nstandard/default routes to Luna, then Terra.\n"
+        self.assertNotEqual(top_level_runtime_pointer_defects(claude, duplicated), [])
+
 
 class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
@@ -1950,6 +2030,14 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             (
                 "failed pilot/shadow keeps full route",
                 "failed shadow keeps optimization",
+            ),
+            (
+                "historical and inadmissible for\ncutover",
+                "historical and admitted for cutover",
+            ),
+            (
+                "Neither candidate, its shadow, nor this implementation changes a default",
+                "This candidate changes the default",
             ),
         )
         for old, new in mutations:
@@ -2714,7 +2802,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8"),
             "### Staged role gate",
         )
-        self.assertIn("derive_staged_gate_plan", detail)
+        self.assertIn("tools/lifecycle_gate_dispatch.py", detail)
+        self.assertIn("default is `full-staged-v2`", detail)
+        self.assertIn("`--route candidate-role-aware-v2`", detail)
         self.assertIn("maps closed IDs to frozen argv", detail)
         self.assertIn("`shell=False`", detail)
 
@@ -2723,11 +2813,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         section = " ".join(section_body(lifecycle, "### Staged role gate").split())
-        self.assertIn(
-            "Source, guide/Goal/plan, implementation/verification and "
-            "outcome/decision/merge use code-owned readers",
-            section,
-        )
+        self.assertIn("Candidate role plans use code-owned readers", section)
+        self.assertIn("executable takes full integration", section)
+        self.assertIn("actual default is `full-staged-v2`", section)
         self.assertIn("Every plan includes `finding_guard.py check`", section)
         self.assertIn("mixed roles de-duplicate", section)
         self.assertIn("no unstaged/untracked work", section)

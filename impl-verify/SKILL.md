@@ -17,6 +17,9 @@ description: >
 
 # Implementation Verification
 
+**Runtime action declaration:** `independent verification` / `final`;
+`references/runtime-execution.md` → `## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. Verify every card, write the compact
 `## Card verification` table plus new `IV-nn` rows, include their exact refs in Handoff Scope, and
 run the lossless check. Use a final tier/start-profile/model/effort rung
@@ -33,6 +36,9 @@ Check every guide card and the holistic audit.
 
 **Run this skill in a fresh session**, never the implementation session. Standalone, warn about
 same-session bias; an active Review Cycle `run` refuses it because independence is required.
+
+Before reading implementation meaning, report `references/runtime-execution.md` →
+`## Protected independent admission`; any missing fact is `BLOCKED`.
 
 ## MUTATION-PROBE WORKSPACE
 
@@ -150,41 +156,9 @@ only one half can be written, write neither and say so.
 
 ### Whole-block evidence reuse
 
-This is the sole whole-block reuse instruction. Reuse is permitted only for a complete pre-report
-log from the current cycle/batch and canonical physical checkout. Directly read it and freshly
-recompute every required value:
-
-```text
-cycle_id
-batch_id
-producer_id
-run_id
-canonical_cwd
-worktree_git_dir
-head
-head_tree
-index_tree
-staged_paths
-tracked_worktree_diff
-untracked_paths
-report_stage
-started_at
-ended_at
-commands
-log_path
-```
-
-IDs must match the current batch's registered producer/run; canonical cwd/Git-dir real paths must
-match; `head`, `head_tree`, and `index_tree` must prove the same commit and clean index; staged,
-tracked-diff, and untracked sets must be empty; and `report_stage` must be
-`before-report-staging`. `commands` is the full documented argv list in order, each with unabridged
-stdout/stderr and zero status, bounded by start/end. Citation fields `directly_read`, `log_path`, and
-`log_sha256` bind the read. Any stale, foreign, wrong-worktree, changed, partial, missing, nonzero, or mismatched
-value reruns the whole block.
-
-The producer records this evidence before any verification report is staged. Each verifier then
-stages only its own report and independently runs that report's derived Markdown-reader gate; that
-per-report gate is never reused.
+If offered pre-report evidence, apply
+`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`. Recompute all
+fields; defects rerun it. Economy never owns verdict; protected meaning, probes, and report gate rerun.
 
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not
@@ -353,6 +327,11 @@ checks without re-running the work.
 - **Toolkit version:** {version from version.txt}
 - **Reasoning tier applied:** {verifier's final tier/profile/model/effort rung and final implementing
   rung from the implementation report; follow `references/runtime-execution.md`}
+- **Protected admission:** {complete recomputed runtime envelope}
+- **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
+  execution/verdict owners; fallback/escalation}
+- **Cost vector:** {independent token, spend, wall clock, and coordination evidence; runtime-only
+  token/spend may be literal `unavailable`; retain all local counts and prompt/context bytes}
 - **Managed-probe capacity evidence:** {three limits, conservative estimate/method, observed
   pre/post bytes, live-owner concurrency, result/refusal | `not applicable`}
 - **Managed-probe owner closeout:** {exact verifier owner and JSON closeout}
@@ -394,7 +373,9 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 | `docs/impl-guides/{guide}.md#IMPL-02` | partial | missing criterion + evidence |
 
 Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `failed`,
-`not checked`, `blocked`. Detailed sections below explain the rows; they do not replace them.
+`not checked`, `blocked`. Detailed prose below exists only for a re-measured card, a regression, or
+an emitted new target `IV-nn`; unchanged `not checked` keeps its compact row. Detailed sections
+never replace or authorize omission of a compact row.
 
 ## Verification chain
 
@@ -463,7 +444,7 @@ cells. `Reddened` is measured, never predicted; partial discrimination invalidat
 
 ---
 
-[...repeat for every card...]
+[...detailed prose only for re-measured/regressed/new-IV cards...]
 
 ---
 
@@ -568,6 +549,9 @@ shared checkout.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.
+
+After staged-role check and commit, return only the eight-field compact projection in
+`references/review-lifecycle.md`; it never replaces report evidence.
 
 **Per-card headings must stay colon-free** (`### IMPL-1 — {title}`, never `### IMPL-1: {title}`).
 Only a guide creates card identity; `finding_guard.py` reads `### IMPL-nn:` as a card definition, so

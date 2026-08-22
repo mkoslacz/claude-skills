@@ -14,6 +14,10 @@ description: >
 
 # Latest Changes Review
 
+**Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
+review` / `final`. Resolve routes and capabilities only through `references/runtime-execution.md` →
+`## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. A clean quick review may remain chat-only. If it emits one
 or more actionable findings, persist them before answering so they cannot disappear with the chat.
 

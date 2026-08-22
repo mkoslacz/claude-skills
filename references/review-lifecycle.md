@@ -103,6 +103,30 @@ a card outside the stripped span still licenses via that ref.
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
 
+## Durable evidence and compact projection
+
+The complete immutable report or terminal ledger is authoritative. It retains every card/effect
+row, detailed evidence, routing and protected-admission envelope, gate/probe result, and the four
+independent cost dimensions. Runtime tokens and spend may be literal `unavailable`; local counts
+and timings may not. Only after that artifact is saved, staged-role checked, committed, and
+digest-read may chat or a non-terminal Goal turn emit exactly:
+
+```text
+artifact_path
+artifact_commit
+artifact_sha256
+target_refs_and_counts
+highest_severity_rows
+gate_state
+cost_vector
+next_action
+```
+
+This projection only locates full evidence. It cannot mint a lifecycle/terminal outcome, truncate
+the durable artifact, or change phase. Missing path/commit/digest or pre-save emission falls back to
+the full output. Terminal output additionally requires the frozen v1 attestation from the phase
+oracle and `references/prototype-delivery-phase-machine.md`.
+
 ## Finding decisions
 
 A decision row is the only closure outside an independent `verified` outcome: for a finding the
@@ -300,16 +324,19 @@ report the result saved without the no-loss guarantee.
 ### Staged role gate
 
 Stage exact paths (not `git add -A`), with no unstaged/untracked work, then run `python3
-tools/lifecycle_gate_dispatch.py --root . --path <path> --execute` (repeat `--path`).
-`derive_staged_gate_plan` reads NUL-safe index blobs and records rename/delete/typechange plus
-role/fallback.
+tools/lifecycle_gate_dispatch.py --root . --path <path> --execute` (repeat `--path`). The actual
+default is `full-staged-v2`: every lifecycle-only staged plan runs the complete eight-reader
+Markdown union; executable and mixed plans retain their integration/de-duplication behavior.
+The explicit `--route candidate-role-aware-v2` arm derives role/superset plans from NUL-safe index
+blobs and records rename/delete/typechange; it is shadow-only pending prospective D2 admission and
+never cuts over by being run. `finding_guard.py` likewise defaults to `full-no-cache-v2`; only
+explicit `--reader-route candidate-memoized-v2` exercises its process-local shadow cache.
 
-Every plan includes `finding_guard.py check`. Source, guide/Goal/plan,
-implementation/verification and outcome/decision/merge use code-owned readers; executable takes
-full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes full/superset;
-foreign/unsafe/unreadable input refuses before subprocess. `gate-plan` is evidence-only. The
-dispatcher maps closed IDs to frozen argv with `shell=False`; Markdown (including `Read how`)
-is inert data.
+Every plan includes `finding_guard.py check`. Candidate role plans use code-owned readers;
+executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
+full/superset; foreign/unsafe/unreadable input refuses before subprocess. `gate-plan` is
+evidence-only. The dispatcher maps closed IDs to frozen argv with `shell=False`; Markdown
+(including `Read how`) is inert data.
 
 ### Node gate carry-forward
 

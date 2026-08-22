@@ -2706,6 +2706,8 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Runtime and workspace mode": "narrative",
     "Reasoning tier applied": "narrative",
     "Agent bases": "measurable",
+    "Routing receipt": "measurable",
+    "Cost vector": "narrative",
     "Baseline tests": "narrative",
     "Final tests": "narrative",
     "Branch coverage (changed files)": "narrative",
@@ -7218,6 +7220,344 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 self.assertEqual(pre, [])
                 self.assertEqual(len(post), 1)
                 self.assertTrue(produced_section_violates(post[0][1], contract))
+
+
+PROJECTION_FIELDS = (
+    "artifact_path",
+    "artifact_commit",
+    "artifact_sha256",
+    "target_refs_and_counts",
+    "highest_severity_rows",
+    "gate_state",
+    "cost_vector",
+    "next_action",
+)
+DELIVERY_REPORT_SKILLS = (
+    "start-impl",
+    "impl-verify",
+    "outcome-review",
+    "redo-code-review",
+)
+INDEPENDENT_REPORT_SKILLS = (
+    "impl-verify",
+    "outcome-review",
+    "redo-code-review",
+)
+REPORT_TEMPLATE_LOCATORS = {
+    "start-impl": ("# Implementation Report — {guide name}", "## Summary"),
+    "impl-verify": ("# Implementation Verification Report", "## Verification moment"),
+    "outcome-review": ("# Outcome Review — {source report name}", "## Review moment"),
+    "redo-code-review": (
+        "# Code Review — Full Audit v{N} (Delta)",
+        "## Audit metadata",
+    ),
+}
+
+
+def projection_contract_defects(text: str) -> list[str]:
+    body = section_body(text, "## Durable evidence and compact projection")
+    fences = re.findall(r"```text\n(.*?)\n```", body, re.DOTALL)
+    fields = (
+        tuple(line.strip() for line in fences[0].splitlines() if line.strip())
+        if len(fences) == 1
+        else ()
+    )
+    defects: list[str] = []
+    if fields != PROJECTION_FIELDS:
+        defects.append("compact projection is not the exact eight-field schema")
+    collapsed = " ".join(body.split())
+    defects.extend(
+        f"projection contract omits {fragment}"
+        for fragment in (
+            "complete immutable report or terminal ledger is authoritative",
+            "every card/effect",
+            "four independent cost dimensions",
+            "literal `unavailable`",
+            "saved, staged-role checked, committed, and digest-read",
+            "cannot mint a lifecycle/terminal outcome",
+            "Missing path/commit/digest",
+            "falls back to the full output",
+            "frozen v1 attestation",
+        )
+        if fragment not in collapsed
+    )
+    return defects
+
+
+def report_template_surface(skill: str, text: str) -> str:
+    """Return the one fenced report template owned by a delivery skill."""
+    anchor, heading = REPORT_TEMPLATE_LOCATORS[skill]
+    matches = [
+        block
+        for block in re.findall(
+            r"^```[^\n`]*\n(.*?)^```", text, re.MULTILINE | re.DOTALL
+        )
+        if anchor in block
+    ]
+    if len(matches) != 1:
+        return ""
+    return matches[0]
+
+
+def report_metadata_surface(skill: str, text: str) -> str:
+    """Return the exact metadata section inside one published report template."""
+
+    _, heading = REPORT_TEMPLATE_LOCATORS[skill]
+    template = report_template_surface(skill, text)
+    if not template:
+        return ""
+    try:
+        return section_body(template, heading)
+    except ValueError:
+        return ""
+
+
+def report_metadata_row(metadata: str, label: str) -> str:
+    """Return one report-metadata row plus its indented continuation lines."""
+    match = re.search(
+        rf"^- \*\*{re.escape(label)}:\*\*.*(?:\n  .*)*",
+        metadata,
+        re.MULTILINE,
+    )
+    return match.group(0) if match else ""
+
+
+def selective_verification_contract_defects(text: str) -> list[str]:
+    template = report_template_surface("impl-verify", text)
+    try:
+        rows = section_body(template, "## Card verification")
+        chain = section_body(template, "## Verification chain")
+    except ValueError:
+        return ["selective verification report sections missing"]
+    collapsed_rows = " ".join(rows.split())
+    collapsed_chain = " ".join(chain.split())
+    collapsed_text = " ".join(text.split())
+    requirements = (
+        (collapsed_rows, "Use exactly one row per guide card"),
+        (collapsed_rows, "`not checked`, `blocked`"),
+        (
+            collapsed_rows,
+            "Detailed prose below exists only for a re-measured card, a regression, or an emitted new target `IV-nn`",
+        ),
+        (
+            collapsed_rows,
+            "Detailed sections never replace or authorize omission of a compact row",
+        ),
+        (
+            collapsed_chain,
+            "later not checked rows do not subtract",
+        ),
+        (
+            collapsed_text,
+            "Every other guide card gets an explicit `not checked` row",
+        ),
+        (
+            collapsed_text,
+            "a later `not checked` abstention never erases an earlier closure",
+        ),
+    )
+    return [
+        f"selective verification contract omits {fragment}"
+        for surface, fragment in requirements
+        if fragment not in surface
+    ]
+
+
+def routing_evidence_contract_defects(skills: dict[str, str]) -> list[str]:
+    defects: list[str] = []
+    for skill in DELIVERY_REPORT_SKILLS:
+        text = skills.get(skill, "")
+        metadata = report_metadata_surface(skill, text)
+        if not metadata:
+            defects.append(f"{skill} report metadata surface missing or ambiguous")
+        routing_receipt = report_metadata_row(metadata, "Routing receipt")
+        defects.extend(
+            f"{skill} report metadata omits {fragment}"
+            for fragment in (
+                "**Routing receipt:**",
+                "route/authority/capability",
+                "expected base",
+                "started HEAD",
+                "workspace",
+                "fallback/escalation",
+            )
+            if fragment not in routing_receipt
+        )
+        cost_vector = report_metadata_row(metadata, "Cost vector")
+        defects.extend(
+            f"{skill} report metadata omits {fragment}"
+            for fragment in (
+                "**Cost vector:**",
+                "wall clock",
+                "coordination",
+                "`unavailable`",
+                "prompt/context byte",
+            )
+            if fragment not in cost_vector
+        )
+        defects.extend(
+            f"{skill} omits {fragment}"
+            for fragment in (
+                "eight-field compact",
+                "references/review-lifecycle.md",
+            )
+            if fragment not in text
+        )
+    for skill in INDEPENDENT_REPORT_SKILLS:
+        text = skills.get(skill, "")
+        metadata = report_metadata_surface(skill, text)
+        defects.extend(
+            f"{skill} report metadata omits {fragment}"
+            for fragment in (
+                "**Protected admission:**",
+                "complete recomputed",
+                "execution/verdict owners",
+            )
+            if fragment not in metadata
+        )
+    return defects
+
+
+class CycleCostAndProjectionTests(unittest.TestCase):
+    """B6: durable evidence is lossless; compact output is only a locator."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        cls.impl_verify = (ROOT / "impl-verify" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+
+    def test_durable_and_compact_projection_contract_is_exact(self) -> None:
+        self.assertEqual(projection_contract_defects(self.lifecycle), [])
+
+    def test_every_projection_field_and_authority_boundary_is_load_bearing(
+        self,
+    ) -> None:
+        for field in PROJECTION_FIELDS:
+            with self.subTest(field=field):
+                mutated = self.lifecycle.replace(f"\n{field}\n", "\n", 1)
+                self.assertNotEqual(projection_contract_defects(mutated), [])
+        for old, new in (
+            (
+                "cannot mint a lifecycle/terminal outcome",
+                "may mint a lifecycle/terminal outcome",
+            ),
+            ("falls back to\nthe full output", "emits a partial projection"),
+            ("committed, and\ndigest-read", "uncommitted, and\ndigest-unread"),
+        ):
+            with self.subTest(mutation=old):
+                self.assertEqual(self.lifecycle.count(old), 1)
+                self.assertNotEqual(
+                    projection_contract_defects(self.lifecycle.replace(old, new, 1)),
+                    [],
+                )
+
+    def test_selective_reports_keep_every_card_and_cumulative_closure(self) -> None:
+        self.assertEqual(selective_verification_contract_defects(self.impl_verify), [])
+        for old, new in (
+            (
+                "Use exactly one row per guide card.",
+                "A selective report may omit every not-checked card row.",
+            ),
+            (
+                "Detailed prose below exists only for a re-measured card, a regression, or\n"
+                "an emitted new target `IV-nn`",
+                "Detailed prose repeats every unchanged card",
+            ),
+            (
+                "later not checked rows do not subtract",
+                "not checked rows erase prior closure",
+            ),
+            (
+                "Every other guide card gets an explicit `not checked` row",
+                "Every other guide card may be omitted",
+            ),
+        ):
+            with self.subTest(mutation=old):
+                self.assertEqual(self.impl_verify.count(old), 1)
+                self.assertNotEqual(
+                    selective_verification_contract_defects(
+                        self.impl_verify.replace(old, new, 1)
+                    ),
+                    [],
+                )
+
+
+class RoutingEvidenceContractTests(unittest.TestCase):
+    """B6: every durable delivery report retains independent routing and costs."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skills = {
+            name: (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+            for name in DELIVERY_REPORT_SKILLS
+        }
+
+    def test_every_delivery_report_template_keeps_routing_and_cost_evidence(
+        self,
+    ) -> None:
+        self.assertEqual(routing_evidence_contract_defects(self.skills), [])
+
+    def test_each_report_surface_is_independently_mutation_sensitive(self) -> None:
+        for skill in DELIVERY_REPORT_SKILLS:
+            for fragment in ("**Routing receipt:**", "**Cost vector:**"):
+                with self.subTest(skill=skill, fragment=fragment):
+                    mutated = dict(self.skills)
+                    mutated[skill] = mutated[skill].replace(fragment, "**Summary:**", 1)
+                    defects = routing_evidence_contract_defects(mutated)
+                    self.assertTrue(
+                        any(defect.startswith(f"{skill} report") for defect in defects),
+                        defects,
+                    )
+        for skill in INDEPENDENT_REPORT_SKILLS:
+            with self.subTest(skill=skill, fragment="protected admission"):
+                mutated = dict(self.skills)
+                mutated[skill] = mutated[skill].replace(
+                    "**Protected admission:**", "**Admission omitted:**", 1
+                )
+                defects = routing_evidence_contract_defects(mutated)
+                self.assertTrue(
+                    any(defect.startswith(f"{skill} report") for defect in defects),
+                    defects,
+                )
+
+    def test_expected_base_started_head_and_workspace_are_distinct_fields(self) -> None:
+        receipt_fields = "expected base; started HEAD; workspace"
+        omissions = {
+            "expected base": "base omitted",
+            "started HEAD": "head omitted",
+            "workspace": "checkout omitted",
+        }
+        for skill in DELIVERY_REPORT_SKILLS:
+            self.assertEqual(self.skills[skill].count(receipt_fields), 1)
+            for field, omission in omissions.items():
+                with self.subTest(skill=skill, field=field):
+                    mutated = dict(self.skills)
+                    mutated[skill] = mutated[skill].replace(
+                        receipt_fields,
+                        receipt_fields.replace(field, omission),
+                        1,
+                    )
+                    defects = routing_evidence_contract_defects(mutated)
+                    self.assertIn(f"{skill} report metadata omits {field}", defects)
+
+    def test_moving_a_durable_row_to_an_inert_comment_does_not_preserve_it(
+        self,
+    ) -> None:
+        for skill in DELIVERY_REPORT_SKILLS:
+            with self.subTest(skill=skill):
+                mutated = dict(self.skills)
+                mutated[skill] = mutated[skill].replace(
+                    "**Routing receipt:**", "**Routing omitted from report:**", 1
+                )
+                mutated[skill] += "\n<!-- inert token: **Routing receipt:** -->\n"
+                defects = routing_evidence_contract_defects(mutated)
+                self.assertIn(
+                    f"{skill} report metadata omits **Routing receipt:**", defects
+                )
 
 
 if __name__ == "__main__":

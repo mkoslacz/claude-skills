@@ -27,6 +27,10 @@ SECOND_SOURCE = "docs/audits/second.md"
 SECOND_SOURCE_OP_01 = f"{SECOND_SOURCE}#OP-01"
 ENTRY_PROJECTION = "docs/audits/merged.md"
 GUIDE = "docs/impl-guides/guide.md"
+TERMINAL_HEAD_COMMIT = "1" * 40
+TERMINAL_GOAL_DIGEST = "9" * 64
+TERMINAL_PARENT_CYCLE = "docs/impl-guides/review-cycle-parent.md"
+TERMINAL_BUSINESS_CRITERIA = ("BC-1", "BC-2")
 CARD_A = f"{GUIDE}#IMPL-01"
 CARD_B = f"{GUIDE}#IMPL-02"
 CARDS = frozenset({CARD_A, CARD_B})
@@ -172,13 +176,46 @@ CYCLE_A_PREDECESSOR_ROWS = (
 )
 
 
+def terminal_package_context(
+    contract: object,
+    *,
+    first_guide: str = GUIDE,
+    entry_guide: str | None = None,
+    goal_doc: str | None = None,
+    goal_sha256: str = TERMINAL_GOAL_DIGEST,
+    parent_cycle: str = TERMINAL_PARENT_CYCLE,
+    severity_floor: object | None = None,
+    start_profile: str = "promoted",
+    business_criterion_ids: tuple[str, ...] = TERMINAL_BUSINESS_CRITERIA,
+) -> object:
+    exact_goal = (
+        goal_doc
+        if goal_doc is not None
+        else f"{first_guide.removesuffix('.md')}-goal.md"
+    )
+    return contract.TerminalPackageContext(
+        goal_doc=exact_goal,
+        goal_sha256=goal_sha256,
+        first_guide=first_guide,
+        parent_cycle=parent_cycle,
+        entry_guide=entry_guide if entry_guide is not None else first_guide,
+        severity_floor=(
+            contract.SeverityFloor.MEDIUM if severity_floor is None else severity_floor
+        ),
+        start_profile=start_profile,
+        business_criterion_ids=business_criterion_ids,
+    )
+
+
 def cycle_a_package_identity(contract: object) -> object:
     return contract.ContinuationPackageIdentity(
         goal_doc=CYCLE_A_GOAL,
+        goal_sha256=TERMINAL_GOAL_DIGEST,
         first_guide=CYCLE_A_FIRST_GUIDE,
         parent_cycle=CYCLE_A_PARENT,
         severity_floor=contract.SeverityFloor.MEDIUM,
         start_profile="default",
+        business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
     )
 
 
@@ -262,6 +299,21 @@ def cycle_a_continuation_evidence(
     )
 
 
+def continuation_terminal_context(contract: object, scope: object) -> object:
+    identity = scope.package_identity
+    return terminal_package_context(
+        contract,
+        first_guide=identity.first_guide,
+        entry_guide=scope.resume_guide,
+        goal_doc=identity.goal_doc,
+        goal_sha256=identity.goal_sha256,
+        parent_cycle=identity.parent_cycle,
+        severity_floor=identity.severity_floor,
+        start_profile=identity.start_profile,
+        business_criterion_ids=identity.business_criterion_ids,
+    )
+
+
 def cycle_a_bootstrap(
     contract: object,
     *,
@@ -291,6 +343,7 @@ def cycle_a_machine(
     evidence: object | None = None,
     resume_scope: object | None = None,
     bootstrap: object | None = None,
+    terminal_context: object | None = None,
 ) -> object:
     scope = resume_scope if resume_scope is not None else cycle_a_resume_scope(contract)
     return contract.DeliveryPhaseMachine.rehydrate_continuation(
@@ -303,10 +356,19 @@ def cycle_a_machine(
             if evidence is not None
             else cycle_a_continuation_evidence(contract, resume_scope=scope)
         ),
+        terminal_context=(
+            terminal_context
+            if terminal_context is not None
+            else continuation_terminal_context(contract, scope)
+        ),
     )
 
 
-def machine(*, round_bound: int = 5) -> object:
+def machine(
+    *,
+    round_bound: int = 5,
+    terminal_context: object | None = None,
+) -> object:
     return CONTRACT.DeliveryPhaseMachine(
         pointers=CONTRACT.PhasePointers(
             entry_projection=None,
@@ -324,6 +386,11 @@ def machine(*, round_bound: int = 5) -> object:
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
+        terminal_context=(
+            terminal_context
+            if terminal_context is not None
+            else terminal_package_context(CONTRACT)
+        ),
     )
 
 
@@ -458,6 +525,7 @@ def dirty_target_iv_subject(
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
+        terminal_context=terminal_package_context(contract),
     )
     initial = contract.ImplementationEvidence(
         report=IMPL_1,
@@ -530,6 +598,7 @@ def direct_origin_target_iv_subject(
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
+        terminal_context=terminal_package_context(contract),
     )
     if (
         subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
@@ -620,6 +689,7 @@ def carried_target_iv_subject(
         ),
         target_cards=CARDS,
         target_findings=frozenset({SOURCE_OP_01}),
+        terminal_context=terminal_package_context(contract),
     )
     initial = contract.ImplementationEvidence(
         report=IMPL_1,
@@ -1380,12 +1450,183 @@ class CycleAContinuationTests(unittest.TestCase):
         self.assertEqual(pending.attempted_cards, CYCLE_A_CARDS)
         self.assertIsNone(pending.verification_feedback)
 
+    def test_terminal_context_is_exact_and_privately_copied_on_continuation(
+        self,
+    ) -> None:
+        scope = cycle_a_resume_scope(CONTRACT)
+        context = continuation_terminal_context(CONTRACT, scope)
+        subject = cycle_a_machine(CONTRACT, terminal_context=context)
+        original_digest = context.goal_sha256
+
+        object.__setattr__(context, "goal_sha256", "8" * 64)
+        self.assertEqual(
+            subject.terminal_package_context.goal_sha256,
+            original_digest,
+        )
+        exposed = subject.terminal_package_context
+        object.__setattr__(exposed, "parent_cycle", "docs/impl-guides/foreign.md")
+        self.assertEqual(
+            subject.terminal_package_context.parent_cycle,
+            CYCLE_A_PARENT,
+        )
+
+        canonical = continuation_terminal_context(CONTRACT, scope)
+        cases = {
+            "parent": replace(
+                canonical,
+                parent_cycle="docs/impl-guides/foreign-parent.md",
+            ),
+            "Goal digest": replace(canonical, goal_sha256="7" * 64),
+            "trailing BC": replace(
+                canonical,
+                business_criterion_ids=("BC-1",),
+            ),
+        }
+        for label, foreign in cases.items():
+            with (
+                self.subTest(mutation=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation,
+                    "exact resume package and guide",
+                ),
+            ):
+                cycle_a_machine(CONTRACT, terminal_context=foreign)
+
+    def test_continuation_report_inventory_uses_roles_not_filename_fragments(
+        self,
+    ) -> None:
+        subject = cycle_a_machine(CONTRACT)
+        predecessor_attempts = cycle_a_predecessor_attempts(CONTRACT)
+        inherited_reports = frozenset(
+            {
+                *CYCLE_A_ROOTS,
+                *(attempt.implementation_report for attempt in predecessor_attempts),
+                *(attempt.verification_report for attempt in predecessor_attempts),
+            }
+        )
+        misleading_guide = predecessor_attempts[1].guide
+        self.assertIn("-verify-report-", misleading_guide)
+        self.assertIn("-impl-guide-", misleading_guide)
+        self.assertEqual(subject.terminal_report_inventory, inherited_reports)
+        self.assertNotIn(misleading_guide, subject.terminal_report_inventory)
+        self.assertTrue(
+            all(
+                attempt.guide not in subject.terminal_report_inventory
+                for attempt in predecessor_attempts
+            )
+        )
+
+        current_impl = (
+            "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+            "impl-report-20260822-1300.md"
+        )
+        current_verify = (
+            "docs/impl-guides/session-learnings-impl-guide-20260819-1620-"
+            "verify-report-20260822-1301.md"
+        )
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=CYCLE_A_RESUME_GUIDE,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        subject.accept_implementation(
+            CONTRACT.ImplementationEvidence(
+                report=current_impl,
+                guide=CYCLE_A_RESUME_GUIDE,
+                order=7,
+                attempted_cards=CYCLE_A_CARDS,
+            )
+        )
+        subject.accept_verification(
+            CONTRACT.VerificationEvidence(
+                report=current_verify,
+                guide=CYCLE_A_RESUME_GUIDE,
+                implementation_report=current_impl,
+                implementation_order=7,
+                previous_verification_report=None,
+                outcomes=dict.fromkeys(CYCLE_A_CARDS, "verified"),
+                target_open_ivs={},
+                global_checks=CONTRACT.GlobalChecks(True, True, True),
+            )
+        )
+        self.assertEqual(
+            subject.terminal_report_inventory,
+            inherited_reports | {current_impl, current_verify},
+        )
+        self.assertNotIn(CYCLE_A_RESUME_GUIDE, subject.terminal_report_inventory)
+
+    def test_continuation_terminal_mint_requires_reports_but_never_guides(
+        self,
+    ) -> None:
+        subject = cycle_a_machine(CONTRACT)
+        subject.stop(
+            CONTRACT.StopReason.OPERATOR_GATE,
+            triggering_evidence="continuation waits for an operator decision",
+            next_action="obtain the operator decision",
+        )
+        helper = TerminalAttestationContractTests()
+        subject.admit_terminal_owner(helper.protected_owner(subject))
+        digests = {
+            path: f"{number:064x}"
+            for number, path in enumerate(
+                sorted(subject.terminal_report_inventory),
+                start=1,
+            )
+        }
+        ledger_path = f"{CYCLE_A_PARENT.removesuffix('.md')}-ledger-20260822-1310.md"
+        common = {
+            "criterion_passed": False,
+            "gate_results": (False, False, False),
+            "ledger_path": ledger_path,
+        }
+        required_implementation = cycle_a_predecessor_attempts(CONTRACT)[
+            0
+        ].implementation_report
+        without_implementation = dict(digests)
+        without_implementation.pop(required_implementation)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "missing="):
+            subject.mint_terminal_attestation(
+                helper.evidence(
+                    subject,
+                    report_digests=without_implementation,
+                    **common,
+                )
+            )
+
+        misleading_guide = cycle_a_predecessor_attempts(CONTRACT)[1].guide
+        with_guide = dict(digests)
+        with_guide[misleading_guide] = "f" * 64
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "extra="):
+            subject.mint_terminal_attestation(
+                helper.evidence(
+                    subject,
+                    report_digests=with_guide,
+                    **common,
+                )
+            )
+
+        attestation = subject.mint_terminal_attestation(
+            helper.evidence(subject, report_digests=digests, **common)
+        )
+        self.assertEqual(
+            {report.path for report in attestation.evidence.reports},
+            set(digests),
+        )
+        self.assertNotIn(
+            misleading_guide,
+            {report.path for report in attestation.evidence.reports},
+        )
+
     def test_direct_constructor_refuses_manual_round_six(self) -> None:
         with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "delivery_round zero"):
             CONTRACT.DeliveryPhaseMachine(
                 pointers=replace(cycle_a_bootstrap(CONTRACT), delivery_round=6),
                 target_cards=CYCLE_A_CARDS,
                 target_findings=CYCLE_A_TARGET_FINDINGS,
+                terminal_context=continuation_terminal_context(
+                    CONTRACT, cycle_a_resume_scope(CONTRACT)
+                ),
             )
 
     def test_rehydration_rejects_gaps_duplicate_numbers_and_reordering(self) -> None:
@@ -1423,10 +1664,12 @@ class CycleAContinuationTests(unittest.TestCase):
 
         foreign_identity = CONTRACT.ContinuationPackageIdentity(
             goal_doc="docs/impl-guides/foreign-goal.md",
+            goal_sha256=TERMINAL_GOAL_DIGEST,
             first_guide=CYCLE_A_FIRST_GUIDE,
             parent_cycle=CYCLE_A_PARENT,
             severity_floor=CONTRACT.SeverityFloor.MEDIUM,
             start_profile="default",
+            business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
         )
         with self.assertRaisesRegex(
             CONTRACT.EvidenceViolation, "one continuation package"
@@ -1458,6 +1701,9 @@ class CycleAContinuationTests(unittest.TestCase):
                 evidence=cycle_a_continuation_evidence(
                     CONTRACT,
                     resume_scope=mismatched_scope,
+                ),
+                terminal_context=continuation_terminal_context(
+                    CONTRACT, mismatched_scope
                 ),
             )
 
@@ -1532,6 +1778,9 @@ class CycleAContinuationTests(unittest.TestCase):
                 bootstrap_pointers=dirty_bootstrap,
                 resume_scope=cycle_a_resume_scope(CONTRACT),
                 evidence=cycle_a_continuation_evidence(CONTRACT),
+                terminal_context=continuation_terminal_context(
+                    CONTRACT, cycle_a_resume_scope(CONTRACT)
+                ),
             )
 
         narrowed_scope = cycle_a_resume_scope(
@@ -1546,16 +1795,21 @@ class CycleAContinuationTests(unittest.TestCase):
                     CONTRACT,
                     resume_scope=narrowed_scope,
                 ),
+                terminal_context=continuation_terminal_context(
+                    CONTRACT, narrowed_scope
+                ),
             )
 
     def test_rehydration_requires_the_full_caller_derived_resume_scope(self) -> None:
         canonical_scope = cycle_a_resume_scope(CONTRACT)
         foreign_identity = CONTRACT.ContinuationPackageIdentity(
             goal_doc="docs/impl-guides/foreign-goal.md",
+            goal_sha256=TERMINAL_GOAL_DIGEST,
             first_guide="docs/impl-guides/foreign-first-guide.md",
             parent_cycle="docs/impl-guides/foreign-parent-cycle.md",
             severity_floor=CONTRACT.SeverityFloor.MEDIUM,
             start_profile="default",
+            business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
         )
         cases = {
             "foreign package": cycle_a_resume_scope(
@@ -1583,6 +1837,9 @@ class CycleAContinuationTests(unittest.TestCase):
                     evidence=cycle_a_continuation_evidence(
                         CONTRACT,
                         resume_scope=foreign_scope,
+                    ),
+                    terminal_context=continuation_terminal_context(
+                        CONTRACT, canonical_scope
                     ),
                 )
 
@@ -1648,6 +1905,9 @@ class CycleAContinuationTests(unittest.TestCase):
                 evidence=cycle_a_continuation_evidence(
                     CONTRACT,
                     resume_scope=historical_resume_scope,
+                ),
+                terminal_context=continuation_terminal_context(
+                    CONTRACT, historical_resume_scope
                 ),
             )
 
@@ -2430,6 +2690,7 @@ class ContractShapeTests(unittest.TestCase):
                 pointers=bad,
                 target_cards=CARDS,
                 target_findings=frozenset({SOURCE_OP_01}),
+                terminal_context=terminal_package_context(CONTRACT),
             )
 
     def test_projection_is_legal_initial_work_but_never_a_singleton_root(self) -> None:
@@ -5607,6 +5868,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             ),
             target_cards=mutable_cards,
             target_findings=mutable_findings,
+            terminal_context=terminal_package_context(CONTRACT),
         )
         mutable_cards.remove(CARD_B)
         mutable_findings.clear()
@@ -5727,6 +5989,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             ),
             target_cards=CARDS,
             target_findings=target_refs,
+            terminal_context=terminal_package_context(CONTRACT),
         )
 
     def full_machine(
@@ -5751,6 +6014,9 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             ),
             target_cards=CARDS,
             target_findings=frozenset({FULL_OPENING_CR}),
+            terminal_context=terminal_package_context(
+                CONTRACT, severity_floor=severity_floor
+            ),
             requires_closing_reaudit=True,
         )
 
@@ -5804,6 +6070,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             ),
             target_cards=CARDS,
             target_findings=frozenset({FULL_OPENING_CR}),
+            terminal_context=terminal_package_context(CONTRACT),
             requires_closing_reaudit=True,
         )
 
@@ -5817,6 +6084,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 pointers=missing_floor,
                 target_cards=CARDS,
                 target_findings=frozenset({FULL_OPENING_CR}),
+                terminal_context=terminal_package_context(CONTRACT),
                 requires_closing_reaudit=True,
             )
         with self.assertRaisesRegex(
@@ -6367,6 +6635,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
                 pointers=fake,
                 target_cards=CARDS,
                 target_findings=frozenset({SOURCE_OP_01}),
+                terminal_context=terminal_package_context(CONTRACT),
             )
         self.assertEqual(fake.reads, [])
 
@@ -6375,6 +6644,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             pointers=original,
             target_cards=CARDS,
             target_findings=frozenset({FULL_OPENING_CR}),
+            terminal_context=terminal_package_context(CONTRACT),
             requires_closing_reaudit=True,
         )
         self.assertIsNot(subject.pointers, original)
@@ -6923,6 +7193,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             ),
             target_cards=CARDS,
             target_findings=frozenset({FULL_OPENING_CR}),
+            terminal_context=terminal_package_context(CONTRACT),
             requires_closing_reaudit=True,
         )
         admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
@@ -8098,6 +8369,7 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             ),
             target_cards=CARDS,
             target_findings=frozenset({SOURCE_OP_01}),
+            terminal_context=terminal_package_context(CONTRACT),
         )
         admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
         subject.accept_verification(
@@ -8216,6 +8488,9 @@ class SevenSourceForwardDeliveryTests(unittest.TestCase):
             ),
             target_cards=FORWARD_INITIAL_CARDS,
             target_findings=FORWARD_TARGET_REFS,
+            terminal_context=terminal_package_context(
+                CONTRACT, first_guide=FORWARD_GUIDE
+            ),
         )
 
     def close_effect_branch(
@@ -8567,6 +8842,7 @@ class ArtifactFreshnessTests(unittest.TestCase):
                 ),
                 target_cards=frozenset({source_card}),
                 target_findings=frozenset({SOURCE_OP_01}),
+                terminal_context=terminal_package_context(CONTRACT, first_guide=SOURCE),
             )
 
     def _clean_combined_machine(self) -> object:
@@ -8695,6 +8971,972 @@ class ArtifactFreshnessTests(unittest.TestCase):
                 order=1,
                 attempted_cards=CARDS,
             )
+
+
+class TerminalAttestationContractTests(unittest.TestCase):
+    GOAL = "docs/impl-guides/guide-goal.md"
+    LEDGER = "docs/impl-guides/review-cycle-parent-ledger-20260822-1200.md"
+    OUTCOME = "docs/audits/outcome-source-20260808-1210.md"
+    HEAD_COMMIT = TERMINAL_HEAD_COMMIT
+    GOAL_DIGEST = TERMINAL_GOAL_DIGEST
+    LEDGER_DIGEST = "a" * 64
+    REPORT_DIGESTS = {
+        SOURCE: "b" * 64,
+        IMPL_1: "c" * 64,
+        VERIFY_1: "d" * 64,
+        OUTCOME: "e" * 64,
+    }
+
+    def test_normal_construction_freezes_exact_terminal_package_context(self) -> None:
+        context = terminal_package_context(CONTRACT)
+        subject = machine(terminal_context=context)
+        expected = subject.terminal_package_context
+
+        object.__setattr__(context, "goal_sha256", "8" * 64)
+        object.__setattr__(context, "business_criterion_ids", ("BC-1",))
+        self.assertEqual(subject.terminal_package_context, expected)
+        exposed = subject.terminal_package_context
+        object.__setattr__(
+            exposed,
+            "parent_cycle",
+            "docs/impl-guides/foreign-parent.md",
+        )
+        self.assertEqual(subject.terminal_package_context, expected)
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact TerminalPackageContext"
+        ):
+            machine(terminal_context=types.SimpleNamespace())
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "entry guide"):
+            machine(
+                terminal_context=replace(
+                    terminal_package_context(CONTRACT),
+                    entry_guide="docs/impl-guides/foreign-entry.md",
+                )
+            )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "first guide"):
+            machine(
+                terminal_context=terminal_package_context(
+                    CONTRACT,
+                    first_guide="docs/impl-guides/foreign-first.md",
+                    entry_guide=GUIDE,
+                )
+            )
+
+        base = machine().pointers
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "severity floor"):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=replace(
+                    base,
+                    severity_floor=CONTRACT.SeverityFloor.MEDIUM,
+                ),
+                target_cards=CARDS,
+                target_findings=frozenset({SOURCE_OP_01}),
+                terminal_context=terminal_package_context(
+                    CONTRACT,
+                    severity_floor=CONTRACT.SeverityFloor.LOW,
+                ),
+            )
+
+    def protected_owner(
+        self,
+        subject: object | None = None,
+        *,
+        package_context: object | None = None,
+        admitted_head_commit: str | None = None,
+    ) -> object:
+        context = (
+            package_context
+            if package_context is not None
+            else (
+                subject.terminal_package_context
+                if subject is not None
+                else terminal_package_context(CONTRACT)
+            )
+        )
+        return CONTRACT.ProtectedPhaseOwner(
+            owner_id="verdict-owner:terminal",
+            authority="final",
+            capability=CONTRACT.TERMINAL_ATTESTATION_CAPABILITY,
+            reasoning_tier=(
+                "standard" if context.start_profile == "promoted" else "high"
+            ),
+            start_profile=context.start_profile,
+            admitted_head_commit=(
+                self.HEAD_COMMIT
+                if admitted_head_commit is None
+                else admitted_head_commit
+            ),
+            goal_doc=context.goal_doc,
+        )
+
+    def successful_machine(
+        self,
+        *,
+        admit_owner: bool = True,
+        terminal_context: object | None = None,
+    ) -> object:
+        subject = machine(terminal_context=terminal_context)
+        helper = OutcomeAndTerminalTests()
+        helper.make_clean(subject)
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+        subject.finish_outcome(
+            outcome_report=self.OUTCOME,
+            emitted_effect_refs=(),
+        )
+        subject.declare_success()
+        if admit_owner:
+            subject.admit_terminal_owner(self.protected_owner(subject))
+        return subject
+
+    def test_terminal_owner_admission_is_required_terminal_one_shot_and_copied(
+        self,
+    ) -> None:
+        nonterminal = machine()
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "SUCCESS or BLOCKED"):
+            nonterminal.admit_terminal_owner(self.protected_owner(nonterminal))
+
+        subject = self.successful_machine(admit_owner=False)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "admitted protected"):
+            subject.mint_terminal_attestation(self.evidence(subject))
+
+        foreign_goal_owner = replace(
+            self.protected_owner(subject),
+            goal_doc="docs/impl-guides/foreign-goal.md",
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "package Goal"):
+            subject.admit_terminal_owner(foreign_goal_owner)
+
+        package_entry_head = self.HEAD_COMMIT
+        final_owner_head = "2" * 40
+        self.assertNotEqual(package_entry_head, final_owner_head)
+        owner = self.protected_owner(
+            subject,
+            admitted_head_commit=final_owner_head,
+        )
+        subject.admit_terminal_owner(owner)
+        object.__setattr__(owner, "admitted_head_commit", "3" * 40)
+        attestation = subject.mint_terminal_attestation(
+            self.evidence(
+                subject,
+                owner=self.protected_owner(
+                    subject,
+                    admitted_head_commit=final_owner_head,
+                ),
+            )
+        )
+        self.assertEqual(attestation.evidence.head_commit, final_owner_head)
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "one-shot"):
+            subject.admit_terminal_owner(self.protected_owner(subject))
+
+    def evidence(
+        self,
+        subject: object,
+        *,
+        report_paths: tuple[str, ...] | None = None,
+        report_digests: dict[str, str] | None = None,
+        criterion_passed: bool = True,
+        gate_results: tuple[bool, bool, bool] = (True, True, True),
+        target_open_refs: frozenset[str] | None = None,
+        package_context: object | None = None,
+        owner: object | None = None,
+        ledger_path: str | None = None,
+        ledger_digest: str | None = None,
+    ) -> object:
+        context = (
+            package_context
+            if package_context is not None
+            else subject.terminal_package_context
+        )
+        digests = report_digests if report_digests is not None else self.REPORT_DIGESTS
+        paths = (
+            tuple(sorted(report_paths))
+            if report_paths is not None
+            else tuple(sorted(digests))
+        )
+        reports = tuple(
+            CONTRACT.TerminalArtifactDigest(
+                path=path,
+                sha256=digests[path],
+            )
+            for path in paths
+        )
+        exact_owner = (
+            owner
+            if owner is not None
+            else self.protected_owner(package_context=context)
+        )
+        exact_ledger_digest = (
+            self.LEDGER_DIGEST if ledger_digest is None else ledger_digest
+        )
+        return CONTRACT.TerminalAttestationEvidence(
+            owner=exact_owner,
+            package_context=context,
+            head_commit=exact_owner.admitted_head_commit,
+            business_criteria_source=CONTRACT.TerminalArtifactDigest(
+                path=context.goal_doc,
+                sha256=context.goal_sha256,
+            ),
+            ledger=CONTRACT.TerminalArtifactDigest(
+                path=self.LEDGER if ledger_path is None else ledger_path,
+                sha256=exact_ledger_digest,
+            ),
+            reports=reports,
+            business_criterion_ids=frozenset(context.business_criterion_ids),
+            business_criteria=tuple(
+                CONTRACT.TerminalCriterionResult(
+                    identifier=identifier,
+                    passed=(criterion_passed if identifier == "BC-1" else True),
+                    evidence_sha256=exact_ledger_digest,
+                )
+                for identifier in context.business_criterion_ids
+            ),
+            global_gates=tuple(
+                CONTRACT.TerminalGateResult(
+                    name=name,
+                    passed=passed,
+                    evidence_sha256=(
+                        digests[VERIFY_1] if VERIFY_1 in paths else exact_ledger_digest
+                    ),
+                )
+                for name, passed in zip(
+                    CONTRACT.TERMINAL_GLOBAL_GATE_NAMES,
+                    gate_results,
+                    strict=True,
+                )
+            ),
+            target_refs=subject.terminal_target_lineage,
+            target_open_refs=(
+                subject.pointers.target_open_refs
+                if target_open_refs is None
+                else target_open_refs
+            ),
+        )
+
+    def test_success_mints_one_frozen_v1_marker_that_only_exact_matches(self) -> None:
+        subject = self.successful_machine()
+        attestation = subject.mint_terminal_attestation(self.evidence(subject))
+
+        self.assertEqual(
+            attestation.version,
+            CONTRACT.TERMINAL_ATTESTATION_VERSION,
+        )
+        self.assertEqual(attestation.state, CONTRACT.Phase.SUCCESS)
+        self.assertIsNone(attestation.stop_reason)
+        self.assertEqual(attestation.render(), attestation.marker)
+        self.assertTrue(
+            CONTRACT.match_terminal_attestation(attestation, attestation.marker)
+        )
+        self.assertFalse(
+            CONTRACT.match_terminal_attestation(
+                attestation,
+                f"{attestation.marker} ",
+            )
+        )
+        self.assertFalse(
+            CONTRACT.match_terminal_attestation(
+                types.SimpleNamespace(marker=attestation.marker),
+                attestation.marker,
+            )
+        )
+        self.assertFalse(
+            CONTRACT.match_terminal_attestation(
+                object.__new__(CONTRACT.TerminalAttestation),
+                attestation.marker,
+            )
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "only a terminal"):
+            CONTRACT.TerminalAttestation()
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "only a terminal"):
+            CONTRACT.TerminalAttestation._mint(
+                state=CONTRACT.Phase.SUCCESS,
+                stop_reason=None,
+                evidence=self.evidence(subject),
+                mint_authority=object(),
+            )
+
+    def test_terminal_mint_rejects_self_consistent_foreign_package_facts(self) -> None:
+        subject = self.successful_machine()
+        canonical = subject.terminal_package_context
+
+        foreign_digest_context = replace(canonical, goal_sha256="8" * 64)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "phase-machine package truth"
+        ):
+            subject.mint_terminal_attestation(
+                self.evidence(subject, package_context=foreign_digest_context)
+            )
+
+        foreign_head_owner = self.protected_owner(
+            subject,
+            admitted_head_commit="2" * 40,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "admitted protected phase owner"
+        ):
+            subject.mint_terminal_attestation(
+                self.evidence(
+                    subject,
+                    owner=foreign_head_owner,
+                )
+            )
+
+        foreign_goal_context = terminal_package_context(
+            CONTRACT,
+            first_guide="docs/impl-guides/foreign-terminal-guide.md",
+            entry_guide=GUIDE,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "admitted protected phase owner"
+        ):
+            subject.mint_terminal_attestation(
+                self.evidence(
+                    subject,
+                    package_context=foreign_goal_context,
+                    owner=self.protected_owner(package_context=foreign_goal_context),
+                )
+            )
+
+    def test_terminal_mint_rejects_a_self_consistent_trailing_bc_omission(
+        self,
+    ) -> None:
+        package = terminal_package_context(
+            CONTRACT,
+            business_criterion_ids=("BC-1", "BC-2", "BC-3"),
+        )
+        subject = self.successful_machine(terminal_context=package)
+        truncated = replace(
+            subject.terminal_package_context,
+            business_criterion_ids=("BC-1", "BC-2"),
+        )
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "phase-machine package truth"
+        ):
+            subject.mint_terminal_attestation(
+                self.evidence(subject, package_context=truncated)
+            )
+
+    def test_goal_digest_cannot_stand_in_for_ledger_or_report_evidence(self) -> None:
+        subject = self.successful_machine()
+        valid = self.evidence(subject)
+        goal_only = replace(
+            valid.business_criteria[0],
+            evidence_sha256=valid.business_criteria_source.sha256,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "ledger or report digest"
+        ):
+            replace(
+                valid,
+                business_criteria=(goal_only, *valid.business_criteria[1:]),
+            )
+
+    def test_terminal_ledger_path_is_derived_from_the_parent_cycle(self) -> None:
+        subject = self.successful_machine()
+        valid = self.evidence(subject)
+        for path in (
+            "README.md",
+            "docs/impl-guides/unrelated-ledger-20260822-1200.md",
+            "docs/impl-guides/review-cycle-parent-ledger.md",
+        ):
+            with (
+                self.subTest(path=path),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation,
+                    "canonical parent-cycle ledger path",
+                ),
+            ):
+                replace(
+                    valid,
+                    ledger=replace(valid.ledger, path=path),
+                )
+
+    def test_terminal_mint_is_idempotent_only_for_byte_exact_evidence(self) -> None:
+        subject = self.successful_machine()
+        evidence = self.evidence(subject)
+        first = subject.mint_terminal_attestation(evidence)
+
+        self.assertIs(
+            subject.mint_terminal_attestation(self.evidence(subject)),
+            first,
+        )
+
+        changed_digest = "f" * 64
+        changed_criteria = tuple(
+            replace(result, evidence_sha256=changed_digest)
+            for result in evidence.business_criteria
+        )
+        changed_ledger = replace(evidence.ledger, sha256=changed_digest)
+        changed = replace(
+            evidence,
+            ledger=changed_ledger,
+            business_criteria=changed_criteria,
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "already sealed"):
+            subject.mint_terminal_attestation(changed)
+
+    def test_goal_handoff_supplies_the_sealed_expected_object_before_transcript_match(
+        self,
+    ) -> None:
+        subject = self.successful_machine()
+        attestation = subject.mint_terminal_attestation(self.evidence(subject))
+        handoff = CONTRACT.terminal_goal_handoff(
+            attestation,
+            attestation.marker,
+        )
+
+        self.assertIsInstance(handoff, str)
+        assert handoff is not None
+        self.assertTrue(
+            handoff.startswith(f"{CONTRACT.TERMINAL_GOAL_HANDOFF_VERSION}:success:")
+        )
+        self.assertNotEqual(handoff, attestation.marker)
+        self.assertIsNone(
+            CONTRACT.terminal_goal_handoff(
+                attestation,
+                f"{attestation.marker[:-1]}0",
+            )
+        )
+        self.assertIsNone(
+            CONTRACT.terminal_goal_handoff(
+                types.SimpleNamespace(marker=attestation.marker),
+                attestation.marker,
+            )
+        )
+        self.assertIsNone(
+            CONTRACT.terminal_goal_handoff(
+                attestation,
+                attestation.marker,
+                required_state=CONTRACT.Phase.BLOCKED,
+            )
+        )
+
+    def test_nonterminal_or_unprotected_owner_cannot_mint(self) -> None:
+        nonterminal = machine()
+        partial_evidence = self.evidence(
+            nonterminal,
+            report_paths=(SOURCE,),
+        )
+        with self.assertRaisesRegex(CONTRACT.TransitionViolation, "SUCCESS or BLOCKED"):
+            nonterminal.mint_terminal_attestation(partial_evidence)
+
+        subject = self.successful_machine()
+        for field, mutation, message in (
+            ("authority", "evidence-only", "final authority"),
+            ("capability", "gate-runner", "protected attestation capability"),
+            ("reasoning_tier", "economy", "standard/promoted or a high tier"),
+            ("start_profile", "default", "promoted start profile"),
+        ):
+            with self.subTest(field=field):
+                evidence = self.evidence(subject)
+                object.__setattr__(evidence.owner, field, mutation)
+                with self.assertRaisesRegex(CONTRACT.EvidenceViolation, message):
+                    subject.mint_terminal_attestation(evidence)
+
+    def test_terminal_row_shape_rejections_are_executable(self) -> None:
+        subject = self.successful_machine()
+        valid = self.evidence(subject)
+        digest = self.LEDGER_DIGEST
+        owner_fields = {
+            "owner_id": "verdict-owner:terminal",
+            "authority": "final",
+            "capability": CONTRACT.TERMINAL_ATTESTATION_CAPABILITY,
+            "reasoning_tier": "standard",
+            "start_profile": "promoted",
+            "admitted_head_commit": self.HEAD_COMMIT,
+            "goal_doc": self.GOAL,
+        }
+        foreign = "docs/audits/foreign-terminal-target.md#OP-01"
+        cases = (
+            (
+                "empty-owner-id",
+                lambda: CONTRACT.ProtectedPhaseOwner(
+                    **(owner_fields | {"owner_id": ""})
+                ),
+                "non-empty string",
+            ),
+            (
+                "invalid-owner-profile",
+                lambda: CONTRACT.ProtectedPhaseOwner(
+                    **(owner_fields | {"start_profile": "economy"})
+                ),
+                "default or promoted",
+            ),
+            (
+                "invalid-owner-head",
+                lambda: CONTRACT.ProtectedPhaseOwner(
+                    **(owner_fields | {"admitted_head_commit": "head"})
+                ),
+                "exact HEAD commit",
+            ),
+            (
+                "invalid-owner-goal",
+                lambda: CONTRACT.ProtectedPhaseOwner(
+                    **(owner_fields | {"goal_doc": "docs/impl-guides/plan.md"})
+                ),
+                "active package Goal doc",
+            ),
+            (
+                "invalid-bc-id",
+                lambda: CONTRACT.TerminalCriterionResult(
+                    identifier="BC-X", passed=True, evidence_sha256=digest
+                ),
+                "BC-n identity",
+            ),
+            (
+                "invalid-bc-result",
+                lambda: CONTRACT.TerminalCriterionResult(
+                    identifier="BC-1", passed=1, evidence_sha256=digest
+                ),
+                "exact bool",
+            ),
+            (
+                "invalid-gate-name",
+                lambda: CONTRACT.TerminalGateResult(
+                    name="partial regression", passed=True, evidence_sha256=digest
+                ),
+                "canonical global-gate name",
+            ),
+            (
+                "invalid-gate-result",
+                lambda: CONTRACT.TerminalGateResult(
+                    name="full regression", passed=1, evidence_sha256=digest
+                ),
+                "exact bool",
+            ),
+            (
+                "fake-owner-row",
+                lambda: replace(valid, owner=types.SimpleNamespace()),
+                "exact protected phase-owner",
+            ),
+            (
+                "fake-package-context-row",
+                lambda: replace(valid, package_context=types.SimpleNamespace()),
+                "exact terminal package context",
+            ),
+            (
+                "fake-goal-row",
+                lambda: replace(
+                    valid,
+                    business_criteria_source=types.SimpleNamespace(),
+                ),
+                "exact Goal-doc digest",
+            ),
+            (
+                "fake-ledger-row",
+                lambda: replace(valid, ledger=types.SimpleNamespace()),
+                "immutable ledger digest",
+            ),
+            (
+                "fake-report-row",
+                lambda: replace(valid, reports=(types.SimpleNamespace(),)),
+                "exact typed rows",
+            ),
+            (
+                "duplicate-report",
+                lambda: replace(
+                    valid,
+                    reports=(valid.reports[0], valid.reports[0]),
+                ),
+                "duplicate-free",
+            ),
+            (
+                "ledger-report-collision",
+                lambda: replace(valid, ledger=valid.reports[0]),
+                "distinct from every bound report",
+            ),
+            (
+                "goal-ledger-collision",
+                lambda: replace(
+                    valid,
+                    ledger=CONTRACT.TerminalArtifactDigest(
+                        path=self.GOAL,
+                        sha256="8" * 64,
+                    ),
+                ),
+                "Goal doc must be distinct",
+            ),
+            (
+                "empty-bc-inventory",
+                lambda: replace(
+                    valid,
+                    business_criterion_ids=frozenset(),
+                    business_criteria=(),
+                ),
+                "at least one business criterion",
+            ),
+            (
+                "non-tuple-bc-results",
+                lambda: replace(valid, business_criteria=[]),
+                "results must be an exact tuple",
+            ),
+            (
+                "non-tuple-gates",
+                lambda: replace(valid, global_gates=[]),
+                "global-gate results must be an exact tuple",
+            ),
+            (
+                "open-target-outside-lineage",
+                lambda: replace(valid, target_open_refs=frozenset({foreign})),
+                "contained in the target proof",
+            ),
+        )
+        for label, action, message in cases:
+            with (
+                self.subTest(case=label),
+                self.assertRaisesRegex(CONTRACT.ContractViolation, message),
+            ):
+                action()
+
+    def test_missing_report_or_digest_is_rejected_before_mint(self) -> None:
+        subject = self.successful_machine()
+        missing_known_report = self.evidence(
+            subject,
+            report_paths=(SOURCE, IMPL_1, self.OUTCOME),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact phase-machine"):
+            subject.mint_terminal_attestation(missing_known_report)
+
+        extra_report = "docs/audits/unbound-terminal-report.md"
+        valid = self.evidence(subject)
+        extra_row = CONTRACT.TerminalArtifactDigest(
+            path=extra_report,
+            sha256="8" * 64,
+        )
+        unexpected_report = replace(
+            valid,
+            reports=tuple(
+                sorted(
+                    (*valid.reports, extra_row),
+                    key=lambda report: report.path,
+                )
+            ),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "extra="):
+            subject.mint_terminal_attestation(unexpected_report)
+
+        missing_digest = self.evidence(subject)
+        object.__setattr__(missing_digest.reports[0], "sha256", "")
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "SHA-256"):
+            subject.mint_terminal_attestation(missing_digest)
+
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "non-empty"):
+            replace(self.evidence(subject), reports=())
+
+    def test_red_bc_red_gate_or_open_target_cannot_attest_success(self) -> None:
+        subject = self.successful_machine()
+        foreign_target = "docs/audits/foreign-terminal-target.md#OP-01"
+        cases = (
+            (
+                "red-bc",
+                self.evidence(subject, criterion_passed=False),
+                CONTRACT.EvidenceViolation,
+                "every BC",
+            ),
+            (
+                "red-gate",
+                self.evidence(subject, gate_results=(True, False, True)),
+                CONTRACT.EvidenceViolation,
+                "every global gate",
+            ),
+            (
+                "open-target",
+                self.evidence(
+                    subject,
+                    target_open_refs=frozenset({SOURCE_OP_01}),
+                ),
+                CONTRACT.ScopeViolation,
+                "phase machine snapshot",
+            ),
+            (
+                "foreign-target-lineage",
+                replace(
+                    self.evidence(subject),
+                    target_refs=frozenset({foreign_target}),
+                ),
+                CONTRACT.ScopeViolation,
+                "phase-machine lineage",
+            ),
+        )
+        for label, evidence, error, message in cases:
+            with self.subTest(case=label), self.assertRaisesRegex(error, message):
+                subject.mint_terminal_attestation(evidence)
+
+    def test_bc_and_gate_inventories_are_complete_and_digest_bound(self) -> None:
+        subject = self.successful_machine()
+        valid = self.evidence(subject)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical path order"):
+            replace(valid, reports=tuple(reversed(valid.reports)))
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "canonical BC order"):
+            replace(
+                valid,
+                business_criteria=tuple(reversed(valid.business_criteria)),
+            )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "exact declared inventory"
+        ):
+            replace(valid, business_criteria=valid.business_criteria[:1])
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "canonical ordered gate set"
+        ):
+            replace(valid, global_gates=valid.global_gates[:2])
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "frozen package inventory"
+        ):
+            replace(
+                valid,
+                business_criterion_ids=frozenset({"BC-1", "BC-3"}),
+                business_criteria=(
+                    valid.business_criteria[0],
+                    CONTRACT.TerminalCriterionResult(
+                        identifier="BC-3",
+                        passed=True,
+                        evidence_sha256=self.LEDGER_DIGEST,
+                    ),
+                ),
+            )
+        foreign_digest = CONTRACT.TerminalCriterionResult(
+            identifier="BC-1",
+            passed=True,
+            evidence_sha256="f" * 64,
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "ledger or report digest"
+        ):
+            replace(
+                valid,
+                business_criteria=(foreign_digest, valid.business_criteria[1]),
+            )
+
+    def test_commit_goal_and_frozen_inventory_mutations_are_revalidated(self) -> None:
+        subject = self.successful_machine()
+        mutations = (
+            (
+                "head-commit",
+                "head_commit",
+                "not-a-commit",
+                "40-hex HEAD commit",
+            ),
+            (
+                "bc-inventory-set",
+                "business_criterion_ids",
+                {"BC-1", "BC-2"},
+                "BC inventory frozenset",
+            ),
+            (
+                "target-set",
+                "target_refs",
+                {SOURCE_OP_01},
+                "target proof frozenset",
+            ),
+            (
+                "open-target-list",
+                "target_open_refs",
+                [],
+                "open-target proof frozenset",
+            ),
+        )
+        for label, field, value, message in mutations:
+            with (
+                self.subTest(mutation=label),
+                self.assertRaisesRegex(CONTRACT.EvidenceViolation, message),
+            ):
+                evidence = self.evidence(subject)
+                object.__setattr__(evidence, field, value)
+                subject.mint_terminal_attestation(evidence)
+
+        package_inventory_list = self.evidence(subject)
+        object.__setattr__(
+            package_inventory_list.package_context,
+            "business_criterion_ids",
+            ["BC-1", "BC-2"],
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "exact tuple"):
+            subject.mint_terminal_attestation(package_inventory_list)
+
+        wrong_but_well_formed_targets = replace(
+            self.evidence(subject),
+            target_refs=frozenset({"docs/audits/foreign.md#OP-99"}),
+        )
+        with self.assertRaisesRegex(CONTRACT.ScopeViolation, "target proof"):
+            subject.mint_terminal_attestation(wrong_but_well_formed_targets)
+
+        wrong_admitted_head = self.evidence(subject)
+        object.__setattr__(wrong_admitted_head, "head_commit", "2" * 40)
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "admission HEAD"):
+            subject.mint_terminal_attestation(wrong_admitted_head)
+
+        wrong_active_goal = self.evidence(subject)
+        object.__setattr__(
+            wrong_active_goal.business_criteria_source,
+            "path",
+            "docs/impl-guides/different-package-goal.md",
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "active package Goal"):
+            subject.mint_terminal_attestation(wrong_active_goal)
+
+        wrong_goal = self.evidence(subject)
+        object.__setattr__(
+            wrong_goal.business_criteria_source,
+            "path",
+            "docs/impl-guides/not-a-plan.md",
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "Goal doc"):
+            subject.mint_terminal_attestation(wrong_goal)
+
+    def test_matcher_recomputes_the_marker_after_nested_byte_tampering(self) -> None:
+        subject = self.successful_machine()
+        attestation = subject.mint_terminal_attestation(self.evidence(subject))
+        original_marker = attestation.marker
+
+        object.__setattr__(attestation.evidence.reports[0], "sha256", "f" * 64)
+
+        self.assertFalse(
+            CONTRACT.match_terminal_attestation(attestation, original_marker)
+        )
+
+    def test_effect_replan_terminal_proof_retains_the_cycle_wide_lineage(self) -> None:
+        subject = machine()
+        helper = OutcomeAndTerminalTests()
+        helper.make_clean(subject)
+        root_outcome = "docs/audits/outcome-root-with-effect.md"
+        effect_ref = f"{root_outcome}#EFF-01"
+        self.assertEqual(subject.begin_next_outcome(VERIFY_1), SOURCE)
+        subject.finish_outcome(
+            outcome_report=root_outcome,
+            emitted_effect_refs=(effect_ref,),
+            entering_ref_accounting=entering_accounting(effect_ref),
+        )
+
+        effect_guide = "docs/impl-guides/terminal-effect-guide.md"
+        effect_card = f"{effect_guide}#IMPL-01"
+        effect_cards = frozenset({effect_card})
+        admit_effect_guide(
+            subject,
+            guide=effect_guide,
+            target_cards=effect_cards,
+            invocation_interface_cards=CARDS,
+        )
+        admit_and_accept_implementation(
+            subject,
+            implementation(IMPL_2, 2, effect_cards, guide=effect_guide),
+        )
+        subject.accept_verification(
+            verification(
+                report=VERIFY_2,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                previous=None,
+                outcomes={effect_card: "verified"},
+                guide=effect_guide,
+            )
+        )
+        record_target_closed(subject, iteration=2)
+        subject.enter_outcome()
+        self.assertEqual(subject.begin_next_outcome(VERIFY_2), root_outcome)
+        achieved = "docs/audits/outcome-effect-achieved.md"
+        subject.finish_outcome(outcome_report=achieved, emitted_effect_refs=())
+        subject.declare_success()
+        subject.admit_terminal_owner(self.protected_owner(subject))
+
+        cycle_targets = frozenset({SOURCE_OP_01, effect_ref})
+        self.assertEqual(subject.target_findings, frozenset({effect_ref}))
+        self.assertEqual(subject.terminal_target_lineage, cycle_targets)
+        report_paths = {
+            SOURCE,
+            IMPL_1,
+            VERIFY_1,
+            root_outcome,
+            IMPL_2,
+            VERIFY_2,
+            achieved,
+        }
+        report_digests = {
+            path: f"{number:064x}"
+            for number, path in enumerate(sorted(report_paths), start=1)
+        }
+        attestation = subject.mint_terminal_attestation(
+            self.evidence(subject, report_digests=report_digests)
+        )
+
+        self.assertEqual(attestation.evidence.target_refs, cycle_targets)
+        self.assertEqual(attestation.evidence.target_open_refs, frozenset())
+        self.assertEqual(
+            len(attestation.evidence.target_refs)
+            - len(attestation.evidence.target_open_refs),
+            2,
+        )
+
+    def test_blocked_attestation_is_exact_and_never_matches_success(self) -> None:
+        subject = machine()
+        handover = subject.stop(
+            CONTRACT.StopReason.OPERATOR_GATE,
+            triggering_evidence="operator decision is still required",
+            next_action="obtain the operator decision",
+        )
+        self.assertEqual(handover.cycle_target_refs, frozenset({SOURCE_OP_01}))
+        self.assertIn("cycle_target_refs:", handover.render())
+        subject.admit_terminal_owner(self.protected_owner(subject))
+        evidence = self.evidence(
+            subject,
+            report_paths=(SOURCE,),
+            criterion_passed=False,
+            gate_results=(False, False, False),
+        )
+        attestation = subject.mint_terminal_attestation(evidence)
+
+        self.assertEqual(attestation.state, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(
+            attestation.stop_reason,
+            CONTRACT.StopReason.OPERATOR_GATE,
+        )
+        self.assertFalse(
+            CONTRACT.match_terminal_attestation(attestation, attestation.marker)
+        )
+        self.assertTrue(
+            CONTRACT.match_terminal_attestation(
+                attestation,
+                attestation.marker,
+                required_state=CONTRACT.Phase.BLOCKED,
+            )
+        )
+        wrong_target_proof = replace(
+            evidence,
+            target_open_refs=frozenset(),
+        )
+        with self.assertRaisesRegex(CONTRACT.EvidenceViolation, "already sealed"):
+            subject.mint_terminal_attestation(wrong_target_proof)
+
+    def test_blocked_global_gate_binds_the_failed_verification_report(self) -> None:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        handover = subject.accept_verification(
+            verification(
+                report=VERIFY_1,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                checks=CONTRACT.GlobalChecks(True, False, True),
+            )
+        )
+        self.assertIsNotNone(handover)
+        subject.admit_terminal_owner(self.protected_owner(subject))
+        evidence = self.evidence(
+            subject,
+            report_paths=(SOURCE, IMPL_1, VERIFY_1),
+            criterion_passed=False,
+            gate_results=(True, False, True),
+        )
+
+        attestation = subject.mint_terminal_attestation(evidence)
+
+        self.assertEqual(attestation.state, CONTRACT.Phase.BLOCKED)
+        self.assertEqual(
+            {report.path for report in attestation.evidence.reports},
+            {SOURCE, IMPL_1, VERIFY_1},
+        )
 
 
 if __name__ == "__main__":

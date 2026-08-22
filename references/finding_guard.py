@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -298,6 +298,18 @@ class StagedRole(StrEnum):
     AMBIGUOUS = "ambiguous"
 
 
+class StagedGateRoute(StrEnum):
+    """One explicit mechanism revision for staged lifecycle gates.
+
+    The full route is the shipped default.  The role-aware revision remains an
+    opt-in shadow arm until a separately recorded D2 admission changes this
+    default in a future commit.
+    """
+
+    FULL_V2 = "full-staged-v2"
+    CANDIDATE_ROLE_AWARE_V2 = "candidate-role-aware-v2"
+
+
 @dataclass(frozen=True)
 class StagedPathEvidence:
     path: str
@@ -315,6 +327,7 @@ class StagedGatePlan:
     gates: tuple[GateId, ...]
     evidence: tuple[StagedPathEvidence, ...]
     reasons: tuple[str, ...] = ()
+    route: StagedGateRoute = StagedGateRoute.FULL_V2
 
     @property
     def executable(self) -> bool:
@@ -378,6 +391,13 @@ _ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
 _GATE_ORDER = tuple(GateId)
 
 
+class MarkdownReaderRoute(StrEnum):
+    """One process-local Markdown reader revision selected before analysis."""
+
+    FULL_NO_CACHE_V2 = "full-no-cache-v2"
+    CANDIDATE_MEMOIZED_V2 = "candidate-memoized-v2"
+
+
 # The document is read by an implementation of CommonMark. Nothing in this
 # module parses Markdown structure any more, and that absence is the point.
 #
@@ -438,13 +458,60 @@ _disable_inline(_BLOCK_ONLY)
 # against a cached result made by this one.
 _CANONICAL_BLOCK_ONLY = _BLOCK_ONLY
 
-# The reader accepts decoded UTF-8 text, so the exact content value is the only
-# cache key.  This module-local map vanishes with the guard process: it has no
+# The reader accepts strict UTF-8 decoded from raw file bytes, without universal-
+# newline translation, so the exact decoded byte sequence is the only cache key.
+# This module-local map vanishes with the guard process: it has no
 # path, object-identity, disk, or other persistent component.  Freeze both
 # mutable return values before retaining them; callers always receive copies.
 _MARKDOWN_CONTENT_CACHE: dict[
     str, tuple[tuple[str, ...], tuple[tuple[int, int], ...]]
 ] = {}
+
+# D2 chronology matters here: the memoized reader was implemented before a
+# durable same-commit shadow receipt existed.  Therefore this new revision
+# deliberately ships with the uncached route selected.  The candidate can be
+# exercised explicitly in one process for the controlled shadow, but no test,
+# elapsed-time reading, or previous implementation evidence may flip this
+# value automatically.
+_MARKDOWN_READER_ROUTE = MarkdownReaderRoute.FULL_NO_CACHE_V2
+
+
+def _candidate_content_cache(
+    reader: Callable[[str], tuple[list[str], dict[int, int]]],
+) -> Callable[[str], tuple[list[str], dict[int, int]]]:
+    """Memoize canonical reads only when the explicit candidate route is active.
+
+    This is a real process-local cache boundary rather than an annotation: the
+    wrapper owns lookup, immutable storage, and defensive copies.  A parser
+    differential swaps ``_BLOCK_ONLY`` to another object, so it bypasses both
+    lookup and fill.  Rechecking that identity and the route after the parse
+    prevents an in-flight patch from contaminating the canonical cache.
+    """
+
+    def cached(content: str) -> tuple[list[str], dict[int, int]]:
+        candidate = _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
+        canonical = _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
+        if candidate and canonical:
+            retained = _MARKDOWN_CONTENT_CACHE.get(content)
+            if retained is not None:
+                retained_lines, retained_quoted = retained
+                return list(retained_lines), dict(retained_quoted)
+
+        lines, quoted = reader(content)
+        if (
+            candidate
+            and canonical
+            and _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V2
+            and _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
+        ):
+            retained_lines = tuple(lines)
+            retained_quoted = tuple(quoted.items())
+            _MARKDOWN_CONTENT_CACHE[content] = (retained_lines, retained_quoted)
+            return list(retained_lines), dict(retained_quoted)
+        return lines, quoted
+
+    return cached
+
 
 # The block types whose contents CommonMark does **not** parse as Markdown, so
 # no line inside one can carry lifecycle identity. That is the meaning; the
@@ -482,6 +549,7 @@ QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 Quoted = Mapping[int, int]
 
 
+@_candidate_content_cache
 def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     """Split a document into lines and say which of them a reader sees as code.
 
@@ -523,14 +591,8 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     have a subject.
     """
     parser = _BLOCK_ONLY
-    if parser is _CANONICAL_BLOCK_ONLY:
-        cached = _MARKDOWN_CONTENT_CACHE.get(content)
-        if cached is not None:
-            cached_lines, cached_quoted = cached
-            return list(cached_lines), dict(cached_quoted)
-
     state = StateCore(content, parser, {})
-    parser.core.process(state)
+    _BLOCK_ONLY.core.process(state)
     block = StateBlock(state.src, parser, state.env, [])
     lines = [
         state.src[block.bMarks[index] : block.eMarks[index]]
@@ -543,14 +605,6 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
         start, end = token.map
         for index in range(start, min(end, len(lines))):
             quoted.setdefault(index, start)
-    # A patched parser must bypass both lookup above and fill here.  Recheck the
-    # global binding before storing so an in-flight differential cannot leave a
-    # non-canonical result behind for the next canonical read.
-    if parser is _CANONICAL_BLOCK_ONLY and _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY:
-        cached_lines = tuple(lines)
-        cached_quoted = tuple(quoted.items())
-        _MARKDOWN_CONTENT_CACHE[content] = (cached_lines, cached_quoted)
-        return list(cached_lines), dict(cached_quoted)
     return lines, quoted
 
 
@@ -1563,7 +1617,12 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     relative = path.relative_to(root).as_posix()
     artifact = Artifact(relative)
     try:
-        content = path.read_text(encoding="utf-8")
+        # ``Path.read_text`` enables universal-newline translation: byte-distinct
+        # LF and CRLF files then become the same string and the candidate cache
+        # can reuse a parse after a byte change.  Strict decoding of ``read_bytes``
+        # preserves every newline byte in the key while retaining the existing
+        # invalid-UTF-8 failure boundary.
+        content = path.read_bytes().decode("utf-8")
     except (UnicodeDecodeError, OSError) as e:
         if errors is not None:
             error_type = (
@@ -2446,9 +2505,20 @@ def _ordered_gates(gates: Iterable[GateId]) -> tuple[GateId, ...]:
 
 
 def derive_staged_gate_plan(
-    root: Path, requested_paths: Sequence[str] | None = None
+    root: Path,
+    requested_paths: Sequence[str] | None = None,
+    *,
+    route: StagedGateRoute = StagedGateRoute.FULL_V2,
 ) -> StagedGatePlan:
-    """Derive a gate plan from the index; execute nothing and persist nothing."""
+    """Derive a gate plan from the index; execute nothing and persist nothing.
+
+    ``FULL_V2`` is intentionally the default.  The role-aware branch is a
+    candidate mechanism revision whose only legal pre-admission use is an
+    explicitly selected controlled shadow.
+    """
+
+    if type(route) is not StagedGateRoute:
+        raise ValueError("staged gate route must be one closed StagedGateRoute")
 
     root = root.resolve()
     entries, status_errors = _staged_status(root)
@@ -2496,7 +2566,7 @@ def derive_staged_gate_plan(
             "no staged paths; a role plan cannot be derived from unstaged state"
         )
     if refusals:
-        return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))))
+        return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))), route)
 
     evidence: list[StagedPathEvidence] = []
     selected_gates: list[GateId] = []
@@ -2536,7 +2606,10 @@ def derive_staged_gate_plan(
             )
             continue
 
-        if _lifecycle_path(entry.path):
+        if (
+            _lifecycle_path(entry.path)
+            and route is StagedGateRoute.CANDIDATE_ROLE_AWARE_V2
+        ):
             content, content_error = _index_text(root, entry.path)
             if content_error or content is None:
                 refusals.append(
@@ -2550,6 +2623,13 @@ def derive_staged_gate_plan(
             ) as error:  # parser failures are a refusal, never a fallback
                 refusals.append(f"parser-failed {entry.path}: {error}")
                 continue
+        elif _lifecycle_path(entry.path):
+            role = StagedRole.UNKNOWN
+            shape = "not parsed — full staged route"
+            reason = (
+                "full-staged-v2 is the default until a prospective same-commit "
+                "D2 admission for candidate-role-aware-v2"
+            )
         else:
             role = _fallback_role(entry.path)
             shape = "non-lifecycle repository path"
@@ -2575,12 +2655,20 @@ def derive_staged_gate_plan(
 
     if refusals:
         return StagedGatePlan(
-            "refused", (), tuple(evidence), tuple(sorted(set(refusals)))
+            "refused", (), tuple(evidence), tuple(sorted(set(refusals))), route
         )
     return StagedGatePlan(
-        "safe-superset" if safe_superset else "exact",
+        (
+            "full"
+            if route is StagedGateRoute.FULL_V2
+            else "safe-superset"
+            if safe_superset
+            else "exact"
+        ),
         _ordered_gates(selected_gates),
         tuple(evidence),
+        (),
+        route,
     )
 
 
@@ -3380,6 +3468,7 @@ def _print_gate_plan(plan: StagedGatePlan) -> None:
         json.dumps(
             {
                 "disposition": plan.disposition,
+                "route": plan.route.value,
                 "gates": [gate.value for gate in plan.gates],
                 "paths": [
                     {
@@ -3415,7 +3504,27 @@ def main() -> int:
             "artifacts. `check` defaults to HEAD inside a Git work tree"
         ),
     )
+    parser.add_argument(
+        "--reader-route",
+        choices=tuple(route.value for route in MarkdownReaderRoute),
+        default=MarkdownReaderRoute.FULL_NO_CACHE_V2.value,
+        help=(
+            "explicit process-local reader revision; full-no-cache-v2 is the "
+            "default and candidate-memoized-v2 is a pre-admission shadow arm"
+        ),
+    )
+    parser.add_argument(
+        "--gate-route",
+        choices=tuple(route.value for route in StagedGateRoute),
+        default=StagedGateRoute.FULL_V2.value,
+        help=(
+            "gate-plan revision; full-staged-v2 is the default and the "
+            "role-aware revision is a pre-admission shadow arm"
+        ),
+    )
     args = parser.parse_args()
+    global _MARKDOWN_READER_ROUTE
+    _MARKDOWN_READER_ROUTE = MarkdownReaderRoute(args.reader_route)
     root = args.root.resolve()
     if not root.is_dir():
         # A typo'd --root must not silently fall through to the no-HEAD warning
@@ -3460,11 +3569,18 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        plan = derive_staged_gate_plan(root, args.paths)
+        plan = derive_staged_gate_plan(
+            root,
+            args.paths,
+            route=StagedGateRoute(args.gate_route),
+        )
         _print_gate_plan(plan)
         return 0 if plan.executable else 1
     if args.paths:
         print("ERROR: --path is accepted only by gate-plan", file=sys.stderr)
+        return 1
+    if args.gate_route != StagedGateRoute.FULL_V2.value:
+        print("ERROR: --gate-route is accepted only by gate-plan", file=sys.stderr)
         return 1
     analysis = analyze(root)
     errors = list(analysis.errors)

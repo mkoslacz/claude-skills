@@ -1,0 +1,75 @@
+# Protected whole-block evidence reuse
+
+This on-demand contract derives deterministic reuse facts from the exact checkout, runtime receipt,
+Markdown artifacts, and Git, then discards them. It creates no registry, cache, receipt sidecar, or
+lifecycle state. Protected launch admission is owned by
+`references/runtime-execution.md` → `## Protected independent admission`; durable output is owned by
+`references/review-lifecycle.md` → `## Durable evidence and compact projection`.
+
+## Whole-block evidence reuse
+
+Reuse is permitted only for a complete deterministic pre-report block produced in the current
+cycle/batch after every writer is terminal. It is evidence-only. An economy producer may execute the
+commands; only a protected verifier may interpret them or own a verdict.
+
+```text
+cycle_id
+batch_id
+producer_id
+run_id
+task_class
+producer_authority
+producer_route
+execution_owner
+verdict_owner
+writer_terminal_evidence
+canonical_cwd
+worktree_git_dir
+head
+head_tree
+index_tree
+staged_paths
+tracked_worktree_diff
+untracked_paths
+subject_paths
+subject_digests
+runtime_identity
+tool_versions
+environment_selectors
+report_stage
+started_at
+ended_at
+commands
+log_path
+```
+
+The protected verifier directly reads the complete log and recomputes every field. IDs must match
+the current batch's committed Markdown launch/routing envelope. `task_class` must be `gates`;
+`producer_authority` must
+be `evidence-only`; `producer_route` must name the exact neutral and resolved route. The execution
+owner must be the producer, while the distinct verdict owner is the protected verifier.
+
+Every cycle/batch/producer/run and owner ID is a nonempty string. Canonical cwd and Git-dir are
+existing absolute real paths; HEAD/tree/index are exact 40-hex Git object IDs. Subject paths are
+unique sorted canonical repository-relative POSIX paths (never absolute, `.`/`..`, or backslash),
+and runtime/tool/environment maps have nonempty string keys and values. Equality between two null or
+malformed values is never evidence.
+
+`writer_terminal_evidence` must match the admitted duplicate-free writer set and prove every writer
+joined terminal before `started_at`. Canonical cwd/Git-dir, HEAD/tree/index, and the empty
+staged/tracked/untracked sets must match the current physical checkout. `subject_paths` is the exact
+ordered relevant path set; `subject_digests` is its exact path-to-SHA-256 map recomputed from current
+bytes. `runtime_identity`, every named `tool_versions` row, and all `environment_selectors` match
+current values. Commands are the full documented argv list in order, each with complete
+stdout/stderr, integer zero status, and bounds. `report_stage` is `before-report-staging`.
+Citation fields `directly_read`, `log_path`, and `log_sha256` bind the bytes read.
+
+Any changed subject byte, runtime/tool/environment selector, writer state, route/authority/owner,
+commit/index/worktree fact, command/log byte, missing or partial field, nonzero status, live or
+time-sensitive input, wrong checkout, or ambiguous attribution reruns the whole block. Each verifier
+still stages only its own report and independently runs that report's derived reader; that gate is
+never reused.
+
+Semantic correctness, security judgment, lifecycle closure, outcome classification, final gate
+meaning, and every non-inert verifier probe are never reusable. The protected verifier reruns them
+even when the deterministic block is admitted.

@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+import hashlib
+import json
 from pathlib import PurePosixPath
 import re
 import unicodedata
@@ -98,8 +100,19 @@ SEVERITY_FLOOR_RANK = MappingProxyType(
 )
 LIFECYCLE_ID = re.compile(r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d+")
 CODE_REVIEW_REPORT = re.compile(r"^code-review-report-v(\d+)\.md$")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+GIT_COMMIT_HEX = re.compile(r"^[0-9a-f]{40}$")
+BUSINESS_CRITERION_ID = re.compile(r"^BC-[1-9]\d*$")
 MAPPING_PROXY_TYPE: type[object] = type(MappingProxyType({}))
 DEFAULT_ROUND_BOUND = 5
+TERMINAL_ATTESTATION_VERSION = "review-cycle-terminal-attestation/v1"
+TERMINAL_GOAL_HANDOFF_VERSION = "review-cycle-terminal-goal-handoff/v1"
+TERMINAL_ATTESTATION_CAPABILITY = "review-cycle-terminal-attestation"
+TERMINAL_GLOBAL_GATE_NAMES = (
+    "full regression",
+    "quality gates",
+    "holistic audit",
+)
 
 
 def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) -> str:
@@ -302,6 +315,731 @@ def _normalise_global_checks(value: object, *, boundary: str) -> GlobalChecks:
         quality_gates=value.quality_gates,
         holistic_audit=value.holistic_audit,
     )
+
+
+def _exact_sha256(value: object, *, label: str) -> str:
+    if type(value) is not str or SHA256_HEX.fullmatch(value) is None:
+        raise EvidenceViolation(f"{label} must be one exact lowercase SHA-256 digest")
+    return value
+
+
+def _exact_terminal_label(value: object, *, label: str) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise EvidenceViolation(f"{label} must be one exact non-empty string")
+    return value
+
+
+@dataclass(frozen=True)
+class TerminalArtifactDigest:
+    """One immutable Markdown artifact identity used by a terminal attestation."""
+
+    path: str
+    sha256: str
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.path, kind="terminal artifact")
+        _exact_sha256(self.sha256, label=f"terminal artifact {self.path!r} digest")
+
+
+@dataclass(frozen=True)
+class TerminalCriterionResult:
+    """One complete BC-n result bound to bytes in the terminal artifact set."""
+
+    identifier: str
+    passed: bool
+    evidence_sha256: str
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.identifier) is not str
+            or BUSINESS_CRITERION_ID.fullmatch(self.identifier) is None
+        ):
+            raise EvidenceViolation(
+                "terminal business criterion must be one exact BC-n identity"
+            )
+        if type(self.passed) is not bool:
+            raise EvidenceViolation(
+                f"terminal business criterion {self.identifier} result must be an exact bool"
+            )
+        _exact_sha256(
+            self.evidence_sha256,
+            label=f"terminal business criterion {self.identifier} evidence digest",
+        )
+
+
+@dataclass(frozen=True)
+class TerminalGateResult:
+    """One canonical global-gate result bound to terminal artifact bytes."""
+
+    name: str
+    passed: bool
+    evidence_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self.name) is not str or self.name not in TERMINAL_GLOBAL_GATE_NAMES:
+            raise EvidenceViolation(
+                "terminal global gate must use one canonical global-gate name"
+            )
+        if type(self.passed) is not bool:
+            raise EvidenceViolation(
+                f"terminal global gate {self.name!r} result must be an exact bool"
+            )
+        _exact_sha256(
+            self.evidence_sha256,
+            label=f"terminal global gate {self.name!r} evidence digest",
+        )
+
+
+@dataclass(frozen=True)
+class ProtectedPhaseOwner:
+    """Fresh final owner admitted to mint, never an economy evidence runner."""
+
+    owner_id: str
+    authority: str
+    capability: str
+    reasoning_tier: str
+    start_profile: str
+    admitted_head_commit: str
+    goal_doc: str
+
+    def __post_init__(self) -> None:
+        _exact_terminal_label(self.owner_id, label="terminal phase owner")
+        if type(self.authority) is not str or self.authority != "final":
+            raise EvidenceViolation(
+                "terminal phase owner requires exact final authority"
+            )
+        if (
+            type(self.capability) is not str
+            or self.capability != TERMINAL_ATTESTATION_CAPABILITY
+        ):
+            raise EvidenceViolation(
+                "terminal phase owner lacks the protected attestation capability"
+            )
+        if type(self.reasoning_tier) is not str or self.reasoning_tier not in {
+            "standard",
+            "high",
+        }:
+            raise EvidenceViolation(
+                "terminal phase owner must use standard/promoted or a high tier"
+            )
+        if type(self.start_profile) is not str or self.start_profile not in {
+            "default",
+            "promoted",
+        }:
+            raise EvidenceViolation(
+                "terminal phase owner start profile must be default or promoted"
+            )
+        if self.reasoning_tier == "standard" and self.start_profile != "promoted":
+            raise EvidenceViolation(
+                "terminal phase owner at standard requires the promoted start profile"
+            )
+        if (
+            type(self.admitted_head_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.admitted_head_commit) is None
+        ):
+            raise EvidenceViolation(
+                "terminal phase owner requires the protected admission's exact HEAD commit"
+            )
+        _exact_markdown_path(self.goal_doc, kind="terminal phase-owner Goal doc")
+        if not self.goal_doc.endswith("-goal.md"):
+            raise EvidenceViolation(
+                "terminal phase owner requires the active package Goal doc"
+            )
+
+
+def _normalise_protected_phase_owner(value: object) -> ProtectedPhaseOwner:
+    """Rebuild an owner receipt before retaining or comparing it."""
+
+    if type(value) is not ProtectedPhaseOwner:
+        raise EvidenceViolation(
+            "terminal owner admission requires exact owner evidence"
+        )
+    return ProtectedPhaseOwner(
+        owner_id=value.owner_id,
+        authority=value.authority,
+        capability=value.capability,
+        reasoning_tier=value.reasoning_tier,
+        start_profile=value.start_profile,
+        admitted_head_commit=value.admitted_head_commit,
+        goal_doc=value.goal_doc,
+    )
+
+
+@dataclass(frozen=True)
+class TerminalPackageContext:
+    """Immutable Goal-package facts admitted when the phase machine is built."""
+
+    goal_doc: str
+    goal_sha256: str
+    first_guide: str
+    parent_cycle: str
+    entry_guide: str
+    severity_floor: SeverityFloor
+    start_profile: str
+    business_criterion_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(self.goal_doc, kind="terminal package Goal doc")
+        _exact_sha256(self.goal_sha256, label="terminal package Goal digest")
+        _exact_markdown_path(self.first_guide, kind="terminal package first guide")
+        _exact_markdown_path(self.parent_cycle, kind="terminal package parent cycle")
+        _exact_markdown_path(self.entry_guide, kind="terminal package entry guide")
+        expected_goal = PurePosixPath(self.first_guide).with_name(
+            f"{PurePosixPath(self.first_guide).stem}-goal.md"
+        )
+        if self.goal_doc != expected_goal.as_posix():
+            raise EvidenceViolation(
+                "terminal package Goal doc must be derived from the exact first guide"
+            )
+        if type(self.severity_floor) is not SeverityFloor:
+            raise EvidenceViolation(
+                "terminal package severity floor must be an exact SeverityFloor"
+            )
+        if type(self.start_profile) is not str or self.start_profile not in {
+            "default",
+            "promoted",
+        }:
+            raise EvidenceViolation(
+                "terminal package start profile must be default or promoted"
+            )
+        if type(self.business_criterion_ids) is not tuple:
+            raise EvidenceViolation(
+                "terminal package BC inventory must be an exact tuple"
+            )
+        if any(
+            type(identifier) is not str for identifier in self.business_criterion_ids
+        ):
+            raise EvidenceViolation(
+                "terminal package BC inventory must contain exact string identities"
+            )
+        canonical_ids = tuple(
+            f"BC-{number}" for number in range(1, len(self.business_criterion_ids) + 1)
+        )
+        if not canonical_ids or self.business_criterion_ids != canonical_ids:
+            raise EvidenceViolation(
+                "terminal package BC inventory must be complete canonical BC-1..BC-n"
+            )
+
+
+def _normalise_terminal_package_context(value: object) -> TerminalPackageContext:
+    """Privately copy package facts before a machine treats them as truth."""
+
+    if type(value) is not TerminalPackageContext:
+        raise EvidenceViolation(
+            "phase-machine construction requires exact TerminalPackageContext"
+        )
+    if type(value.business_criterion_ids) is not tuple:
+        raise EvidenceViolation(
+            "terminal package BC inventory must remain an exact tuple"
+        )
+    return TerminalPackageContext(
+        goal_doc=value.goal_doc,
+        goal_sha256=value.goal_sha256,
+        first_guide=value.first_guide,
+        parent_cycle=value.parent_cycle,
+        entry_guide=value.entry_guide,
+        severity_floor=value.severity_floor,
+        start_profile=value.start_profile,
+        business_criterion_ids=tuple(value.business_criterion_ids),
+    )
+
+
+@dataclass(frozen=True)
+class TerminalAttestationEvidence:
+    """Complete frozen v1 evidence accepted only by the terminal phase machine.
+
+    ``target_refs`` is the cycle-wide union of every admitted OP/IV/EFF/CR
+    target, while ``target_open_refs`` is the exact terminal snapshot. The two
+    sets therefore preserve total/open/closed counts after guide-local replans.
+    """
+
+    owner: ProtectedPhaseOwner
+    package_context: TerminalPackageContext
+    head_commit: str
+    business_criteria_source: TerminalArtifactDigest
+    ledger: TerminalArtifactDigest
+    reports: tuple[TerminalArtifactDigest, ...]
+    business_criterion_ids: frozenset[str]
+    business_criteria: tuple[TerminalCriterionResult, ...]
+    global_gates: tuple[TerminalGateResult, ...]
+    target_refs: frozenset[str]
+    target_open_refs: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if type(self.owner) is not ProtectedPhaseOwner:
+            raise EvidenceViolation(
+                "terminal attestation requires exact protected phase-owner evidence"
+            )
+        if type(self.package_context) is not TerminalPackageContext:
+            raise EvidenceViolation(
+                "terminal attestation requires exact terminal package context"
+            )
+        if (
+            type(self.head_commit) is not str
+            or GIT_COMMIT_HEX.fullmatch(self.head_commit) is None
+        ):
+            raise EvidenceViolation(
+                "terminal attestation requires one exact lowercase 40-hex HEAD commit"
+            )
+        if type(self.business_criteria_source) is not TerminalArtifactDigest:
+            raise EvidenceViolation(
+                "terminal attestation requires one exact Goal-doc digest"
+            )
+        if not self.business_criteria_source.path.endswith("-goal.md"):
+            raise EvidenceViolation(
+                "terminal business-criterion source must be an exact Goal doc"
+            )
+        if self.head_commit != self.owner.admitted_head_commit:
+            raise EvidenceViolation(
+                "terminal HEAD commit must equal the protected admission HEAD"
+            )
+        if (
+            self.business_criteria_source.path != self.owner.goal_doc
+            or self.business_criteria_source.path != self.package_context.goal_doc
+            or self.business_criteria_source.sha256 != self.package_context.goal_sha256
+        ):
+            raise EvidenceViolation(
+                "terminal BC source must equal the active package Goal path and digest"
+            )
+        if self.owner.start_profile != self.package_context.start_profile:
+            raise EvidenceViolation(
+                "terminal owner start profile must equal the frozen package profile"
+            )
+        if type(self.ledger) is not TerminalArtifactDigest:
+            raise EvidenceViolation(
+                "terminal attestation requires one exact immutable ledger digest"
+            )
+        if type(self.reports) is not tuple or not self.reports:
+            raise EvidenceViolation(
+                "terminal attestation requires a non-empty exact report-digest tuple"
+            )
+        if any(type(report) is not TerminalArtifactDigest for report in self.reports):
+            raise EvidenceViolation(
+                "terminal attestation report digests must be exact typed rows"
+            )
+        report_paths = tuple(report.path for report in self.reports)
+        if len(set(report_paths)) != len(report_paths):
+            raise EvidenceViolation(
+                "terminal attestation report paths must be duplicate-free"
+            )
+        if report_paths != tuple(sorted(report_paths)):
+            raise EvidenceViolation(
+                "terminal attestation reports must use canonical path order"
+            )
+        if self.ledger.path in report_paths:
+            raise EvidenceViolation(
+                "terminal ledger must be distinct from every bound report"
+            )
+        if self.business_criteria_source.path in {
+            self.ledger.path,
+            *report_paths,
+        }:
+            raise EvidenceViolation(
+                "terminal Goal doc must be distinct from the ledger and reports"
+            )
+        ledger_path = PurePosixPath(self.ledger.path)
+        parent_stem = PurePosixPath(self.package_context.parent_cycle).stem
+        if (
+            ledger_path.parent.as_posix() != "docs/impl-guides"
+            or re.fullmatch(
+                rf"{re.escape(parent_stem)}-ledger-[0-9]{{8}}-[0-9]{{4}}\.md",
+                ledger_path.name,
+            )
+            is None
+        ):
+            raise EvidenceViolation(
+                "terminal ledger must use the exact canonical parent-cycle ledger path"
+            )
+
+        if type(self.business_criterion_ids) is not frozenset:
+            raise EvidenceViolation(
+                "terminal business-criterion inventory must be an exact frozenset"
+            )
+        for identifier in self.business_criterion_ids:
+            if (
+                type(identifier) is not str
+                or BUSINESS_CRITERION_ID.fullmatch(identifier) is None
+            ):
+                raise EvidenceViolation(
+                    "terminal business-criterion inventory must contain exact BC-n identities"
+                )
+        if not self.business_criterion_ids:
+            raise EvidenceViolation(
+                "terminal attestation requires at least one business criterion"
+            )
+        if self.business_criterion_ids != frozenset(
+            self.package_context.business_criterion_ids
+        ):
+            raise EvidenceViolation(
+                "terminal BC inventory must equal the frozen package inventory"
+            )
+        criterion_numbers = sorted(
+            int(identifier.partition("-")[2])
+            for identifier in self.business_criterion_ids
+        )
+        if criterion_numbers != list(range(1, criterion_numbers[-1] + 1)):
+            raise EvidenceViolation(
+                "terminal business-criterion inventory must be contiguous from BC-1"
+            )
+        if type(self.business_criteria) is not tuple:
+            raise EvidenceViolation(
+                "terminal business-criterion results must be an exact tuple"
+            )
+        if any(
+            type(result) is not TerminalCriterionResult
+            for result in self.business_criteria
+        ):
+            raise EvidenceViolation(
+                "terminal business-criterion results must be exact typed rows"
+            )
+        criterion_ids = tuple(result.identifier for result in self.business_criteria)
+        if len(set(criterion_ids)) != len(criterion_ids):
+            raise EvidenceViolation(
+                "terminal business-criterion results must be duplicate-free"
+            )
+        if set(criterion_ids) != set(self.business_criterion_ids):
+            raise EvidenceViolation(
+                "terminal business-criterion results must cover the exact declared inventory"
+            )
+        canonical_criterion_ids = tuple(
+            f"BC-{number}" for number in range(1, len(criterion_ids) + 1)
+        )
+        if criterion_ids != canonical_criterion_ids:
+            raise EvidenceViolation(
+                "terminal business-criterion results must use canonical BC order"
+            )
+
+        if type(self.global_gates) is not tuple:
+            raise EvidenceViolation(
+                "terminal global-gate results must be an exact tuple"
+            )
+        if any(type(result) is not TerminalGateResult for result in self.global_gates):
+            raise EvidenceViolation(
+                "terminal global-gate results must be exact typed rows"
+            )
+        if (
+            tuple(result.name for result in self.global_gates)
+            != TERMINAL_GLOBAL_GATE_NAMES
+        ):
+            raise EvidenceViolation(
+                "terminal global-gate results must cover the canonical ordered gate set"
+            )
+
+        if type(self.target_refs) is not frozenset:
+            raise EvidenceViolation("terminal target proof must be an exact frozenset")
+        exact_targets = _normalise_ref_set(
+            self.target_refs,
+            boundary="terminal attestation",
+            label="target proof",
+            nonempty=True,
+        )
+        if type(self.target_open_refs) is not frozenset:
+            raise EvidenceViolation(
+                "terminal open-target proof must be an exact frozenset"
+            )
+        exact_open = _normalise_ref_set(
+            self.target_open_refs,
+            boundary="terminal attestation",
+            label="open-target proof",
+        )
+        if not exact_open <= exact_targets:
+            raise ScopeViolation(
+                "terminal open-target proof must be contained in the target proof"
+            )
+
+        artifact_digests = {
+            self.ledger.sha256,
+            *(report.sha256 for report in self.reports),
+        }
+        result_digests = {
+            *(result.evidence_sha256 for result in self.business_criteria),
+            *(result.evidence_sha256 for result in self.global_gates),
+        }
+        if not result_digests <= artifact_digests:
+            raise EvidenceViolation(
+                "terminal BC and gate results must bind a ledger or report digest"
+            )
+
+
+def _normalise_terminal_attestation_evidence(
+    value: object,
+) -> TerminalAttestationEvidence:
+    """Rebuild every frozen attestation row before the machine trusts it."""
+
+    if type(value) is not TerminalAttestationEvidence:
+        raise EvidenceViolation(
+            "terminal mint requires exact TerminalAttestationEvidence"
+        )
+    evidence = value
+    if type(evidence.owner) is not ProtectedPhaseOwner:
+        raise EvidenceViolation(
+            "terminal mint requires exact protected phase-owner evidence"
+        )
+    if type(evidence.package_context) is not TerminalPackageContext:
+        raise EvidenceViolation("terminal mint requires exact terminal package context")
+    if type(evidence.business_criteria_source) is not TerminalArtifactDigest:
+        raise EvidenceViolation("terminal mint requires an exact Goal-doc digest")
+    if type(evidence.ledger) is not TerminalArtifactDigest:
+        raise EvidenceViolation("terminal mint requires an exact ledger digest")
+    if type(evidence.reports) is not tuple or any(
+        type(row) is not TerminalArtifactDigest for row in evidence.reports
+    ):
+        raise EvidenceViolation("terminal mint requires exact typed report digests")
+    if type(evidence.business_criteria) is not tuple or any(
+        type(row) is not TerminalCriterionResult for row in evidence.business_criteria
+    ):
+        raise EvidenceViolation("terminal mint requires exact typed BC results")
+    if type(evidence.global_gates) is not tuple or any(
+        type(row) is not TerminalGateResult for row in evidence.global_gates
+    ):
+        raise EvidenceViolation(
+            "terminal mint requires exact typed global-gate results"
+        )
+    if type(evidence.business_criterion_ids) is not frozenset:
+        raise EvidenceViolation(
+            "terminal mint requires an exact BC inventory frozenset"
+        )
+    if type(evidence.target_refs) is not frozenset:
+        raise EvidenceViolation(
+            "terminal mint requires an exact target proof frozenset"
+        )
+    if type(evidence.target_open_refs) is not frozenset:
+        raise EvidenceViolation(
+            "terminal mint requires an exact open-target proof frozenset"
+        )
+    return TerminalAttestationEvidence(
+        owner=_normalise_protected_phase_owner(evidence.owner),
+        package_context=_normalise_terminal_package_context(evidence.package_context),
+        head_commit=evidence.head_commit,
+        business_criteria_source=TerminalArtifactDigest(
+            path=evidence.business_criteria_source.path,
+            sha256=evidence.business_criteria_source.sha256,
+        ),
+        ledger=TerminalArtifactDigest(
+            path=evidence.ledger.path,
+            sha256=evidence.ledger.sha256,
+        ),
+        reports=tuple(
+            TerminalArtifactDigest(path=report.path, sha256=report.sha256)
+            for report in evidence.reports
+        ),
+        business_criterion_ids=frozenset(evidence.business_criterion_ids),
+        business_criteria=tuple(
+            TerminalCriterionResult(
+                identifier=result.identifier,
+                passed=result.passed,
+                evidence_sha256=result.evidence_sha256,
+            )
+            for result in evidence.business_criteria
+        ),
+        global_gates=tuple(
+            TerminalGateResult(
+                name=result.name,
+                passed=result.passed,
+                evidence_sha256=result.evidence_sha256,
+            )
+            for result in evidence.global_gates
+        ),
+        target_refs=frozenset(evidence.target_refs),
+        target_open_refs=frozenset(evidence.target_open_refs),
+    )
+
+
+_TERMINAL_ATTESTATION_MINT_SEAL = object()
+
+
+def _terminal_attestation_payload(
+    *,
+    state: Phase,
+    stop_reason: StopReason | None,
+    evidence: TerminalAttestationEvidence,
+) -> dict[str, object]:
+    return {
+        "version": TERMINAL_ATTESTATION_VERSION,
+        "state": state.value,
+        "stop_reason": stop_reason.value if stop_reason is not None else None,
+        "owner": {
+            "owner_id": evidence.owner.owner_id,
+            "authority": evidence.owner.authority,
+            "capability": evidence.owner.capability,
+            "reasoning_tier": evidence.owner.reasoning_tier,
+            "start_profile": evidence.owner.start_profile,
+            "admitted_head_commit": evidence.owner.admitted_head_commit,
+            "goal_doc": evidence.owner.goal_doc,
+        },
+        "package_context": {
+            "goal_doc": evidence.package_context.goal_doc,
+            "goal_sha256": evidence.package_context.goal_sha256,
+            "first_guide": evidence.package_context.first_guide,
+            "parent_cycle": evidence.package_context.parent_cycle,
+            "entry_guide": evidence.package_context.entry_guide,
+            "severity_floor": evidence.package_context.severity_floor.value,
+            "start_profile": evidence.package_context.start_profile,
+            "business_criterion_ids": list(
+                evidence.package_context.business_criterion_ids
+            ),
+        },
+        "head_commit": evidence.head_commit,
+        "business_criteria_source": {
+            "path": evidence.business_criteria_source.path,
+            "sha256": evidence.business_criteria_source.sha256,
+        },
+        "ledger": {
+            "path": evidence.ledger.path,
+            "sha256": evidence.ledger.sha256,
+        },
+        "reports": [
+            {"path": report.path, "sha256": report.sha256}
+            for report in evidence.reports
+        ],
+        "business_criterion_ids": sorted(evidence.business_criterion_ids),
+        "business_criteria": [
+            {
+                "identifier": result.identifier,
+                "passed": result.passed,
+                "evidence_sha256": result.evidence_sha256,
+            }
+            for result in evidence.business_criteria
+        ],
+        "global_gates": [
+            {
+                "name": result.name,
+                "passed": result.passed,
+                "evidence_sha256": result.evidence_sha256,
+            }
+            for result in evidence.global_gates
+        ],
+        "target_refs": sorted(evidence.target_refs),
+        "target_open_refs": sorted(evidence.target_open_refs),
+    }
+
+
+def _terminal_attestation_marker(
+    *,
+    state: Phase,
+    stop_reason: StopReason | None,
+    evidence: TerminalAttestationEvidence,
+) -> str:
+    encoded = json.dumps(
+        _terminal_attestation_payload(
+            state=state,
+            stop_reason=stop_reason,
+            evidence=evidence,
+        ),
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    return f"{TERMINAL_ATTESTATION_VERSION}:{state.value}:{digest}"
+
+
+@dataclass(frozen=True, init=False)
+class TerminalAttestation:
+    """A machine-minted frozen v1 marker; construction is deliberately private."""
+
+    version: str
+    state: Phase
+    stop_reason: StopReason | None
+    evidence: TerminalAttestationEvidence
+    marker: str
+    _mint_seal: object = field(repr=False, compare=False)
+
+    def __init__(self) -> None:
+        raise EvidenceViolation(
+            "only a terminal DeliveryPhaseMachine may mint an attestation"
+        )
+
+    @classmethod
+    def _mint(
+        cls,
+        *,
+        state: Phase,
+        stop_reason: StopReason | None,
+        evidence: TerminalAttestationEvidence,
+        mint_authority: object,
+    ) -> TerminalAttestation:
+        if mint_authority is not _TERMINAL_ATTESTATION_MINT_SEAL:
+            raise EvidenceViolation(
+                "only a terminal DeliveryPhaseMachine may mint an attestation"
+            )
+        attestation = object.__new__(cls)
+        object.__setattr__(attestation, "version", TERMINAL_ATTESTATION_VERSION)
+        object.__setattr__(attestation, "state", state)
+        object.__setattr__(attestation, "stop_reason", stop_reason)
+        object.__setattr__(attestation, "evidence", evidence)
+        object.__setattr__(
+            attestation,
+            "marker",
+            _terminal_attestation_marker(
+                state=state,
+                stop_reason=stop_reason,
+                evidence=evidence,
+            ),
+        )
+        object.__setattr__(
+            attestation,
+            "_mint_seal",
+            _TERMINAL_ATTESTATION_MINT_SEAL,
+        )
+        return attestation
+
+    def render(self) -> str:
+        return self.marker
+
+
+def match_terminal_attestation(
+    expected: object,
+    observed_marker: object,
+    *,
+    required_state: Phase = Phase.SUCCESS,
+) -> bool:
+    """Mechanically match a phase-owner marker without deriving a verdict."""
+
+    if (
+        type(required_state) is not Phase
+        or required_state not in {Phase.SUCCESS, Phase.BLOCKED}
+        or type(expected) is not TerminalAttestation
+        or type(observed_marker) is not str
+    ):
+        return False
+    attestation = expected
+    try:
+        if (
+            attestation._mint_seal is not _TERMINAL_ATTESTATION_MINT_SEAL
+            or attestation.version != TERMINAL_ATTESTATION_VERSION
+            or attestation.state is not required_state
+            or observed_marker != attestation.marker
+        ):
+            return False
+        canonical = _terminal_attestation_marker(
+            state=attestation.state,
+            stop_reason=attestation.stop_reason,
+            evidence=attestation.evidence,
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return canonical == attestation.marker
+
+
+def terminal_goal_handoff(
+    expected: object,
+    observed_marker: object,
+    *,
+    required_state: Phase = Phase.SUCCESS,
+) -> str | None:
+    """Emit the reserved Goal line only after matching the sealed expected object."""
+
+    if not match_terminal_attestation(
+        expected,
+        observed_marker,
+        required_state=required_state,
+    ):
+        return None
+    attestation = expected
+    assert type(attestation) is TerminalAttestation
+    digest = attestation.marker.rsplit(":", 1)[-1]
+    return f"{TERMINAL_GOAL_HANDOFF_VERSION}:{required_state.value}:{digest}"
 
 
 @dataclass(frozen=True)
@@ -930,18 +1668,22 @@ class ContinuationPackageIdentity:
     """The immutable Goal-package tuple copied by a frozen predecessor attempt.
 
     A divergent history can be adopted only for the cycle that created it.  The
-    tuple deliberately contains paths and the two planning values that the
-    Goal-loop contract keeps stable; it is not a second lifecycle store.
+    tuple contains the exact Goal/package paths, immutable Goal digest and BC
+    inventory, and the planning values that the Goal-loop contract keeps
+    stable; it is not a second lifecycle store.
     """
 
     goal_doc: str
+    goal_sha256: str
     first_guide: str
     parent_cycle: str
     severity_floor: SeverityFloor
     start_profile: str
+    business_criterion_ids: tuple[str, ...]
 
     def __post_init__(self) -> None:
         _exact_markdown_path(self.goal_doc, kind="continuation Goal doc")
+        _exact_sha256(self.goal_sha256, label="continuation Goal digest")
         _exact_markdown_path(self.first_guide, kind="continuation first guide")
         _exact_markdown_path(self.parent_cycle, kind="continuation parent cycle")
         if type(self.severity_floor) is not SeverityFloor:
@@ -955,6 +1697,19 @@ class ContinuationPackageIdentity:
             raise EvidenceViolation(
                 "continuation package start profile must be default or promoted"
             )
+        if type(self.business_criterion_ids) is not tuple or any(
+            type(identifier) is not str for identifier in self.business_criterion_ids
+        ):
+            raise EvidenceViolation(
+                "continuation package BC inventory must be an exact string tuple"
+            )
+        canonical_ids = tuple(
+            f"BC-{number}" for number in range(1, len(self.business_criterion_ids) + 1)
+        )
+        if not canonical_ids or self.business_criterion_ids != canonical_ids:
+            raise EvidenceViolation(
+                "continuation package BC inventory must be complete canonical BC-1..BC-n"
+            )
 
 
 def _normalise_continuation_package_identity(
@@ -966,12 +1721,18 @@ def _normalise_continuation_package_identity(
         raise EvidenceViolation(
             f"{boundary} requires exact ContinuationPackageIdentity"
         )
+    if type(value.business_criterion_ids) is not tuple:
+        raise EvidenceViolation(
+            f"{boundary} continuation BC inventory must remain an exact tuple"
+        )
     return ContinuationPackageIdentity(
         goal_doc=value.goal_doc,
+        goal_sha256=value.goal_sha256,
         first_guide=value.first_guide,
         parent_cycle=value.parent_cycle,
         severity_floor=value.severity_floor,
         start_profile=value.start_profile,
+        business_criterion_ids=tuple(value.business_criterion_ids),
     )
 
 
@@ -2371,6 +3132,7 @@ class BlockedHandover:
     snapshot: PhasePointers
     triggering_evidence: str
     failed_global_checks: tuple[str, ...]
+    cycle_target_refs: frozenset[str]
     unresolved_target_refs: frozenset[str]
     next_action: str
 
@@ -2379,9 +3141,18 @@ class BlockedHandover:
             raise EvidenceViolation("blocked handover needs triggering evidence")
         if not self.next_action.strip():
             raise EvidenceViolation("blocked handover needs one concrete next action")
+        if type(self.cycle_target_refs) is not frozenset:
+            raise EvidenceViolation(
+                "blocked handover cycle target proof must be an exact frozenset"
+            )
+        if not self.unresolved_target_refs <= self.cycle_target_refs:
+            raise ScopeViolation(
+                "blocked handover unresolved targets must belong to its cycle lineage"
+            )
 
     def render(self) -> str:
         failed = ", ".join(self.failed_global_checks) or "none"
+        cycle_targets = ", ".join(sorted(self.cycle_target_refs)) or "none"
         unresolved = ", ".join(sorted(self.unresolved_target_refs)) or "none"
         return "\n".join(
             (
@@ -2390,6 +3161,7 @@ class BlockedHandover:
                 f"phase_at_stop: {self.phase_at_stop}",
                 f"triggering_evidence: {self.triggering_evidence}",
                 f"failed_global_checks: {failed}",
+                f"cycle_target_refs: {cycle_targets}",
                 f"unresolved_target_refs: {unresolved}",
                 f"next_action: {self.next_action}",
                 self.snapshot.render(),
@@ -2479,19 +3251,54 @@ class DeliveryPhaseMachine:
         self._require_disjoint_source_and_guide_paths(pointers)
         self._pointers = pointers
 
+    @property
+    def terminal_target_lineage(self) -> frozenset[str]:
+        """Return every target identity admitted anywhere in this cycle."""
+
+        return frozenset(self._cycle_target_lineage)
+
+    @property
+    def terminal_package_context(self) -> TerminalPackageContext:
+        """Return a reconstructed copy of the package facts frozen at entry."""
+
+        return _normalise_terminal_package_context(self._terminal_context)
+
+    @property
+    def terminal_report_inventory(self) -> frozenset[str]:
+        """Return paths admitted in report roles, never name-derived guide aliases."""
+
+        return frozenset(self._terminal_report_paths)
+
     def __init__(
         self,
         *,
         pointers: PhasePointers,
         target_cards: frozenset[str],
         target_findings: frozenset[str],
+        terminal_context: TerminalPackageContext,
         requires_closing_reaudit: bool = False,
     ) -> None:
+        exact_terminal_context = _normalise_terminal_package_context(terminal_context)
         pointers = _normalise_phase_pointers(
             pointers,
             boundary="DeliveryPhaseMachine",
         )
         self._require_disjoint_source_and_guide_paths(pointers)
+        if exact_terminal_context.first_guide != pointers.closure_guide:
+            raise EvidenceViolation(
+                "terminal package first guide must equal the machine closure guide"
+            )
+        if exact_terminal_context.entry_guide != pointers.current_guide:
+            raise EvidenceViolation(
+                "terminal package entry guide must equal the machine entry guide"
+            )
+        if (
+            pointers.severity_floor is not None
+            and exact_terminal_context.severity_floor != pointers.severity_floor
+        ):
+            raise EvidenceViolation(
+                "terminal package severity floor must equal the machine severity floor"
+            )
         target_cards = _normalise_ref_set(
             target_cards,
             boundary="DeliveryPhaseMachine",
@@ -2526,8 +3333,15 @@ class DeliveryPhaseMachine:
         self._round_bound = pointers.round_bound
         self._spent_delivery_round = pointers.delivery_round
         self._pointers = pointers
+        self._terminal_context = exact_terminal_context
+        self._terminal_owner: ProtectedPhaseOwner | None = None
+        self._sealed_terminal_attestation: TerminalAttestation | None = None
         self.target_cards = target_cards
         self.target_findings = target_findings
+        # Immutable union of every OP/IV/EFF/CR target admitted during this
+        # delivery cycle. ``target_findings`` remains the current guide-local
+        # subset; terminal evidence proves closure against the cycle-wide union.
+        self._cycle_target_lineage = target_findings
         self.phase = Phase.IMPLEMENT
         self.terminal_reason: StopReason | None = None
         self.blocked_handover: BlockedHandover | None = None
@@ -2561,6 +3375,15 @@ class DeliveryPhaseMachine:
                 pointers.root_sources[0], kind="full opening audit"
             )
         self.outcomes = OutcomeQueue.from_roots(pointers.outcome_pending)
+        # Terminal evidence binds semantic artifact roles, never filename
+        # substrings. A guide may legitimately inherit ``-verify-report-`` in
+        # its stem, so report identity is recorded only at typed transitions.
+        self._terminal_report_paths = {
+            *pointers.root_sources,
+            pointers.work_source,
+        }
+        if pointers.entry_projection is not None:
+            self._terminal_report_paths.add(pointers.entry_projection)
         # A path can play one artifact role in one machine only.  Start with all
         # admitted source and guide paths, then retain successful report paths
         # even after a replan replaces the visible pointers.
@@ -2574,6 +3397,7 @@ class DeliveryPhaseMachine:
         bootstrap_pointers: PhasePointers,
         resume_scope: ContinuationResumeScope,
         evidence: ContinuationRehydrationEvidence,
+        terminal_context: TerminalPackageContext,
     ) -> DeliveryPhaseMachine:
         """Adopt divergent completed attempts as cost/provenance only.
 
@@ -2597,10 +3421,27 @@ class DeliveryPhaseMachine:
             resume_scope,
             boundary="continuation rehydration caller-derived scope",
         )
+        exact_terminal_context = _normalise_terminal_package_context(terminal_context)
 
         if continuation.resume_scope != exact_resume_scope:
             raise EvidenceViolation(
                 "continuation evidence scope must equal the caller-derived resume scope"
+            )
+
+        package_identity = exact_resume_scope.package_identity
+        if (
+            exact_terminal_context.goal_doc != package_identity.goal_doc
+            or exact_terminal_context.goal_sha256 != package_identity.goal_sha256
+            or exact_terminal_context.first_guide != package_identity.first_guide
+            or exact_terminal_context.parent_cycle != package_identity.parent_cycle
+            or exact_terminal_context.severity_floor != package_identity.severity_floor
+            or exact_terminal_context.start_profile != package_identity.start_profile
+            or exact_terminal_context.entry_guide != exact_resume_scope.resume_guide
+            or exact_terminal_context.business_criterion_ids
+            != package_identity.business_criterion_ids
+        ):
+            raise EvidenceViolation(
+                "continuation terminal package context must equal the exact resume package and guide"
             )
 
         if pointers.delivery_round != 0:
@@ -2704,6 +3545,7 @@ class DeliveryPhaseMachine:
             pointers=pointers,
             target_cards=cast(frozenset[str], exact_resume_scope.resume_cards),
             target_findings=cast(frozenset[str], exact_resume_scope.target_findings),
+            terminal_context=exact_terminal_context,
         )
         machine._install_delivery_round(continuation.spent_rounds)
         machine._continuation_predecessor_artifact_paths = (
@@ -2711,6 +3553,13 @@ class DeliveryPhaseMachine:
         )
         machine._used_artifact_paths.update(
             machine._continuation_predecessor_artifact_paths
+        )
+        machine._terminal_report_paths.update(
+            attempt.implementation_report
+            for attempt in continuation.predecessor_attempts
+        )
+        machine._terminal_report_paths.update(
+            attempt.verification_report for attempt in continuation.predecessor_attempts
         )
         return machine
 
@@ -2810,6 +3659,12 @@ class DeliveryPhaseMachine:
 
     def _remember_artifact_path(self, path: str) -> None:
         self._used_artifact_paths.add(path)
+
+    def _remember_report_path(self, path: str) -> None:
+        """Retain one path accepted through a typed report transition."""
+
+        self._remember_artifact_path(path)
+        self._terminal_report_paths.add(path)
 
     def _require_next_snapshot(
         self,
@@ -2989,6 +3844,9 @@ class DeliveryPhaseMachine:
 
         self.target_cards = target_cards
         self.target_findings = target_findings
+        self._cycle_target_lineage = frozenset(
+            self._cycle_target_lineage | target_findings
+        )
         self.latest_measured_outcomes = {}
         self.cumulative_outcomes = {}
         self.open_target_ivs = {}
@@ -3554,7 +4412,7 @@ class DeliveryPhaseMachine:
             ),
         )
         self.phase = Phase.VERIFY
-        self._remember_artifact_path(evidence.report)
+        self._remember_report_path(evidence.report)
 
     def accept_verification(
         self, evidence: VerificationEvidence
@@ -3594,7 +4452,7 @@ class DeliveryPhaseMachine:
             )
         self._require_fresh_artifact_path(evidence.report, kind="verification evidence")
         if evidence.global_checks.missing:
-            return self.stop(
+            handover = self.stop(
                 StopReason.GLOBAL_GATE,
                 triggering_evidence=(
                     "verification global checks incomplete: "
@@ -3603,6 +4461,8 @@ class DeliveryPhaseMachine:
                 failed_global_checks=evidence.global_checks.missing,
                 next_action="fix the failed global gates before a new verification run",
             )
+            self._remember_report_path(evidence.report)
+            return handover
         outcomes = _normalise_outcomes(evidence.outcomes)
         target_open_ivs = _normalise_iv_cards(evidence.target_open_ivs)
         if set(outcomes) != set(self.target_cards):
@@ -3655,6 +4515,9 @@ class DeliveryPhaseMachine:
             else:
                 self.cumulative_outcomes[card] = outcome
         self.open_target_ivs = dict(target_open_ivs)
+        self._cycle_target_lineage = frozenset(
+            self._cycle_target_lineage | frozenset(target_open_ivs)
+        )
         self._last_verified_implementation_order = evidence.implementation_order
         self._last_global_checks = evidence.global_checks
         self._replace_pointers(verification_chain_head=evidence.report)
@@ -3667,7 +4530,7 @@ class DeliveryPhaseMachine:
             if clean_cards and not self.open_target_ivs
             else Phase.VERIFY_DIRTY
         )
-        self._remember_artifact_path(evidence.report)
+        self._remember_report_path(evidence.report)
         return None
 
     def enter_outcome(self) -> None:
@@ -3762,6 +4625,9 @@ class DeliveryPhaseMachine:
             outcome_report=exact_outcome_report,
             emitted_effect_refs=exact_emitted_effect_refs,
         )
+        self._cycle_target_lineage = frozenset(
+            self._cycle_target_lineage | new_effect_refs
+        )
         self._sync_outcome_pointers()
         target_open = (
             self.pointers.target_open_refs - old_effect_refs
@@ -3785,7 +4651,7 @@ class DeliveryPhaseMachine:
                 current_effect_source=next_batch.source_report,
             )
             self.phase = Phase.EFFECT_PLAN
-        self._remember_artifact_path(exact_outcome_report)
+        self._remember_report_path(exact_outcome_report)
 
     def accept_full_reaudit(
         self,
@@ -3932,6 +4798,9 @@ class DeliveryPhaseMachine:
                 self._empty_left_streak = (
                     self._empty_left_streak + 1 if not snapshot.left else 0
                 )
+                self._cycle_target_lineage = frozenset(
+                    self._cycle_target_lineage | exact_targets
+                )
                 handover = self.stop(
                     StopReason.SCOPE_GATE,
                     triggering_evidence=(
@@ -3940,7 +4809,7 @@ class DeliveryPhaseMachine:
                     ),
                     next_action="operator must explicitly approve a new scoped run",
                 )
-                self._remember_artifact_path(exact_report)
+                self._remember_report_path(exact_report)
                 return handover
             raise EvidenceViolation(
                 "every ref from the fresh full re-audit must enter its ledger observation"
@@ -3958,6 +4827,9 @@ class DeliveryPhaseMachine:
             )
             self._last_ledger_iteration = snapshot.iteration
             self._empty_left_streak = next_empty_left_streak
+            self._cycle_target_lineage = frozenset(
+                self._cycle_target_lineage | exact_targets
+            )
 
         if exact_recurrence_refs:
             commit_snapshot()
@@ -3969,7 +4841,7 @@ class DeliveryPhaseMachine:
                 ),
                 next_action="operator must decide whether the subject gets another cycle",
             )
-            self._remember_artifact_path(exact_report)
+            self._remember_report_path(exact_report)
             return handover
         if next_empty_left_streak >= self.GLOBAL_STALL_WINDOW:
             commit_snapshot()
@@ -3981,7 +4853,7 @@ class DeliveryPhaseMachine:
                 ),
                 next_action="operator must re-scope or end the work",
             )
-            self._remember_artifact_path(exact_report)
+            self._remember_report_path(exact_report)
             return handover
 
         exact_guide: str | None = None
@@ -4142,7 +5014,7 @@ class DeliveryPhaseMachine:
                 ),
                 next_action="operator must decide whether the subject gets another cycle",
             )
-            self._remember_artifact_path(exact_report)
+            self._remember_report_path(exact_report)
             return handover
         commit_snapshot()
 
@@ -4151,7 +5023,7 @@ class DeliveryPhaseMachine:
             self._current_audit_version = report_version
             self.closing_reaudit_report = exact_report
             self.declare_success()
-            self._remember_artifact_path(exact_report)
+            self._remember_report_path(exact_report)
             return None
 
         assert exact_guide is not None
@@ -4168,7 +5040,7 @@ class DeliveryPhaseMachine:
         self._current_audit_report = exact_report
         self._current_audit_version = report_version
         self._seen_guides.add(exact_guide)
-        self._remember_artifact_path(exact_report)
+        self._remember_report_path(exact_report)
         self._remember_artifact_path(exact_guide)
         self.closing_reaudit_report = None
         self.outcomes = OutcomeQueue.from_roots((exact_report,))
@@ -4212,6 +5084,7 @@ class DeliveryPhaseMachine:
             snapshot=self.pointers,
             triggering_evidence=triggering_evidence,
             failed_global_checks=failed_global_checks,
+            cycle_target_refs=self.terminal_target_lineage,
             unresolved_target_refs=self.pointers.target_open_refs,
             next_action=next_action,
         )
@@ -4238,3 +5111,148 @@ class DeliveryPhaseMachine:
             raise EvidenceViolation("success requires completed global checks")
         self._last_global_checks.require_complete()
         self.phase = Phase.SUCCESS
+
+    def admit_terminal_owner(self, owner: ProtectedPhaseOwner) -> None:
+        """Admit the one protected verdict owner after the machine is terminal."""
+
+        if self.phase not in {Phase.SUCCESS, Phase.BLOCKED}:
+            raise TransitionViolation(
+                "terminal owner admission requires a SUCCESS or BLOCKED phase"
+            )
+        if self._terminal_owner is not None:
+            raise TransitionViolation(
+                "terminal owner admission is one-shot for this phase machine"
+            )
+        exact_owner = _normalise_protected_phase_owner(owner)
+        if (
+            exact_owner.goal_doc != self._terminal_context.goal_doc
+            or exact_owner.start_profile != self._terminal_context.start_profile
+        ):
+            raise EvidenceViolation(
+                "terminal owner must equal the package Goal and start profile"
+            )
+        self._terminal_owner = exact_owner
+
+    def mint_terminal_attestation(
+        self,
+        evidence: TerminalAttestationEvidence,
+    ) -> TerminalAttestation:
+        """Mint frozen v1 evidence only from this machine's terminal truth."""
+
+        if self.phase not in {Phase.SUCCESS, Phase.BLOCKED}:
+            raise TransitionViolation(
+                "terminal attestation requires a SUCCESS or BLOCKED phase"
+            )
+        if self._terminal_owner is None:
+            raise EvidenceViolation(
+                "terminal attestation requires one admitted protected phase owner"
+            )
+        exact = _normalise_terminal_attestation_evidence(evidence)
+        if exact.owner != self._terminal_owner:
+            raise EvidenceViolation(
+                "terminal attestation owner must equal the admitted protected phase owner"
+            )
+        if exact.package_context != self._terminal_context:
+            raise EvidenceViolation(
+                "terminal attestation package context must equal the phase-machine package truth"
+            )
+        if self._sealed_terminal_attestation is not None:
+            if exact == self._sealed_terminal_attestation.evidence:
+                return self._sealed_terminal_attestation
+            raise EvidenceViolation(
+                "terminal attestation is already sealed with different evidence"
+            )
+        if exact.target_refs != self._cycle_target_lineage:
+            raise ScopeViolation(
+                "terminal cycle-wide target proof must equal the phase-machine lineage"
+            )
+        if exact.target_open_refs != self.pointers.target_open_refs:
+            raise ScopeViolation(
+                "terminal open-target proof must equal the phase machine snapshot"
+            )
+
+        known_reports = set(self._terminal_report_paths)
+        supplied_reports = {report.path for report in exact.reports}
+        if supplied_reports != known_reports:
+            raise EvidenceViolation(
+                "terminal report digests must equal the exact phase-machine report set; "
+                f"missing={sorted(known_reports - supplied_reports)}, "
+                f"extra={sorted(supplied_reports - known_reports)}"
+            )
+
+        gate_results = {result.name: result.passed for result in exact.global_gates}
+        if self.phase is Phase.SUCCESS:
+            if exact.target_open_refs:
+                raise ScopeViolation(
+                    "a SUCCESS terminal attestation cannot contain open target refs"
+                )
+            failed_criteria = tuple(
+                result.identifier
+                for result in exact.business_criteria
+                if not result.passed
+            )
+            if failed_criteria:
+                raise EvidenceViolation(
+                    "a SUCCESS terminal attestation requires every BC to pass: "
+                    + ", ".join(failed_criteria)
+                )
+            if not all(gate_results.values()):
+                raise EvidenceViolation(
+                    "a SUCCESS terminal attestation requires every global gate to pass"
+                )
+            if self._last_global_checks is None:
+                raise EvidenceViolation(
+                    "a SUCCESS terminal attestation requires machine global checks"
+                )
+            machine_gates = {
+                "full regression": self._last_global_checks.full_regression,
+                "quality gates": self._last_global_checks.quality_gates,
+                "holistic audit": self._last_global_checks.holistic_audit,
+            }
+            if gate_results != machine_gates:
+                raise EvidenceViolation(
+                    "terminal global-gate results disagree with the phase machine"
+                )
+            stop_reason = None
+        else:
+            if self.terminal_reason is None or self.blocked_handover is None:
+                raise TransitionViolation(
+                    "a BLOCKED terminal attestation requires the exact blocked handover"
+                )
+            if exact.target_refs != self.blocked_handover.cycle_target_refs:
+                raise ScopeViolation(
+                    "BLOCKED terminal target proof must equal the handover cycle lineage"
+                )
+            if exact.target_open_refs != self.blocked_handover.unresolved_target_refs:
+                raise ScopeViolation(
+                    "BLOCKED terminal target proof must equal the handover unresolved refs"
+                )
+            failed_names = frozenset(self.blocked_handover.failed_global_checks)
+            if not failed_names <= frozenset(TERMINAL_GLOBAL_GATE_NAMES):
+                raise EvidenceViolation(
+                    "blocked handover names a non-canonical failed global gate"
+                )
+            if any(gate_results[name] for name in failed_names):
+                raise EvidenceViolation(
+                    "BLOCKED terminal gate results contradict the handover failures"
+                )
+            if self._last_global_checks is not None:
+                machine_gates = {
+                    "full regression": self._last_global_checks.full_regression,
+                    "quality gates": self._last_global_checks.quality_gates,
+                    "holistic audit": self._last_global_checks.holistic_audit,
+                }
+                if gate_results != machine_gates:
+                    raise EvidenceViolation(
+                        "terminal global-gate results disagree with the phase machine"
+                    )
+            stop_reason = self.terminal_reason
+
+        attestation = TerminalAttestation._mint(
+            state=self.phase,
+            stop_reason=stop_reason,
+            evidence=exact,
+            mint_authority=_TERMINAL_ATTESTATION_MINT_SEAL,
+        )
+        self._sealed_terminal_attestation = attestation
+        return attestation

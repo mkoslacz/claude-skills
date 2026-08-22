@@ -21,11 +21,20 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
+**Runtime action declarations:** `mechanical evidence gathering` / `evidence-only`; `semantic
+review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
+`references/runtime-execution.md` → `## Task-class routing policy`.
+
 Perform a full re-audit of the codebase and compare results with the previous iteration.
 
 ## FRESH SESSION REQUIREMENT
 
 **This skill must be run in a fresh session** — not in the same session where code changes were made. A fresh context window is the only reliable way to ensure unbiased re-audit. If running in the same session, warn the user that results may be influenced by prior context.
+
+Before reading implementation meaning, recompute and report
+`references/runtime-execution.md` → `## Protected independent admission`. Missing protected
+capability, freshness, checkout, terminal-writer, no-history, authority, or rung evidence is
+`BLOCKED`, never a weaker closing or comparison route.
 
 ## PROCEDURE
 
@@ -152,6 +161,11 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 - **Previous audit:** v{N-1} from {date} (commit {SHA})
 - **Reviewer:** Claude (redo-code-review skill)
 - **Toolkit version:** {version from version.txt}
+- **Protected admission:** {complete recomputed runtime envelope}
+- **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
+  execution/verdict owners; fallback/escalation}
+- **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
+  may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 
 ## Change Dashboard
 
@@ -270,6 +284,9 @@ What does not hurt now but will in 3-6 months.
 - Evidence: `{audited commit SHA}` or `uncommitted`
 - Next: `/impl-guide docs/audits/code-review-report-v{N}.md`
 ```
+
+After the full report is staged-role checked and committed, return only the eight-field compact
+projection in `references/review-lifecycle.md`; it never replaces the delta report or mints closure.
 
 ---
 

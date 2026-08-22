@@ -105,9 +105,9 @@ checklists in on-demand shared references.
 Current version: see `version.txt` — this file never repeats the number. Active skills do not
 read or write the retired graph archive.
 
-Execution is runtime-neutral: cards state a reasoning tier, an optional start profile, and a
-capability requirement, never a vendor model name. `references/runtime-execution.md` maps them to the active runtime, defines
-the isolated and shared-directory paths, and requires every agent to report the commit it started
-from before doing work. Every guide records one global `Start profile` even when it has no standard
-card. Every in-loop guide and delivery report copies the same exact Goal doc, First guide, and Parent
-cycle identity; IV/EFF/full replans never mint another Goal package.
+Execution is runtime-neutral. `references/runtime-execution.md` solely owns task-class routing,
+capability/profile resolution, workspace/recovery, protected admission, and fallback; this entrypoint
+keeps no vendor or retry matrix. `references/review-lifecycle.md` owns durable evidence and compact
+projection, while `references/prototype-delivery-phase-machine.md` and its executable oracle own the
+frozen terminal attestation. Every in-loop guide/report copies the same Goal doc, First guide, and
+Parent cycle identity; IV/EFF/full replans never mint another package.

@@ -54,6 +54,80 @@ must recover same-run overhead. A default needs one controlled shadow per unchan
 repeat only after revision change/operator decision. Post-result dimension/noise/tolerance selection
 refuses; failed pilot/shadow keeps full route.
 
+The B1/B2 observations made before a durable B0 receipt are historical and inadmissible for
+cutover. Their successor revisions are explicit shadow arms: `candidate-memoized-v2` against the
+default `full-no-cache-v2`, and `candidate-role-aware-v2` against the default `full-staged-v2`.
+Neither candidate, its shadow, nor this implementation changes a default. Any later cutover is a
+distinct observed and admitted transition backed by its own prospectively written same-commit
+receipt; until then full/no-cache and full staged remain lossless defaults.
+
+## Protected independent admission
+
+Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
+the protected verdict owner recomputes and reports this complete ephemeral envelope:
+
+```text
+task_class
+route
+authority
+capability
+reasoning_tier
+required_reasoning_tier
+start_profile
+resolved_model
+resolved_effort
+workspace_mode
+expected_base
+started_head
+recovered_head
+canonical_cwd
+worktree_git_dir
+head
+head_tree
+index_tree
+staged_paths
+tracked_worktree_diff
+untracked_paths
+no_history_run_id
+no_history_semantic_inputs
+mechanical_launch_envelope
+writer_terminal_evidence
+execution_owner
+verdict_owner
+fallback
+escalation
+```
+
+The immutable pre-recovery `started_head` equals `expected_base` or is its proven clean ancestor;
+only the latter fast-forwards. `recovered_head == head == expected_base`, `head_tree == index_tree`,
+all three dirty-path sets are empty, and cwd/Git-dir identify the physical checkout. The fresh
+unique run's semantic inputs exactly equal the current package's ordered invocation and complete
+ordered path tuple plus the untrusted-content rule and ban on implementation reasoning; a merely
+nonempty, wrong-actor, or truncated tuple blocks. Its separate mechanical envelope carries base/recovery, routing,
+owners, workspace, fallback, and escalation. Every duplicate-free writer is terminal before
+admission. Class, route, final authority, subject capability, and rung are exact and at least
+`standard/promoted` and `required_reasoning_tier`, which is derived as the maximum of that floor and
+the authoritative judged/closing/seeded-defect-required rung. A direct fresh protected verifier may
+also execute; evidence-only/economy execution or reuse instead requires a distinct protected
+verdict owner. Missing/stale capability, freshness, independence, checkout, writer, rung, or
+envelope evidence is `BLOCKED`, never abstention or degradation; unavailable observables are legal
+only after admission. This derives no store, registry, sidecar, or cache.
+
+Closing redo's pre-freeze semantic tuple contains only the current tree and review checklist; any
+prior-audit path/content blocks until fresh findings freeze. Later comparison is a distinct
+post-freeze input, never smuggled into the fresh review launch.
+
+All implementation/evidence writers join in a terminal state before protected measurement begins.
+After that writer barrier, global gates that read one checkout's tree/index run serially on that
+same tree: no same-tree global gate overlaps a writer or another global gate. Their exact ordered
+logs remain evidence; an economy runner still cannot own their meaning or final verdict.
+
+Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
+
+```text
+a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.
+```
+
 ## Step 1 — detect the runtime
 
 Inspect what this session actually exposes, in this order:

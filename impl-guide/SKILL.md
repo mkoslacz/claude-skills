@@ -18,6 +18,9 @@ description: >
 
 # Implementation Guide Generator
 
+**Runtime action declaration:** `planning` / `final`. Resolve its route and capability only through
+`references/runtime-execution.md` → `## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. Bind every `IMPL-nn` card to one or more exact source
 `path#finding-ID` references, include those exact refs in Handoff Scope, and run the lossless check
 after saving.

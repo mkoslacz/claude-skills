@@ -15,6 +15,10 @@ description: >
 
 # Start Implementation
 
+**Runtime action declarations:** `implementation` / `advisory`; `mechanical evidence gathering` /
+`evidence-only`; `synthesis/integration` / `final`; `gates` / `final`. Resolve routes and
+capabilities only through `references/runtime-execution.md` → `## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. The exact guide path and card IDs are scope authority.
 Record every attempted card in `## Card results`, use exact `guide-path#IMPL-nn` refs in Handoff
 Scope, and run the lossless check after saving the implementation report.
@@ -309,6 +313,12 @@ collide and fail closed on the immutability guard; write the second in the next 
   to — both named; whether that effort was per-agent or came from the orchestrating session;
   degradations, mixed-bundle uplifts, off-table cards; never the word "inherited" on its own}
 - **Agent bases:** {the HEAD each agent reported, and how any mismatch was resolved}
+- **Routing receipt:** {per inline/worker action: sources/assertions/seeded defects/open set;
+  route/authority/capability and tier/profile/rung; actual call/model/effort;
+  expected base; started HEAD; workspace; execution/verdict owners; fallback/escalation}
+- **Cost vector:** {tokens: runtime values or `unavailable`; money: runtime value or `unavailable`;
+  wall clock: local timings/critical path; coordination: launches/handoffs/waits/retries; every
+  local action and prompt/context byte remains separately countable}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
@@ -416,6 +426,11 @@ shared checkout.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.
+
+After the full report is staged-role checked and committed, follow
+`references/review-lifecycle.md` → `## Durable evidence and compact projection`. Chat returns only
+the eight-field compact projection; it never replaces Card results, Card walk, probes, routing, cost,
+deviations, or Handoff in the durable report.
 
 ### Summary to user
 

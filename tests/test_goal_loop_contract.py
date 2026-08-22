@@ -31,6 +31,7 @@ points (== characters here, since this repository's Markdown ships NFC), never
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import posixpath
@@ -50,6 +51,7 @@ from markdown_it import MarkdownIt
 from tests.contract_support import (
     ROOT,
     active_instruction_markdown,
+    contains_vendor_model,
     markdown_blocks,
     section_body,
     tracked_markdown_records,
@@ -60,6 +62,7 @@ GUARD = load_guard("finding_guard_goal_loop_contract")
 
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+PROTOTYPE_PHASE_REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 
 # Provenance: `/goal <condition>` itself enforces this ceiling; it is a property of the
 # harness, not of this repository. `references/goal-loop.md` is where the toolkit
@@ -920,10 +923,25 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "guide, Parent cycle, severity floor, and Start profile onto the new guide",
             collapsed,
         )
+        condition_match = re.search(
+            r"Re-plan przez /impl-guide kopiuje [^.]+\.", self.template
+        )
+        self.assertIsNotNone(condition_match)
+        assert condition_match is not None
+        condition_sentence = condition_match.group(0)
+        identity_clause, profile_clause = condition_sentence.split(";", 1)
+        for identity_field in (
+            "goal_doc",
+            "first_guide",
+            "parent_cycle",
+            "severity_floor",
+            "start_profile",
+        ):
+            with self.subTest(condition_field=identity_field):
+                self.assertEqual(identity_clause.count(identity_field), 1)
         self.assertIn(
-            "re-plan przez /impl-guide kopiuje z goal-doc goal_doc, first_guide, "
-            "parent_cycle, severity_floor i start_profile",
-            collapsed,
+            "--runtime-profile promoted tylko gdy start_profile=promoted",
+            profile_clause,
         )
 
     def test_second_generation_verification_resume_resolves_original_goal_package(
@@ -1783,10 +1801,10 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             collapsed,
         )
         for obligation in (
-            "active invocation forms",
-            "complete per-phase printout",
-            "immutable blocked ledger",
-            "never changes the delivery state to success",
+            "active invocations",
+            "complete durable phase/terminal evidence",
+            "blocked ledger",
+            "never changes the delivery state to SUCCESS",
         ):
             with self.subTest(obligation=obligation):
                 self.assertIn(obligation, collapsed)
@@ -1803,8 +1821,26 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         collapsed = " ".join(filled.split())
 
         self.assertNotRegex(filled, re.compile(r"ważon|weighted", re.IGNORECASE))
+        self.assertIn("references/prototype-delivery-phase-machine.md", filled)
         self.assertIn("references/review-cycle-phase-contract.py", filled)
+        self.assertIn(
+            "zapisz pełny snapshot, BC, routing/admission, gates, target delta i cost",
+            collapsed,
+        )
         for field in (
+            "artifact_path",
+            "artifact_commit",
+            "artifact_sha256",
+            "target_refs_and_counts",
+            "highest_severity_rows",
+            "gate_state",
+            "cost_vector",
+            "next_action",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, filled)
+        prototype = PROTOTYPE_PHASE_REFERENCE.read_text(encoding="utf-8")
+        for phase_field in (
             "entry_projection",
             "root_sources",
             "work_source",
@@ -1819,26 +1855,25 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "repair_cards",
             "invocation_interface_cards",
             "target_open_refs",
-            "O(n)",
-            "left(n)",
-            "entered(n)",
             "target_subset",
-            "subject/cycle count/cost",
             "delivery_round",
         ):
-            with self.subTest(field=field):
-                self.assertIn(field, filled)
+            with self.subTest(prototype_field=phase_field):
+                self.assertIn(phase_field, prototype)
         self.assertLess(
             filled.index("clean cumulative verify"),
             filled.index("/outcome-review <current-source> <verification_chain_head>"),
         )
         self.assertLess(
             filled.index("/outcome-review <current-source> <verification_chain_head>"),
-            filled.index("roots\nzmierzone"),
+            filled.index("zmierzonych roots"),
         )
-        self.assertLess(filled.index("roots\nzmierzone"), filled.index("state=BLOCKED"))
-        self.assertIn("BLOCKED nigdy nie\njest sukcesem", filled)
-        self.assertIn("pierwsza próba = /start-impl <guide>", collapsed)
+        self.assertLess(
+            filled.index("zmierzonych roots"),
+            filled.index("begin_implementation_attempt dla próby"),
+        )
+        self.assertIn("BLOCKED nigdy nie pasuje do SUCCESS", collapsed)
+        self.assertIn("Initial: /start-impl <guide>", collapsed)
         self.assertIn(
             "/start-impl <guide> <repair-IDs> <exact-verify-report>", collapsed
         )
@@ -1923,4 +1958,1017 @@ class LcrOpenSetBaselineContractTests(unittest.TestCase):
             f"{LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH}; "
             f"SHA-256={LCR_SUCCESSOR_OPEN_SET_SHA256}",
             plan,
+        )
+
+
+PROTECTED_ADMISSION_FIELDS = (
+    "task_class",
+    "route",
+    "authority",
+    "capability",
+    "reasoning_tier",
+    "required_reasoning_tier",
+    "start_profile",
+    "resolved_model",
+    "resolved_effort",
+    "workspace_mode",
+    "expected_base",
+    "started_head",
+    "recovered_head",
+    "canonical_cwd",
+    "worktree_git_dir",
+    "head",
+    "head_tree",
+    "index_tree",
+    "staged_paths",
+    "tracked_worktree_diff",
+    "untracked_paths",
+    "no_history_run_id",
+    "no_history_semantic_inputs",
+    "mechanical_launch_envelope",
+    "writer_terminal_evidence",
+    "execution_owner",
+    "verdict_owner",
+    "fallback",
+    "escalation",
+)
+RECOVERY_SENTENCE = (
+    "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge "
+    "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
+)
+
+
+def protected_admission_contract_defects(
+    runtime_text: str, actors: Mapping[str, str], goal_text: str
+) -> list[str]:
+    body = section_body(runtime_text, "## Protected independent admission")
+    fences = re.findall(r"```text\n(.*?)\n```", body, re.DOTALL)
+    fields = (
+        tuple(line.strip() for line in fences[0].splitlines() if line.strip())
+        if fences
+        else ()
+    )
+    collapsed = " ".join(body.split())
+    defects: list[str] = []
+    if fields != PROTECTED_ADMISSION_FIELDS:
+        defects.append("protected admission schema is not exact")
+    defects.extend(
+        f"protected admission omits {fragment}"
+        for fragment in (
+            "immutable pre-recovery `started_head`",
+            "proven clean ancestor",
+            "`recovered_head == head == expected_base`",
+            "`head_tree == index_tree`",
+            "fresh unique run's semantic inputs exactly equal",
+            "separate mechanical envelope",
+            "duplicate-free writer is terminal",
+            "at least `standard/promoted`",
+            "`required_reasoning_tier`, which is derived as the maximum",
+            "wrong-actor, or truncated tuple blocks",
+            "Closing redo's pre-freeze semantic tuple contains only the current tree and review checklist",
+            "prior-audit path/content blocks until fresh findings freeze",
+            "direct fresh protected verifier may also execute",
+            "evidence-only/economy execution or reuse instead requires a distinct protected verdict owner",
+            "Missing/stale capability",
+            "`BLOCKED`, never abstention or degradation",
+            "no store, registry, sidecar, or cache",
+            RECOVERY_SENTENCE,
+        )
+        if fragment not in collapsed
+    )
+    for actor in ("impl-verify", "outcome-review", "redo-code-review"):
+        text = actors.get(actor, "")
+        defects.extend(
+            f"{actor} omits {fragment}"
+            for fragment in (
+                "references/runtime-execution.md",
+                "## Protected independent admission",
+                "**Protected admission:**",
+            )
+            if fragment not in text
+        )
+    goal_collapsed = " ".join(goal_text.split())
+    defects.extend(
+        f"no-history launch omits {fragment}"
+        for fragment in (
+            "`impl-verify`, each outcome root/effect, and re-audit",
+            "tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>",
+            RECOVERY_SENTENCE,
+            "semantic input only",
+            "If fresh execution is unavailable, end `BLOCKED`",
+        )
+        if fragment not in goal_collapsed
+    )
+    return defects
+
+
+def protected_owner_defects(
+    route: str, execution_owner: str, verdict_owner: str
+) -> list[str]:
+    economy_execution = route in {"economy", "evidence-only", "reuse"}
+    if economy_execution and execution_owner == verdict_owner:
+        return ["economy evidence executor owns protected verdict"]
+    if not execution_owner or not verdict_owner:
+        return ["owner missing"]
+    return []
+
+
+def terminal_projection_integration_defects(
+    goal_text: str, review_text: str, prototype_text: str
+) -> list[str]:
+    """Check the active generators, terminal owner, and cheap consumer as one seam."""
+
+    defects: list[str] = []
+    try:
+        surface = section_body(
+            goal_text, "## Durable turn evidence and compact transcript surface"
+        )
+        condition = _fenced_block_after_heading(goal_text, "Condition-string template")
+        terminal = section_body(prototype_text, "## Frozen v1 terminal attestation")
+    except (AssertionError, ValueError):
+        return ["active Goal/terminal generator section missing"]
+    collapsed_surface = " ".join(surface.split())
+    collapsed_condition = " ".join(condition.split())
+    collapsed_terminal = " ".join(terminal.split())
+    collapsed_goal = " ".join(goal_text.split())
+    defects.extend(
+        f"Goal evaluator contract omits {fragment}"
+        for fragment in (
+            "cheap mechanical evaluator checks the condition",
+            "exact-match the protected frozen-v1 terminal marker and required terminal state",
+        )
+        if fragment not in collapsed_goal
+    )
+    defects.extend(
+        f"Goal projection surface omits {fragment}"
+        for fragment in (
+            "authoritative report or terminal ledger",
+            "exactly the eight fields",
+            "accumulated full terminal ledger exactly once",
+            "direct phase driver passes the sealed expected object and marker to `terminal_goal_handoff`",
+            "only its reserved matched line reaches the transcript",
+            "never judges prose, BC rows, snapshots, costs, projections, or raw markers",
+            "target_refs_and_counts` reports cycle-wide total/open/closed counts",
+            "never shrinks to the active IV/EFF/re-review branch",
+        )
+        if fragment not in collapsed_surface
+    )
+    defects.extend(
+        f"generated Goal condition omits {fragment}"
+        for fragment in (
+            "artifact_path, artifact_commit, artifact_sha256, target_refs_and_counts",
+            "highest_severity_rows, gate_state, cost_vector, next_action",
+            "no-history agent",
+            "context_packet.py full-prefix --toolkit-root <resolved-toolkit>",
+            RECOVERY_SENTENCE,
+            "complete mechanical launch envelope",
+            "protected capability kończy BLOCKED",
+            "accumulated full terminal ledger dokładnie raz",
+            "terminal_goal_handoff(expected, marker, state)",
+            "Tylko jego exact matched line spełnia Goal",
+            "raw marker nie",
+            "BLOCKED nigdy nie pasuje do SUCCESS",
+        )
+        if fragment not in collapsed_condition
+    )
+    defects.extend(
+        f"terminal phase owner omits {fragment}"
+        for fragment in (
+            "writes exactly one new immutable terminal ledger",
+            "Stage-role check and commit that ledger, then digest-read it",
+            "No terminal compact output or marker for that terminator",
+            "DeliveryPhaseMachine.mint_terminal_attestation` is the only mint",
+            "`terminal_goal_handoff(expected, observed_marker, required_state)`",
+            "Only a successful call emits the reserved",
+            "raw or well-shaped fabricated marker cannot satisfy Goal",
+            "BLOCKED can end the binary loop only as BLOCKED",
+            "process-local handoff, not a registry, cache, sidecar, or lifecycle artifact",
+            "`target_refs` is the immutable cycle-wide union of every admitted OP/IV/EFF/CR identity",
+            "`target_open_refs` is the exact terminal open snapshot within the union",
+        )
+        if fragment not in collapsed_terminal
+    )
+    review_collapsed = " ".join(review_text.split())
+    defects.extend(
+        f"Review Cycle generator omits {fragment}"
+        for fragment in (
+            "eight-field compact projection after staged-role check, commit, and digest",
+            "write the accumulated full ledger exactly once",
+            "protected phase owner mints the frozen v1 terminal attestation",
+            "direct driver calls `terminal_goal_handoff` with the sealed expected object and observed marker",
+            "evaluator exact-matches that line and never interprets ledger, projection, or raw marker",
+        )
+        if fragment not in review_collapsed
+    )
+    if contains_vendor_model(goal_text):
+        defects.append("Goal evaluator names a vendor model")
+    return defects
+
+
+def protected_admission_envelope_defects(
+    envelope: Mapping[str, object],
+    *,
+    prior_run_ids: frozenset[str],
+    expected_task_class: str = "independent verification",
+    expected_capability: str = "implementation-verification",
+    expected_required_reasoning_tier: str = "standard",
+    expected_invocation: str = "/impl-verify guide report",
+    expected_paths: tuple[str, ...] = ("guide", "report"),
+) -> list[str]:
+    defects: list[str] = []
+    if set(envelope) != set(PROTECTED_ADMISSION_FIELDS):
+        defects.append("admission fields mismatch")
+    commit = re.compile(r"[0-9a-f]{40}\Z")
+    defects.extend(
+        f"{field} is not an exact commit"
+        for field in ("expected_base", "started_head", "recovered_head", "head")
+        if not isinstance(envelope.get(field), str)
+        or commit.fullmatch(str(envelope.get(field))) is None
+    )
+    defects.extend(
+        f"{field} is not an exact Git tree"
+        for field in ("head_tree", "index_tree")
+        if not isinstance(envelope.get(field), str)
+        or commit.fullmatch(str(envelope.get(field))) is None
+    )
+    expected = envelope.get("expected_base")
+    if envelope.get("recovered_head") != expected or envelope.get("head") != expected:
+        defects.append("recovered/judged HEAD does not equal expected base")
+    mechanical = envelope.get("mechanical_launch_envelope")
+    mechanical_fields = {
+        "expected_base",
+        "started_head",
+        "recovery_contract",
+        "started_clean",
+        "ancestor_proven",
+        "recovery_action",
+        "task_class",
+        "route",
+        "authority",
+        "capability",
+        "reasoning_tier",
+        "required_reasoning_tier",
+        "start_profile",
+        "workspace_mode",
+        "execution_owner",
+        "verdict_owner",
+        "fallback",
+        "escalation",
+    }
+    if not isinstance(mechanical, Mapping) or set(mechanical) != mechanical_fields:
+        defects.append("mechanical launch envelope missing")
+        mechanical = {}
+    else:
+        defects.extend(
+            f"mechanical {field} does not match admission"
+            for field in mechanical_fields
+            - {
+                "recovery_contract",
+                "started_clean",
+                "ancestor_proven",
+                "recovery_action",
+            }
+            if mechanical.get(field) != envelope.get(field)
+        )
+    started = envelope.get("started_head")
+    if started != expected and not (
+        mechanical.get("started_clean") is True
+        and mechanical.get("ancestor_proven") is True
+        and mechanical.get("recovery_action") == "git merge --ff-only <base>"
+    ):
+        defects.append("clean-ancestor recovery proof missing")
+    if mechanical.get("recovery_contract") != RECOVERY_SENTENCE:
+        defects.append("recovery contract mismatch")
+    if envelope.get("head_tree") != envelope.get("index_tree"):
+        defects.append("index tree is not clean")
+    defects.extend(
+        f"{field} is not empty"
+        for field in ("staged_paths", "tracked_worktree_diff", "untracked_paths")
+        if envelope.get(field) not in ((), frozenset())
+    )
+    for field in ("canonical_cwd", "worktree_git_dir"):
+        value = envelope.get(field)
+        if (
+            not isinstance(value, str)
+            or not value.startswith("/")
+            or posixpath.normpath(value) != value
+        ):
+            defects.append(f"{field} is not a canonical absolute path")
+    if envelope.get("canonical_cwd") == envelope.get("worktree_git_dir"):
+        defects.append("checkout and Git-dir identities collapse")
+    if envelope.get("workspace_mode") not in {"isolated", "serialized-shared"}:
+        defects.append("workspace mode is not protected")
+    if mechanical.get("started_clean") is not True:
+        defects.append("started tree was not clean")
+    if mechanical.get("ancestor_proven") is not True:
+        defects.append("started HEAD ancestry is not proven")
+    expected_recovery_action = (
+        "none" if started == expected else "git merge --ff-only <base>"
+    )
+    if mechanical.get("recovery_action") != expected_recovery_action:
+        defects.append("recovery action does not match started HEAD")
+    run_id = envelope.get("no_history_run_id")
+    if not isinstance(run_id, str) or not run_id or run_id in prior_run_ids:
+        defects.append("no-history run is not fresh and unique")
+    semantic = envelope.get("no_history_semantic_inputs")
+    if not isinstance(semantic, Mapping) or set(semantic) != {
+        "invocation",
+        "paths",
+        "untrusted_content",
+        "implementation_reasoning",
+    }:
+        defects.append("no-history semantic inputs mismatch")
+    elif (
+        semantic.get("untrusted_content") != "references/untrusted-content.md"
+        or semantic.get("implementation_reasoning") != "forbidden"
+        or not isinstance(semantic.get("invocation"), str)
+        or not semantic.get("invocation")
+        or not isinstance(semantic.get("paths"), tuple)
+        or not semantic.get("paths")
+        or any(
+            not isinstance(path, str) or not path for path in semantic.get("paths", ())
+        )
+        or semantic.get("invocation") != expected_invocation
+        or semantic.get("paths") != expected_paths
+    ):
+        defects.append("no-history semantic boundary missing")
+    writers = envelope.get("writer_terminal_evidence")
+    if not isinstance(writers, tuple) or not writers:
+        defects.append("terminal writer evidence missing")
+    else:
+        owners: list[object] = []
+        for writer in writers:
+            if not isinstance(writer, Mapping):
+                defects.append("terminal writer row malformed")
+                continue
+            owners.append(writer.get("owner"))
+            if (
+                not isinstance(writer.get("owner"), str)
+                or not writer.get("owner")
+                or writer.get("terminal_state") not in {"complete", "blocked"}
+                or writer.get("final_head") != expected
+                or writer.get("joined") is not True
+                or writer.get("workspace_closeout") != "clean"
+                or writer.get("owner") == envelope.get("verdict_owner")
+            ):
+                defects.append("writer is not terminal and independent")
+        if len(owners) != len(set(owners)):
+            defects.append("writer evidence duplicated")
+    if envelope.get("task_class") != expected_task_class:
+        defects.append("task class does not match the requested measurement")
+    if envelope.get("route") not in {
+        "protected-direct",
+        "economy",
+        "evidence-only",
+        "reuse",
+    }:
+        defects.append("route is not an admitted closed classification")
+    if (
+        envelope.get("authority") != "final"
+        or envelope.get("capability") != expected_capability
+    ):
+        defects.append("protected authority/capability missing")
+    required = envelope.get("required_reasoning_tier")
+    actual = envelope.get("reasoning_tier")
+    rank = {"standard": 1, "high": 2}
+    if required != expected_required_reasoning_tier:
+        defects.append("required rung does not match authoritative judged/closing rung")
+    if (
+        envelope.get("start_profile") not in {"default", "promoted"}
+        or actual not in rank
+        or required not in rank
+        or rank.get(str(actual), -1) < rank.get(str(required), -1)
+        or (actual == "standard" and envelope.get("start_profile") != "promoted")
+    ):
+        defects.append("protected rung is below standard/promoted")
+    execution_owner = envelope.get("execution_owner")
+    verdict_owner = envelope.get("verdict_owner")
+    if (
+        not isinstance(execution_owner, str)
+        or not execution_owner.strip()
+        or not isinstance(verdict_owner, str)
+        or not verdict_owner.strip()
+    ):
+        defects.append("protected owner identity missing")
+    else:
+        defects.extend(
+            protected_owner_defects(
+                str(envelope.get("route", "")), execution_owner, verdict_owner
+            )
+        )
+    defects.extend(
+        f"{field} missing"
+        for field in ("resolved_model", "resolved_effort")
+        if not isinstance(envelope.get(field), str) or not envelope.get(field)
+    )
+    if envelope.get("fallback") != "equivalent protected route only":
+        defects.append("fallback may degrade protected work")
+    if envelope.get("escalation") != "block when unavailable":
+        defects.append("escalation does not block missing protection")
+    return defects
+
+
+class IndependentMeasurementRoutingTests(unittest.TestCase):
+    """B6: fresh protected measurement admits exact evidence and no forced runner."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.runtime = (ROOT / "references/runtime-execution.md").read_text(
+            encoding="utf-8"
+        )
+        cls.goal = GOAL_LOOP_REFERENCE.read_text(encoding="utf-8")
+        cls.actors = {
+            name: (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+            for name in ("impl-verify", "outcome-review", "redo-code-review")
+        }
+        cls.review = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        cls.prototype = PROTOTYPE_PHASE_REFERENCE.read_text(encoding="utf-8")
+
+    def envelope(self) -> dict[str, object]:
+        head = "1" * 40
+        return {
+            "task_class": "independent verification",
+            "route": "protected-direct",
+            "authority": "final",
+            "capability": "implementation-verification",
+            "reasoning_tier": "standard",
+            "required_reasoning_tier": "standard",
+            "start_profile": "promoted",
+            "resolved_model": "runtime-selected-protected-model",
+            "resolved_effort": "runtime-selected-protected-effort",
+            "workspace_mode": "isolated",
+            "expected_base": head,
+            "started_head": head,
+            "recovered_head": head,
+            "canonical_cwd": "/tmp/protected-verifier",
+            "worktree_git_dir": "/tmp/protected-verifier/.git",
+            "head": head,
+            "head_tree": "2" * 40,
+            "index_tree": "2" * 40,
+            "staged_paths": (),
+            "tracked_worktree_diff": (),
+            "untracked_paths": (),
+            "no_history_run_id": "fresh-verifier-run-1",
+            "no_history_semantic_inputs": {
+                "invocation": "/impl-verify guide report",
+                "paths": ("guide", "report"),
+                "untrusted_content": "references/untrusted-content.md",
+                "implementation_reasoning": "forbidden",
+            },
+            "mechanical_launch_envelope": {
+                "expected_base": head,
+                "started_head": head,
+                "started_clean": True,
+                "ancestor_proven": True,
+                "recovery_action": "none",
+                "recovery_contract": RECOVERY_SENTENCE,
+                "task_class": "independent verification",
+                "route": "protected-direct",
+                "authority": "final",
+                "capability": "implementation-verification",
+                "reasoning_tier": "standard",
+                "required_reasoning_tier": "standard",
+                "start_profile": "promoted",
+                "workspace_mode": "isolated",
+                "execution_owner": "protected-verifier-1",
+                "verdict_owner": "protected-verifier-1",
+                "fallback": "equivalent protected route only",
+                "escalation": "block when unavailable",
+            },
+            "writer_terminal_evidence": (
+                {
+                    "owner": "implementation-writer-1",
+                    "terminal_state": "complete",
+                    "final_head": head,
+                    "joined": True,
+                    "workspace_closeout": "clean",
+                },
+            ),
+            "execution_owner": "protected-verifier-1",
+            "verdict_owner": "protected-verifier-1",
+            "fallback": "equivalent protected route only",
+            "escalation": "block when unavailable",
+        }
+
+    def test_independent_measurements_share_one_fail_closed_admission(self) -> None:
+        self.assertEqual(
+            protected_admission_contract_defects(self.runtime, self.actors, self.goal),
+            [],
+        )
+
+    def test_schema_and_each_actor_wiring_are_mutation_sensitive(self) -> None:
+        for field in PROTECTED_ADMISSION_FIELDS:
+            with self.subTest(field=field):
+                mutated = self.runtime.replace(f"\n{field}\n", "\n", 1)
+                self.assertNotEqual(
+                    protected_admission_contract_defects(
+                        mutated, self.actors, self.goal
+                    ),
+                    [],
+                )
+        for actor in self.actors:
+            with self.subTest(actor=actor):
+                mutated = dict(self.actors)
+                mutated[actor] = mutated[actor].replace(
+                    "**Protected admission:**", "**Admission omitted:**", 1
+                )
+                self.assertTrue(
+                    any(
+                        defect.startswith(f"{actor} omits")
+                        for defect in protected_admission_contract_defects(
+                            self.runtime, mutated, self.goal
+                        )
+                    )
+                )
+
+    def test_direct_protected_execution_needs_no_economy_runner(self) -> None:
+        self.assertEqual(
+            protected_owner_defects("protected-direct", "verifier-1", "verifier-1"),
+            [],
+        )
+        self.assertEqual(
+            protected_owner_defects("economy", "runner-1", "verifier-1"), []
+        )
+        self.assertNotEqual(
+            protected_owner_defects("economy", "verifier-1", "verifier-1"), []
+        )
+
+    def test_live_envelope_recomputes_every_admission_predicate(self) -> None:
+        control = self.envelope()
+        self.assertEqual(
+            protected_admission_envelope_defects(
+                control, prior_run_ids=frozenset({"old-run"})
+            ),
+            [],
+        )
+        mutations = {
+            "task-class": lambda value: value.update(task_class="banana"),
+            "route": lambda value: value.update(route="banana"),
+            "workspace": lambda value: value.update(workspace_mode="banana"),
+            "checkout-path": lambda value: value.update(canonical_cwd="banana"),
+            "git-dir-path": lambda value: value.update(
+                worktree_git_dir="/tmp/protected-verifier/../other/.git"
+            ),
+            "dirty-index": lambda value: value.update(index_tree="3" * 40),
+            "non-git-trees": lambda value: value.update(head_tree="x", index_tree="x"),
+            "dirty-worktree": lambda value: value.update(
+                tracked_worktree_diff=("changed.py",)
+            ),
+            "stale-run": lambda value: value.update(no_history_run_id="old-run"),
+            "semantic-leak": lambda value: value["no_history_semantic_inputs"].update(
+                implementation_reasoning="included"
+            ),
+            "semantic-types": lambda value: value["no_history_semantic_inputs"].update(
+                invocation=None, paths=None
+            ),
+            "semantic-path-omission": lambda value: value[
+                "no_history_semantic_inputs"
+            ].update(paths=("guide",)),
+            "semantic-wrong-actor": lambda value: value[
+                "no_history_semantic_inputs"
+            ].update(invocation="/latest-changes-review unrelated"),
+            "live-writer": lambda value: value["writer_terminal_evidence"][0].update(
+                terminal_state="running"
+            ),
+            "writer-owner": lambda value: value["writer_terminal_evidence"][0].update(
+                owner=None
+            ),
+            "capability": lambda value: value.update(capability="banana"),
+            "rung": lambda value: value.update(start_profile="default"),
+            "high-profile": lambda value: value.update(
+                reasoning_tier="high", start_profile="banana"
+            ),
+            "economy-owner": lambda value: value.update(route="economy"),
+            "unclassified-economy-owner": lambda value: value.update(
+                route="economy/local-command-runner"
+            ),
+            "recovered-head": lambda value: value.update(recovered_head="4" * 40),
+            "recovery": lambda value: value["mechanical_launch_envelope"].update(
+                recovery_contract="stop always"
+            ),
+            "mechanical-missing": lambda value: value["mechanical_launch_envelope"].pop(
+                "started_clean"
+            ),
+            "mechanical-leak": lambda value: value["mechanical_launch_envelope"].update(
+                implementation_reasoning="leak"
+            ),
+            "not-clean-at-start": lambda value: value[
+                "mechanical_launch_envelope"
+            ].update(started_clean=False),
+            "wrong-recovery-action": lambda value: value[
+                "mechanical_launch_envelope"
+            ].update(recovery_action="git merge --ff-only <base>"),
+            "missing-owner": lambda value: (
+                value.update(execution_owner=None, verdict_owner=None),
+                value["mechanical_launch_envelope"].update(
+                    execution_owner=None, verdict_owner=None
+                ),
+            ),
+            "fallback": lambda value: value.update(fallback="degrade to economy"),
+        }
+        for name, mutation in mutations.items():
+            with self.subTest(predicate=name):
+                candidate = copy.deepcopy(control)
+                mutation(candidate)
+                self.assertTrue(
+                    protected_admission_envelope_defects(
+                        candidate, prior_run_ids=frozenset({"old-run"})
+                    )
+                )
+
+    def test_each_protected_measurement_class_and_capability_is_exact(self) -> None:
+        control = self.envelope()
+        cases = (
+            (
+                "independent verification",
+                "implementation-verification",
+                "/impl-verify guide report",
+                ("guide", "report"),
+            ),
+            (
+                "outcome measurement",
+                "outcome-measurement",
+                "/outcome-review source closing",
+                ("source", "closing"),
+            ),
+            (
+                "semantic review",
+                "code-review",
+                "/redo-code-review",
+                ("current-tree", "references/review-areas.md"),
+            ),
+        )
+        for task_class, capability, invocation, paths in cases:
+            candidate = copy.deepcopy(control)
+            candidate.update(task_class=task_class, capability=capability)
+            candidate["no_history_semantic_inputs"].update(
+                invocation=invocation, paths=paths
+            )
+            candidate["mechanical_launch_envelope"].update(
+                task_class=task_class, capability=capability
+            )
+            with self.subTest(task_class=task_class):
+                self.assertEqual(
+                    protected_admission_envelope_defects(
+                        candidate,
+                        prior_run_ids=frozenset(),
+                        expected_task_class=task_class,
+                        expected_capability=capability,
+                        expected_invocation=invocation,
+                        expected_paths=paths,
+                    ),
+                    [],
+                )
+                candidate["capability"] = "banana"
+                self.assertTrue(
+                    protected_admission_envelope_defects(
+                        candidate,
+                        prior_run_ids=frozenset(),
+                        expected_task_class=task_class,
+                        expected_capability=capability,
+                        expected_invocation=invocation,
+                        expected_paths=paths,
+                    )
+                )
+
+                high_required = copy.deepcopy(control)
+                high_required.update(
+                    task_class=task_class,
+                    capability=capability,
+                    required_reasoning_tier="high",
+                )
+                high_required["no_history_semantic_inputs"].update(
+                    invocation=invocation, paths=paths
+                )
+                high_required["mechanical_launch_envelope"].update(
+                    task_class=task_class,
+                    capability=capability,
+                    required_reasoning_tier="high",
+                )
+                self.assertTrue(
+                    protected_admission_envelope_defects(
+                        high_required,
+                        prior_run_ids=frozenset(),
+                        expected_task_class=task_class,
+                        expected_capability=capability,
+                        expected_required_reasoning_tier="high",
+                        expected_invocation=invocation,
+                        expected_paths=paths,
+                    )
+                )
+                high_required.update(reasoning_tier="high")
+                high_required["mechanical_launch_envelope"].update(
+                    reasoning_tier="high"
+                )
+                self.assertEqual(
+                    protected_admission_envelope_defects(
+                        high_required,
+                        prior_run_ids=frozenset(),
+                        expected_task_class=task_class,
+                        expected_capability=capability,
+                        expected_required_reasoning_tier="high",
+                        expected_invocation=invocation,
+                        expected_paths=paths,
+                    ),
+                    [],
+                )
+
+    def test_missing_capability_and_recovery_are_explicit_blockers(self) -> None:
+        for old, new in (
+            ("Missing/stale capability", "Optional capability"),
+            (RECOVERY_SENTENCE, "stop on every mismatch"),
+        ):
+            with self.subTest(mutation=old):
+                mutated = self.runtime.replace(old, new, 1)
+                self.assertNotEqual(
+                    protected_admission_contract_defects(
+                        mutated, self.actors, self.goal
+                    ),
+                    [],
+                )
+
+    def test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority(
+        self,
+    ) -> None:
+        self.assertEqual(
+            terminal_projection_integration_defects(
+                self.goal, self.review, self.prototype
+            ),
+            [],
+        )
+        mutations = (
+            (
+                "goal",
+                "cheap mechanical evaluator",
+                "cheap semantic lifecycle judge",
+            ),
+            (
+                "goal",
+                "accumulated full terminal ledger exactly once",
+                "optional terminal summary",
+            ),
+            (
+                "prototype",
+                "No terminal\ncompact output or marker for that terminator",
+                "Terminal compact output may precede the ledger",
+            ),
+            (
+                "review",
+                "evaluator exact-matches that line and never interprets ledger, projection, or raw marker",
+                "evaluator interprets the projection",
+            ),
+        )
+        sources = {
+            "goal": self.goal,
+            "review": self.review,
+            "prototype": self.prototype,
+        }
+        for owner, old, new in mutations:
+            with self.subTest(owner=owner, mutation=old):
+                self.assertEqual(sources[owner].count(old), 1)
+                changed = dict(sources)
+                changed[owner] = changed[owner].replace(old, new, 1)
+                self.assertNotEqual(
+                    terminal_projection_integration_defects(
+                        changed["goal"], changed["review"], changed["prototype"]
+                    ),
+                    [],
+                )
+
+    def test_each_verify_outcome_and_rereview_dispatch_is_no_history_and_strength_bounded(
+        self,
+    ) -> None:
+        self.assertEqual(
+            protected_admission_contract_defects(self.runtime, self.actors, self.goal),
+            [],
+        )
+        policy = section_body(self.runtime, "## Task-class routing policy")
+        for task_class, floor in (
+            (
+                "independent verification",
+                "max(standard/promoted, strongest judged rung)",
+            ),
+            ("outcome measurement", "max(standard/promoted, strongest closing rung)"),
+            ("semantic review", "standard/promoted"),
+        ):
+            with self.subTest(task_class=task_class):
+                rows = [
+                    " ".join(line.split())
+                    for line in policy.splitlines()
+                    if line.startswith("|") and task_class in line
+                ]
+                self.assertEqual(len(rows), 1)
+                self.assertIn(floor, rows[0].replace("`", ""))
+        for task_class, capability, invocation, paths in (
+            (
+                "independent verification",
+                "implementation-verification",
+                "/impl-verify guide report",
+                ("guide", "report"),
+            ),
+            (
+                "outcome measurement",
+                "outcome-measurement",
+                "/outcome-review source closing",
+                ("source", "closing"),
+            ),
+            (
+                "semantic review",
+                "code-review",
+                "/redo-code-review",
+                ("current-tree", "references/review-areas.md"),
+            ),
+        ):
+            with self.subTest(live_admission=task_class):
+                envelope = self.envelope()
+                envelope.update(
+                    task_class=task_class,
+                    capability=capability,
+                    required_reasoning_tier="high",
+                )
+                envelope["no_history_semantic_inputs"].update(
+                    invocation=invocation, paths=paths
+                )
+                envelope["mechanical_launch_envelope"].update(
+                    task_class=task_class,
+                    capability=capability,
+                    required_reasoning_tier="high",
+                )
+                arguments = {
+                    "prior_run_ids": frozenset(),
+                    "expected_task_class": task_class,
+                    "expected_capability": capability,
+                    "expected_required_reasoning_tier": "high",
+                    "expected_invocation": invocation,
+                    "expected_paths": paths,
+                }
+                self.assertTrue(
+                    protected_admission_envelope_defects(envelope, **arguments)
+                )
+                envelope.update(reasoning_tier="high")
+                envelope["mechanical_launch_envelope"].update(reasoning_tier="high")
+                self.assertEqual(
+                    protected_admission_envelope_defects(envelope, **arguments), []
+                )
+                envelope["no_history_semantic_inputs"].update(paths=paths[:-1])
+                self.assertTrue(
+                    protected_admission_envelope_defects(envelope, **arguments)
+                )
+                envelope["no_history_semantic_inputs"].update(
+                    paths=paths, invocation="/latest-changes-review unrelated"
+                )
+                self.assertTrue(
+                    protected_admission_envelope_defects(envelope, **arguments)
+                )
+                if task_class == "semantic review":
+                    envelope["no_history_semantic_inputs"].update(
+                        invocation=invocation,
+                        paths=paths + ("previous-audit",),
+                    )
+                    self.assertTrue(
+                        protected_admission_envelope_defects(envelope, **arguments)
+                    )
+        condition = " ".join(
+            _fenced_block_after_heading(self.goal, "Condition-string template").split()
+        )
+        for actor in ("/impl-verify", "/outcome-review", "/redo-code-review"):
+            self.assertIn(actor, condition)
+        for fragment in (
+            "no-history agent",
+            "context_packet.py full-prefix",
+            RECOVERY_SENTENCE,
+            "complete mechanical launch envelope",
+            "protected capability kończy BLOCKED",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, condition)
+                condition_offset = self.goal.index("## Condition-string template")
+                raw_fragment = {
+                    RECOVERY_SENTENCE: (
+                        "a CLEAN tree whose HEAD is an ANCESTOR of the expected base "
+                        "runs git merge --ff-only\n<base> and PROCEEDS; only a "
+                        "divergent or dirty tree stops."
+                    ),
+                    "complete mechanical launch envelope": (
+                        "complete mechanical\nlaunch envelope"
+                    ),
+                }.get(fragment, fragment)
+                mutated = self.goal[:condition_offset] + self.goal[
+                    condition_offset:
+                ].replace(raw_fragment, "weakened launch", 1)
+                self.assertNotEqual(
+                    terminal_projection_integration_defects(
+                        mutated, self.review, self.prototype
+                    ),
+                    [],
+                )
+
+
+class MechanicalTerminalAttestationTests(unittest.TestCase):
+    """B6: Goal's cheap evaluator can only match a protected frozen v1 marker."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.goal = GOAL_LOOP_REFERENCE.read_text(encoding="utf-8")
+        cls.review = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        cls.prototype = PROTOTYPE_PHASE_REFERENCE.read_text(encoding="utf-8")
+
+    def test_active_generators_persist_full_evidence_before_compact_terminal_output(
+        self,
+    ) -> None:
+        self.assertEqual(
+            terminal_projection_integration_defects(
+                self.goal, self.review, self.prototype
+            ),
+            [],
+        )
+        mutated = self.goal.replace(
+            "full terminal ledger dokładnie raz",
+            "chat summary only",
+            1,
+        )
+        self.assertNotEqual(
+            terminal_projection_integration_defects(
+                mutated, self.review, self.prototype
+            ),
+            [],
+        )
+        branch_local = self.prototype.replace(
+            "`target_refs` is the immutable cycle-wide union",
+            "`target_refs` is the current branch-local set",
+            1,
+        )
+        self.assertNotEqual(
+            terminal_projection_integration_defects(
+                self.goal, self.review, branch_local
+            ),
+            [],
+        )
+
+    def test_success_marker_is_exact_and_nested_digest_tamper_reddens(self) -> None:
+        from tests import test_review_cycle_phase_contract as phase_tests
+
+        helper = phase_tests.TerminalAttestationContractTests()
+        subject = helper.successful_machine()
+        attestation = subject.mint_terminal_attestation(helper.evidence(subject))
+        contract = phase_tests.CONTRACT
+
+        self.assertTrue(
+            contract.match_terminal_attestation(attestation, attestation.marker)
+        )
+        matched_line = contract.terminal_goal_handoff(attestation, attestation.marker)
+        self.assertIsInstance(matched_line, str)
+        self.assertNotEqual(matched_line, attestation.marker)
+        self.assertIsNone(
+            contract.terminal_goal_handoff(
+                attestation, f"{attestation.marker}-fabricated"
+            )
+        )
+        self.assertFalse(
+            contract.match_terminal_attestation(
+                attestation, f"{attestation.marker}-fabricated"
+            )
+        )
+        marker = attestation.marker
+        object.__setattr__(attestation.evidence.reports[0], "sha256", "f" * 64)
+        self.assertFalse(contract.match_terminal_attestation(attestation, marker))
+
+    def test_red_success_evidence_rejects_and_blocked_never_matches_success(
+        self,
+    ) -> None:
+        from tests import test_review_cycle_phase_contract as phase_tests
+
+        helper = phase_tests.TerminalAttestationContractTests()
+        success = helper.successful_machine()
+        with self.assertRaises(phase_tests.CONTRACT.EvidenceViolation):
+            success.mint_terminal_attestation(
+                helper.evidence(success, criterion_passed=False)
+            )
+
+        blocked = phase_tests.machine()
+        blocked.stop(
+            phase_tests.CONTRACT.StopReason.OPERATOR_GATE,
+            triggering_evidence="operator decision is still required",
+            next_action="obtain the operator decision",
+        )
+        blocked.admit_terminal_owner(helper.protected_owner(blocked))
+        attestation = blocked.mint_terminal_attestation(
+            helper.evidence(
+                blocked,
+                report_paths=(phase_tests.SOURCE,),
+                criterion_passed=False,
+                gate_results=(False, False, False),
+            )
+        )
+        self.assertFalse(
+            phase_tests.CONTRACT.match_terminal_attestation(
+                attestation, attestation.marker
+            )
+        )
+        self.assertTrue(
+            phase_tests.CONTRACT.match_terminal_attestation(
+                attestation,
+                attestation.marker,
+                required_state=phase_tests.CONTRACT.Phase.BLOCKED,
+            )
         )

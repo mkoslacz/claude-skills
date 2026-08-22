@@ -43,6 +43,7 @@ def _load_guard() -> ModuleType:
 
 _GUARD = _load_guard()
 GateId = _GUARD.GateId
+StagedGateRoute = _GUARD.StagedGateRoute
 derive_staged_gate_plan = _GUARD.derive_staged_gate_plan
 
 
@@ -51,6 +52,7 @@ class GatePlan(Protocol):
     gates: tuple[Any, ...]
     evidence: tuple[Any, ...]
     reasons: tuple[str, ...]
+    route: Any
 
     @property
     def executable(self) -> bool: ...
@@ -170,8 +172,13 @@ def dispatch_staged(
     root: Path,
     requested_paths: Sequence[str] | None = None,
     runner: Run = subprocess.run,
+    *,
+    route: Any = None,
 ) -> tuple[GatePlan, tuple[Any, ...]]:
-    plan = derive_staged_gate_plan(root, requested_paths)
+    selected_route = StagedGateRoute.FULL_V2 if route is None else route
+    if type(selected_route) is not StagedGateRoute:
+        raise DispatchRefused("staged gate route is not a closed StagedGateRoute")
+    plan = derive_staged_gate_plan(root, requested_paths, route=selected_route)
     return plan, dispatch_plan(root, plan, runner)
 
 
@@ -334,6 +341,7 @@ def _plan_json(plan: GatePlan) -> str:
     return json.dumps(
         {
             "disposition": plan.disposition,
+            "route": plan.route.value,
             "gates": [gate.value for gate in plan.gates],
             "paths": [
                 {
@@ -356,6 +364,15 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--path", action="append", dest="paths")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument(
+        "--route",
+        choices=tuple(route.value for route in StagedGateRoute),
+        default=StagedGateRoute.FULL_V2.value,
+        help=(
+            "full-staged-v2 is the default; candidate-role-aware-v2 is an "
+            "explicit pre-admission shadow arm"
+        ),
+    )
     internal = parser.add_mutually_exclusive_group()
     internal.add_argument("--internal-python-integration", action="store_true")
     internal.add_argument("--internal-shell-integration", action="store_true")
@@ -372,7 +389,11 @@ def main() -> int:
     if args.internal_node_integration:
         return _internal_node(root)
 
-    plan = derive_staged_gate_plan(root, args.paths)
+    plan = derive_staged_gate_plan(
+        root,
+        args.paths,
+        route=StagedGateRoute(args.route),
+    )
     print(_plan_json(plan))
     if not plan.executable:
         return 1

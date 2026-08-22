@@ -14,6 +14,9 @@ description: >
 
 # Outcome Review — effect measurement against a closed finding
 
+**Runtime action declaration:** `outcome measurement` / `final`. Resolve its route and capability
+only through `references/runtime-execution.md` → `## Task-class routing policy`.
+
 Follow `references/review-lifecycle.md`. Every row this skill emits goes in `## Findings` with an
 `EFF-nn` ID, carries one row in `## Expected effects`, and appears in Handoff Scope; run the
 lossless check after saving. This skill closes nothing, reopens nothing, and never edits an earlier
@@ -80,6 +83,11 @@ Run this in a fresh session, not the one that implemented or verified the work. 
 specific: a session that already holds the implementation's reasoning will recall what the change was
 supposed to do and record that recollection where a reading belongs. Every value in the report must
 come from a command run now, or an observation made now.
+
+Before reading implementation meaning, recompute and report
+`references/runtime-execution.md` → `## Protected independent admission`. Missing capability,
+freshness, checkout, terminal-writer, no-history, authority, or rung evidence is `BLOCKED`; only an
+observable unavailable after admission may be `not read`.
 
 ## Procedure
 
@@ -272,6 +280,11 @@ shared lifecycle contract.
 - **Findings:** {M} in source — {N} measured, {K} excluded ({reason: count, ...})
 - **Reviewer:** Claude (outcome-review skill)
 - **Toolkit version:** {version from version.txt}
+- **Protected admission:** {complete recomputed runtime envelope}
+- **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
+  execution/verdict owners; fallback/escalation}
+- **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
+  may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 
 ## Measurements
 
@@ -326,6 +339,9 @@ A finding with no admissible expected effect is a defect of the finding, per
 - Evidence: `{commit measured at, plus the exact command behind each reading}`
 - Next: `/impl-guide {this exact report path}` or `none`
 ```
+
+After the full report is staged-role checked and committed, return only the eight-field compact
+projection in `references/review-lifecycle.md`; it never replaces the report or mints an outcome.
 
 ## Self-application
 
