@@ -54,6 +54,13 @@ from tests.contract_support import (
 )
 from tools import probe_runner
 
+WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
+
+
+def worker_protocol_text() -> str:
+    return WORKER_PROTOCOL.read_text(encoding="utf-8")
+
+
 FENCE_OPENER = re.compile(r"^(`{3,}|~{3,})")
 HEADING = re.compile(r"^(#{1,6}) +(\S.*?)\s*$")
 BULLET = re.compile(r"^\s*[-*] +")
@@ -409,8 +416,9 @@ class MandatoryCardWalkTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.text = skill_text("start-impl")
-        # The slice is `OP-02`'s own observable: `## HOW TO IMPLEMENT A CARD`
+        cls.text = worker_protocol_text()
+        # The slice is `OP-02`'s own observable, now in the canonical protocol:
+        # `## HOW TO IMPLEMENT A CARD`
         # through the next section. It carries several numbered lists across its
         # `### Step` sub-headings, and every one of them is a step this procedure
         # makes mandatory, so none is narrowed away here.
@@ -696,7 +704,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.text = skill_text("start-impl")
+        cls.text = worker_protocol_text()
         procedure = section_outside_fences(cls.text, "## HOW TO IMPLEMENT A CARD")
         walking = [
             normalized(step)
@@ -1086,8 +1094,9 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
         self.assertIn("must be inherited", "\n".join(rejected.errors))
 
     def test_both_skill_surfaces_keep_G_C_F_actions_and_pilot_costs(self) -> None:
-        start_text = skill_text("start-impl")
-        procedure = section_outside_fences(start_text, "## HOW TO IMPLEMENT A CARD")
+        procedure = section_outside_fences(
+            worker_protocol_text(), "## HOW TO IMPLEMENT A CARD"
+        )
         walk = normalized(
             next(step for step in numbered_steps(procedure) if "evidence_plan" in step)
         )

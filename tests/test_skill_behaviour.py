@@ -105,6 +105,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from tests.support import load_guard
+from tools import context_packet
 from tools.skill_payload_budget import TARGET_BYTES
 
 
@@ -6508,6 +6509,132 @@ class DesignPrototypeReviewPagesTests(unittest.TestCase):
             "card.setAttribute('data-c', index);\n"
         )
         self.assertEqual({("cl-", "entry.sha")}, anchor_expressions(source, "data-c"))
+
+
+class StableWorkerProtocolTests(unittest.TestCase):
+    """IMPL-05: one digest-pinned protocol precedes every volatile worker tail."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.protocol_path = REFERENCES / "worker-execution-protocol.md"
+        cls.protocol = cls.protocol_path.read_text(encoding="utf-8")
+        cls.start = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        cls.planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_the_worker_procedure_has_one_canonical_home(self) -> None:
+        heading = "## HOW TO IMPLEMENT A CARD"
+        self.assertEqual(self.protocol.count(heading), 1)
+        self.assertNotIn(heading, self.start)
+        self.assertIn("Do not copy this procedure", " ".join(self.protocol.split()))
+        self.assertNotIn("### Step 1: Diagnose the root cause", self.start)
+
+    def test_generated_prefix_carries_path_digest_and_recovery_verbatim(self) -> None:
+        prefix = context_packet.stable_worker_prefix(ROOT)
+        digest = hashlib.sha256(self.protocol_path.read_bytes()).hexdigest()
+        self.assertIn(f"Worker protocol: {context_packet.PROTOCOL_PATH}\n", prefix)
+        self.assertIn(f"Worker protocol SHA256: sha256:{digest}\n", prefix)
+        self.assertIn("before work, recompute that digest", prefix)
+        self.assertIn("read the canonical protocol in full", prefix)
+        self.assertIn("BLOCK on a missing file or mismatch", prefix)
+        self.assertIn(context_packet.RECOVERY_CONTRACT, prefix)
+        self.assertEqual(prefix.count(context_packet.RECOVERY_CONTRACT), 1)
+
+    def test_pre_admission_full_prefix_digests_the_same_bytes_it_transports(
+        self,
+    ) -> None:
+        full = context_packet.full_worker_prefix(ROOT)
+        protocol = self.protocol_path.read_bytes()
+        self.assertTrue(full.endswith(protocol))
+        prefix = full[: -len(protocol)].decode()
+        self.assertIn(
+            f"Worker protocol SHA256: sha256:{hashlib.sha256(protocol).hexdigest()}",
+            prefix,
+        )
+        self.assertIn(context_packet.RECOVERY_CONTRACT, prefix)
+
+    def test_stable_prefix_precedes_every_volatile_launch_field(self) -> None:
+        launch = " ".join(
+            "\n".join(
+                section(self.start, "### How to launch a guide execution wave")
+            ).split()
+        )
+        stable = launch.index("The stable material for the admitted route")
+        packet = launch.index("The context route selected")
+        volatile = launch.index("The **expected base commit**")
+        owned = launch.index("The exact list of files it owns")
+        self.assertLess(stable, packet)
+        self.assertLess(packet, volatile)
+        self.assertLess(volatile, owned)
+        for token in (
+            "<resolved-toolkit>/tools/context_packet.py full-prefix",
+            "exact canonical protocol bytes",
+            "protocol digest",
+            "before volatile task data",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, launch)
+
+    def test_recovery_propagates_through_the_executable_prefix(self) -> None:
+        self.assertEqual(
+            context_packet.RECOVERY_CONTRACT,
+            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git "
+            "merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.",
+        )
+        self.assertIn(context_packet.RECOVERY_CONTRACT, self.protocol)
+        self.assertIn("emit", " ".join(self.start.split()))
+        self.assertIn("unchanged", " ".join(self.start.split()))
+
+    def test_packet_refusal_selects_full_originals_before_launch(self) -> None:
+        start = " ".join(self.start.split())
+        protocol = " ".join(self.protocol.split())
+        planner = " ".join(self.planner.split())
+        self.assertIn("before launching anything", start)
+        self.assertIn("validate the installed protocol digest", start)
+        self.assertIn("full_read_paths", start)
+        self.assertIn("Full original reads remain the route", start)
+        self.assertIn("`full-prefix` plus every complete original", start)
+        self.assertIn("candidate shadow arm", start)
+        self.assertIn("Before launch", protocol)
+        self.assertIn("complete reads of every original artifact", protocol)
+        self.assertIn("exits zero for either usable route", protocol)
+        self.assertIn("full reads remain the default", planner)
+        self.assertIn("protected planner always reopens original rows", planner)
+
+    def test_transport_switch_requires_exact_d2_admission_and_keeps_bootstrap(
+        self,
+    ) -> None:
+        start = " ".join(self.start.split())
+        protocol = " ".join(self.protocol.split())
+        self.assertIn("Before D2 admission, or after any failed shadow", start)
+        self.assertIn("full-prefix --toolkit-root <resolved-toolkit>", start)
+        self.assertIn(
+            "Only a prospective same-commit D2 admission for this exact mechanism "
+            "revision switches this item",
+            start,
+        )
+        self.assertIn("prefix --toolkit-root <resolved-toolkit>", start)
+        self.assertIn("requires digest recomputation", start)
+        self.assertIn("read this canonical file in full", protocol)
+        self.assertIn("no CLI flag claims or manufactures that admission", protocol)
+
+    def test_sequential_fallback_consumes_the_same_protocol(self) -> None:
+        fallback = "\n".join(section(self.start, "### Single-workstream fallback"))
+        self.assertIn("references/worker-execution-protocol.md", fallback)
+        self.assertIn("same packet admission", fallback)
+        self.assertIn(
+            "Sequential fallback consumes the same protocol",
+            " ".join(self.protocol.split()),
+        )
+
+    def test_cache_is_optional_and_packet_has_no_verdict_authority(self) -> None:
+        collapsed = " ".join(self.protocol.split())
+        self.assertIn("prompt-prefix caching is optional", collapsed)
+        self.assertIn(
+            "carry no authority over intent, security, correctness", collapsed
+        )
+        for forbidden in ("persist the packet", "lifecycle state is persisted"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.start)
 
 
 if __name__ == "__main__":

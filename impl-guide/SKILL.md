@@ -191,6 +191,15 @@ package gate creates no cards and does not fall back to planning only the option
 
 ### Step 2: Understand the project context
 
+An admitted context packet is mechanical inventory only. Build it from exact requested refs with
+`python3 <resolved-toolkit>/tools/context_packet.py build --root <target-repository> --commit
+<expected-base> --request <exact-path#ID>` (repeat in caller order), then pass its stdout on stdin to
+the matching `verify` command with the same trusted requests; any refusal/mismatch selects every
+complete original in `full_read_paths`. The protected
+planner always reopens original rows for intent, security, scope, tiers, dependencies, and DoD.
+Until a prospective D2 same-commit shadow admits this mechanism revision, full reads remain the
+default. Never persist the packet or treat it as lifecycle/routing authority.
+
 1. Read README, CLAUDE.md, directory structure.
 2. Understand patterns and conventions — new changes must respect them.
 3. Identify existing tests, CI/CD, linting — new code must pass through them.

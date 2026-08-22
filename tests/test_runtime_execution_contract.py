@@ -83,10 +83,10 @@ PRE_DISPATCH_STEP = re.compile(
 )
 AUTHORISED_RECOVERY = re.compile(r"merge\s+--ff-only")
 
-# --- what a wave agent is told to run ------------------------------------------------
+# --- what the canonical worker protocol tells a wave agent to run -------------------
 #
-# OP-02 (…-2339): the block `start-impl/SKILL.md` copies verbatim into every agent
-# prompt told each agent "Run tests — all must pass (not just new ones)", so a wave of
+# OP-02 (…-2339): the block later moved from `start-impl/SKILL.md` to the one canonical
+# on-demand protocol told each agent "Run tests — all must pass (not just new ones)", so a wave of
 # N agents ran the whole suite N + 1 times, N of them concurrently on one machine —
 # measured at 985 tests and ~28 minutes a run. The obligation moves to the integrator;
 # it does not disappear.
@@ -100,7 +100,8 @@ AUTHORISED_RECOVERY = re.compile(r"merge\s+--ff-only")
 # one must be a member of the approved scoped set below. Any other instruction, however
 # spelled, fails by construction, because it is absent from a set rather than present
 # on a list.
-COPIED_EXECUTOR_HEADING = "## HOW TO IMPLEMENT A CARD"
+WORKER_PROTOCOL_HEADING = "## HOW TO IMPLEMENT A CARD"
+WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
 EXECUTOR_SKILL = ROOT / "start-impl" / "SKILL.md"
 VERIFIER_SKILL = ROOT / "impl-verify" / "SKILL.md"
 TESTING_SUBJECT = re.compile(r"\b(tests?|testing|suites?|coverage)\b", re.IGNORECASE)
@@ -1200,11 +1201,8 @@ COMMITTED_COLUMN_DEFECT_FLOOR = 16
 COMMITTED_COUNT_DEFECT_FLOOR = 9
 
 # IMPL-02 makes one capacity-aware CLI the only active generic mutation-probe route.
-# The lifecycle reference owns the complete grammar; executor and verifier sections repeat
-# it because each launched process must receive an executable, target-layout-independent route.
-BRIEF_COPIED_SECTION = re.compile(
-    r"\"([^\"\n]+)\"[^\"\n]{0,40}?copy it into the agent prompt", re.IGNORECASE
-)
+# The lifecycle reference owns the complete grammar; the canonical worker protocol and verifier
+# sections carry it because each launched process needs a target-layout-independent route.
 MANAGED_PROBE_HEADING = "Managed mutation-probe worktrees"
 VERIFIER_PROBE_HEADING = "MUTATION-PROBE WORKSPACE"
 MANAGED_PROBE_COMMAND = (
@@ -2515,13 +2513,15 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # stuck" that keeps an impossible card from ever escalating and a merely
         # hard one bounded to one re-attempt. Deleting either half left the suite
         # green.
+        worker_protocol = " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split())
         self.assertIn(
-            "An impossible card is not a hard card and never escalates.", executor
+            "An impossible card is not a hard card and never escalates.",
+            worker_protocol,
         )
         self.assertIn(
             "Card failed at its rung but is not impossible → re-attempt it at the "
             "next calibrated rung, once, per `references/runtime-execution.md` Step 2",
-            executor,
+            worker_protocol,
         )
 
     def test_start_impl_announces_wave_place_and_reprints_progress_at_boundaries(
@@ -2853,10 +2853,12 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
         executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
         launch = executor[
-            executor.index("Each agent gets:") : executor.index(EFF_04_READER_END)
+            executor.index("Each agent gets, in this order:") : executor.index(
+                EFF_04_READER_END
+            )
         ]
         items = re.findall(r"(?m)^\s+- .+$", launch)
-        self.assertEqual(len(items), 13, items)
+        self.assertEqual(len(items), 15, items)
         collapsed_launch = " ".join(launch.split())
         self.assertIn("toolchain resolution on `PATH`", collapsed_launch)
         self.assertIn("mandated-gate wall clocks", collapsed_launch)
@@ -2979,29 +2981,29 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # insufficient; the recurrence is the evidence for the recovery half.
         self.assertIn(SECOND_INCIDENT_EVIDENCE, precondition)
 
-    def test_the_copied_executor_block_scopes_every_testing_instruction(self) -> None:
+    def test_the_worker_protocol_scopes_every_testing_instruction(self) -> None:
         """OP-02 (…-2339): a wave of N agents must not run the whole suite N times.
 
-        Closed by inversion. Every instruction unit of the block `start-impl` copies
-        verbatim into each agent prompt that speaks about tests, suites or coverage is
+        Closed by inversion. Every instruction unit in the one worker protocol that
+        speaks about tests, suites or coverage is
         derived, and each must be a member of the approved scoped set. A phrase
         denylist is what IV-07 records as the failing shape and is deliberately not
         used. The positive assertions run first: an empty derivation, or one that has
         lost the scoping instruction, would make every membership check below vacuous.
         """
         section = section_body(
-            EXECUTOR_SKILL.read_text(encoding="utf-8"), COPIED_EXECUTOR_HEADING
+            WORKER_PROTOCOL.read_text(encoding="utf-8"), WORKER_PROTOCOL_HEADING
         )
         instructions = agent_testing_instructions(section)
         self.assertTrue(
             instructions,
-            "no testing instruction derived from the copied executor block — the "
+            "no testing instruction derived from the worker protocol — the "
             "membership check below would pass on any text at all",
         )
         self.assertIn(
             AGENT_TEST_SCOPE_INSTRUCTION,
             instructions,
-            "the copied block no longer scopes what a wave agent runs",
+            "the worker protocol no longer scopes what a wave agent runs",
         )
         for instruction in instructions:
             with self.subTest(instruction=instruction):
@@ -3015,7 +3017,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(
             set(instructions),
             APPROVED_AGENT_TESTING_INSTRUCTIONS,
-            "the copied block must retain every approved scoped testing "
+            "the worker protocol must retain every approved scoped testing "
             "instruction, the scoping rule included",
         )
 
@@ -3057,7 +3059,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("Gates: {run by me} / {left to integration}", blocks[0])
         self.assertIn(
             "Claiming a gate that was not run is a reporting defect",
-            " ".join(executor.split()),
+            " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split()),
         )
 
     def test_the_executor_and_verifier_agree_the_verifier_measures_the_whole_tree(
@@ -3078,14 +3080,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             f"the verifier's whole-tree claim collapsed to {claim!r}; an agreement on "
             "a fragment this short would hold for almost any wording",
         )
-        executor = " ".join(EXECUTOR_SKILL.read_text(encoding="utf-8").split())
+        worker_protocol = " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split())
         self.assertIn(
             claim,
-            executor,
-            "start-impl and impl-verify disagree about what a fresh verifier "
+            worker_protocol,
+            "the canonical worker protocol and impl-verify disagree about what a fresh verifier "
             f"measures: impl-verify says {claim!r}",
         )
-        sentence = executor[: executor.index(claim) + len(claim)].rsplit(". ", 1)[-1]
+        sentence = worker_protocol[: worker_protocol.index(claim) + len(claim)].rsplit(
+            ". ", 1
+        )[-1]
         self.assertIn(
             "/impl-verify",
             sentence,
@@ -3538,8 +3542,8 @@ class ExecutionPlanTierTests(unittest.TestCase):
 class ManagedProbeWorkspaceContractTests(unittest.TestCase):
     """IMPL-02 — active instructions route every generic probe through one CLI.
 
-    The canonical lifecycle owns the grammar. The executor section copied into a worker
-    brief and the fresh verifier section each carry it without exposing the child runner or
+    The canonical lifecycle owns the grammar. The on-demand worker protocol and the fresh
+    verifier section each carry it without exposing the child runner or
     the low-level workspace API. Owner-local closeout deliberately precedes the one global
     audit, which belongs only after the join.
     """
@@ -3555,16 +3559,11 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         return " ".join(body.split())
 
     @staticmethod
-    def copied_executor_section() -> str:
-        text = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
-        promise = BRIEF_COPIED_SECTION.search(" ".join(text.split()))
-        if promise is None:
-            raise AssertionError(
-                "start-impl does not identify the section copied into prompts"
-            )
-        body = section_by_title(text, promise.group(1))
+    def worker_protocol_section() -> str:
+        text = WORKER_PROTOCOL.read_text(encoding="utf-8")
+        body = section_by_title(text, WORKER_PROTOCOL_HEADING.removeprefix("## "))
         if not body:
-            raise AssertionError("the promised copied executor section is missing")
+            raise AssertionError("the canonical worker procedure is missing")
         return " ".join(body.split())
 
     @staticmethod
@@ -3685,7 +3684,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         self.assertIn("refusal never falls back", lifecycle)
 
     def test_worker_and_verifier_receive_distinct_owner_invocations(self) -> None:
-        worker = self.copied_executor_section()
+        worker = self.worker_protocol_section()
         verifier = self.verifier_section()
         for clause in (
             MANAGED_PROBE_COMMAND,
@@ -3724,7 +3723,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                 defects[path.relative_to(ROOT).as_posix()] = found
         self.assertEqual(defects, {})
 
-        worker = self.copied_executor_section()
+        worker = self.worker_protocol_section()
         direct_mutation = worker.replace(
             MANAGED_PROBE_COMMAND,
             "python3 tools/probe_runner.py --spec probe.json",
@@ -3770,7 +3769,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         )
 
     def test_owner_local_closeout_precedes_the_post_join_global_audit(self) -> None:
-        worker = self.copied_executor_section()
+        worker = self.worker_protocol_section()
         join_marker = (
             "Integrate only after every agent has joined or reached a terminal state"
         )
@@ -3856,7 +3855,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             "runtime adapter no longer states the shared working-directory write ban",
         )
         self.assertTrue(
-            NO_WRITE_VERBS.search(self.copied_executor_section()),
+            NO_WRITE_VERBS.search(self.worker_protocol_section()),
             "worker brief no longer preserves the shared working-directory write ban",
         )
         self.assertIn(

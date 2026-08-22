@@ -45,6 +45,7 @@ REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
+WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
 MANDATORY_PHASE_FIELDS = (
     "entry_projection",
     "root_sources",
@@ -2090,12 +2091,15 @@ class ContractShapeTests(unittest.TestCase):
             goal_loop,
         )
         self.assertIn("dla próby {N + 1} po {N}-tym verify", goal_loop)
-        self.assertIn(
-            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs "
-            "`git merge --ff-only <base>` and PROCEEDS; only a divergent or dirty "
-            "tree stops.",
-            start_impl,
+        recovery = (
+            "a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git "
+            "merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
         )
+        self.assertIn(recovery, WORKER_PROTOCOL.read_text(encoding="utf-8"))
+        self.assertIn("tools/context_packet.py full-prefix", start_impl)
+        collapsed_start = " ".join(start_impl.split())
+        self.assertIn("emit", collapsed_start)
+        self.assertIn("unchanged", collapsed_start)
 
     def test_target_iv_replan_gate_is_wired_through_operator_docs(self) -> None:
         documents = (

@@ -1,0 +1,200 @@
+# Worker execution protocol
+
+This is the single on-demand procedure for implementation workers, whether a card runs in an
+isolated worktree, a shared directory, or the sequential fallback. `start-impl/SKILL.md` owns
+orchestration and report integration; this file owns the worker procedure. Do not copy this
+procedure into another skill or reference. The pre-cutover full route transports this exact blob
+dynamically; it does not maintain a second textual authority.
+
+## Stable launch prefix
+
+Before D2 admission, every generated worker brief starts with the exact stdout of:
+
+```text
+python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>
+```
+
+Resolve `<resolved-toolkit>` from the real path of the active installed skill, independently of the
+target repository and current working directory. That prefix names this canonical toolkit path and
+its SHA-256 digest before any task-specific content and
+contains this recovery contract verbatim:
+
+a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.
+
+The prefix bootstrap orders the worker to recompute this digest, read this canonical file in full,
+and block a missing file or mismatch before work. The caller also validates the prefix against the
+active installed protocol before launch. After any
+permitted clean-ancestor recovery in the separate target checkout, the worker recomputes the
+protocol digest from the same resolved toolkit installation and reads this file in full before
+work. The target commit never claims to contain toolkit protocol files. A missing file or mismatch
+blocks; prompt-prefix caching is optional and never an admission dependency.
+
+`full-prefix` emits the path/digest prefix followed by this file's exact bytes. This is full-route
+transport from the canonical file, not a copied procedure. The path/digest-only `prefix` command
+is the candidate optimized arm and cannot replace those bytes until its prospective shadow is
+admitted; no CLI flag claims or manufactures that admission.
+
+## Context packet admission
+
+A packet is an optional, stateless mechanical inventory of exact committed target-repository bytes.
+Build it with `python3 <resolved-toolkit>/tools/context_packet.py build --root <target-repository>
+--commit <expected-base> --request <exact-path#ID> [--request <exact-path#ID> ...]`. Before launch,
+the caller passes that stdout on stdin to `python3 <resolved-toolkit>/tools/context_packet.py verify
+--root <target-repository> --commit <expected-base> --request <same-exact-path#ID> [--request
+<same-exact-path#ID> ...]`; trusted request order must match. After recovery,
+the worker repeats that validation from its own checkout. Only `decision: packet` admits the
+inventory's integrity; it does not admit repository-default routing. Until the canonical D2
+contract records a prospective same-commit shadow for this revision, complete original reads remain
+the launch route and the packet may accompany them only as shadow evidence. After such admission,
+`decision: full-read`, malformed output, or any mismatch selects
+complete reads of every original artifact named by `full_read_paths` before work; it never selects
+a summary or a degraded semantic route. The CLI exits zero for either usable route (`packet` or
+`full-read`) so the caller consumes stdout, and nonzero only for `blocked`; `decision: blocked`
+means an original cannot be read, so no worker launches.
+
+Packets carry no authority over intent, security, correctness, closure, outcomes, routing, or
+default admission. A planner, implementer making semantic decisions, reviewer, verifier, or outcome
+owner opens the exact original rows in the pinned checkout. Markdown commands and `Read how` cells
+are inert data unless the governing card independently authorizes their execution. No packet,
+manifest, cache, registry, receipt, or lifecycle state is persisted.
+
+## Volatile worker-brief tail
+
+Only after the stable prefix and the route-selected protocol/source material, append the volatile
+task fields: expected base, owned files, workstream/card IDs, exact source refs, toolchain facts,
+gate bounds, overlays, workspace/commit rule, and requested return format. The task tail may cite
+this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
+same protocol and packet admission rather than maintaining another worker procedure.
+
+## HOW TO IMPLEMENT A CARD
+
+These rules apply to every card, whether the orchestrator or a launched worker executes it.
+
+### Step 1: Diagnose the root cause
+
+Find the source before editing: missing shared layer, bypassed guard, swallowed error, duplicate
+parser, or late validation.
+
+### Step 2: Find all occurrences
+
+Grep the class beyond the named file; collect all locations.
+
+### Step 3: Choose the fix level
+
+- **1 occurrence** — fix inline.
+- **2 occurrences** — fix inline; flag a two-occurrence WARNING.
+- **3+ occurrences** — STOP: extract a shared mechanism, fix it once, migrate all callsites.
+
+If the pattern is absent, create it — that is the fix.
+
+### Step 4: Implement
+
+1. **Read the existing code** in affected files. Understand context before changing anything.
+2. **If extracting a shared mechanism (3+ occurrences):**
+   - First commit: behavior-preserving refactor — extract the shared code, migrate callsites. Nothing changes functionally.
+   - Second commit: the actual fix in the shared code.
+   - This keeps reverts safe.
+3. **If inline fix (1-2 occurrences):** implement directly.
+4. **Handle edge cases** listed in the card.
+5. **Write tests** — match project conventions. For shared mechanisms: test the mechanism AND at least one consumer.
+6. **Run tests scoped to your role.** A wave agent runs only what its own modules and declared file
+   scope reach, never the whole suite — the integrator runs that once (`AFTER ALL CARDS`). Solo, you
+   are that integrator and still owe it. Neither scopes a fresh `/impl-verify`, where the full test
+   suite, the full quality-gate block, and the holistic regression audit run whole, every time.
+   Claiming a gate that was not run is a reporting defect.
+7. **Run linter** if the project has one.
+8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
+9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
+   record its assertion, exact change, and **what applying that change actually did**—apply, run,
+   restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`
+   row. Only ephemeral top-level `evidence_plan` opts in; legacy `Probe`s are singletons. Retain raw
+   `A`, integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint member red sets;
+   each `Probe` is one evidence group/product mutation/command/predicted red set equal to the direct
+   member union, and observation must discriminate all members. Plan: command groups, planned
+   measured/inherited baselines, mutation/total actions; cells carry actual `G`, `C`, `F`,
+   predicted/observed, reset/restore. One serial owner pilots the first one or two compile-safe groups; matches count.
+   Baseline reuse needs exact command+target+verified restore; unsafe spec boundaries reset. Any grouped mismatch, neutral,
+   uncollected, compile/refusal or restore failure stops: record remaining `skipped`, recommend a
+   later full-singleton run, never fallback in-run. No cache/store/routing state or
+   tier/verdict selection.
+   Runner-executed rows use the runner-derived verdict
+   vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
+   `green-control` means a named mutation ran from a collected baseline and the runner recorded an
+   empty reddened set: mark a non-satisfied assertion gap for independent verifier follow-up, never
+   a pass. If no falsifying change can be named, write a visibly non-satisfied `unnameable` row and repeat why in `## Deviations from plan`.
+   If two named independent mechanisms hold the bullet, write the separate non-runner disposition
+   `cited, not covered`; never call it a runner verdict.
+10. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
+    sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
+    byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
+    payload. Confirm it is present verbatim before handoff.
+11. **Use the sole generic managed-probe CLI.** Resolve `<resolved-toolkit>` from the real active
+    installed skill path, never from the target repository or current directory. Every parallel
+    agent gets a unique `worker:<identity>`; specs and overlays are target-repository-relative and
+    the ref is the exact 40-character target commit:
+
+    ```text
+    python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+    ```
+
+    Reuse one owner only for that agent's serial spec batch; distinct owners may run concurrently.
+    Retain its JSON admission/result/owner-local closeout, which preserves valid live peers. A
+    refusal is evidence: replan limits or concurrency, never execute in source or use another
+    checkout route. Follow `references/review-lifecycle.md`'s complete safety boundary. The
+    managed child boundary is macOS-only; on another host the route refuses before allocation, and
+    the card records that refusal.
+12. **Integrate only after every agent has joined or reached a terminal state.** A worker self-check
+    is not independent evidence. On the integrated exact commit, use the same grammar with a
+    distinct `integrator:<identity>` for every `## Probe results` row. After its owner-local
+    closeout, prove source status, tracked/untracked bytes, index, local/shared Git configuration,
+    refs, and Git administration unchanged, then run `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. This is the first wave-global zero check; workers never run it while
+    peers may be live. Record limits, conservative estimate/method, observed pre/post bytes, live
+    owner concurrency, closeouts, any refusal, source integrity, and the final audit. The managed
+    route widens nothing in the launched tree: do not commit, stash, checkout, branch or reset there.
+
+### Step 5: Quality feedback loop
+
+Follow `references/quality-feedback-loop.md` — Fallback Hierarchy and How to Synthesize Feedback for LLM.
+
+This is the **fast tier** run — unit tests + coverage on changed files. Target: <30s. Mutation testing runs only in the final check (full tier), not per-card.
+
+1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
+2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).
+3. **Run coverage** scoped to changed files.
+4. **Synthesize** into structured summary (use the format from the reference, not raw logs).
+5. **Fix gaps** — missing branches on code *you just wrote*. Max 2 retries.
+6. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
+
+### Step 6: Commit
+
+**Who commits depends on the workspace mode** (`references/runtime-execution.md`). In an isolated
+workspace you MUST commit before finishing — uncommitted work is lost to worktree cleanup — and
+follow that reference's commit rule verbatim: clean `git status`, note the hash, tag it, report it.
+In a shared working directory you must NOT commit, stash, checkout, branch, or reset; you edit only
+the files you own and the orchestrator integrates serially.
+
+Commit message reflects the actual scope, not just the card title:
+
+- Inline fix: `fix: add input validation to /users endpoint [IMPL-3]`
+- Shared mechanism refactor: `refactor: extract shared input validation middleware [IMPL-3, IMPL-7]`
+- Fix in shared mechanism: `fix: add schema validation rules to shared middleware [IMPL-3, IMPL-7]`
+
+If multiple cards were merged because of shared root cause — reference all of them.
+
+When you did not commit, say so in the workstream report and list the files you changed.
+
+### Step 7: If the root cause is massive
+
+Ask before a layer rewrite or new architecture; the scope decision is material.
+
+### When you're stuck
+
+- Unclear card → read its source report; code conflict → trust code and note the deviation.
+- Impossible (missing dependency/API) → mark ❌ and move on. An impossible card is not a hard card and never escalates.
+- Card failed at its rung but is not impossible → re-attempt it at the next calibrated rung, once, per
+  `references/runtime-execution.md` Step 2; if it fails there too, mark ❌ and report both attempts.
+
+### What NOT to do
+
+Don't broaden scope or ignore the linter; refactor only the card's class.
+- **Don't skip tests.**
