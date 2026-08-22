@@ -1792,6 +1792,394 @@ class AreaClusterTests(unittest.TestCase):
                     )
 
 
+CODE_CLUSTER_ASSIGNMENT = re.compile(r"`(C[1-5])` covers areas (\d{1,2})-(\d{1,2})")
+CODE_LENS_CONSUMERS = (
+    "extended-code-review",
+    "redo-code-review",
+    "latest-changes-review",
+)
+SEMANTIC_FANOUT_CONSUMERS = (
+    "extended-code-review",
+    "redo-code-review",
+    "learn-project",
+    "vault-review",
+)
+FULL_PREFIX_COMMAND = (
+    "<resolved-toolkit>/tools/context_packet.py full-prefix "
+    "--toolkit-root <resolved-toolkit>"
+)
+FANOUT_VOLATILE_ANCHORS = {
+    "extended-code-review": "expected base",
+    "redo-code-review": "expected base",
+    "learn-project": "expected base",
+    "vault-review": "vault/bot-workspace paths",
+}
+
+
+def worker_prefix_order_defect(brief: str, volatile_anchor: str) -> str | None:
+    collapsed = " ".join(brief.split())
+    prefix = collapsed.find(FULL_PREFIX_COMMAND)
+    volatile = collapsed.find(volatile_anchor)
+    if prefix < 0 or volatile < 0:
+        return "worker brief lost its prefix or volatile anchor"
+    if prefix > volatile:
+        return "worker protocol prefix follows volatile task data"
+    return None
+
+
+def non_code_semantic_authority_defects(consumers: dict[str, str]) -> list[str]:
+    """Protect semantic discovery/vault decisions without importing code lenses."""
+    defects: list[str] = []
+    required = {
+        "learn-project": (
+            "exact raw observations only",
+            "`injection_attempts[]`",
+            "semantic work at `standard/promoted` or stronger",
+            "Protected synthesis reopens contradictory source evidence",
+            "alone owns reconciliation, security/injection meaning, promoted facts",
+            "generated CLAUDE.md",
+            "no D2 cutover or default claim",
+        ),
+        "vault-review": (
+            "exact logs only",
+            "cannot rate an area or issue findings, clean/security, deduplication, root-cause",
+            "Protected synthesis reopens cross-area conflicts and owns those decisions and the report",
+            "`standard/promoted` or stronger",
+            "no candidate route is a D2 cutover/default claim",
+        ),
+    }
+    for skill, phrases in required.items():
+        collapsed = " ".join(consumers[skill].split())
+        defects.extend(
+            f"{skill} lost semantic authority phrase {phrase!r}"
+            for phrase in phrases
+            if phrase not in collapsed
+        )
+    return defects
+
+
+def review_cluster_contract_defects(
+    reference: str, consumers: dict[str, str]
+) -> list[str]:
+    """Return structural gaps in the ephemeral, fail-full code-lens policy."""
+    defects: list[str] = []
+    assignments = {
+        cluster: (int(start), int(end))
+        for cluster, start, end in CODE_CLUSTER_ASSIGNMENT.findall(reference)
+    }
+    expected = {
+        "C1": (1, 4),
+        "C2": (5, 8),
+        "C3": (9, 13),
+        "C4": (14, 17),
+        "C5": (18, 24),
+    }
+    missing = sorted(set(expected) - set(assignments))
+    if missing:
+        defects.append(f"missing cluster assignments: {', '.join(missing)}")
+    for cluster, area_range in expected.items():
+        if cluster in assignments and assignments[cluster] != area_range:
+            defects.append(
+                f"{cluster} maps to {assignments[cluster]}, expected {area_range}"
+            )
+
+    policy = " ".join(
+        "\n".join(section(reference, "## Code-lens source routing")).split()
+    )
+    coverage_phrases = (
+        "every selected source",
+        "non-empty route",
+        "live only in the current run",
+        "no supported assignment",
+        "assignment unknown",
+    )
+    defects.extend(
+        f"source coverage policy lost {phrase!r}"
+        for phrase in coverage_phrases
+        if phrase not in policy.lower()
+    )
+    sensitive = (
+        "security/authentication/authorization/secrets",
+        "data/schema/migration",
+        "build/CI/deploy/lockfile",
+    )
+    if not all(token in policy for token in sensitive) or not re.search(
+        r"Ambiguity involving .*? takes `FULL`", policy
+    ):
+        defects.append("sensitive ambiguity no longer routes to FULL")
+    authority_phrases = (
+        "protected `standard/promoted` or stronger synthesis",
+        "reopens cross-cluster hotspots",
+        "owns findings, clean/security meaning, deduplication, root-cause claims",
+        "emits no finding, clean/security verdict, deduplication, root-cause conclusion",
+        "Before a prospective D2 admission for this exact revision",
+        "existing full semantic route remains the default",
+        "candidate rows cannot replace its source or checklist coverage",
+        "same-commit, same-defect B0 receipt before the optimized run",
+        "missing or failed shadow keeps the existing full semantic route",
+    )
+    defects.extend(
+        f"authority boundary lost {phrase!r}"
+        for phrase in authority_phrases
+        if phrase not in policy
+    )
+
+    full_route_phrases = {
+        "extended-code-review": (
+            "pre-admission full route launches one protected semantic agent per canonical cluster",
+            "full codebase source set plus its cluster checklist",
+            "Missing or failed shadow evidence keeps this full route",
+        ),
+        "redo-code-review": (
+            "pre-admission full route launches one protected semantic agent per canonical cluster",
+            "full codebase source set and that cluster's checklist",
+            "missing or failed shadow keeps the full route",
+        ),
+        "latest-changes-review": (
+            "existing route still opens every changed source and the complete relevant-area set",
+            "candidate rows cannot reduce either",
+            "missing/failed shadow keeps this route",
+        ),
+    }
+    for skill in CODE_LENS_CONSUMERS:
+        collapsed = " ".join(consumers[skill].split())
+        if "Code-lens source routing" not in collapsed:
+            defects.append(f"{skill} does not consume code-lens routing")
+        if "standard/promoted` or stronger" not in collapsed or not re.search(
+            r"protected (?:synthesis|reviewer|authority)", collapsed, re.I
+        ):
+            defects.append(f"{skill} lost protected semantic ownership")
+        defects.extend(
+            f"{skill} lost pre-admission full route phrase {phrase!r}"
+            for phrase in full_route_phrases[skill]
+            if phrase not in collapsed
+        )
+    return defects
+
+
+class ReviewClusterCoverageTests(unittest.TestCase):
+    """IMPL-06: every code source is assigned, with ambiguity failing full."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.reference = read(REFERENCES / "review-areas.md")
+        cls.skills = {name: read(path) for name, path in skill_files().items()}
+
+    def test_five_assignments_and_all_code_lenses_are_wired(self) -> None:
+        self.assertEqual(
+            review_cluster_contract_defects(self.reference, self.skills), []
+        )
+
+    def test_deleting_one_assignment_names_the_missing_cluster(self) -> None:
+        mutated = self.reference.replace("`C3` covers", "`BROKEN` covers", 1)
+        defects = review_cluster_contract_defects(mutated, self.skills)
+        self.assertTrue(
+            any("missing cluster assignments: C3" in defect for defect in defects),
+            defects,
+        )
+
+    def test_sensitive_ambiguity_cannot_be_cheaply_assigned(self) -> None:
+        mutated = self.reference.replace("also takes `FULL`", "instead takes `C2`", 1)
+        defects = review_cluster_contract_defects(mutated, self.skills)
+        self.assertIn("sensitive ambiguity no longer routes to FULL", defects)
+
+    def test_protected_ownership_is_load_bearing(self) -> None:
+        mutated = self.reference.replace(
+            "protected `standard/promoted`", "economy `economy`", 1
+        )
+        defects = review_cluster_contract_defects(mutated, self.skills)
+        self.assertTrue(
+            any("authority boundary lost" in defect for defect in defects), defects
+        )
+
+    def test_pre_admission_full_route_is_load_bearing(self) -> None:
+        mutated_reference = self.reference.replace(
+            "existing full semantic route remains the default",
+            "candidate route becomes the default",
+            1,
+        )
+        self.assertTrue(
+            any(
+                "authority boundary lost" in defect
+                for defect in review_cluster_contract_defects(
+                    mutated_reference, self.skills
+                )
+            )
+        )
+        mutations = {
+            "extended-code-review": "pre-admission full route",
+            "redo-code-review": "pre-admission full route",
+            "latest-changes-review": "existing route still opens every changed source",
+        }
+        for skill, phrase in mutations.items():
+            consumers = dict(self.skills)
+            consumers[skill] = consumers[skill].replace(phrase, "candidate route", 1)
+            with self.subTest(skill=skill):
+                defects = review_cluster_contract_defects(self.reference, consumers)
+                self.assertTrue(
+                    any(
+                        defect.startswith(f"{skill} lost pre-admission")
+                        for defect in defects
+                    ),
+                    defects,
+                )
+
+    def test_non_code_consumers_keep_their_own_domain_inputs(self) -> None:
+        self.assertNotIn("references/review-areas.md", self.skills["learn-project"])
+        self.assertNotIn("references/review-areas.md", self.skills["vault-review"])
+        for area_file in (
+            "vault-review-areas-01-06.md",
+            "vault-review-areas-07-10.md",
+            "vault-review-areas-11-13.md",
+            "vault-review-areas-14-16.md",
+            "vault-review-areas-17-20.md",
+        ):
+            self.assertIn(area_file, self.skills["vault-review"])
+
+    def test_non_code_semantic_authority_is_load_bearing(self) -> None:
+        self.assertEqual(non_code_semantic_authority_defects(self.skills), [])
+        for skill in ("learn-project", "vault-review"):
+            mutated = dict(self.skills)
+            mutated[skill] = mutated[skill].replace(
+                "Protected synthesis", "Economy synthesis", 1
+            )
+            with self.subTest(skill=skill):
+                defects = non_code_semantic_authority_defects(mutated)
+                self.assertTrue(
+                    any(defect.startswith(f"{skill} lost") for defect in defects),
+                    defects,
+                )
+
+    def test_every_semantic_fanout_uses_the_canonical_full_prefix(self) -> None:
+        for skill in SEMANTIC_FANOUT_CONSUMERS:
+            briefs = agent_launch_briefs(self.skills[skill])
+            self.assertTrue(briefs, f"{skill} has no derived launch brief")
+            for line, brief in briefs:
+                collapsed = " ".join(brief.split())
+                with self.subTest(skill=skill, line=line):
+                    self.assertIsNone(
+                        worker_prefix_order_defect(
+                            brief, FANOUT_VOLATILE_ANCHORS[skill]
+                        )
+                    )
+                    self.assertIn("references/untrusted-content.md", collapsed)
+
+    def test_moving_the_prefix_after_volatile_data_reddens_each_launcher(self) -> None:
+        for skill in SEMANTIC_FANOUT_CONSUMERS:
+            brief = agent_launch_briefs(self.skills[skill])[0][1]
+            anchor = FANOUT_VOLATILE_ANCHORS[skill]
+            collapsed = " ".join(brief.split())
+            mutated = collapsed.replace(FULL_PREFIX_COMMAND, "PREFIX-SLOT", 1)
+            mutated = mutated.replace(anchor, FULL_PREFIX_COMMAND, 1)
+            mutated = mutated.replace("PREFIX-SLOT", anchor, 1)
+            with self.subTest(skill=skill):
+                self.assertEqual(
+                    worker_prefix_order_defect(mutated, anchor),
+                    "worker protocol prefix follows volatile task data",
+                )
+
+
+REDO_TAXONOMY = frozenset(
+    {
+        "PERSISTS",
+        "WORSENED",
+        "IMPROVED",
+        "NOT OBSERVED AT THIS REF",
+        "REMOVED WITH CODE",
+        "VERIFIED RESOLVED",
+        "REGRESSION",
+        "NEW (in new code)",
+        "NEW (in old code)",
+        "ADOPTED",
+    }
+)
+PRIOR_AUDIT_OPEN = "Open and read the previous audit in FULL only now"
+FRESH_FINDING_FREEZE = "Freeze the fresh finding set"
+
+
+def redo_fresh_first_defects(text: str) -> list[str]:
+    """Return violations of redo's no-prior-content-before-freeze boundary."""
+    defects: list[str] = []
+    freeze = text.find(FRESH_FINDING_FREEZE)
+    prior_open = text.find(PRIOR_AUDIT_OPEN)
+    if freeze < 0:
+        defects.append("fresh finding freeze is absent")
+    if prior_open < 0:
+        defects.append("guarded prior-audit read is absent")
+    elif freeze < 0 or prior_open < freeze:
+        defects.append("prior audit content is exposed before fresh findings freeze")
+
+    collapsed = " ".join(text.split())
+    authority_phrases = (
+        "Do not open, grep, packetize, summarize, or read its content",
+        "A miss invalidates `clean`, records the miss, and triggers one fresh stronger semantic review",
+        "candidate prior-ID matches as evidence only",
+        "candidate match cannot delete or suppress a frozen current finding",
+        "Protected `standard/promoted` or stronger synthesis",
+    )
+    defects.extend(
+        f"fresh-first authority lost {phrase!r}"
+        for phrase in authority_phrases
+        if phrase not in collapsed
+    )
+    defects.extend(
+        f"comparison taxonomy lost {status}"
+        for status in REDO_TAXONOMY
+        if f"**{status}**" not in text
+    )
+    return defects
+
+
+class RedoFreshFirstTests(unittest.TestCase):
+    """IMPL-06: prior evidence can annotate, never anchor or erase fresh work."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.redo = read(skill_files()["redo-code-review"])
+
+    def test_fresh_first_gate_and_complete_taxonomy_are_present(self) -> None:
+        self.assertEqual(redo_fresh_first_defects(self.redo), [])
+
+    def test_exposing_prior_content_before_freeze_reddens(self) -> None:
+        mutated = self.redo.replace(
+            FRESH_FINDING_FREEZE,
+            f"{PRIOR_AUDIT_OPEN}.\n\n{FRESH_FINDING_FREEZE}",
+            1,
+        )
+        self.assertIn(
+            "prior audit content is exposed before fresh findings freeze",
+            redo_fresh_first_defects(mutated),
+        )
+
+    def test_a_candidate_match_cannot_erase_a_fresh_finding(self) -> None:
+        mutated = self.redo.replace(
+            "cannot delete or suppress a frozen current finding",
+            "may replace a frozen current finding",
+            1,
+        )
+        self.assertTrue(
+            any(
+                "candidate match cannot delete" in defect
+                for defect in redo_fresh_first_defects(mutated)
+            )
+        )
+
+    def test_seeded_miss_and_protected_ownership_are_load_bearing(self) -> None:
+        for before, after in (
+            ("A miss invalidates `clean`", "A miss preserves `clean`"),
+            (
+                "Protected\n`standard/promoted` or stronger synthesis",
+                "Economy\n`economy` synthesis",
+            ),
+        ):
+            with self.subTest(before=before):
+                defects = redo_fresh_first_defects(self.redo.replace(before, after, 1))
+                self.assertTrue(
+                    any("fresh-first authority lost" in defect for defect in defects),
+                    defects,
+                )
+
+
 # --- CR-19: every file-split review-area family gets AreaClusterTests' own guard ----
 # AreaClusterTests above is the code family's own mechanism, keyed to
 # review-areas.md's single-file canonical cluster split. ux-review (18 areas / 4

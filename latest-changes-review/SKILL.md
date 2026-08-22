@@ -94,6 +94,18 @@ Always include: **1 (Quality)** and **7 (Error Handling)** — they apply to eve
 The 18-24 row is the LLM cluster of the canonical cluster split in `references/review-areas.md`;
 area clusters are defined there and nowhere else.
 
+Apply that reference's **Code-lens source routing** to every changed source and retain the complete
+source-to-cluster rows ephemerally. An empty, unknown, or ambiguously sensitive assignment takes
+`FULL`; no changed source disappears because its lens is unclear. Before prospective D2 admission,
+the existing route still opens every changed source and the complete relevant-area set from the
+table plus the always-included areas; candidate rows cannot reduce either. An economy pass may
+collect only the diff inventory and exact metrics. The `standard/promoted` or stronger protected
+reviewer reopens cross-cluster conflicts and alone owns findings, clean/security/root-cause
+meaning, deduplication, and the final result. Keep one protected review whenever a scout's
+protocol-plus-evidence cost does not show a same-run saving. Candidate routed coverage may run only
+as a same-commit controlled shadow; missing/failed shadow keeps this route, and only prospective
+admission for that revision may replace it later.
+
 ### Step 4: Quality gates (opt-in)
 
 **Only run if** the diff touches ≤3 files AND quality scripts exist (see `references/quality-feedback-loop.md` > How to Detect Quality Scripts). Mutation testing on 1-3 files is fast; on 10+ files it dominates the review time. For larger diffs, skip — full quality gates run during `/start-impl` and `/impl-verify`.

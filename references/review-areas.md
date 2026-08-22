@@ -6,11 +6,41 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 ## Canonical cluster split
 
 The parallel-execution split shared by the three review skills — one agent per cluster:
-areas 1-4 (quality, architecture, duplication, tests), areas 5-8 (security, performance,
-errors, defensive), areas 9-13 (readability, configuration, devops, observability,
-dependencies), areas 14-17 (concurrency, data integrity, bloat, quality feedback loop),
-areas 18-24 (LLM/agentic — a project with no AI components drops this cluster as N/A).
+`C1` covers areas 1-4 (quality, architecture, duplication, tests); `C2` covers areas 5-8
+(security, performance, errors, defensive); `C3` covers areas 9-13 (readability,
+configuration, devops, observability, dependencies); `C4` covers areas 14-17 (concurrency,
+data integrity, bloat, quality feedback loop); and `C5` covers areas 18-24 (LLM/agentic — a
+project with no AI components inspects the cluster and records it as N/A).
 These ranges live only here; the review skills cite this block instead of restating them.
+
+## Code-lens source routing
+
+This policy belongs only to extended, redo, and latest-changes code review. Vault review keeps its
+own area files, and project discovery does not load a review checklist.
+
+Before semantic review, inventory every selected source and retain one ephemeral row with
+`source`, observed path/type/content signals, and a non-empty route drawn from `C1`–`C5` or
+`FULL`. Multiple clusters are allowed. `FULL` means all five clusters, including an explicit N/A
+decision where the project has no AI surface. The rows live only in the current run and its cost
+evidence; never persist a routing registry, cache, manifest, or vendor matrix.
+
+These rows are candidate/shadow evidence, not an admitted route. Before a prospective D2 admission
+for this exact revision, the existing full semantic route remains the default and candidate rows
+cannot replace its source or checklist coverage. A controlled shadow needs its same-commit,
+same-defect B0 receipt before the optimized run; a missing or failed shadow keeps the existing full
+semantic route. Only a valid prospective admission may switch later runs to routed coverage.
+
+- A source with no supported assignment, or whose signals leave its assignment unknown, takes
+  `FULL`; it is never omitted or assigned by price.
+- Ambiguity involving security/authentication/authorization/secrets, data/schema/migration, or
+  build/CI/deploy/lockfile concerns also takes `FULL`, even when one cheaper cluster looks likely.
+- A semantic worker opens the exact sources in its row and its assigned checklist sections. The
+  protected `standard/promoted` or stronger synthesis reopens cross-cluster hotspots and owns
+  findings, clean/security meaning, deduplication, root-cause claims, and the final report.
+- An optional economy pass may collect only inventory, metrics, exact observations, and candidate
+  prior IDs. It emits no finding, clean/security verdict, deduplication, root-cause conclusion, or
+  lifecycle decision. If its stable-protocol plus evidence cost does not show a same-run saving,
+  keep one protected review.
 
 ---
 

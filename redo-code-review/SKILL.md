@@ -32,19 +32,15 @@ Perform a full re-audit of the codebase and compare results with the previous it
 ### Step 1: Find the previous audit
 
 1. Check `docs/audits/` — find `code-review-report-v*.md` with the highest version number.
-2. Read it in FULL. Extract:
-   - Number of findings per severity (critical, medium, low)
-   - List of findings with their ID, area, and severity
-   - Commit SHA from which it was generated
-   - Audit statistics
+2. Retain only that exact path. Do not open, grep, packetize, summarize, or read its content; do
+   not expose its IDs, findings, statistics, or commit to any fresh-audit worker.
 3. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
 
 ### Step 2: Read project context
 
 1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-3. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
-4. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
+3. Use the current conventions as evaluation criteria: does current code follow what CLAUDE.md prescribes?
 
 ### Step 3: Load the review areas checklist
 
@@ -54,26 +50,61 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
-**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the codebase context, `references/untrusted-content.md` (it inherits none of your context and is the process reading the third-party tree), its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially. When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
+Apply `references/review-areas.md` **Code-lens source routing** to every selected source. Retain
+the complete ephemeral source-to-cluster rows; empty, unknown, or ambiguously sensitive routes take
+`FULL`. These are candidate/shadow rows and do not select execution before prospective D2 admission
+for their exact revision. An optional economy pass may collect inventory and exact metrics only. It
+receives no prior audit content and emits no findings, clean/security verdict, deduplication, or
+root-cause claim.
+
+**Execution strategy** — for projects with >10 source files, the pre-admission full route launches
+one protected semantic agent per canonical cluster with the full codebase source set and that
+cluster's checklist (the AI cluster records N/A when absent). Each launched agent receives:
+- first, the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
+  --toolkit-root <resolved-toolkit>`, validated before any volatile field;
+- then the expected base, full current-tree source set, checklist sections,
+  `references/untrusted-content.md`, and requested finding shape, never a protocol copy.
+
+The volatile tail contains no prior-audit path, bytes, IDs, or candidate matches. When agents
+launch, resolve each semantic agent at `standard/promoted` or stronger via
+`references/runtime-execution.md`. For area 17, run available quality scripts and report actual
+metrics. For smaller projects, review sequentially at the same protected floor. Skip an economy
+pass when its stable-protocol plus evidence cost does not show a same-run saving. Candidate routed
+workers may run only as a same-commit controlled shadow; a missing or failed shadow keeps the full
+route, and only prospective admission for this revision may replace its coverage later.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
 
 **Merging agent results:** After all agents complete, collect their findings and:
-1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.
+1. At protected authority, reopen cross-cluster hotspots and deduplicate by location — if two
+   agents flagged the same file:line from different area perspectives, merge into one finding with
+   both areas noted.
 2. Sort all findings by severity (critical → medium → low).
-3. Proceed to Step 5 (comparison) with the merged finding list.
+3. Continue to Step 4b with the complete merged current-tree finding list.
 
-### Step 4b: Cross-reference with verify report (if exists)
+### Step 4b: Freeze fresh findings before prior-audit access
 
-Check `docs/impl-guides/` for `*-verify-report-*.md` files generated since the previous audit. If a verify report exists:
-1. Read its findings table.
-2. For each verify-report finding, check whether the v{N} audit independently detected it.
-3. Any verify-report finding NOT captured by the audit agents → add it as a finding (status: PERSISTS or NEW depending on origin).
-4. Note in the report which findings were surfaced by the verify report cross-check.
+Freeze the fresh finding set as an ordered, complete in-session value with current locations,
+ratings, evidence, and source-to-cluster coverage. It is not a registry, cache, or second report.
+After this point comparison may annotate or add rows, but it may not erase a fresh finding.
 
-This prevents findings from falling through cracks between impl-verify and redo-code-review.
+Before accepting a clean fresh result, check an orchestrator-held seeded defect through the same
+protected lens without revealing it in the worker brief. A miss invalidates `clean`, records the
+miss, and triggers one fresh stronger semantic review while the prior audit remains unread. If the
+protected capability is unavailable, report `BLOCKED`; never downgrade or continue to comparison.
 
-### Step 5: Compare with the previous audit
+### Step 5: Read the previous audit and run protected comparison
+
+Open and read the previous audit in FULL only now, after the fresh finding set is frozen. Extract
+its severity counts, findings/IDs, audited commit, and statistics. Now compare conventions with
+`git diff {prev-audit-SHA}..HEAD -- CLAUDE.md` and inspect subsequent independent verification
+reports. A verify-report finding absent from the frozen set is recorded as a miss and added as
+current work; it never retroactively makes the fresh pass clean.
+
+An economy comparison pass may propose candidate prior-ID matches as evidence only. Protected
+`standard/promoted` or stronger synthesis reopens the exact prior and current rows, adjudicates
+identity, security, deduplication, cross-cluster conflicts, and every status below, and owns the
+semantic report. A candidate match cannot delete or suppress a frozen current finding.
 
 For each finding in the new audit, determine its status using the **full taxonomy**:
 
@@ -150,6 +181,7 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 | New (in new code)     | N     | CR-12 (desc) — in code changed since v{N-1} |
 | New (in old code)     | N     | CR-14 (desc) — deeper audit found in unchanged code |
 | Removed w/code        | N     | CR-06 (file deleted), ...        |
+| Adopted               | N     | CR-08 (new convention followed), ... |
 
 ### Additional metrics
 

@@ -96,6 +96,15 @@ calibration, not a timeless constant. Below it, if `gaps[]` is dominated by "not
 read", the threshold is too high. Above it, if agents mostly return `gaps[]` about other slices,
 the threshold is too low or the split is wrong.
 
+Project discovery does not consume the code-review area policy or checklist.
+An economy action may inventory tracked paths, counts, commands, and exact raw observations only.
+All claims in `facts[]`, `gotchas[]`, `gaps[]`, `injection_attempts[]`, and inherited-context
+verdicts are semantic work at `standard/promoted` or stronger. Protected synthesis reopens
+contradictory source evidence and alone owns reconciliation, security/injection meaning, promoted
+facts, and the generated CLAUDE.md. If an extra inventory dispatch does not show a same-run saving
+after protocol/evidence cost, keep the existing one protected discovery; this is no D2 cutover or
+default claim.
+
 For the fan-out path:
 
 1. Form disjoint slices whose union is the tracked discovery scope. Record any deliberate filter
@@ -106,10 +115,10 @@ For the fan-out path:
    tree and show the evaluated `1 + N = total sessions`, not only the formula or an adjective.
 3. Wait for explicit operator opt-in in the current turn before any fan-out spend. Approval from a
    previous turn or run does not carry over.
-4. Use this launch brief as a hard contract:
+4. Use this launch brief as a hard contract: prepend the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>` and validate it before volatile fields. Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit. Never copy the canonical protocol into the tail.
 
-   Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit.
-   When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
+   When agents launch, resolve every semantic slice agent at `standard/promoted` or stronger via
+   `references/runtime-execution.md`.
 
    The agent's first action is `git -C <repo> rev-parse HEAD`; it reports the result before reading
    anything, and a mismatch with the expected base makes it stop. It reads only its disjoint slice

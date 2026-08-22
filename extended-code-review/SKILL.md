@@ -53,9 +53,29 @@ this skill), apply its admission gate, and fold what survives into ordinary `CR-
 otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and its report.
 
 **Execution strategy:**
-- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the full codebase context, `references/untrusted-content.md` (it inherits none of your context and is the process reading the third-party tree), its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format. When more than one agent launches, resolve each one's tier via `references/runtime-execution.md`.
+- Apply `references/review-areas.md` **Code-lens source routing** to every selected source before
+  dispatch. Retain the complete source-to-cluster rows ephemerally; an empty, unknown, or
+  ambiguously sensitive assignment takes `FULL`. The rows are candidate/shadow evidence and do not
+  select execution before their revision has prospective D2 admission.
+- **Projects with >10 source files:** the pre-admission full route launches one protected semantic
+  agent per canonical cluster and gives each the full codebase source set plus its cluster
+  checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:
+    - first, the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
+      --toolkit-root <resolved-toolkit>`, validated before any volatile field;
+    - then the expected base, full codebase source set, its checklist sections,
+      `references/untrusted-content.md`, and requested findings table, never a protocol copy.
+  When agents launch, resolve every semantic agent at `standard/promoted` or stronger through
+  `references/runtime-execution.md`.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
+
+An economy scout is optional and evidence-only: inventory, metrics, and exact observations, never
+findings or a clean/security/root-cause verdict. Skip it unless its protocol-plus-evidence cost
+shows a same-run saving. After the workers return, protected synthesis reopens cross-cluster
+hotspots and owns deduplication, semantic findings, clean/security meaning, and the final report;
+candidate routed workers may run only as the controlled shadow the shared policy defines. Missing
+or failed shadow evidence keeps this full route; only prospective admission for the exact revision
+may replace its source/checklist coverage later.
 
 **Merging agent results:** After all agents complete, collect their findings and:
 1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.
