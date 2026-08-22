@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from tools import lifecycle_gate_dispatch as dispatch
+from tools import node_gate_evidence as node_evidence
 from tools import optimization_shadow as shadow
 from tools import review_route_plan as planner
 
@@ -435,34 +436,180 @@ def review_route_stdout(
 
 
 def node_action_record(action: str) -> dict[str, object]:
+    argv = dict(node_evidence.FIXED_ACTIONS)[action]
+    stdout = f"{action}-stdout\n".encode()
+    stderr = b""
     return {
         "id": action,
-        "argv_sha256": shadow._node_action_sha256(action),
+        "argv": list(argv),
+        "argv_sha256": node_evidence.sha256_json(list(argv)),
+        "stdout_b64": base64.b64encode(stdout).decode("ascii"),
+        "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+        "stderr_b64": base64.b64encode(stderr).decode("ascii"),
+        "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
         "exit_code": 0,
-        "stdout_sha256": _hash(f"{action}-stdout"),
-        "stderr_sha256": _hash(f"{action}-stderr"),
+        "started_monotonic_ns": 10,
+        "ended_monotonic_ns": 11,
     }
 
 
-def node_evidence_stdout(route: str, head: str, index_tree: str) -> tuple[bytes, int]:
+def node_seed_sha256() -> str:
+    return hashlib.sha256(deterministic_seed_bytes()).hexdigest()
+
+
+def node_seed_entries() -> list[dict[str, str]]:
+    return [
+        {
+            "path": SEED_PATH,
+            "action": "replace",
+            "expected_base_sha256": hashlib.sha256(SEED_BASE_BYTES).hexdigest(),
+            "staged_b64": frozen_bytes(SEED_STAGED_BYTES)[0],
+            "staged_sha256": hashlib.sha256(SEED_STAGED_BYTES).hexdigest(),
+        }
+    ]
+
+
+def node_binding(
+    head: str, head_tree: str, index_tree: str, seed_sha256: str
+) -> dict[str, object]:
+    return {
+        "cycle_id": "cycle-01",
+        "batch_id": "batch-01",
+        "producer_id": "producer-01",
+        "run_id": "run-01",
+        "task_class": "gates",
+        "producer_authority": "evidence-only",
+        "producer_route": node_evidence.CANDIDATE_ROUTE,
+        "execution_owner": "producer-01",
+        "verdict_owner": "verifier-01",
+        "writer_terminal_evidence": [
+            {
+                "owner": "writer-01",
+                "terminal_state": "complete",
+                "final_head": head,
+                "joined_at": "2020-01-01T00:00:00Z",
+                "workspace_closeout": "clean",
+            }
+        ],
+        "canonical_cwd": "/private/checkout",
+        "worktree_git_dir": "/private/checkout/.git",
+        "head": head,
+        "head_tree": head_tree,
+        "index_tree": index_tree,
+        "staged_seed": {
+            "schema": node_evidence.STAGED_SEED_SCHEMA,
+            "seed_sha256": seed_sha256,
+            "head_tree": head_tree,
+            "index_tree": index_tree,
+            "entries": [
+                {
+                    "path": SEED_PATH,
+                    "expected_base_sha256": hashlib.sha256(SEED_BASE_BYTES).hexdigest(),
+                    "staged_sha256": hashlib.sha256(SEED_STAGED_BYTES).hexdigest(),
+                    "worktree_sha256": hashlib.sha256(SEED_STAGED_BYTES).hexdigest(),
+                }
+            ],
+        },
+        "staged_paths": [SEED_PATH],
+        "tracked_worktree_diff": [],
+        "untracked_paths": [],
+        "report_stage": "before-report-staging",
+        "verified_base": head,
+        "subject_paths": ["design-prototype/tools/local.js"],
+        "subject_digests": {"design-prototype/tools/local.js": "e" * 64},
+        "committed_subject_diff": [],
+        "tracked_subject_diff": [],
+        "staged_subject_paths": [],
+        "untracked_subject_paths": [],
+        "subject_comparison_statuses": [0, 0, 0, 0],
+        "node_version": "v22.0.0",
+        "npm_version": "10.0.0",
+        "platform": "test-platform",
+        "runtime_identity": {"implementation": "CPython", "version": "3.12.0"},
+        "tool_versions": {
+            "git": "git version test",
+            "node": "v22.0.0",
+            "npm": "10.0.0",
+        },
+        "environment_selectors": {
+            "platform": "test-platform",
+            "node_executable": "/closed/node",
+            "npm_executable": "/closed/npm",
+            "python_executable": "/closed/python",
+        },
+        "tool_path": node_evidence.TOOL_PATH,
+        "tool_sha256": "f" * 64,
+    }
+
+
+def node_evidence_stdout(
+    route: str,
+    head: str,
+    head_tree: str,
+    index_tree: str,
+    *,
+    seed_sha256: str | None = None,
+) -> tuple[bytes, int]:
     candidate = (
         route
         == shadow.SCENARIO_ROUTES[shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE][1]
     )
-    actions = list(shadow.NODE_FIXED_ACTIONS)
-    executed = [] if candidate else [node_action_record(action) for action in actions]
-    reused = [node_action_record(action) for action in actions] if candidate else []
+    consumers = ["consumer-a", "consumer-b"]
+    records = [node_action_record(action) for action in node_evidence.ACTION_IDS]
+    binding = node_binding(
+        head, head_tree, index_tree, seed_sha256 or node_seed_sha256()
+    )
     payload = {
-        "schema": shadow.NODE_EVIDENCE_SCHEMA,
+        "schema": node_evidence.SCHEMA,
         "route": route,
-        "head": head,
-        "index_tree": index_tree,
-        "writer_terminal": True,
-        "runtime_version": "v22.0.0",
-        "executed": executed,
-        "reused": reused,
+        "binding": binding,
+        "consumers": consumers,
+        "actions": (
+            {
+                "producer": {"kind": "executed", "records": records},
+                "consumers": [
+                    {
+                        "id": consumer,
+                        "kind": "reused",
+                        "directly_read": True,
+                        "envelope_sha256": "1" * 64,
+                        "sentinel_sha256": "2" * 64,
+                        "binding_sha256": node_evidence.sha256_json(binding),
+                        "claim_sha256": str(index + 3) * 64,
+                        "claim_index": index,
+                    }
+                    for index, consumer in enumerate(consumers)
+                ],
+            }
+            if candidate
+            else {
+                "producer": {"kind": "none"},
+                "consumers": [
+                    {"id": consumer, "kind": "executed", "records": records}
+                    for consumer in consumers
+                ],
+            }
+        ),
+        "external_batch": (
+            {
+                "kind": "external",
+                "envelope_sha256": "1" * 64,
+                "sentinel_sha256": "2" * 64,
+                "directory_mode": "0700",
+                "file_mode": "0600",
+                "claim_before_actions": True,
+                "outside_repository": True,
+                "complete": True,
+            }
+            if candidate
+            else {"kind": "none"}
+        ),
     }
-    return shadow.canonical_json_bytes(payload) + b"\n", len(executed)
+    return shadow.canonical_json_bytes(payload) + b"\n", 2 if candidate else 4
+
+
+def node_plan_sha256(route: str, _head: str, _head_tree: str, _index_tree: str) -> str:
+    return node_evidence.action_plan_sha256(route, ["consumer-a", "consumer-b"])
 
 
 def scenario_stdout(
@@ -470,6 +617,7 @@ def scenario_stdout(
     route: str,
     *,
     head: str,
+    head_tree: str,
     index_tree: str,
     ids: list[str],
     requested_value: int,
@@ -489,7 +637,7 @@ def scenario_stdout(
     }:
         return review_route_stdout(scenario, route, head)
     if scenario == shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE.value:
-        return node_evidence_stdout(route, head, index_tree)
+        return node_evidence_stdout(route, head, head_tree, index_tree)
     raise AssertionError(f"unknown fixture scenario {scenario}")
 
 
@@ -515,6 +663,7 @@ def arm(
             scenario,
             route,
             head=head,
+            head_tree=head_tree,
             index_tree=index_tree,
             ids=ids,
             requested_value=primary_value,
@@ -611,10 +760,28 @@ def envelope(
     control_route, candidate_route = EXPECTED_SCENARIO_ROUTES[scenario]
     route = {"control": control_route, "candidate": candidate_route}
     route["sha256"] = shadow.route_sha256(route["control"], route["candidate"])
+    observation_head = "a" * 40
+    observation_head_tree = "b" * 40
+    observation_index_tree = "d" * 40
     argv_sha256 = {
         "control": hashlib.sha256(b"control-argv").hexdigest(),
         "candidate": hashlib.sha256(b"candidate-argv").hexdigest(),
     }
+    if scenario == shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE.value:
+        argv_sha256 = {
+            "control": node_plan_sha256(
+                control_route,
+                observation_head,
+                observation_head_tree,
+                observation_index_tree,
+            ),
+            "candidate": node_plan_sha256(
+                candidate_route,
+                observation_head,
+                observation_head_tree,
+                observation_index_tree,
+            ),
+        }
     source_b64, source_sha256 = frozen_bytes(
         b"docs/audits/default-optimization-admission.md#OP-01"
     )
@@ -666,11 +833,8 @@ def envelope(
         shadow.ShadowScenario.EXTENDED_REVIEW_ROUTE.value: (50, 10),
         shadow.ShadowScenario.REDO_REVIEW_ROUTE.value: (50, 10),
         shadow.ShadowScenario.LATEST_REVIEW_ROUTE.value: (50, 10),
-        shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE.value: (2, 0),
+        shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE.value: (4, 2),
     }[scenario]
-    observation_head = "a" * 40
-    observation_head_tree = "b" * 40
-    observation_index_tree = "d" * 40
     cleanup: dict[str, object] = {
         "repository_writes": 0,
         "external_result": {"used": False},
@@ -1158,12 +1322,7 @@ class OptimizationShadowTests(unittest.TestCase):
         assert isinstance(node_stdout, dict)
         node_payload = json.loads(base64.b64decode(node_stdout["raw_b64"]))
         assert isinstance(node_payload, dict)
-        executed = node_payload["executed"]
-        reused = node_payload["reused"]
-        assert isinstance(executed, list)
-        assert isinstance(reused, list)
-        moved = reused.pop(0)
-        executed.append(moved)
+        node_payload["node_actions"] = 2
         node_raw = shadow.canonical_json_bytes(node_payload) + b"\n"
         node_value = node_evidence["value"]
         assert isinstance(node_value, int)
@@ -1173,9 +1332,7 @@ class OptimizationShadowTests(unittest.TestCase):
             raw=node_raw,
             primary_value=node_value,
         )
-        with self.assertRaisesRegex(
-            shadow.ShadowRefused, "does not match the code-extracted raw evidence"
-        ):
+        with self.assertRaisesRegex(shadow.ShadowRefused, "Node evidence is malformed"):
             shadow.validate_envelope(node)
 
     def test_role_requires_the_real_dispatcher_observer_even_when_raw_is_resealed(
@@ -2138,6 +2295,148 @@ class OptimizationShadowTests(unittest.TestCase):
         foreign_control["index_tree"] = "e" * 40
         with self.assertRaisesRegex(shadow.ShadowRefused, "index_tree does not match"):
             shadow.validate_envelope(foreign_index)
+
+    def test_node_plan_is_prospective_and_raw_mutations_cannot_reseal_it(self) -> None:
+        scenario = shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE.value
+        source = envelope(scenario)
+        declaration = source["declaration"]
+        observation = source["observation"]
+        assert isinstance(declaration, dict)
+        assert isinstance(observation, dict)
+        declaration_argv = declaration["argv_sha256"]
+        arms = observation["arms"]
+        assert isinstance(declaration_argv, dict)
+        assert isinstance(arms, dict)
+        control = arms["control"]
+        assert isinstance(control, dict)
+        control_result = control["result"]
+        assert isinstance(control_result, dict)
+        stdout = control_result["stdout"]
+        assert isinstance(stdout, dict)
+        raw = base64.b64decode(stdout["raw_b64"])
+        payload = json.loads(raw)
+        assert isinstance(payload, dict)
+        frozen = declaration_argv["control"]
+        assert isinstance(frozen, str)
+
+        mutations = {
+            "head": lambda value: (
+                value["binding"].update(head="9" * 40),
+                value["binding"]["writer_terminal_evidence"][0].update(
+                    final_head="9" * 40
+                ),
+            ),
+            "head_tree": lambda value: (
+                value["binding"].update(head_tree="8" * 40),
+                value["binding"]["staged_seed"].update(head_tree="8" * 40),
+            ),
+            "index_tree": lambda value: (
+                value["binding"].update(index_tree="7" * 40),
+                value["binding"]["staged_seed"].update(index_tree="7" * 40),
+            ),
+            "runtime": lambda value: value["binding"]["runtime_identity"].update(
+                version="3.14.99"
+            ),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(binding=name):
+                changed = copy.deepcopy(payload)
+                mutate(changed)
+                binding = changed["binding"]
+                assert isinstance(binding, dict)
+                extracted = node_evidence.extract_shadow_evidence(
+                    changed,
+                    route=shadow.SCENARIO_ROUTES[
+                        shadow.ShadowScenario.DETERMINISTIC_NODE_REUSE
+                    ][0],
+                    head=binding["head"],
+                    head_tree=binding["head_tree"],
+                    index_tree=binding["index_tree"],
+                    seed_sha256=node_seed_sha256(),
+                    seed_entries=node_seed_entries(),
+                )
+                self.assertEqual(extracted["argv_sha256"], frozen)
+
+        def raw_mutation(case: str) -> dict[str, object]:
+            changed_source = envelope(scenario)
+            changed_observation = changed_source["observation"]
+            assert isinstance(changed_observation, dict)
+            changed_arms = changed_observation["arms"]
+            assert isinstance(changed_arms, dict)
+            changed_control = changed_arms["control"]
+            assert isinstance(changed_control, dict)
+            changed_result = changed_control["result"]
+            assert isinstance(changed_result, dict)
+            changed_stdout = changed_result["stdout"]
+            assert isinstance(changed_stdout, dict)
+            changed_payload = json.loads(base64.b64decode(changed_stdout["raw_b64"]))
+            assert isinstance(changed_payload, dict)
+            if case == "action":
+                actions = changed_payload["actions"]
+                assert isinstance(actions, dict)
+                consumers = actions["consumers"]
+                assert isinstance(consumers, list)
+                records = consumers[0]["records"]
+                assert isinstance(records, list)
+                records[0]["argv"] = ["npm", "run", "anything"]
+            elif case == "route":
+                changed_payload["route"] = "candidate-node-reuse-v3"
+            else:
+                changed_payload["consumers"] = ["consumer-a", "consumer-z"]
+                actions = changed_payload["actions"]
+                assert isinstance(actions, dict)
+                consumers = actions["consumers"]
+                assert isinstance(consumers, list)
+                consumers[1]["id"] = "consumer-z"
+            changed_raw = shadow.canonical_json_bytes(changed_payload) + b"\n"
+            replace_arm_raw(
+                changed_control,
+                scenario=scenario,
+                raw=changed_raw,
+                primary_value=4,
+            )
+            return changed_source
+
+        for case, expected in (
+            ("action", "Node evidence is malformed"),
+            ("route", "Node evidence is malformed"),
+            ("consumer", "action-plan argv hash"),
+        ):
+            with (
+                self.subTest(raw=case),
+                self.assertRaisesRegex(shadow.ShadowRefused, expected),
+            ):
+                shadow.validate_envelope(raw_mutation(case))
+
+        bad_seed = envelope(scenario)
+        bad_observation = bad_seed["observation"]
+        assert isinstance(bad_observation, dict)
+        bad_arms = bad_observation["arms"]
+        assert isinstance(bad_arms, dict)
+        bad_control = bad_arms["control"]
+        assert isinstance(bad_control, dict)
+        bad_result = bad_control["result"]
+        assert isinstance(bad_result, dict)
+        bad_stdout = bad_result["stdout"]
+        assert isinstance(bad_stdout, dict)
+        bad_payload = json.loads(base64.b64decode(bad_stdout["raw_b64"]))
+        assert isinstance(bad_payload, dict)
+        bad_binding = bad_payload["binding"]
+        assert isinstance(bad_binding, dict)
+        bad_staged_seed = bad_binding["staged_seed"]
+        assert isinstance(bad_staged_seed, dict)
+        bad_entries = bad_staged_seed["entries"]
+        assert isinstance(bad_entries, list)
+        bad_entries[0]["expected_base_sha256"] = "f" * 64
+        bad_raw = shadow.canonical_json_bytes(bad_payload) + b"\n"
+        replace_arm_raw(
+            bad_control,
+            scenario=scenario,
+            raw=bad_raw,
+            primary_value=4,
+        )
+        with self.assertRaisesRegex(shadow.ShadowRefused, "declared B0 seed"):
+            shadow.validate_envelope(bad_seed)
 
     def test_cost_availability_and_fresh_private_sink_are_mandatory(self) -> None:
         measured_tokens = envelope()

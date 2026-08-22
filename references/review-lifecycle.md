@@ -411,6 +411,32 @@ ordered set with unabridged stdout/stderr, zero exits, and start/end bounds. Any
 wrong runtime/checkout, partial log, nonzero, digest failure, or missing/mismatch reruns both
 deterministic commands. This never carries Python or a report-staged reader.
 
+The default remains ordinary `full-node-execution-v2`. A prospective-only
+`candidate-node-reuse-v3` observation uses `tools/node_gate_evidence.py`, never a shell or a
+caller-supplied command: it permits only `npm run format:check` then `npm run lint`. After protected
+admission has supplied terminal-writer evidence, one evidence-only producer and exactly two sorted
+named consumers run serially in the same checkout under one distinct `verdict_owner`. The tool binds
+that supplied evidence; the fresh protected verifier independently proves workers terminal. A B0
+seed request binds one exact non-empty staged path set/index plus matching staged and worktree bytes;
+an absent, mismatched, or extra staged path refuses before Node. This is the candidate's one closed
+exception to the preceding empty staged comparison, never permission for general dirty state. The tool creates one
+outside-repository mode-0700 batch, an O_EXCL mode-0600 sentinel, one mode-0600 envelope, and two
+ordered mode-0600 consumer claims. It recomputes the binding immediately before each fixed action,
+before sealing complete, and before emitting reuse; a changed binding discards the candidate evidence
+and runs the ordinary fixed pair. The protected coordinator's exclusive serialized-checkout admission
+is the atomicity boundary: this ephemeral batch serializes this tool only and cannot lock arbitrary
+external writers. Node setup/audit/test commands, Python, report readers, and probes remain
+independent and always follow their own rules.
+
+For `deterministic-node-reuse-v3`, `tools/optimization_shadow.py` accepts only the closed
+`node-gate-evidence-v3` raw receipt. It derives exactly four control actions or two candidate
+actions from the fixed argv records and the two ordered claims. Its canonical full action-plan argv
+hash is prospective only — closed route, fixed argv, the two predeclared consumers, and batch protocol,
+never HEAD/tree/index/runtime/output — while the observed binding fingerprint separately retains and
+compares the actual staged set/index. It requires equal output and binding fingerprints across arms,
+and refuses a caller counter or the old slim receipt shape. The batch creates no repository artifact
+and cleanup refuses an unknown or partly consumed batch.
+
 To derive all still-open work without writing state:
 
 ```bash

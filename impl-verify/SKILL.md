@@ -156,9 +156,11 @@ only one half can be written, write neither and say so.
 
 ### Whole-block evidence reuse
 
-If offered pre-report evidence, apply
-`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`. Recompute all
-fields; defects rerun it. Economy never owns verdict; protected meaning, probes, and report gate rerun.
+Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; recompute fields;
+defects rerun. Economy owns no verdict; checks rerun.
+
+Node: `references/review-lifecycle.md` → `### Node gate carry-forward`; only
+`tools/node_gate_evidence.py`.
 
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not

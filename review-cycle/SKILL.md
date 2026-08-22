@@ -152,7 +152,8 @@ stages only its own report and independently runs its report-staged Markdown-rea
 
 For Node, apply `references/review-lifecycle.md` → `### Node gate carry-forward`: carry the prior
 deterministic-local-command results only when that section admits them. Its live/setup,
-audit-policy, and runtime-sensitive commands always rerun. Python remains governed by the
+audit-policy, and runtime-sensitive commands always rerun. Full stays default; only
+`tools/node_gate_evidence.py` may supply prospective candidate. Python remains governed by the
 whole-tree rule above.
 
 ### `capability` — reference-backed change to a standard delivery entry

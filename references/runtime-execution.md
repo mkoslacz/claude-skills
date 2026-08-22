@@ -124,7 +124,13 @@ For the other scenarios it likewise reads a producer-owned raw stream, not a gen
 gate uses `split_executed_gate_observer_output` and binds its exact GateIds/launched exit prefix;
 compact transport validates the canonical context-packet manifest and its byte arithmetic; grouping
 validates canonical `probe_runner --json` selection, hash, counters, and economics; and Node accepts
-only the closed future `node-gate-evidence-v3` schema. Every review route (extended, redo, and latest)
+only the closed `node-gate-evidence-v3` receipt: its parser derives exactly four fixed control
+actions or two candidate actions, requires the canonical full action-plan argv hash plus equal
+output/binding fingerprints, and refuses caller counters or the old slim shape. Its frozen argv hash
+is prospective only (closed route/fixed argv/two consumer IDs/batch protocol); raw binding separately
+retains the actual seeded paths/index and matching worktree bytes, and the fresh verifier proves
+terminal workers rather than trusting the tool's supplied-writer claim. Every review route
+(extended, redo, and latest)
 requires separate canonical full-arm and candidate-arm all-in accounting receipts from the same
 declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs,
 per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound before

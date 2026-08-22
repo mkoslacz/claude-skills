@@ -5305,6 +5305,7 @@ class ReMeasurementScopeGuardTests(unittest.TestCase):
 
 
 WHOLE_REUSE_HEADING = "## Whole-block evidence reuse"
+IMPL_VERIFY_NODE_REUSE_HEADING = "### Whole-block evidence reuse"
 VERIFICATION_GATE_REUSE_HEADING = "### Verification gate reuse"
 VERIFICATION_DISPATCH_HEADING = "### Verification workspace dispatch"
 NODE_GATE_HEADING = "### Node gate carry-forward"
@@ -5380,6 +5381,37 @@ NODE_POLICY_VALIDATION_UNIT = (
     "reruns both deterministic commands. This never carries Python or a report-staged "
     "reader."
 )
+NODE_CANDIDATE_TOOL_UNIT = (
+    "The default remains ordinary `full-node-execution-v2`. A prospective-only "
+    "`candidate-node-reuse-v3` observation uses `tools/node_gate_evidence.py`, never a shell "
+    "or a caller-supplied command: it permits only `npm run format:check` then `npm run lint`. "
+    "After protected admission has supplied terminal-writer evidence, one evidence-only producer "
+    "and exactly two sorted named consumers run serially in the same checkout under one distinct "
+    "`verdict_owner`. The tool binds that supplied evidence; the fresh protected verifier "
+    "independently proves workers terminal. A B0 seed request binds one exact non-empty staged path "
+    "set/index plus matching staged and worktree bytes; an absent, mismatched, or extra staged path "
+    "refuses before Node. This is the candidate's one closed exception to the preceding empty staged "
+    "comparison, never permission for general dirty state. The tool creates one outside-repository "
+    "mode-0700 batch, an O_EXCL "
+    "mode-0600 sentinel, one mode-0600 envelope, and two ordered mode-0600 consumer claims. It "
+    "recomputes the binding immediately before each fixed action, before sealing complete, and before "
+    "emitting reuse; a changed binding discards the candidate evidence and runs the ordinary fixed "
+    "pair. The protected coordinator's exclusive serialized-checkout admission is the atomicity "
+    "boundary: this ephemeral batch serializes this tool only and cannot lock arbitrary external "
+    "writers. Node setup/audit/test commands, Python, report readers, and probes remain independent "
+    "and always follow their own rules."
+)
+NODE_CANDIDATE_RAW_UNIT = (
+    "For `deterministic-node-reuse-v3`, `tools/optimization_shadow.py` accepts only the closed "
+    "`node-gate-evidence-v3` raw receipt. It derives exactly four control actions or two candidate "
+    "actions from the fixed argv records and the two ordered claims. Its canonical full action-plan "
+    "argv hash is prospective only — closed route, fixed argv, the two predeclared consumers, and "
+    "batch protocol, never HEAD/tree/index/runtime/output — while the observed binding fingerprint "
+    "separately retains and compares the actual staged set/index. It requires equal output and "
+    "binding fingerprints across arms, and refuses a caller counter or the old slim receipt shape. "
+    "The batch creates no repository artifact and cleanup refuses an unknown or partly consumed "
+    "batch."
+)
 NODE_POLICY_OWNED_UNITS = (
     NODE_POLICY_SUBJECT_UNIT,
     NODE_POLICY_INSTRUCTION,
@@ -5387,21 +5419,28 @@ NODE_POLICY_OWNED_UNITS = (
     NODE_POLICY_EVIDENCE_INTRO_UNIT,
     NODE_POLICY_SCHEMA_UNIT,
     NODE_POLICY_VALIDATION_UNIT,
+    NODE_CANDIDATE_TOOL_UNIT,
+    NODE_CANDIDATE_RAW_UNIT,
 )
 NODE_ACTOR_INSTRUCTIONS = {
     "### Final check": (
         f"For Node, apply {NODE_POLICY_CITATION}: always rerun its live/setup, "
         "audit-policy, and runtime-sensitive commands; only admitted deterministic "
-        "local results carry. Python remains a current whole-tree measurement, and "
-        "report-staged readers remain per report."
+        "local results carry. The full route remains default; a prospective candidate uses only "
+        "the code-owned `tools/node_gate_evidence.py` contract. Python remains a current whole-tree "
+        "measurement, and report-staged readers remain per report."
     ),
     VERIFICATION_GATE_REUSE_HEADING: (
         f"For Node, apply {NODE_POLICY_CITATION}: carry the prior "
         "deterministic-local-command results only when that section admits them. Its "
-        "live/setup, audit-policy, and runtime-sensitive commands always rerun. Python "
+        "live/setup, audit-policy, and runtime-sensitive commands always rerun. Full stays "
+        "default; only `tools/node_gate_evidence.py` may supply prospective candidate. Python "
         "remains governed by the whole-tree rule above."
     ),
 }
+NODE_IMPL_VERIFY_INSTRUCTION = (
+    f"Node: {NODE_POLICY_CITATION}; only `tools/node_gate_evidence.py`."
+)
 NODE_GATE_SUBJECT = re.compile(
     r"\b(?:node\s+gate|live\s+commands?|commands?(?:\s+above)?|checks?|audit|coverage)\b",
     re.IGNORECASE,
@@ -6578,10 +6617,17 @@ class NodeGateCarryForwardTests(unittest.TestCase):
 
     def test_delivery_actors_apply_the_live_deterministic_split(self) -> None:
         expectations = {
-            "start-impl": ("always rerun", "only admitted deterministic local results"),
+            "start-impl": (
+                "always rerun",
+                "only admitted deterministic local results",
+                "full route remains default",
+                "tools/node_gate_evidence.py",
+            ),
             "review-cycle": (
                 "deterministic-local-command results only",
                 "runtime-sensitive commands always rerun",
+                "Full stays default",
+                "tools/node_gate_evidence.py",
             ),
         }
         for skill, fragments in expectations.items():
@@ -6598,6 +6644,16 @@ class NodeGateCarryForwardTests(unittest.TestCase):
                 for fragment in fragments:
                     self.assertIn(fragment, text)
                 self.assertIn("Python remains", text)
+
+    def test_impl_verify_has_one_concise_node_policy_pointer(self) -> None:
+        raw = read(skill_files()["impl-verify"])
+        section = markdown_subsection(raw, IMPL_VERIFY_NODE_REUSE_HEADING)
+        pointers = tuple(
+            paragraph
+            for paragraph in normalized_paragraphs(section)
+            if NODE_POLICY_CITATION in paragraph
+        )
+        self.assertEqual(pointers, (NODE_IMPL_VERIFY_INSTRUCTION,))
 
     def test_external_repository_reader_is_derived_and_singular(self) -> None:
         readers = []

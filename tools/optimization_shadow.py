@@ -108,8 +108,21 @@ def _load_dispatch_splitter() -> Callable[[str], tuple[str, _ExecutedGateTranscr
     return cast(Callable[[str], tuple[str, _ExecutedGateTranscript]], splitter)
 
 
+def _load_node_shadow_extractor() -> Callable[..., Mapping[str, object]]:
+    """Load the fixed Node producer's raw-receipt parser without running Node."""
+
+    module = _load_project_module(
+        "tools/node_gate_evidence.py", "_optimization_shadow_node_gate_evidence"
+    )
+    extractor = getattr(module, "extract_shadow_evidence", None)
+    if not callable(extractor):
+        raise RuntimeError("canonical Node shadow extractor is unavailable")
+    return cast(Callable[..., Mapping[str, object]], extractor)
+
+
 split_optimization_observer_output = _load_guard_splitter()
 split_executed_gate_observer_output = _load_dispatch_splitter()
+extract_node_shadow_evidence = _load_node_shadow_extractor()
 
 
 SCHEMA = "optimization-shadow-v3"
@@ -246,13 +259,6 @@ REVIEW_CONSUMERS = MappingProxyType(
     }
 )
 GROUPING_SELECTION_SCHEMA_VERSION = 1
-NODE_EVIDENCE_SCHEMA = "node-gate-evidence-v3"
-NODE_FIXED_ACTIONS = MappingProxyType(
-    {
-        "format-check": ("npm", "run", "format:check"),
-        "lint": ("npm", "run", "lint"),
-    }
-)
 COUNTER_KEYS = (
     "installs",
     "builds",
@@ -1565,95 +1571,44 @@ def _extract_review_route_bytes(
     return total, delivery_input_sha, source_inventory_sha
 
 
-def _node_action_sha256(action: str) -> str:
-    return hashlib.sha256(
-        canonical_json_bytes(list(NODE_FIXED_ACTIONS[action]))
-    ).hexdigest()
-
-
-def _validate_node_action_list(value: object, label: str) -> list[str]:
-    records = value
-    if type(records) is not list:
-        raise ShadowRefused(f"{label} must be a JSON list")
-    ids: list[str] = []
-    for index, raw_record in enumerate(records):
-        record = _object(
-            raw_record,
-            f"{label}[{index}]",
-            ("id", "argv_sha256", "exit_code", "stdout_sha256", "stderr_sha256"),
-        )
-        action = _string(record["id"], f"{label}[{index}].id")
-        if action not in NODE_FIXED_ACTIONS or action in ids:
-            raise ShadowRefused(
-                f"{label}[{index}].id is not a closed unique Node action"
-            )
-        if _sha(
-            record["argv_sha256"], f"{label}[{index}].argv_sha256"
-        ) != _node_action_sha256(action):
-            raise ShadowRefused(
-                f"{label}[{index}].argv_sha256 does not bind fixed Node argv"
-            )
-        if record["exit_code"] != 0:
-            raise ShadowRefused(f"{label}[{index}].exit_code must be zero")
-        _sha(record["stdout_sha256"], f"{label}[{index}].stdout_sha256")
-        _sha(record["stderr_sha256"], f"{label}[{index}].stderr_sha256")
-        ids.append(action)
-    return ids
-
-
 def _extract_node_actions(
-    result: Mapping[str, object], route: str, head: str, index_tree: str, label: str
-) -> int:
-    """Read the fixed future ``node_gate_evidence.py`` stdout schema only."""
+    result: Mapping[str, object],
+    route: str,
+    head: str,
+    head_tree: str,
+    index_tree: str,
+    seed_sha256: str,
+    seed_entries: object,
+    label: str,
+) -> tuple[int, tuple[str, str, str]]:
+    """Read the one closed 4→2 Node receipt through its code-owned parser."""
 
     raw, _ = _result_stdout_raw(result, label)
     payload = _canonical_stdout_json(raw, label)
-    if set(payload) != {
-        "schema",
-        "route",
-        "head",
-        "index_tree",
-        "writer_terminal",
-        "runtime_version",
-        "executed",
-        "reused",
-    }:
-        raise ShadowRefused(f"{label}.result.stdout is not closed Node evidence")
-    if (
-        payload["schema"] != NODE_EVIDENCE_SCHEMA
-        or payload["route"] != route
-        or payload["head"] != head
-        or payload["index_tree"] != index_tree
-        or _strict_boolean(
-            payload["writer_terminal"], f"{label}.result.stdout.writer_terminal"
+    try:
+        extracted = extract_node_shadow_evidence(
+            payload,
+            route=route,
+            head=head,
+            head_tree=head_tree,
+            index_tree=index_tree,
+            seed_sha256=seed_sha256,
+            seed_entries=seed_entries,
         )
-        is not True
-    ):
+    except Exception as error:
         raise ShadowRefused(
-            f"{label}.result.stdout Node evidence bindings are malformed"
-        )
-    _string(payload["runtime_version"], f"{label}.result.stdout.runtime_version")
-    executed = _validate_node_action_list(
-        payload["executed"], f"{label}.result.stdout.executed"
+            f"{label}.result.stdout Node evidence is malformed: {error}"
+        ) from error
+    data = _object(
+        extracted,
+        f"{label}.result.stdout Node extraction",
+        ("node_actions", "binding_sha256", "output_sha256", "argv_sha256"),
     )
-    reused = _validate_node_action_list(
-        payload["reused"], f"{label}.result.stdout.reused"
-    )
-    if set(executed) & set(reused) or set(executed) | set(reused) != set(
-        NODE_FIXED_ACTIONS
-    ):
-        raise ShadowRefused(f"{label}.result.stdout Node action coverage is malformed")
-    expected = list(NODE_FIXED_ACTIONS)
-    if executed != [action for action in expected if action in executed] or reused != [
-        action for action in expected if action in reused
-    ]:
-        raise ShadowRefused(f"{label}.result.stdout Node action order is malformed")
-    candidate = route == SCENARIO_ROUTES[ShadowScenario.DETERMINISTIC_NODE_REUSE][1]
-    if (not candidate and (executed != expected or reused)) or (
-        candidate and not reused
-    ):
-        raise ShadowRefused(f"{label}.result.stdout Node route does not bind reuse")
-    return len(executed)
+    actions = _integer(data["node_actions"], f"{label}.result.stdout.node_actions")
+    binding = _sha(data["binding_sha256"], f"{label}.result.stdout.binding_sha256")
+    output = _sha(data["output_sha256"], f"{label}.result.stdout.output_sha256")
+    argv = _sha(data["argv_sha256"], f"{label}.result.stdout.argv_sha256")
+    return actions, (binding, output, argv)
 
 
 def _extract_primary_value(
@@ -1662,27 +1617,42 @@ def _extract_primary_value(
     gates: Mapping[str, object],
     route: str,
     head: str,
+    head_tree: str,
     index_tree: str,
+    seed_sha256: str,
+    seed_entries: object | None,
     label: str,
-) -> tuple[int, str | None, tuple[str, str] | None]:
+) -> tuple[int, str | None, tuple[str, str] | None, tuple[str, str, str] | None]:
     """Dispatch only to the closed producer parser for the selected scenario."""
 
     if scenario is ShadowScenario.MEMOIZED_READER:
         value, ordinary = _extract_memo_parser_calls(result, label)
-        return value, ordinary, None
+        return value, ordinary, None, None
     if scenario is ShadowScenario.EXECUTED_ROLE_GATE:
-        return _extract_role_gate_actions(result, gates, label), None, None
+        return _extract_role_gate_actions(result, gates, label), None, None, None
     if scenario is ShadowScenario.COMPACT_TRANSPORT:
-        return _extract_transport_bytes(result, route, head, label), None, None
+        return _extract_transport_bytes(result, route, head, label), None, None, None
     if scenario is ShadowScenario.GROUPED_PROBES:
-        return _extract_grouped_probe_actions(result, route, label), None, None
+        return _extract_grouped_probe_actions(result, route, label), None, None, None
     if scenario in REVIEW_CONSUMERS:
         value, delivery_input_sha, source_inventory_sha = _extract_review_route_bytes(
             result, scenario, route, head, label
         )
-        return value, None, (delivery_input_sha, source_inventory_sha)
+        return value, None, (delivery_input_sha, source_inventory_sha), None
     if scenario is ShadowScenario.DETERMINISTIC_NODE_REUSE:
-        return _extract_node_actions(result, route, head, index_tree, label), None, None
+        if seed_entries is None:
+            raise ShadowRefused(f"{label}.Node seed declaration is malformed")
+        value, node_bindings = _extract_node_actions(
+            result,
+            route,
+            head,
+            head_tree,
+            index_tree,
+            seed_sha256,
+            seed_entries,
+            label,
+        )
+        return value, None, None, node_bindings
     raise ShadowRefused(f"{label} has no closed raw-evidence extractor")
 
 
@@ -1697,6 +1667,7 @@ def _validate_arm(
     head_tree: str,
     index_tree: str,
     seed_sha256: str,
+    seed_entries: object | None,
     argv_sha256: str,
     primary_metric: Mapping[str, object],
 ) -> dict[str, object]:
@@ -1751,13 +1722,21 @@ def _validate_arm(
     if ended < started:
         raise ShadowRefused(f"{label}.ended_monotonic_ns precedes its start")
     result = _validate_result(arm["result"], f"{label}.result")
-    extracted_value, memo_ordinary, review_receipt_bindings = _extract_primary_value(
+    (
+        extracted_value,
+        memo_ordinary,
+        review_receipt_bindings,
+        node_receipt_bindings,
+    ) = _extract_primary_value(
         scenario,
         result,
         gates,
         route,
         head,
+        head_tree,
         index_tree,
+        seed_sha256,
+        seed_entries,
         label,
     )
     _raw_stdout, raw_stdout_sha = _result_stdout_raw(result, label)
@@ -1811,6 +1790,18 @@ def _validate_arm(
         validated["_review_source_inventory_sha256"] = source_inventory_sha
     elif review_receipt_bindings is not None:
         raise ShadowRefused(f"{label}.unexpected review delivery input binding")
+    if scenario is ShadowScenario.DETERMINISTIC_NODE_REUSE:
+        if node_receipt_bindings is None:
+            raise ShadowRefused(f"{label}.Node raw-evidence extractor is malformed")
+        binding_sha, output_sha, plan_argv_sha = node_receipt_bindings
+        if plan_argv_sha != argv_digest:
+            raise ShadowRefused(
+                f"{label}.Node action-plan argv hash does not match its declaration"
+            )
+        validated["_node_binding_sha256"] = binding_sha
+        validated["_node_output_sha256"] = output_sha
+    elif node_receipt_bindings is not None:
+        raise ShadowRefused(f"{label}.unexpected Node raw-evidence binding")
     return validated
 
 
@@ -2014,6 +2005,13 @@ def _validate_observation(
             "observation.index_tree must bind the staged seed, not the clean head_tree"
         )
     seed_sha256 = _sha(observation["seed_sha256"], "observation.seed_sha256")
+    declaration_seed_b64 = declaration["seed_b64"]
+    if type(declaration_seed_b64) is not str:
+        raise ShadowRefused("declaration seed binding is malformed")
+    seed_manifest = _validate_seed_manifest(
+        _base64_bytes(declaration_seed_b64, "declaration.seed_b64")
+    )
+    seed_entries = seed_manifest["entries"]
     if (
         _strict_boolean(
             observation["base_clean_before_seed"],
@@ -2068,6 +2066,7 @@ def _validate_observation(
         head_tree=head_tree,
         index_tree=index_tree,
         seed_sha256=seed_sha256,
+        seed_entries=seed_entries,
         argv_sha256=control_argv,
         primary_metric=primary_metric,
     )
@@ -2081,6 +2080,7 @@ def _validate_observation(
         head_tree=head_tree,
         index_tree=index_tree,
         seed_sha256=seed_sha256,
+        seed_entries=seed_entries,
         argv_sha256=candidate_argv,
         primary_metric=primary_metric,
     )
@@ -2107,6 +2107,25 @@ def _validate_observation(
             raise ShadowRefused(
                 "control and candidate review receipts do not bind the same source inventory"
             )
+    if scenario is ShadowScenario.DETERMINISTIC_NODE_REUSE:
+        control_node_binding = control.pop("_node_binding_sha256", None)
+        candidate_node_binding = candidate.pop("_node_binding_sha256", None)
+        control_node_output = control.pop("_node_output_sha256", None)
+        candidate_node_output = candidate.pop("_node_output_sha256", None)
+        if (
+            type(control_node_binding) is not str
+            or type(candidate_node_binding) is not str
+            or control_node_binding != candidate_node_binding
+        ):
+            raise ShadowRefused(
+                "control and candidate Node receipts do not bind the same checkout/runtime facts"
+            )
+        if (
+            type(control_node_output) is not str
+            or type(candidate_node_output) is not str
+            or control_node_output != candidate_node_output
+        ):
+            raise ShadowRefused("control and candidate Node action output facts differ")
     control_end = control["ended_monotonic_ns"]
     candidate_start = candidate["started_monotonic_ns"]
     if type(control_end) is not int or type(candidate_start) is not int:
