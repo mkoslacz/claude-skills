@@ -438,37 +438,37 @@ B2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
 # static component map makes a renamed/moved file fail; the rationale test rejects a
 # fabricated trim claim, and the live check below catches later path growth.
 B5_CONTEXT_REMEASUREMENT_LABEL = (
-    "B5 deterministic Node candidate remeasurement (frozen B6 plus generic B0 "
-    "inventory WIP atop fac1d02)"
+    "B5 final deterministic-Node/direct-admission remeasurement (frozen parser-and-"
+    "documentation-hardening worktree atop 04fe5e8)"
 )
 
 B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 115_000,
         "previous_measured_max_bytes": 111_914,
-        "current_measured_max_bytes": 135_908,
-        "delta_bytes": 23_994,
+        "current_measured_max_bytes": 139_252,
+        "delta_bytes": 27_338,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 2_729,
             "references/review-areas.md": 1_954,
             "references/review-lifecycle.md": 2_989,
-            "references/runtime-execution.md": 16_322,
+            "references/runtime-execution.md": 19_666,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 128_000,
         "previous_measured_max_bytes": 123_375,
-        "current_measured_max_bytes": 145_835,
-        "delta_bytes": 22_460,
+        "current_measured_max_bytes": 149_190,
+        "delta_bytes": 25_815,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-guide",
         "current_measured_max_skill": "impl-verify",
         "component_deltas": {
-            "impl-verify/SKILL.md": 31,
+            "impl-verify/SKILL.md": 42,
             "references/protected-delivery-evidence.md newly mandatory": 3_415,
             "references/review-lifecycle.md": 2_989,
-            "references/runtime-execution.md": 16_322,
+            "references/runtime-execution.md": 19_666,
             "the delivery maximum changing hands from impl-guide to impl-verify": -297,
         },
     },

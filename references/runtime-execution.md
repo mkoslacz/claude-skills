@@ -357,6 +357,71 @@ verdict owner. Missing/stale capability, freshness, independence, checkout, writ
 envelope evidence is `BLOCKED`, never abstention or degradation; unavailable observables are legal
 only after admission. This derives no store, registry, sidecar, or cache.
 
+### Direct protected-admission record
+
+A direct protected admission retains one complete **Markdown** record in the verification report's
+exact `## Protected independent admission` section; it is not a sidecar, cache, registry, or an
+inferred session property:
+
+```text
+schema = direct-protected-admission-v1
+verifier_resolved_model
+verifier_resolved_effort
+admission_started_at
+direct_launch_receipt = {accepted_effort, accepted_model, admitted_writer_owners, execution_owner, expected_base, issued_at, no_history_run_id, verdict_owner}
+admitted_writer_rows = [{owner, terminal_state, final_head, joined_at, workspace_closeout}, ...]
+```
+
+That section contains exactly one lower-case `json` fence holding one canonical compact object:
+duplicate keys, another fence, or prose substituted for a field is `BLOCKED`. Its sorted top-level
+keys are `admission_started_at`, `admitted_writer_rows`, `direct_launch_receipt`, `schema`,
+`verifier_resolved_effort`, and `verifier_resolved_model`; `schema` is exactly
+`direct-protected-admission-v1`. The receipt's sorted keys are `accepted_effort`, `accepted_model`,
+`admitted_writer_owners`, `execution_owner`, `expected_base`, `issued_at`, `no_history_run_id`, and
+`verdict_owner`; each writer row's sorted keys are `final_head`, `joined_at`, `owner`,
+`terminal_state`, and `workspace_closeout`.
+
+`direct_launch_receipt` is the verbatim code-owned receipt of the direct launch, not report prose or
+an implementation report. It supplements, never narrows or replaces, the existing complete
+`mechanical_launch_envelope`. Its `accepted_model` and `accepted_effort` equal the separate
+verifier fields; its nonempty `admitted_writer_owners` is the sorted, duplicate-free complete set of
+launched implementation/evidence writers. `admitted_writer_rows` are sorted uniquely by `owner` and
+their owner set equals that receipt set exactly: no missing, extra, duplicate, or shared row can
+stand in for another writer, and no writer may be the execution or verdict owner. `expected_base`
+and every `final_head` are full lowercase 40-character commit SHAs; every row has terminal state
+`complete` or `blocked`, `final_head` equals the receipt `expected_base` and the verifier's admitted
+HEAD, an RFC 3339 `joined_at` strictly before `admission_started_at`, and clean
+`workspace_closeout`.
+
+The existing `Protected admission` line carries exactly one parseable, backticked value for each of
+`resolved_model`, `resolved_effort`, `expected_base`, `no_history_run_id`, `execution_owner`, and
+`verdict_owner`. Those six values exactly equal the direct record/current complete envelope; its
+code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`. A prior or copied receipt is
+not reusable.
+
+Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
+retain its launch receipt. A configuration default, inherited session setting, implementation rung,
+or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
+model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before
+semantic verification; it does not infer or degrade the missing value.
+
+A later R2 verifier cites immutable R1 B0 only as prior evidence; it never copies, re-seals, or
+treats it as its direct-admission record.
+
+### Pre-admission blocked disposition
+
+Before semantics, unavailable direct facts permit only:
+
+```markdown
+- **Protected admission:** `pre-admission-blocked-v1`
+```
+
+No direct section/JSON; real 40-hex `Commit`. Only nonempty `Card verification` table, empty
+`Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome/Handoff State:
+`blocked`; Evidence is `Admission facts unavailable.`; samples use one canonical no-measurement
+row/card. No other heading/prose, `IV-nn`, nonempty `Findings`, expected effect, or semantic verdict.
+Unmarked reports use direct record above.
+
 Closing redo's pre-freeze semantic tuple contains only the current tree and review checklist; any
 prior-audit path/content blocks until fresh findings freeze. Later comparison is a distinct
 post-freeze input, never smuggled into the fresh review launch.
@@ -575,24 +640,16 @@ setup/commit rule:
 >    so this is what keeps the commit reachable.
 > 4. Report the hash under `Commit:`. Never report a hash while `git status` is dirty.
 
-Recovery order when an agent finishes, times out, or crashes:
+On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
+a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then directory; otherwise
+declare loss/reimplement.
 
-1. `git tag -l "impl-save/*"` — survives cleanup, most reliable.
-2. The reported hash — `git cat-file -t <hash>`.
-3. The agent's worktree branch — `git log <branch> --oneline`, salvage what is there.
-4. The worktree directory — copy changed files out while it still exists.
-5. Nothing found → declare the loss immediately and re-implement; do not wait for the merge phase.
+Merge with `git cherry-pick impl-save/A` (or hash); resolve conflicts in card scope before the next
+merge. After the wave run the full suite, commit `chore: merge guide-execution-wave {N} [{card IDs}]`,
+then delete tags. Before the next wave, sweep leftover tags: confirm each is merged or superseded,
+then delete it. Report loss promptly with agent, workstream, cards, recovery, and wasted duration.
 
-Merge with `git cherry-pick impl-save/A` (or the raw hash). On conflict: prefer the agent's version
-inside its own card scope, reconcile shared files by hand, resolve architectural disagreements before
-merging the next agent. After the guide execution wave, run the full suite, commit
-`chore: merge guide-execution-wave {N} [{card IDs}]`, then delete the `impl-save/*` tags. The wave
-commit is mandatory before the next guide execution wave starts. A wave that dies before its cleanup leaves tags behind:
-sweep any leftover `impl-save/*` tags at the start of the next guide execution wave — confirm each tagged commit
-is merged or superseded, then delete it — before creating new ones.
-
-Report a lost worktree prominently and immediately — agent id, workstream, cards, what it reported
-doing, the recovery attempted, and the wasted duration — rather than burying it in a summary.
+Never wait for the merge phase. The wave commit remains mandatory before the next guide execution wave starts.
 
 ## Shared working directory
 

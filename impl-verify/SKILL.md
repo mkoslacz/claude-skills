@@ -30,7 +30,7 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
-Check every guide card and the holistic audit.
+Check every guide card and the holistic audit after admission.
 
 ## FRESH SESSION REQUIREMENT
 
@@ -43,21 +43,21 @@ Before reading implementation meaning, report `references/runtime-execution.md` 
 ## MUTATION-PROBE WORKSPACE
 
 Use the sole generic managed-probe CLI. Resolve `<resolved-toolkit>` from the real active installed
-skill path, not the target repository or current directory. First establish that all implementation
-owners are terminal, then give this fresh verifier one unique `verifier:<identity>` for its serial
-spec batch at the exact 40-character target commit; specs and overlays are target-relative:
+skill path, not the target repository/current directory. First establish that all implementation owners
+are terminal, then give this fresh verifier one unique `verifier:<identity>` for its serial spec batch at the
+exact 40-character target commit; specs and overlays are target-relative:
 
 ```text
 python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
 ```
 
-Retain JSON admission, result, and exact owner-local closeout evidence. After that closeout, prove
-source status, tracked/untracked bytes, index, local/shared Git configuration, refs, and Git
-administration unchanged; then repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative estimate/method, observed pre/post bytes, live
-owner concurrency, any refusal, closeout, source integrity, and the final audit. Never fall back to
-source execution, another checkout route, or a private object store. Follow
-`references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary. That boundary is
-macOS-only; on another host the route refuses before allocation, and the card records that refusal.
+Retain JSON admission, result, and exact owner-local closeout evidence. After closeout prove source
+status, tracked/untracked bytes, index, local/shared Git configuration, refs, and Git administration
+unchanged; repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative
+estimate/method, observed pre/post bytes, live owner concurrency, refusal, closeout, source integrity,
+and final audit. Never fall back to source execution, another checkout route, or a private object
+store. Follow `references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary:
+macOS-only; otherwise refuse before allocation and record that refusal.
 
 ## INVOCATION CONTRACT
 
@@ -99,16 +99,12 @@ operator gate and produces `blocked`, never a best-effort verification.
 
 ## INPUT
 
-Input is fail-closed; there is no omitted-path mode and no automatic selection:
-
-- require both exact command arguments from the grammar above; and
-- reject a missing path, discovery syntax, multiple candidates, pre-5.0 lineage that needs guessing,
-  or any guide/report pair that fails the validation checks.
-
-Load only the source reports and implementation report linked from those exact inputs. A
-re-measurement always names the same original guide; it is how a `partial`, `failed`, or `blocked`
-card repaired by a later implementation report can converge, never a request to discover or create
-a replacement guide.
+Input is fail-closed; there is no omitted-path mode and no automatic selection. Require both exact
+grammar arguments; reject a missing path, discovery syntax, multiple candidates, pre-5.0 lineage
+that needs guessing, or a guide/report pair that fails validation. Load only source reports and the
+implementation report linked from those exact inputs. A re-measurement names the same original guide:
+a `partial`, `failed`, or `blocked` card repaired later can converge, never discover/create a
+replacement guide.
 
 ## PROCEDURE
 
@@ -120,14 +116,9 @@ a replacement guide.
 4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a missing file is a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`; focus on `feedback` (verification preferences and known deviations).
 
-**Re-measurement of an original guide, a second time, is a first-class mode.** When the argument
-names an already-verified guide and a prior `partial` card is believed repaired, re-run this
-procedure against that **original** guide and re-measure the card's DoD against the current tree —
-not an error, and no request for a different guide. Write a new minute-stamped report per
-`## REPORT FORMAT`; never edit or overwrite the earlier one, and never write a
-`## Finding decisions` row — `discharged` does not authorise a card that can still converge. Still
-`partial` after re-measurement says so in the new report; a second `partial` is not licence for a
-third attempt.
+**Re-measurement uses the original guide.** Re-run its current DoD when a dirty card was repaired;
+write a new minute-stamped report, never edit an earlier one or create `## Finding decisions`. A
+still-`partial` card stays partial.
 
 **Scope of the pass — this is what resolves Step 2's "EVERY" for this mode.** A re-measurement
 pass does not repeat Step 2's per-card walk for every card in the guide; that reading is this
@@ -136,7 +127,7 @@ guide in which six of seven cards were already `verified`). Re-measure a card wh
 `verified` in the most recently committed verification report, or when any file in its declared
 scope changed since the commit that report names; every other card abstains, and its row records
 `not checked` — the abstention a non-re-measured card records, never a `partial`, and outside the
-downgrade rule. This needs no state beyond that commit — no manifest, cache or sidecar.
+downgrade rule.
 
 Under the gated two-argument contract, the selective per-card walk is the union of (a) every card
 in the newer implementation report's attempted-card set and (b) a previously `verified` card only
@@ -295,23 +286,34 @@ Quick check of new code specifically:
 
 ---
 
+## PRE-ADMISSION BLOCKED FORM
+
+Use the sole `pre-admission-blocked-v1` field in `## Verification moment`; no direct section/JSON. Only
+Card verification, Probe results, Falsifiability samples, and Handoff follow: Card Evidence is
+`Admission facts unavailable.`, Outcomes/State are `blocked`, Probe has no rows, samples canonical.
+No other heading/prose, semantic verdict/finding, or `IV-nn`. See
+`references/runtime-execution.md`.
+
+```text
+- **Protected admission:** `pre-admission-blocked-v1`
+```
+
 ## REPORT FORMAT
 
-Save as `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md` and display in chat. The
-minute stamp is the round's identity — a re-verification writes a **new** file and never edits or
-overwrites a committed one. `Source:` names the exact guide and implementation-report paths, plus the
-exact `Previous verification-chain head` path, or `none` on the first pass. Two rounds inside the
-same minute collide and fail closed on the immutability guard; write the second in the next minute.
-On every repeat, `Previous verification-chain head` is the previous attempt's exact path; it never
-means a discovered or merely latest report.
+Save as `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md` and display in chat. Its
+minute stamp identifies the round: re-verification writes a **new** file, never editing/overwriting a
+committed one. `Source:` names exact guide, implementation-report, and `Previous verification-chain
+head` paths (`none` first pass). Same-minute rounds collide; immutability guard fails closed. Write
+the next minute.
+On every repeat, that head is the previous attempt's exact path, never discovered/latest.
 
-**No short form.** Report length is deliberate: the per-card narrative is the audit trail a reader
-checks without re-running the work.
+**No short form:** the per-card narrative is the audit trail a reader checks without re-running.
 
 ```markdown
 # Implementation Verification Report
 
 **Delivery round:** {N} of {bound} | `none` outside a Review Cycle
+**Source:** `{guide}`, `{impl report}`, `{prior head|`none`}`
 
 ## Verification moment
 - **Date:** YYYY-MM-DD HH:MM:SS
@@ -331,7 +333,7 @@ checks without re-running the work.
 - **Toolkit version:** {version from version.txt}
 - **Reasoning tier applied:** {verifier's final tier/profile/model/effort rung and final implementing
   rung from the implementation report; follow `references/runtime-execution.md`}
-- **Protected admission:** {complete recomputed runtime envelope}
+- **Protected admission:** {complete recomputed envelope; six backticked bindings; record below}
 - **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
   execution/verdict owners; fallback/escalation}
 - **Cost vector:** {independent token, spend, wall clock, and coordination evidence; runtime-only
@@ -342,6 +344,12 @@ checks without re-running the work.
 - **Source-integrity evidence:** {source status, tracked/untracked bytes, config, refs, index, and
   Git administration before/after}
 - **Final post-join global audit:** {exact resolved-toolkit audit command and JSON zero result}
+
+## Protected independent admission
+
+Emit exactly one canonical lower-case `json` fence with `schema`
+`direct-protected-admission-v1`, following `references/runtime-execution.md`; no prose,
+implementation metadata, inherited setting, or default substitutes a field.
 
 ## Dashboard
 

@@ -32,6 +32,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 import re
 import subprocess
@@ -56,6 +58,169 @@ from tools import probe_runner
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
+PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
+DIRECT_PROTECTED_ADMISSION_HEADING = "### Direct protected-admission record"
+DIRECT_PROTECTED_ADMISSION_SCHEMA = (
+    "schema = direct-protected-admission-v1",
+    "verifier_resolved_model",
+    "verifier_resolved_effort",
+    "admission_started_at",
+    "direct_launch_receipt = {accepted_effort, accepted_model, admitted_writer_owners, execution_owner, expected_base, issued_at, no_history_run_id, verdict_owner}",
+    "admitted_writer_rows = [{owner, terminal_state, final_head, joined_at, workspace_closeout}, ...]",
+)
+DIRECT_PROTECTED_RECORD_FIELDS = frozenset(
+    {
+        "schema",
+        "verifier_resolved_model",
+        "verifier_resolved_effort",
+        "admission_started_at",
+        "direct_launch_receipt",
+        "admitted_writer_rows",
+    }
+)
+DIRECT_LAUNCH_RECEIPT_FIELDS = frozenset(
+    {
+        "accepted_model",
+        "accepted_effort",
+        "expected_base",
+        "admitted_writer_owners",
+        "execution_owner",
+        "issued_at",
+        "no_history_run_id",
+        "verdict_owner",
+    }
+)
+DIRECT_RECEIPT_ENVELOPE_BINDINGS = (
+    "expected_base",
+    "no_history_run_id",
+    "execution_owner",
+    "verdict_owner",
+)
+DIRECT_VERIFIER_ENVELOPE_BINDINGS = (
+    ("verifier_resolved_model", "resolved_model"),
+    ("verifier_resolved_effort", "resolved_effort"),
+)
+DIRECT_WRITER_ROW_FIELDS = frozenset(
+    {
+        "owner",
+        "terminal_state",
+        "final_head",
+        "joined_at",
+        "workspace_closeout",
+    }
+)
+DIRECT_TEMPLATE_SOURCE = "**Source:** `{guide}`, `{impl report}`, `{prior head|`none`}`"
+DIRECT_TEMPLATE_ADMISSION_SECTION = "## Protected independent admission"
+DIRECT_TEMPLATE_ADMISSION_INSTRUCTION = (
+    "Emit exactly one canonical lower-case `json` fence with `schema` "
+    "`direct-protected-admission-v1`, following `references/runtime-execution.md`; no prose, "
+    "implementation metadata, inherited setting, or default substitutes a field."
+)
+DIRECT_TEMPLATE_JSON_FENCE_REQUIREMENT = (
+    "Emit exactly one canonical lower-case `json` fence with `schema`"
+)
+DIRECT_TEMPLATE_ADMISSION_BLOCK = (
+    "## Protected independent admission\n\n"
+    "Emit exactly one canonical lower-case `json` fence with `schema`"
+)
+PRE_ADMISSION_BLOCKED_MARKER = "pre-admission-blocked-v1"
+PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS = (
+    "### Pre-admission blocked disposition",
+    "Before semantics, unavailable direct facts permit only:",
+    "No direct section/JSON; real 40-hex `Commit`.",
+    "Only nonempty `Card verification` table",
+    "empty `Probe results`",
+    "nonempty `Falsifiability samples`",
+    "Card Outcome/Handoff State: `blocked`",
+    "Evidence is `Admission facts unavailable.`",
+    "one canonical no-measurement row/card.",
+    "No other heading/prose, `IV-nn`, nonempty `Findings`, expected effect, or semantic verdict.",
+    "Unmarked reports use direct record above.",
+)
+PRE_ADMISSION_BLOCKED_VERIFIER_FRAGMENTS = (
+    "## PRE-ADMISSION BLOCKED FORM",
+    "sole `pre-admission-blocked-v1` field in `## Verification moment`",
+    "no direct section/JSON.",
+    "Card verification, Probe results, Falsifiability samples, and Handoff follow",
+    "Card Evidence is `Admission facts unavailable.`",
+    "Outcomes/State are `blocked`",
+    "Probe has no rows, samples canonical.",
+    "No other heading/prose, semantic verdict/finding, or `IV-nn`.",
+    "- **Protected admission:** `pre-admission-blocked-v1`",
+)
+GENERIC_MECHANICAL_ENVELOPE_REQUIREMENT = (
+    "Its separate mechanical envelope carries base/recovery, routing, owners, workspace, "
+    "fallback, and escalation."
+)
+DIRECT_PROTECTED_REQUIRED_FRAGMENTS = (
+    "one complete **Markdown** record",
+    "exact `## Protected independent admission` section",
+    "not a sidecar, cache, registry, or an inferred session property",
+    "exactly one lower-case `json` fence holding one canonical compact object",
+    "duplicate keys, another fence, or prose substituted for a field is `BLOCKED`.",
+    "`schema` is exactly `direct-protected-admission-v1`.",
+    "`direct_launch_receipt` is the verbatim code-owned receipt",
+    "not report prose or an implementation report.",
+    "It supplements, never narrows or replaces, the existing complete `mechanical_launch_envelope`.",
+    "Its `accepted_model` and `accepted_effort` equal the separate verifier fields;",
+    "sorted, duplicate-free complete set",
+    "`admitted_writer_rows` are sorted uniquely by `owner`",
+    "owner set equals that receipt set exactly",
+    "no missing, extra, duplicate, or shared row",
+    "terminal state `complete` or `blocked`",
+    "`expected_base` and every `final_head` are full lowercase 40-character commit SHAs",
+    "`final_head` equals the receipt `expected_base` and the verifier's admitted HEAD",
+    "RFC 3339 `joined_at` strictly before `admission_started_at`",
+    "clean `workspace_closeout`.",
+    "The existing `Protected admission` line carries exactly one parseable, backticked value for each of",
+    "`resolved_model`, `resolved_effort`, `expected_base`, `no_history_run_id`, `execution_owner`, and `verdict_owner`.",
+    "Those six values exactly equal the direct record/current complete envelope; its code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`.",
+    "A prior or copied receipt is not reusable.",
+    "fresh verifier with explicit model and effort selectors accepted by that launch call",
+    "retain its launch receipt.",
+    "configuration default, inherited session setting, implementation rung, or prose assertion never proves either verifier coordinate.",
+    "cannot expose the accepted model, effort, receipt, writer set, or any equality/timing/HEAD fact, the report is `BLOCKED` before semantic verification",
+    "it does not infer or degrade the missing value.",
+    "A later R2 verifier cites immutable R1 B0 only as prior evidence; it never copies, re-seals, or treats it as its direct-admission record.",
+)
+RETAINED_IMPL_VERIFY_CONTRACTS = (
+    (
+        "## MUTATION-PROBE WORKSPACE",
+        (
+            "real active installed skill path, not the target repository/current directory.",
+            "all implementation owners are terminal",
+            "fresh verifier one unique `verifier:<identity>` for its serial spec batch at the exact 40-character target commit; specs and overlays are target-relative:",
+            "JSON admission, result, and exact owner-local closeout evidence.",
+            "source status, tracked/untracked bytes, index, local/shared Git configuration, refs, and Git administration unchanged",
+            "limits, conservative estimate/method, observed pre/post bytes, live owner concurrency, refusal, closeout, source integrity, and final audit.",
+            "Never fall back to source execution, another checkout route, or a private object store.",
+            "`## Managed mutation-probe worktrees` boundary: macOS-only; otherwise refuse before allocation and record that refusal.",
+        ),
+    ),
+    (
+        "## INPUT",
+        (
+            "Input is fail-closed; there is no omitted-path mode and no automatic selection.",
+            "both exact grammar arguments; reject a missing path, discovery syntax, multiple candidates, pre-5.0 lineage that needs guessing, or a guide/report pair that fails validation.",
+            "Load only source reports and the implementation report linked from those exact inputs.",
+            "A re-measurement names the same original guide: a `partial`, `failed`, or `blocked` card repaired later can converge, never discover/create a replacement guide.",
+        ),
+    ),
+    (
+        "## REPORT FORMAT",
+        (
+            "minute stamp identifies the round: re-verification writes a **new** file, never editing/overwriting a committed one.",
+            "`Source:` names exact guide, implementation-report, and `Previous verification-chain head` paths (`none` first pass).",
+            "Same-minute rounds collide; immutability guard fails closed. Write the next minute.",
+            "previous attempt's exact path, never discovered/latest.",
+            "**No short form:** the per-card narrative is the audit trail a reader checks without re-running.",
+        ),
+    ),
+)
+RFC3339_INSTANT = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
+)
+LOWERCASE_FULL_HEAD = re.compile(r"[0-9a-f]{40}")
 RUNTIME_LABELS = {"claude": "Claude Code", "codex": "Codex"}
 INSTALL_TARGET = re.compile(r"\$HOME/\.([a-z0-9-]+)/skills")
 STEP_ONE_HEADING = "## Step 1 — detect the runtime"
@@ -2131,7 +2296,7 @@ def cycle_economics_defects(text: str) -> list[str]:
 
 
 def measurement_barrier_defects(text: str) -> list[str]:
-    body = " ".join(section_body(text, "## Protected independent admission").split())
+    body = " ".join(section_body(text, PROTECTED_ADMISSION_HEADING).split())
     return [
         f"protected measurement barrier omits {fragment}"
         for fragment in (
@@ -2143,6 +2308,289 @@ def measurement_barrier_defects(text: str) -> list[str]:
         )
         if fragment not in body
     ]
+
+
+def direct_protected_admission_body(text: str) -> str:
+    """Read only the direct-record subsection of protected admission."""
+
+    lines = text.splitlines()
+    try:
+        start = lines.index(DIRECT_PROTECTED_ADMISSION_HEADING)
+    except ValueError:
+        return ""
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ") or lines[index].startswith("### ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def direct_protected_admission_document_defects(
+    runtime_text: str, verifier_text: str
+) -> list[str]:
+    """Keep the Markdown schema/template contract mutation-sensitive.
+
+    This test-layer reader deliberately does not parse staged reports: the prospective
+    report gate owns parsing their one canonical JSON fence. The record tests below
+    exercise that parsed payload's semantics without introducing a runtime API/store.
+    """
+
+    body = direct_protected_admission_body(runtime_text)
+    collapsed = " ".join(body.split())
+    protected_admission = " ".join(
+        section_body(runtime_text, PROTECTED_ADMISSION_HEADING).split()
+    )
+    defects: list[str] = []
+    if GENERIC_MECHANICAL_ENVELOPE_REQUIREMENT not in protected_admission:
+        defects.append(
+            "protected admission no longer retains its complete mechanical envelope"
+        )
+    schema_blocks = [
+        block
+        for block in re.findall(r"^```text\n(.*?)^```", body, re.MULTILINE | re.DOTALL)
+        if block.startswith("schema = direct-protected-admission-v1\n")
+    ]
+    if len(schema_blocks) != 1:
+        defects.append("direct admission has no single Markdown schema")
+    elif tuple(schema_blocks[0].splitlines()) != DIRECT_PROTECTED_ADMISSION_SCHEMA:
+        defects.append("direct admission schema is not canonical")
+    defects.extend(
+        f"direct admission omits {fragment}"
+        for fragment in DIRECT_PROTECTED_REQUIRED_FRAGMENTS
+        if fragment not in collapsed
+    )
+
+    templates = [
+        block
+        for block in re.findall(
+            r"^```markdown\n(.*?)^```", verifier_text, re.MULTILINE | re.DOTALL
+        )
+        if block.startswith("# Implementation Verification Report\n")
+    ]
+    if len(templates) != 1:
+        return [*defects, "impl-verify has no single verification-report template"]
+    lines = templates[0].splitlines()
+    delivery_rows = [
+        index
+        for index, line in enumerate(lines)
+        if line.startswith("**Delivery round:**")
+    ]
+    if len(delivery_rows) != 1:
+        defects.append("verification template has no single delivery-round row")
+    elif (
+        delivery_rows[0] + 1 >= len(lines)
+        or lines[delivery_rows[0] + 1] != DIRECT_TEMPLATE_SOURCE
+    ):
+        defects.append("verification template lacks its standalone source row")
+    if lines.count(DIRECT_TEMPLATE_SOURCE) != 1:
+        defects.append("verification template source row is not unique")
+    if lines.count(DIRECT_TEMPLATE_ADMISSION_SECTION) != 1:
+        defects.append("verification template has no single direct-admission section")
+    else:
+        admission = " ".join(
+            section_body(templates[0], DIRECT_TEMPLATE_ADMISSION_SECTION).split()
+        )
+        if DIRECT_TEMPLATE_ADMISSION_INSTRUCTION not in admission:
+            defects.append(
+                "verification template omits canonical direct-admission JSON"
+            )
+    return defects
+
+
+def pre_admission_blocked_document_defects(
+    runtime_text: str, verifier_text: str
+) -> list[str]:
+    """Pin the narrow blocked form without weakening the direct-record form."""
+    runtime = " ".join(runtime_text.split())
+    verifier = " ".join(verifier_text.split())
+    defects = [
+        f"runtime pre-admission disposition omits {fragment}"
+        for fragment in PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS
+        if " ".join(fragment.split()) not in runtime
+    ]
+    defects.extend(
+        f"impl-verify pre-admission form omits {fragment}"
+        for fragment in PRE_ADMISSION_BLOCKED_VERIFIER_FRAGMENTS
+        if " ".join(fragment.split()) not in verifier
+    )
+    if runtime.count(PRE_ADMISSION_BLOCKED_MARKER) < 1:
+        defects.append("runtime pre-admission disposition has no exact marker")
+    return defects
+
+
+def retained_impl_verify_contract_defects(text: str) -> list[str]:
+    """Pin the pre-existing verifier obligations compacted around the new fields."""
+
+    defects: list[str] = []
+    for heading, fragments in RETAINED_IMPL_VERIFY_CONTRACTS:
+        try:
+            body = " ".join(section_body(text, heading).split())
+        except ValueError:
+            defects.append(f"impl-verify omits {heading}")
+            continue
+        defects.extend(
+            f"{heading} omits {fragment}"
+            for fragment in fragments
+            if fragment not in body
+        )
+    return defects
+
+
+def rfc3339_instant(value: object) -> datetime | None:
+    """Return one timezone-aware RFC 3339 instant, otherwise no instant."""
+
+    if not isinstance(value, str) or RFC3339_INSTANT.fullmatch(value) is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(
+            f"{value[:-1]}+00:00" if value.endswith("Z") else value
+        )
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+
+
+def direct_protected_admission_record_defects(
+    record: Mapping[str, object],
+    *,
+    admitted_head: str,
+    full_envelope: Mapping[str, object],
+    implementation_rung: Mapping[str, object],
+) -> list[str]:
+    """Exercise the documented record shape without creating a runtime parser or store.
+
+    `implementation_rung` is intentionally received and never used as a fallback. The
+    fixture models the report reader's crucial negative: implementation metadata cannot
+    fill the fresh verifier's missing model or effort.
+    """
+
+    del implementation_rung
+    defects: list[str] = []
+    if set(record) != DIRECT_PROTECTED_RECORD_FIELDS:
+        defects.append("direct record fields are not exact")
+    if record.get("schema") != "direct-protected-admission-v1":
+        defects.append("direct record schema is not canonical")
+
+    verifier_model = record.get("verifier_resolved_model")
+    verifier_effort = record.get("verifier_resolved_effort")
+    if not isinstance(verifier_model, str) or not verifier_model:
+        defects.append("verifier resolved model is missing")
+    if not isinstance(verifier_effort, str) or not verifier_effort:
+        defects.append("verifier resolved effort is missing")
+    admission_started_at = rfc3339_instant(record.get("admission_started_at"))
+    if admission_started_at is None:
+        defects.append("admission start is not RFC 3339")
+
+    receipt = record.get("direct_launch_receipt")
+    owners: tuple[str, ...] | None = None
+    expected_base: str | None = None
+    if not isinstance(receipt, Mapping):
+        defects.append("direct launch receipt is not structured")
+    else:
+        if set(receipt) != DIRECT_LAUNCH_RECEIPT_FIELDS:
+            defects.append("launch receipt fields are not exact")
+        accepted_model = receipt.get("accepted_model")
+        accepted_effort = receipt.get("accepted_effort")
+        if not isinstance(accepted_model, str) or not accepted_model:
+            defects.append("launch receipt accepted model is missing")
+        elif accepted_model != verifier_model:
+            defects.append("launch receipt model differs from verifier model")
+        if not isinstance(accepted_effort, str) or not accepted_effort:
+            defects.append("launch receipt accepted effort is missing")
+        elif accepted_effort != verifier_effort:
+            defects.append("launch receipt effort differs from verifier effort")
+        for record_field, envelope_field in DIRECT_VERIFIER_ENVELOPE_BINDINGS:
+            envelope_value = full_envelope.get(envelope_field)
+            if not isinstance(envelope_value, str) or not envelope_value:
+                defects.append(f"current envelope {envelope_field} is missing")
+            elif record.get(record_field) != envelope_value:
+                defects.append(
+                    f"{record_field} differs from current envelope {envelope_field}"
+                )
+        issued_at = receipt.get("issued_at")
+        if rfc3339_instant(issued_at) is None:
+            defects.append("direct launch receipt issued at is not RFC 3339")
+        elif issued_at != record.get("admission_started_at"):
+            defects.append(
+                "direct launch receipt issued at differs from admission start"
+            )
+        for field in DIRECT_RECEIPT_ENVELOPE_BINDINGS:
+            envelope_value = full_envelope.get(field)
+            if not isinstance(envelope_value, str) or not envelope_value:
+                defects.append(f"current envelope {field} is missing")
+            elif receipt.get(field) != envelope_value:
+                defects.append(
+                    f"direct launch receipt {field} differs from current envelope"
+                )
+        candidate_base = receipt.get("expected_base")
+        if (
+            not isinstance(candidate_base, str)
+            or LOWERCASE_FULL_HEAD.fullmatch(candidate_base) is None
+        ):
+            defects.append("launch receipt expected base is not a full lowercase HEAD")
+        elif candidate_base != admitted_head:
+            defects.append("admitted HEAD differs from launch receipt expected base")
+        else:
+            expected_base = candidate_base
+        raw_owners = receipt.get("admitted_writer_owners")
+        if not isinstance(raw_owners, (list, tuple)) or any(
+            not isinstance(owner, str) or not owner for owner in raw_owners
+        ):
+            defects.append("launch receipt admitted writer owners are malformed")
+        else:
+            owners = tuple(raw_owners)
+            if not owners:
+                defects.append("launch receipt has no admitted writer owners")
+            elif owners != tuple(sorted(set(owners))):
+                defects.append("launch receipt writer owners are not sorted uniquely")
+
+    raw_rows = record.get("admitted_writer_rows")
+    if not isinstance(raw_rows, (list, tuple)):
+        return [*defects, "admitted writer rows are not structured"]
+    if not raw_rows:
+        defects.append("direct record has no admitted writer rows")
+    row_owners: list[str] = []
+    for row in raw_rows:
+        if not isinstance(row, Mapping):
+            defects.append("admitted writer row is not structured")
+            continue
+        if set(row) != DIRECT_WRITER_ROW_FIELDS:
+            defects.append("admitted writer row fields are not exact")
+        owner = row.get("owner")
+        if not isinstance(owner, str) or not owner:
+            defects.append("admitted writer owner is missing")
+        else:
+            row_owners.append(owner)
+        if row.get("terminal_state") not in {"complete", "blocked"}:
+            defects.append("admitted writer is not terminal")
+        final_head = row.get("final_head")
+        if not isinstance(final_head, str) or final_head != expected_base:
+            defects.append("writer final HEAD differs from expected/admitted HEAD")
+        joined_at = rfc3339_instant(row.get("joined_at"))
+        if joined_at is None:
+            defects.append("writer join time is not RFC 3339")
+        elif admission_started_at is not None and joined_at >= admission_started_at:
+            defects.append("writer joins at or after admission start")
+        if row.get("workspace_closeout") != "clean":
+            defects.append("writer workspace closeout is not clean")
+
+    if tuple(row_owners) != tuple(sorted(set(row_owners))):
+        defects.append("writer rows are not sorted uniquely by owner")
+    if owners is not None and tuple(row_owners) != owners:
+        defects.append("writer rows do not equal admitted writer owners")
+    if owners is not None and isinstance(receipt, Mapping):
+        protected_owners = {
+            value
+            for value in (receipt.get("execution_owner"), receipt.get("verdict_owner"))
+            if isinstance(value, str) and value
+        }
+        if protected_owners & set(owners):
+            defects.append("writer owners overlap protected verifier identities")
+    return defects
 
 
 def top_level_runtime_pointer_defects(claude: str, agents: str) -> list[str]:
@@ -2259,6 +2707,400 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         self.assertNotEqual(top_level_runtime_pointer_defects(missing, agents), [])
         duplicated = agents + "\nstandard/default routes to Luna, then Terra.\n"
         self.assertNotEqual(top_level_runtime_pointer_defects(claude, duplicated), [])
+
+
+class DirectProtectedAdmissionRecordTests(unittest.TestCase):
+    """A direct verifier needs its own receipt, not implementation-shaped prose."""
+
+    HEAD = "a" * 40
+
+    def writer_rows(self) -> tuple[dict[str, str], ...]:
+        return (
+            {
+                "owner": "writer-a",
+                "terminal_state": "complete",
+                "final_head": self.HEAD,
+                "joined_at": "2026-08-23T09:59:58Z",
+                "workspace_closeout": "clean",
+            },
+            {
+                "owner": "writer-b",
+                "terminal_state": "blocked",
+                "final_head": self.HEAD,
+                "joined_at": "2026-08-23T09:59:59Z",
+                "workspace_closeout": "clean",
+            },
+        )
+
+    def record(self) -> dict[str, object]:
+        return {
+            "schema": "direct-protected-admission-v1",
+            "verifier_resolved_model": "accepted-verifier-model",
+            "verifier_resolved_effort": "accepted-verifier-effort",
+            "admission_started_at": "2026-08-23T10:00:00Z",
+            "direct_launch_receipt": {
+                "accepted_model": "accepted-verifier-model",
+                "accepted_effort": "accepted-verifier-effort",
+                "expected_base": self.HEAD,
+                "admitted_writer_owners": ("writer-a", "writer-b"),
+                "no_history_run_id": "fresh-no-history-run",
+                "execution_owner": "execution:fresh-verifier",
+                "verdict_owner": "verdict:fresh-verifier",
+                "issued_at": "2026-08-23T10:00:00Z",
+            },
+            "admitted_writer_rows": self.writer_rows(),
+        }
+
+    @staticmethod
+    def full_envelope() -> dict[str, str]:
+        return {
+            "resolved_model": "accepted-verifier-model",
+            "resolved_effort": "accepted-verifier-effort",
+            "expected_base": "a" * 40,
+            "no_history_run_id": "fresh-no-history-run",
+            "execution_owner": "execution:fresh-verifier",
+            "verdict_owner": "verdict:fresh-verifier",
+        }
+
+    @staticmethod
+    def implementation_rung() -> dict[str, str]:
+        # Deliberately identical values: origin, not a spelling mismatch, makes this
+        # insufficient verifier evidence.
+        return {
+            "model": "accepted-verifier-model",
+            "effort": "accepted-verifier-effort",
+        }
+
+    def record_defects(
+        self,
+        record: Mapping[str, object],
+        *,
+        full_envelope: Mapping[str, object] | None = None,
+    ) -> list[str]:
+        return direct_protected_admission_record_defects(
+            record,
+            admitted_head=self.HEAD,
+            full_envelope=self.full_envelope()
+            if full_envelope is None
+            else full_envelope,
+            implementation_rung=self.implementation_rung(),
+        )
+
+    def test_documented_direct_record_and_verifier_template_are_complete(self) -> None:
+        self.assertEqual(
+            direct_protected_admission_document_defects(
+                RUNTIME_REFERENCE.read_text(encoding="utf-8"),
+                VERIFIER_SKILL.read_text(encoding="utf-8"),
+            ),
+            [],
+        )
+
+    def test_pre_admission_block_is_narrow_and_mutually_exclusive(self) -> None:
+        reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
+        self.assertEqual(
+            pre_admission_blocked_document_defects(reference, verifier), []
+        )
+        for target, fragment in (
+            *(("runtime", item) for item in PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS),
+            *(("verifier", item) for item in PRE_ADMISSION_BLOCKED_VERIFIER_FRAGMENTS),
+        ):
+            with self.subTest(target=target, removed=fragment):
+                if target == "runtime":
+                    mutated_reference = replace_one_normalized_phrase(
+                        reference, fragment, "removed"
+                    )
+                    mutated_verifier = verifier
+                else:
+                    mutated_reference = reference
+                    mutated_verifier = replace_one_normalized_phrase(
+                        verifier, fragment, "removed"
+                    )
+                self.assertNotEqual(
+                    pre_admission_blocked_document_defects(
+                        mutated_reference, mutated_verifier
+                    ),
+                    [],
+                )
+
+    def test_compaction_retains_the_prior_verifier_obligations(self) -> None:
+        verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
+        self.assertEqual(retained_impl_verify_contract_defects(verifier), [])
+        for heading, fragments in RETAINED_IMPL_VERIFY_CONTRACTS:
+            for fragment in fragments:
+                with self.subTest(heading=heading, removed=fragment):
+                    self.assertNotEqual(
+                        retained_impl_verify_contract_defects(
+                            replace_one_normalized_phrase(
+                                verifier, fragment, "removed verifier obligation"
+                            )
+                        ),
+                        [],
+                    )
+
+    def test_static_contract_rejects_missing_receipt_fields_or_resealed_r2(
+        self,
+    ) -> None:
+        reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
+        mutations = (
+            (
+                "canonical direct schema",
+                "runtime",
+                "schema = direct-protected-admission-v1",
+                "schema = implementation-admission-v1",
+            ),
+            (
+                "distinct direct receipt schema",
+                "runtime",
+                "direct_launch_receipt = {accepted_effort, accepted_model, admitted_writer_owners, execution_owner, expected_base, issued_at, no_history_run_id, verdict_owner}",
+                "mechanical_launch_envelope = {accepted_model}",
+            ),
+            (
+                "code-owned receipt",
+                "runtime",
+                "verbatim code-owned receipt",
+                "free-form report prose",
+            ),
+            (
+                "accepted selectors",
+                "runtime",
+                "fresh verifier with explicit model and effort selectors accepted by that launch call",
+                "fresh verifier with an unobserved configuration",
+            ),
+            (
+                "join timing",
+                "runtime",
+                "strictly before",
+                "at any time",
+            ),
+            (
+                "canonical commit heads",
+                "runtime",
+                "full lowercase 40-character commit SHAs",
+                "arbitrary commit identifiers",
+            ),
+            (
+                "R2 immutable prior evidence",
+                "runtime",
+                "never copies, re-seals",
+                "may copy and re-seal",
+            ),
+            (
+                "complete mechanical envelope",
+                "runtime-normalized",
+                GENERIC_MECHANICAL_ENVELOPE_REQUIREMENT,
+                "The old envelope is optional.",
+            ),
+            (
+                "current envelope receipt binding",
+                "runtime-normalized",
+                "The existing `Protected admission` line carries exactly one parseable, backticked value for each of `resolved_model`, `resolved_effort`, `expected_base`, `no_history_run_id`, `execution_owner`, and `verdict_owner`. Those six values exactly equal the direct record/current complete envelope; its code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`.",
+                "Receipt values may be copied from an earlier envelope.",
+            ),
+            (
+                "standalone source",
+                "template",
+                DIRECT_TEMPLATE_SOURCE,
+                "**Source:** `{guide}`",
+            ),
+            (
+                "canonical template section",
+                "template",
+                DIRECT_TEMPLATE_ADMISSION_BLOCK,
+                "## Admission notes\n\nEmit exactly one canonical lower-case `json` fence with `schema`",
+            ),
+            (
+                "canonical JSON fence instruction",
+                "template",
+                DIRECT_TEMPLATE_JSON_FENCE_REQUIREMENT,
+                "Emit a free-text admission summary",
+            ),
+        )
+        for name, target, old, new in mutations:
+            with self.subTest(mutation=name):
+                if target == "runtime":
+                    self.assertEqual(reference.count(old), 1)
+                    mutated_reference = reference.replace(old, new, 1)
+                    mutated_verifier = verifier
+                elif target == "runtime-normalized":
+                    mutated_reference = replace_one_normalized_phrase(
+                        reference, old, new
+                    )
+                    mutated_verifier = verifier
+                else:
+                    self.assertEqual(verifier.count(old), 1)
+                    mutated_reference = reference
+                    mutated_verifier = verifier.replace(old, new, 1)
+                self.assertNotEqual(
+                    direct_protected_admission_document_defects(
+                        mutated_reference, mutated_verifier
+                    ),
+                    [],
+                )
+
+    def test_complete_direct_record_passes(self) -> None:
+        self.assertEqual(self.record_defects(self.record()), [])
+
+    def test_implementation_values_cannot_mask_missing_verifier_coordinates(
+        self,
+    ) -> None:
+        for field, expected in (
+            ("verifier_resolved_model", "verifier resolved model is missing"),
+            ("verifier_resolved_effort", "verifier resolved effort is missing"),
+        ):
+            with self.subTest(field=field):
+                record = self.record()
+                record[field] = ""
+                defects = self.record_defects(record)
+                self.assertIn(expected, defects)
+
+    def test_missing_late_duplicate_or_shared_writer_evidence_refuses(self) -> None:
+        first, second = self.writer_rows()
+        free_text_receipt = self.record()
+        free_text_receipt["direct_launch_receipt"] = "claimed launch"
+        missing_writer = self.record()
+        missing_writer["admitted_writer_rows"] = (first,)
+        late_writer = self.record()
+        late_writer["admitted_writer_rows"] = (
+            first,
+            {**second, "joined_at": "2026-08-23T10:00:01Z"},
+        )
+        duplicate_writer = self.record()
+        duplicate_writer["admitted_writer_rows"] = (first, second, dict(first))
+        shared_writer = self.record()
+        shared_writer["admitted_writer_rows"] = (
+            first,
+            {**second, "owner": "writer-a"},
+        )
+        empty_writers = self.record()
+        empty_receipt = empty_writers["direct_launch_receipt"]
+        assert isinstance(empty_receipt, dict)
+        empty_receipt["admitted_writer_owners"] = ()
+        empty_writers["admitted_writer_rows"] = ()
+        verifier_as_writer = self.record()
+        verifier_receipt = verifier_as_writer["direct_launch_receipt"]
+        assert isinstance(verifier_receipt, dict)
+        verifier_receipt["admitted_writer_owners"] = (
+            "execution:fresh-verifier",
+            "writer-b",
+        )
+        verifier_as_writer["admitted_writer_rows"] = (
+            {**first, "owner": "execution:fresh-verifier"},
+            second,
+        )
+        mutations = (
+            (
+                "free-text receipt",
+                free_text_receipt,
+                "direct launch receipt is not structured",
+            ),
+            (
+                "missing writer",
+                missing_writer,
+                "writer rows do not equal admitted writer owners",
+            ),
+            ("late writer", late_writer, "writer joins at or after admission start"),
+            (
+                "duplicate writer",
+                duplicate_writer,
+                "writer rows are not sorted uniquely by owner",
+            ),
+            (
+                "shared writer evidence",
+                shared_writer,
+                "writer rows do not equal admitted writer owners",
+            ),
+            (
+                "empty writer evidence",
+                empty_writers,
+                "launch receipt has no admitted writer owners",
+            ),
+            (
+                "verifier used as writer",
+                verifier_as_writer,
+                "writer owners overlap protected verifier identities",
+            ),
+        )
+        for name, record, expected in mutations:
+            with self.subTest(mutation=name):
+                self.assertIn(expected, self.record_defects(record))
+
+    def test_direct_receipt_binds_current_envelope_and_admission_start(self) -> None:
+        receipt = self.record()["direct_launch_receipt"]
+        self.assertIsInstance(receipt, dict)
+        assert isinstance(receipt, dict)
+        mutations = (
+            (
+                "issued-at",
+                {**receipt, "issued_at": "2026-08-23T10:00:01Z"},
+                self.full_envelope(),
+                "direct launch receipt issued at differs from admission start",
+            ),
+            (
+                "no-history run",
+                {**receipt, "no_history_run_id": "replayed-run"},
+                self.full_envelope(),
+                "direct launch receipt no_history_run_id differs from current envelope",
+            ),
+            (
+                "execution owner",
+                {**receipt, "execution_owner": "execution:prior-verifier"},
+                self.full_envelope(),
+                "direct launch receipt execution_owner differs from current envelope",
+            ),
+            (
+                "verdict owner",
+                {**receipt, "verdict_owner": "verdict:prior-verifier"},
+                self.full_envelope(),
+                "direct launch receipt verdict_owner differs from current envelope",
+            ),
+            (
+                "expected base",
+                {**receipt, "expected_base": "b" * 40},
+                self.full_envelope(),
+                "admitted HEAD differs from launch receipt expected base",
+            ),
+        )
+        for name, mutated_receipt, envelope, expected in mutations:
+            with self.subTest(mutation=name):
+                record = self.record()
+                record["direct_launch_receipt"] = mutated_receipt
+                self.assertIn(
+                    expected, self.record_defects(record, full_envelope=envelope)
+                )
+
+    def test_verifier_coordinates_must_match_the_current_envelope(self) -> None:
+        for field, value, expected in (
+            (
+                "resolved_model",
+                "unavailable",
+                "verifier_resolved_model differs from current envelope resolved_model",
+            ),
+            (
+                "resolved_effort",
+                "low",
+                "verifier_resolved_effort differs from current envelope resolved_effort",
+            ),
+        ):
+            with self.subTest(field=field):
+                envelope = self.full_envelope()
+                envelope[field] = value
+                self.assertIn(
+                    expected, self.record_defects(self.record(), full_envelope=envelope)
+                )
+
+    def test_writer_final_head_must_equal_the_admitted_base(self) -> None:
+        first, second = self.writer_rows()
+        record = self.record()
+        record["admitted_writer_rows"] = (
+            first,
+            {**second, "final_head": "b" * 40},
+        )
+        self.assertIn(
+            "writer final HEAD differs from expected/admitted HEAD",
+            self.record_defects(record),
+        )
 
 
 class CycleEconomicsReceiptTests(unittest.TestCase):

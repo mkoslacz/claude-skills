@@ -288,14 +288,15 @@ Classify major/minor/patch and ask approval. If approved, update manifest/displa
 
 Save as `docs/impl-guides/{guide-name}-impl-report-YYYYMMDD-HHMM.md`. The minute stamp is the
 attempt's identity — a retry, a partial reimplementation, or a second pass over the same guide writes
-a **new** file and never edits or overwrites a committed one. `Source:` names the exact guide path,
-plus the previous attempt's exact path when this run continues one. Two runs inside the same minute
-collide and fail closed on the immutability guard; write the second in the next minute.
+a **new** file and never edits or overwrites a committed one. `Source:` names the exact guide path
+plus the previous attempt's exact path (the exact previous verification-chain head), or `none` on an initial/full attempt. Two runs inside
+the same minute collide and fail closed on the immutability guard; write the second in the next minute.
 
 ```markdown
 # Implementation Report — {guide name}
 
 **Delivery round:** {N} of {bound} | `none` outside a Review Cycle
+**Source:** `{exact guide path}`, `{exact previous verification-chain head path | `none`}`
 
 ## Summary
 - **Source guide:** {path}

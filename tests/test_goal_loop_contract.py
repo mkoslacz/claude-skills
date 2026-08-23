@@ -2043,7 +2043,7 @@ def protected_admission_contract_defects(
             for fragment in (
                 "references/runtime-execution.md",
                 "## Protected independent admission",
-                "**Protected admission:**",
+                "- **Protected admission:** {complete recomputed",
             )
             if fragment not in text
         )
@@ -2470,7 +2470,9 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             with self.subTest(actor=actor):
                 mutated = dict(self.actors)
                 mutated[actor] = mutated[actor].replace(
-                    "**Protected admission:**", "**Admission omitted:**", 1
+                    "- **Protected admission:** {complete recomputed",
+                    "- **Admission omitted:** {complete recomputed",
+                    1,
                 )
                 self.assertTrue(
                     any(

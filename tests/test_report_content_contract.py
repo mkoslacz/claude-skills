@@ -27,8 +27,9 @@ import subprocess
 import tempfile
 import unicodedata
 import unittest
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -2674,6 +2675,27 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
 # pre-rule, never edited.
 START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
 SUMMARY_CELL_BULLET = re.compile(r"^-\s+\*\*([^:*]+):\*\*")
+IMPLEMENTATION_REPORT_SOURCE_TEMPLATE = (
+    "**Source:** `{exact guide path}`, "
+    "`{exact previous verification-chain head path | `none`}`"
+)
+IMPLEMENTATION_REPORT_SOURCE_FIELD = re.compile(
+    r"^\*\*Source:\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+IMPLEMENTATION_REPORT_SOURCE_PROVENANCE = re.compile(
+    r"^`(?P<guide>docs/impl-guides/[^`\r\n]+\.md)`,\s+"
+    r"`(?P<head>none|docs/impl-guides/[^`\r\n]+-verify-report-\d{8}-\d{4}\.md)`$"
+)
+SUMMARY_SOURCE_GUIDE_FIELD = re.compile(
+    r"^\s*-\s+\*\*Source guide:?\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+SUMMARY_CHAIN_HEAD_FIELD = re.compile(
+    r"^\s*-\s+\*\*Previous verification-chain head:?\*\*\s*(?P<value>.*)$",
+    re.IGNORECASE,
+)
+HANDOFF_SOURCE_FIELD = re.compile(r"^-\s+Source:\s*(?P<value>.*)$", re.IGNORECASE)
+EXACT_PROVENANCE_VALUE = re.compile(r"^(?:`(?P<code>[^`\r\n]+)`|(?P<plain>[^`\r\n]+))$")
+IMPLEMENTATION_REPORT_SOURCE_RULE_COMMIT = "04fe5e83dd35c2a1f08d2b8f06ae681d6f22632c"
 
 # Measured at this card's own commit with `awk '/^## Summary$/{f=1;next} /^## /{f=0} f'
 # start-impl/SKILL.md | grep -cE '^- [*][*][^:*]+:[*][*]'`: 27. Floor, not equality — the
@@ -2730,6 +2752,120 @@ def _start_impl_template_text() -> str:
     return START_IMPL_SKILL.read_text(encoding="utf-8")
 
 
+def implementation_report_source_provenance(text: str) -> tuple[str, str] | None:
+    """The exact guide and prior verification head from one standalone Source field.
+
+    This is deliberately a producer-format reader over a supplied report string, not a
+    corpus sweep: immutable implementation reports predate this field and must not be
+    retrospectively reclassified by a newly introduced prospective contract.
+    """
+    values = _reader_visible_field_values(text, IMPLEMENTATION_REPORT_SOURCE_FIELD)
+    if len(values) != 1:
+        return None
+    match = IMPLEMENTATION_REPORT_SOURCE_PROVENANCE.fullmatch(values[0])
+    if match is None:
+        return None
+    return match.group("guide"), match.group("head")
+
+
+def _reader_visible_field_values(text: str, pattern: re.Pattern[str]) -> list[str]:
+    """Values from reader-visible one-line fields matched by ``pattern``."""
+    return [
+        match.group("value").strip()
+        for line in reader_visible_markdown(text).visible
+        if (match := pattern.match(line)) is not None
+    ]
+
+
+def _section_field_values(
+    text: str, heading: str, pattern: re.Pattern[str]
+) -> list[str]:
+    """One field's values inside one unique reader-visible level-two section."""
+    lines = reader_visible_markdown(text).visible
+    starts = [index for index, line in enumerate(lines) if line == heading]
+    if len(starts) != 1:
+        return []
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return [
+        match.group("value").strip()
+        for line in lines[start + 1 : end]
+        if (match := pattern.match(line)) is not None
+    ]
+
+
+def _exact_provenance_value(value: str) -> str | None:
+    """One unadorned or one-code-span value, never a path plus narrative prose."""
+    match = EXACT_PROVENANCE_VALUE.fullmatch(value.strip())
+    if match is None:
+        return None
+    return (match.group("code") or match.group("plain")).strip()
+
+
+def implementation_report_source_errors(text: str) -> list[str]:
+    """Binding errors for the prospective implementation-report Source contract."""
+    source_values = _reader_visible_field_values(
+        text, IMPLEMENTATION_REPORT_SOURCE_FIELD
+    )
+    if len(source_values) != 1:
+        return [
+            "expected exactly one standalone `Source:` field, "
+            f"found {len(source_values)}"
+        ]
+    source = IMPLEMENTATION_REPORT_SOURCE_PROVENANCE.fullmatch(source_values[0])
+    if source is None:
+        return [
+            "standalone `Source:` must name one exact guide and one exact previous "
+            "verification-chain head (or `none`)"
+        ]
+    guide, head = source.group("guide"), source.group("head")
+    errors: list[str] = []
+    for label, pattern, expected in (
+        ("Summary `Source guide`", SUMMARY_SOURCE_GUIDE_FIELD, guide),
+        ("Summary `Previous verification-chain head`", SUMMARY_CHAIN_HEAD_FIELD, head),
+    ):
+        values = _section_field_values(text, "## Summary", pattern)
+        if len(values) != 1:
+            errors.append(f"expected exactly one {label} field, found {len(values)}")
+        elif _exact_provenance_value(values[0]) != expected:
+            errors.append(f"{label} does not equal standalone `Source:`")
+    handoff_values = _section_field_values(text, "## Handoff", HANDOFF_SOURCE_FIELD)
+    if len(handoff_values) != 1:
+        errors.append(
+            "expected exactly one `Source:` field inside `## Handoff`, "
+            f"found {len(handoff_values)}"
+        )
+    elif _exact_provenance_value(handoff_values[0]) != guide:
+        errors.append("Handoff `Source:` does not equal standalone `Source:` guide")
+    return errors
+
+
+def _implementation_report_source_fixture(guide: str, head: str) -> str:
+    """One materialized new implementation-report header with compatible old fields."""
+    return "\n".join(
+        (
+            "# Implementation Report — fixture",
+            "",
+            "**Delivery round:** 1 of 5",
+            f"**Source:** `{guide}`, `{head}`",
+            "",
+            "## Summary",
+            f"- **Source guide:** `{guide}`",
+            f"- **Previous verification-chain head:** `{head}`",
+            "",
+            "## Handoff",
+            f"- Source: `{guide}`",
+        )
+    )
+
+
 def mandated_summary_cell_names(text: str) -> list[str]:
     """The exact `## Summary` cell names `text` (a `start-impl/SKILL.md`-shaped
     implementation-report template) mandates, in template order.
@@ -2772,6 +2908,207 @@ def _mutate_with_unclassified_summary_cell(text: str, name: str) -> str:
     insertion = lines.index("## Summary") + 1
     injected = f"- **{name}:** {{a bullet the template does not yet classify}}"
     return "\n".join(lines[:insertion] + [injected] + lines[insertion:])
+
+
+class ImplementationReportSourceProvenanceTests(unittest.TestCase):
+    """New implementation reports carry a standalone authoritative provenance field.
+
+    The assertions are intentionally producer-scoped: the immutable corpus still has
+    only legacy `Source guide` and Handoff forms, which remain readable but are not
+    subjects of this prospective format contract.
+    """
+
+    def test_template_places_one_standalone_source_immediately_after_delivery_round(
+        self,
+    ) -> None:
+        template = report_template_block(START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR)
+        lines = template.splitlines()
+        delivery_round = (
+            "**Delivery round:** {N} of {bound} | `none` outside a Review Cycle"
+        )
+        delivery_index = lines.index(delivery_round)
+        self.assertEqual(
+            lines[delivery_index + 1],
+            IMPLEMENTATION_REPORT_SOURCE_TEMPLATE,
+            "the implementation-report template must place the standalone `Source:` "
+            "field directly after `Delivery round`, before Summary provenance",
+        )
+        self.assertEqual(
+            lines.count(IMPLEMENTATION_REPORT_SOURCE_TEMPLATE),
+            1,
+            "the implementation-report template must have exactly one authoritative "
+            "top-level `Source:` field",
+        )
+        self.assertIn(
+            "- **Source guide:** {path}",
+            report_template_section(
+                START_IMPL_SKILL, REPORT_TEMPLATE_ANCHOR, "## Summary"
+            ),
+            "retain `Source guide:` for readers that consume the existing Summary field",
+        )
+
+    def test_source_syntax_carries_initial_and_repair_chain_provenance(self) -> None:
+        guide = "docs/impl-guides/example-impl-guide-20260823-1200.md"
+        repair_head = (
+            "docs/impl-guides/example-impl-guide-20260823-1200-"
+            "verify-report-20260823-1300.md"
+        )
+        self.assertEqual(
+            implementation_report_source_provenance(
+                _implementation_report_source_fixture(guide, "none")
+            ),
+            (guide, "none"),
+        )
+        self.assertEqual(
+            implementation_report_source_provenance(
+                _implementation_report_source_fixture(guide, repair_head)
+            ),
+            (guide, repair_head),
+        )
+        self.assertEqual(
+            implementation_report_source_errors(
+                _implementation_report_source_fixture(guide, "none")
+            ),
+            [],
+        )
+        self.assertIsNone(
+            implementation_report_source_provenance(
+                _implementation_report_source_fixture(guide, "")
+            ),
+            "an authoritative Source field without an initial `none` or exact prior "
+            "verification-report path is malformed",
+        )
+
+    def test_legacy_summary_and_handoff_forms_do_not_satisfy_the_new_field(
+        self,
+    ) -> None:
+        guide = "docs/impl-guides/example-impl-guide-20260823-1200.md"
+        legacy = "\n".join(
+            (
+                "# Implementation Report — historic fixture",
+                "",
+                "**Delivery round:** 1 of 5",
+                "",
+                "## Summary",
+                f"- **Source guide:** `{guide}`",
+                "",
+                "## Handoff",
+                f"- Source: `{guide}`",
+            )
+        )
+        self.assertIsNone(implementation_report_source_provenance(legacy))
+
+
+class ImplementationReportSourceBindingTests(unittest.TestCase):
+    """Prospective staged implementation reports bind Source to their own metadata."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            IMPLEMENTATION_REPORT_SOURCE_RULE_COMMIT,
+            role=CHAIN_HEAD_REPORT_ROLE,
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {IMPLEMENTATION_REPORT_SOURCE_RULE_COMMIT} "
+                "does not resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    def test_every_post_rule_report_has_bound_standalone_source(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    implementation_report_source_errors(text),
+                    [],
+                    f"{record}: standalone implementation-report Source provenance "
+                    "is missing, ambiguous, or disagrees with Summary/Handoff metadata",
+                )
+
+    def test_staged_corpus_assertion_rejects_omission_and_metadata_mismatches(
+        self,
+    ) -> None:
+        guide = "docs/impl-guides/example-impl-guide-20260823-1200.md"
+        other_guide = "docs/impl-guides/other-impl-guide-20260823-1200.md"
+        repair_head = (
+            "docs/impl-guides/example-impl-guide-20260823-1200-"
+            "verify-report-20260823-1300.md"
+        )
+        other_head = (
+            "docs/impl-guides/other-impl-guide-20260823-1200-"
+            "verify-report-20260823-1300.md"
+        )
+        initial = _implementation_report_source_fixture(guide, "none")
+        repair = _implementation_report_source_fixture(guide, repair_head)
+        source_line = f"**Source:** `{guide}`, `none`"
+        cases = {
+            "omitted Source": initial.replace(f"{source_line}\n", ""),
+            "duplicate Source": initial.replace(
+                "\n\n## Summary", f"\n{source_line}\n\n## Summary"
+            ),
+            "Summary guide mismatch": initial.replace(
+                f"- **Source guide:** `{guide}`",
+                f"- **Source guide:** `{other_guide}`",
+            ),
+            "Summary chain-head mismatch": repair.replace(
+                f"- **Previous verification-chain head:** `{repair_head}`",
+                f"- **Previous verification-chain head:** `{other_head}`",
+            ),
+            "Handoff guide mismatch": initial.replace(
+                f"- Source: `{guide}`", f"- Source: `{other_guide}`"
+            ),
+            "non-exact Handoff guide": initial.replace(
+                f"- Source: `{guide}`", f"- Source: `{guide}`, archival note"
+            ),
+        }
+        original_corpus = globals()["tracked_report_corpus"]
+        try:
+            for case, text in cases.items():
+                calls: list[tuple[str, object | None]] = []
+
+                def staged_corpus(
+                    boundary: str,
+                    *,
+                    _calls: list[tuple[str, object | None]] = calls,
+                    _text: str = text,
+                    **kwargs: object,
+                ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+                    _calls.append((boundary, kwargs.get("role")))
+                    return (
+                        [
+                            (
+                                "docs/impl-guides/example-impl-guide-20260823-1200-"
+                                "impl-report-20260823-1400.md",
+                                _text,
+                            )
+                        ],
+                        [],
+                    )
+
+                globals()["tracked_report_corpus"] = staged_corpus
+                with self.subTest(case=case):
+                    result = unittest.TestResult()
+                    ImplementationReportSourceBindingTests(
+                        "test_every_post_rule_report_has_bound_standalone_source"
+                    ).run(result)
+                    self.assertFalse(
+                        result.wasSuccessful(),
+                        f"a staged post-rule report with {case} left the source "
+                        "binding assertion green",
+                    )
+                    self.assertEqual(
+                        calls,
+                        [
+                            (
+                                IMPLEMENTATION_REPORT_SOURCE_RULE_COMMIT,
+                                CHAIN_HEAD_REPORT_ROLE,
+                            )
+                        ],
+                        "the regression proof did not route through the prospective "
+                        "staged/corpus reader",
+                    )
+        finally:
+            globals()["tracked_report_corpus"] = original_corpus
 
 
 class MandatedSummaryCellClassificationTests(unittest.TestCase):
@@ -5443,6 +5780,1811 @@ def report_result_commit(text: str, role: str) -> str:
     return matches[0]
 
 
+# --- direct protected admission in produced verification reports --------------------
+#
+# `04fe5e83…` is the producer-side cutover. Existing verification reports predate the
+# direct JSON record and remain immutable baseline; an index-visible verification report
+# staged after that commit is the first subject this guard can reject. The runtime
+# reference owns the live protected-admission procedure. This parser owns only the
+# emitted, canonical record that lets a later reader check that procedure's direct
+# launch receipt without inventing another state store or full-envelope serialization.
+DIRECT_PROTECTED_ADMISSION_REPORT_RULE_COMMIT = (
+    "04fe5e83dd35c2a1f08d2b8f06ae681d6f22632c"
+)
+DIRECT_PROTECTED_ADMISSION_REPORT_HEADING = "## Protected independent admission"
+DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA = "direct-protected-admission-v1"
+DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS = frozenset(
+    {
+        "admission_started_at",
+        "admitted_writer_rows",
+        "direct_launch_receipt",
+        "schema",
+        "verifier_resolved_effort",
+        "verifier_resolved_model",
+    }
+)
+DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS = frozenset(
+    {
+        "accepted_effort",
+        "accepted_model",
+        "admitted_writer_owners",
+        "execution_owner",
+        "expected_base",
+        "issued_at",
+        "no_history_run_id",
+        "verdict_owner",
+    }
+)
+DIRECT_PROTECTED_ADMISSION_ROW_FIELDS = frozenset(
+    {"final_head", "joined_at", "owner", "terminal_state", "workspace_closeout"}
+)
+DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS = (
+    "resolved_model",
+    "resolved_effort",
+    "expected_base",
+    "no_history_run_id",
+    "execution_owner",
+    "verdict_owner",
+)
+DIRECT_PROTECTED_ADMISSION_RECEIPT_ENVELOPE_FIELDS = (
+    "expected_base",
+    "no_history_run_id",
+    "execution_owner",
+    "verdict_owner",
+)
+PRE_ADMISSION_BLOCKED_MARKER = "pre-admission-blocked-v1"
+PRE_ADMISSION_BLOCKED_TITLE = "# Implementation Verification Report"
+PRE_ADMISSION_BLOCKED_MARKER_FIELD = f"`{PRE_ADMISSION_BLOCKED_MARKER}`"
+PRE_ADMISSION_BLOCKED_MARKER_LINE = (
+    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}"
+)
+PRE_ADMISSION_BLOCKED_MARKER_LABEL = re.compile(
+    r"^\s*-\s+\*\*Protected admission", re.IGNORECASE
+)
+PRE_ADMISSION_BLOCKED_CARD_EVIDENCE = "Admission facts unavailable."
+PRE_ADMISSION_BLOCKED_SAMPLE_CELLS = (
+    "not measured — pre-admission blocked",
+    "0 — card walk forbidden before semantic verification",
+    "—",
+    "—",
+    "—",
+)
+PRE_ADMISSION_BLOCKED_HANDOFF_STATE_FIELD = re.compile(
+    r"^\s*-\s+State:\s*(?P<value>.*)$", re.IGNORECASE
+)
+PRE_ADMISSION_BLOCKED_HANDOFF_FIELD = re.compile(
+    r"^\s*-\s+(?P<field>Source|Scope|State|Evidence|Next):\s*(?P<value>.+?)\s*$"
+)
+PRE_ADMISSION_BLOCKED_HANDOFF_FIELDS = (
+    "Source",
+    "Scope",
+    "State",
+    "Evidence",
+    "Next",
+)
+PRE_ADMISSION_BLOCKED_HANDOFF_NEXT = "direct protected admission required"
+PRE_ADMISSION_BLOCKED_HANDOFF_SOURCE = re.compile(
+    r"^`(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`"
+    r"(?:, `(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`){2}$"
+)
+PRE_ADMISSION_BLOCKED_IV = re.compile(r"\bIV-[0-9A-Za-z][0-9A-Za-z._-]*\b")
+PRE_ADMISSION_BLOCKED_SEMANTIC_HEADINGS = (
+    "## Per-card verification",
+    "## Holistic audit",
+    "## Expected effects",
+)
+PRE_ADMISSION_BLOCKED_ALLOWED_H2 = frozenset(
+    {
+        "## Verification moment",
+        "## Card verification",
+        "## Probe results",
+        "## Falsifiability samples",
+        "## Handoff",
+    }
+)
+DIRECT_PROTECTED_ADMISSION_HEAD = re.compile(r"[0-9a-f]{40}\Z")
+DIRECT_PROTECTED_ADMISSION_RFC3339 = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
+)
+PROTECTED_ADMISSION_ENVELOPE_FIELD = re.compile(
+    r"^\s*-\s+\*\*Protected admission:?\*\*\s*(?P<value>.*)$",
+    re.IGNORECASE,
+)
+PROTECTED_ADMISSION_ENVELOPE_ASSIGNMENT = re.compile(
+    r"^(?P<field>resolved_model|resolved_effort|expected_base|"
+    r"no_history_run_id|execution_owner|verdict_owner)=(?P<value>.+)$"
+)
+VERIFICATION_MOMENT_COMMIT_FIELD = re.compile(
+    r"^\s*-\s+\*\*Commit:?\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+VERIFICATION_MOMENT_COMMIT_VALUE = re.compile(
+    r"^`(?P<commit>[0-9a-f]{40})`(?:\s+—\s+\S(?:.*\S)?)?$"
+)
+
+
+class _DuplicateAdmissionJsonKey(ValueError):
+    """A JSON object repeated a key the canonical record must name once."""
+
+
+def _duplicate_free_admission_object(
+    pairs: list[tuple[str, Any]],
+) -> dict[str, Any]:
+    """JSON decoder hook which makes duplicate keys an explicit parse failure."""
+    decoded: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in decoded:
+            raise _DuplicateAdmissionJsonKey(key)
+        decoded[key] = value
+    return decoded
+
+
+def _reject_admission_json_constant(value: str) -> Any:
+    """Reject JavaScript-only `NaN`/`Infinity` constants accepted by `json.loads`."""
+    raise ValueError(f"non-JSON constant {value!r}")
+
+
+def _admission_instant(value: object) -> datetime | None:
+    """One timezone-aware RFC 3339 instant, otherwise no reliable time fact."""
+    if (
+        not isinstance(value, str)
+        or DIRECT_PROTECTED_ADMISSION_RFC3339.fullmatch(value) is None
+    ):
+        return None
+    try:
+        parsed = datetime.fromisoformat(
+            f"{value[:-1]}+00:00" if value.endswith("Z") else value
+        )
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+
+
+def _admission_nonempty_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _direct_protected_admission_payload(text: str) -> tuple[str | None, list[str]]:
+    """The one real lower-case JSON fence in the exact direct-admission section.
+
+    `reader_visible_markdown()` deliberately blanks fences, which is right for report
+    identity but cannot inspect this payload. The common Markdown parser therefore owns
+    the heading and fence maps here; raw source lines are used only to reject prose
+    outside parser-recognized fences, never as a second fence grammar.
+    """
+    source, _visible, _quoted = GUARD._reader_visible(text)
+    tokens = TABLE_MARKDOWN.parse(text)
+    headings = [
+        (index, token)
+        for index, token in enumerate(tokens)
+        if token.type == "heading_open"
+        and token.tag == "h2"
+        and token.level == 0
+        and token.map is not None
+        and token.map[0] < len(source)
+        and source[token.map[0]] == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING
+        and index + 1 < len(tokens)
+        and tokens[index + 1].type == "inline"
+        and tokens[index + 1].content == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING[3:]
+    ]
+    if len(headings) != 1:
+        return (
+            None,
+            [
+                "expected exactly one reader-visible "
+                f"{DIRECT_PROTECTED_ADMISSION_REPORT_HEADING!r} section, "
+                f"found {len(headings)}"
+            ],
+        )
+
+    heading_index, heading = headings[0]
+    assert heading.map is not None
+    _heading_start, heading_end = heading.map
+    section_end = len(source)
+    for token in tokens[heading_index + 1 :]:
+        if (
+            token.type == "heading_open"
+            and token.tag == "h2"
+            and token.level == 0
+            and token.map is not None
+            and token.map[0] >= heading_end
+        ):
+            section_end = token.map[0]
+            break
+
+    fences = [
+        token
+        for token in tokens
+        if token.type == "fence"
+        and token.level == 0
+        and token.map is not None
+        and heading_end <= token.map[0]
+        and token.map[1] <= section_end
+    ]
+    errors: list[str] = []
+    if len(fences) != 1:
+        errors.append(
+            "expected exactly one JSON fence in "
+            f"{DIRECT_PROTECTED_ADMISSION_REPORT_HEADING!r}, found {len(fences)}"
+        )
+
+    fenced_lines: set[int] = set()
+    for fence in fences:
+        assert fence.map is not None
+        fenced_lines.update(range(fence.map[0], fence.map[1]))
+    if any(
+        source[index].strip()
+        for index in range(heading_end, section_end)
+        if index not in fenced_lines
+    ):
+        errors.append(
+            "direct protected-admission section contains prose or content outside "
+            "its JSON fence"
+        )
+    if len(fences) != 1:
+        return None, errors
+
+    fence = fences[0]
+    if fence.info != "json":
+        errors.append("direct protected-admission fence must be lower-case `json`")
+    return fence.content, errors
+
+
+def _parse_current_protected_envelope(text: str) -> Mapping[str, str] | None:
+    """Read only already-structured fields from the existing full envelope.
+
+    The full envelope remains runtime-owned prose today. If its one report field is a
+    complete JSON object, or if it unambiguously carries all six backticked
+    `key=value` clauses, bind the receipt to those facts. Any other representation is
+    deliberately unparseable here rather than a new serialization contract.
+    """
+    values = _section_field_values(
+        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
+    )
+    if len(values) != 1:
+        return None
+    value = values[0].strip()
+    candidate = value
+    if candidate.startswith("`") and candidate.endswith("`"):
+        candidate = candidate[1:-1]
+    try:
+        decoded = json.loads(
+            candidate,
+            object_pairs_hook=_duplicate_free_admission_object,
+            parse_constant=_reject_admission_json_constant,
+        )
+    except (json.JSONDecodeError, ValueError):
+        decoded = None
+    if isinstance(decoded, Mapping):
+        bindings = {
+            field: decoded.get(field)
+            for field in DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS
+        }
+        if all(_admission_nonempty_text(value) for value in bindings.values()):
+            return {field: str(value) for field, value in bindings.items()}
+
+    clauses: dict[str, str] = {}
+    for fragment in re.findall(r"`([^`\r\n]+)`", value):
+        match = PROTECTED_ADMISSION_ENVELOPE_ASSIGNMENT.fullmatch(fragment.strip())
+        if match is None:
+            continue
+        field = match.group("field")
+        clause_value = match.group("value").strip()
+        if field in clauses or not clause_value:
+            return None
+        clauses[field] = clause_value
+    return (
+        clauses
+        if set(clauses) == set(DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS)
+        else None
+    )
+
+
+def _verification_report_admitted_head(text: str) -> str | None:
+    """One exact Commit in the report's real Verification moment field only."""
+    values = _section_field_values(
+        text, "## Verification moment", VERIFICATION_MOMENT_COMMIT_FIELD
+    )
+    if len(values) != 1:
+        return None
+    match = VERIFICATION_MOMENT_COMMIT_VALUE.fullmatch(values[0])
+    return match.group("commit") if match is not None else None
+
+
+def direct_protected_admission_record_errors(
+    record: object,
+    *,
+    admitted_head: str | None,
+    full_envelope: Mapping[str, str] | None,
+) -> list[str]:
+    """Semantic failures for one decoded `direct-protected-admission-v1` record."""
+    if not isinstance(record, Mapping):
+        return ["direct protected-admission JSON is not an object"]
+
+    errors: list[str] = []
+    if set(record) != DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS:
+        errors.append("direct protected-admission record fields are not exact")
+    if record.get("schema") != DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA:
+        errors.append("direct protected-admission schema is not canonical")
+
+    verifier_model = record.get("verifier_resolved_model")
+    verifier_effort = record.get("verifier_resolved_effort")
+    if not _admission_nonempty_text(verifier_model):
+        errors.append("verifier resolved model is missing")
+    if not _admission_nonempty_text(verifier_effort):
+        errors.append("verifier resolved effort is missing")
+    admission_started_at = _admission_instant(record.get("admission_started_at"))
+    if admission_started_at is None:
+        errors.append("admission start is not RFC 3339")
+
+    receipt = record.get("direct_launch_receipt")
+    expected_base: str | None = None
+    owners: tuple[str, ...] | None = None
+    if not isinstance(receipt, Mapping):
+        errors.append("direct launch receipt is not an object")
+    else:
+        if set(receipt) != DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS:
+            errors.append("direct launch receipt fields are not exact")
+        accepted_model = receipt.get("accepted_model")
+        accepted_effort = receipt.get("accepted_effort")
+        if not _admission_nonempty_text(accepted_model):
+            errors.append("launch receipt accepted model is missing")
+        elif accepted_model != verifier_model:
+            errors.append("launch receipt model differs from verifier model")
+        if not _admission_nonempty_text(accepted_effort):
+            errors.append("launch receipt accepted effort is missing")
+        elif accepted_effort != verifier_effort:
+            errors.append("launch receipt effort differs from verifier effort")
+        issued_at = receipt.get("issued_at")
+        if _admission_instant(issued_at) is None:
+            errors.append("direct launch receipt issued at is not RFC 3339")
+        elif issued_at != record.get("admission_started_at"):
+            errors.append(
+                "direct launch receipt issued at differs from admission start"
+            )
+        if full_envelope is None:
+            errors.append(
+                "verification report has no parseable current protected-admission envelope"
+            )
+        elif verifier_model != full_envelope.get("resolved_model"):
+            errors.append("verifier model differs from current envelope")
+        elif verifier_effort != full_envelope.get("resolved_effort"):
+            errors.append("verifier effort differs from current envelope")
+        for field in DIRECT_PROTECTED_ADMISSION_RECEIPT_ENVELOPE_FIELDS[1:]:
+            receipt_value = receipt.get(field)
+            if not _admission_nonempty_text(receipt_value):
+                errors.append(f"direct launch receipt {field} is missing")
+            elif full_envelope is not None and receipt_value != full_envelope.get(
+                field
+            ):
+                errors.append(
+                    f"direct launch receipt {field} differs from current envelope"
+                )
+        candidate_base = receipt.get("expected_base")
+        if (
+            not isinstance(candidate_base, str)
+            or DIRECT_PROTECTED_ADMISSION_HEAD.fullmatch(candidate_base) is None
+        ):
+            errors.append("launch receipt expected base is not a full lowercase HEAD")
+        else:
+            expected_base = candidate_base
+            if admitted_head is not None and expected_base != admitted_head:
+                errors.append(
+                    "launch receipt expected base differs from the report's admitted HEAD"
+                )
+            if full_envelope is not None and expected_base != full_envelope.get(
+                "expected_base"
+            ):
+                errors.append(
+                    "launch receipt expected base differs from current envelope"
+                )
+        raw_owners = receipt.get("admitted_writer_owners")
+        if not isinstance(raw_owners, list) or any(
+            not _admission_nonempty_text(owner) for owner in raw_owners
+        ):
+            errors.append("launch receipt admitted writer owners are malformed")
+        else:
+            owners = tuple(raw_owners)
+            if not owners:
+                errors.append("launch receipt has no admitted writer owners")
+            elif owners != tuple(sorted(set(owners))):
+                errors.append("launch receipt writer owners are not sorted uniquely")
+
+    raw_rows = record.get("admitted_writer_rows")
+    if not isinstance(raw_rows, list):
+        return [*errors, "admitted writer rows are not an array"]
+    if not raw_rows:
+        errors.append("direct protected-admission record has no writer rows")
+    row_owners: list[str] = []
+    for row in raw_rows:
+        if not isinstance(row, Mapping):
+            errors.append("admitted writer row is not an object")
+            continue
+        if set(row) != DIRECT_PROTECTED_ADMISSION_ROW_FIELDS:
+            errors.append("admitted writer row fields are not exact")
+        owner = row.get("owner")
+        if not isinstance(owner, str) or not owner.strip():
+            errors.append("admitted writer owner is missing")
+        else:
+            row_owners.append(owner)
+        if row.get("terminal_state") not in {"complete", "blocked"}:
+            errors.append("admitted writer is not terminal")
+        final_head = row.get("final_head")
+        if (
+            not isinstance(final_head, str)
+            or DIRECT_PROTECTED_ADMISSION_HEAD.fullmatch(final_head) is None
+        ):
+            errors.append("writer final HEAD is not a full lowercase HEAD")
+        elif expected_base is not None and final_head != expected_base:
+            errors.append("writer final HEAD differs from expected/admitted HEAD")
+        joined_at = _admission_instant(row.get("joined_at"))
+        if joined_at is None:
+            errors.append("writer join time is not RFC 3339")
+        elif admission_started_at is not None and joined_at >= admission_started_at:
+            errors.append("writer joins at or after admission start")
+        if row.get("workspace_closeout") != "clean":
+            errors.append("writer workspace closeout is not clean")
+
+    if tuple(row_owners) != tuple(sorted(set(row_owners))):
+        errors.append("writer rows are not sorted uniquely by owner")
+    if owners is not None and tuple(row_owners) != owners:
+        errors.append("writer rows do not equal admitted writer owners")
+    if owners is not None:
+        protected_owners = {
+            value
+            for value in (
+                receipt.get("execution_owner")
+                if isinstance(receipt, Mapping)
+                else None,
+                receipt.get("verdict_owner") if isinstance(receipt, Mapping) else None,
+            )
+            if _admission_nonempty_text(value)
+        }
+        if protected_owners & set(owners):
+            errors.append("writer owners overlap protected verifier identities")
+    return errors
+
+
+def direct_protected_admission_report_errors(text: str) -> list[str]:
+    """All prospective direct-admission report defects, without reading legacy reports."""
+    payload, errors = _direct_protected_admission_payload(text)
+    if payload is None:
+        return errors
+    try:
+        record = json.loads(
+            payload,
+            object_pairs_hook=_duplicate_free_admission_object,
+            parse_constant=_reject_admission_json_constant,
+        )
+    except _DuplicateAdmissionJsonKey as error:
+        return [
+            *errors,
+            f"direct protected-admission JSON repeats key {error.args[0]!r}",
+        ]
+    except (json.JSONDecodeError, ValueError):
+        return [
+            *errors,
+            "direct protected-admission fence does not contain strict JSON",
+        ]
+
+    canonical = json.dumps(
+        record, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+    if payload != f"{canonical}\n":
+        errors.append("direct protected-admission JSON is not canonical compact form")
+    admitted_head = _verification_report_admitted_head(text)
+    if admitted_head is None:
+        errors.append(
+            "verification report has no exact full Commit for direct-admission HEAD "
+            "binding"
+        )
+    errors.extend(
+        direct_protected_admission_record_errors(
+            record,
+            admitted_head=admitted_head,
+            full_envelope=_parse_current_protected_envelope(text),
+        )
+    )
+    return errors
+
+
+def _has_direct_protected_admission_json(text: str) -> bool:
+    """Whether raw, escaped, inline, or fenced JSON claims the direct record."""
+    decoder = json.JSONDecoder()
+    offset = 0
+    while (start := text.find("{", offset)) != -1:
+        try:
+            value, _end = decoder.raw_decode(text[start:])
+        except json.JSONDecodeError:
+            offset = start + 1
+            continue
+        if (
+            isinstance(value, Mapping)
+            and value.get("schema") == DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA
+        ):
+            return True
+        offset = start + 1
+    return False
+
+
+def _pre_admission_table_prose_errors(
+    document: ReaderVisibleMarkdown, heading: str
+) -> list[str]:
+    """A blocked table has no narrative channel for a semantic verdict."""
+    bounds = exact_h2_section_bounds(document.visible, heading)
+    if bounds is None:
+        return []
+    start, end = bounds
+    matches = markdown_table_matches(document, start, end)
+    if len(matches) != 1:
+        return []
+    match = matches[0]
+    if any(
+        document.visible[index].strip()
+        for index in range(start + 1, end)
+        if not match.start <= index < match.end
+    ):
+        return [f"pre-admission blocked {heading[3:]} contains prose outside its table"]
+    return []
+
+
+def _pre_admission_moment_errors(document: ReaderVisibleMarkdown) -> list[str]:
+    """The blocked marker and Commit are the sole moment facts that can be claimed."""
+    bounds = exact_h2_section_bounds(document.visible, "## Verification moment")
+    if bounds is None:
+        return []
+    start, end = bounds
+    if any(
+        line.strip()
+        and VERIFICATION_MOMENT_COMMIT_FIELD.match(line) is None
+        and PROTECTED_ADMISSION_ENVELOPE_FIELD.match(line) is None
+        for line in document.visible[start + 1 : end]
+    ):
+        return [
+            "pre-admission blocked Verification moment contains a noncanonical field"
+        ]
+    return []
+
+
+def _pre_admission_preamble_errors(document: ReaderVisibleMarkdown) -> list[str]:
+    """The report title is not a second, free-form verdict channel."""
+    first_h2 = next(
+        (
+            index
+            for index, line in enumerate(document.visible)
+            if line.startswith("## ")
+        ),
+        len(document.visible),
+    )
+    preamble = [line for line in document.visible[:first_h2] if line.strip()]
+    if preamble != [PRE_ADMISSION_BLOCKED_TITLE]:
+        return ["pre-admission blocked report preamble is not canonical"]
+    return []
+
+
+def _pre_admission_handoff_errors(
+    document: ReaderVisibleMarkdown, blocked_cards: tuple[str, ...]
+) -> list[str]:
+    """Keep lifecycle Handoff complete without a free-form verdict channel."""
+    bounds = exact_h2_section_bounds(document.visible, "## Handoff")
+    if bounds is None:
+        return []
+    start, end = bounds
+    fields: list[tuple[str, str]] = []
+    for line in document.visible[start + 1 : end]:
+        if not line.strip():
+            continue
+        match = PRE_ADMISSION_BLOCKED_HANDOFF_FIELD.match(line)
+        if match is None:
+            return ["pre-admission blocked Handoff contains noncanonical content"]
+        fields.append((match.group("field"), match.group("value")))
+    if tuple(field for field, _value in fields) != PRE_ADMISSION_BLOCKED_HANDOFF_FIELDS:
+        return ["pre-admission blocked Handoff fields are not canonical"]
+    values = dict(fields)
+    errors: list[str] = []
+    if values["State"] != "`blocked`":
+        errors.append("pre-admission blocked Handoff State is not exactly blocked")
+    if values["Evidence"] != PRE_ADMISSION_BLOCKED_MARKER_FIELD:
+        errors.append("pre-admission blocked Handoff Evidence is not canonical")
+    if values["Next"] != PRE_ADMISSION_BLOCKED_HANDOFF_NEXT:
+        errors.append("pre-admission blocked Handoff Next is not canonical")
+    if PRE_ADMISSION_BLOCKED_HANDOFF_SOURCE.fullmatch(values["Source"]) is None:
+        errors.append("pre-admission blocked Handoff Source is not canonical")
+    if values["Scope"] != ", ".join(blocked_cards):
+        errors.append("pre-admission blocked Handoff Scope is not canonical")
+    return errors
+
+
+def _pre_admission_findings_errors(text: str) -> list[str]:
+    """Reject a visible findings claim while admission has barred semantic work."""
+    document = reader_visible_markdown(text)
+    starts = [
+        index
+        for index, line in enumerate(document.visible)
+        if line.startswith("## Findings")
+    ]
+    errors: list[str] = []
+    for start in starts:
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(document.visible))
+                if document.visible[index].startswith("## ")
+            ),
+            len(document.visible),
+        )
+        matches = markdown_table_matches(document, start, end)
+        if len(matches) > 1:
+            errors.append("pre-admission blocked report has multiple Findings tables")
+            continue
+        table_lines: set[int] = set()
+        if matches:
+            match = matches[0]
+            table_lines.update(range(match.start, match.end))
+            if validated_report_table(match) is None:
+                errors.append("pre-admission blocked Findings table is malformed")
+            elif match.table.rows:
+                errors.append("pre-admission blocked report has nonempty Findings")
+            if has_detached_table_fragment(document, match, end):
+                errors.append("pre-admission blocked Findings table has detached rows")
+        if any(
+            document.visible[index].strip() and index not in table_lines
+            for index in range(start + 1, end)
+        ):
+            errors.append("pre-admission blocked report has nonempty Findings")
+    return errors
+
+
+def pre_admission_blocked_report_errors(text: str) -> list[str]:
+    """The only truthful report form when direct admission facts are unavailable."""
+    errors: list[str] = []
+    document = reader_visible_markdown(text)
+    visible = document.visible
+    errors.extend(_pre_admission_preamble_errors(document))
+    marker_values = _reader_visible_field_values(
+        text, PROTECTED_ADMISSION_ENVELOPE_FIELD
+    )
+    moment_marker_values = _section_field_values(
+        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
+    )
+    marker_lines = [
+        line.strip()
+        for line in visible
+        if PRE_ADMISSION_BLOCKED_MARKER_LABEL.match(line) is not None
+    ]
+    if (
+        marker_values != [PRE_ADMISSION_BLOCKED_MARKER_FIELD]
+        or moment_marker_values != [PRE_ADMISSION_BLOCKED_MARKER_FIELD]
+        or marker_lines != [PRE_ADMISSION_BLOCKED_MARKER_LINE]
+    ):
+        errors.append(
+            "pre-admission block must have one exact Protected admission marker in "
+            "Verification moment"
+        )
+
+    if any(
+        line.strip() == DIRECT_PROTECTED_ADMISSION_REPORT_HEADING for line in visible
+    ):
+        errors.append("pre-admission blocked report contains direct-admission section")
+    if _has_direct_protected_admission_json(text):
+        errors.append("pre-admission blocked report contains direct-admission JSON")
+    unexpected_headings = [
+        line
+        for line in visible
+        if line.startswith("## ") and line not in PRE_ADMISSION_BLOCKED_ALLOWED_H2
+    ]
+    if unexpected_headings or any(
+        re.match(r"^#{3,6}(?:\s|$)", line) is not None for line in visible
+    ):
+        errors.append("pre-admission blocked report contains a disallowed heading")
+
+    if _verification_report_admitted_head(text) is None:
+        errors.append("pre-admission blocked report has no exact full Commit")
+    errors.extend(_pre_admission_moment_errors(document))
+
+    card_table = report_section_table(text, "## Card verification")
+    expected_card_columns = mandated_report_columns(
+        IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, "## Card verification"
+    )
+    blocked_cards: tuple[str, ...] = ()
+    if card_table is None or card_table.columns != expected_card_columns:
+        errors.append("pre-admission blocked Card verification table is malformed")
+    elif not card_table.rows:
+        errors.append("pre-admission blocked Card verification table is empty")
+    elif any(row[1] != "blocked" for row in card_table.rows):
+        errors.append(
+            "pre-admission blocked Card verification outcomes are not all blocked"
+        )
+    else:
+        blocked_cards = tuple(row[0] for row in card_table.rows)
+        if len(set(blocked_cards)) != len(blocked_cards):
+            errors.append("pre-admission blocked Card verification has duplicate cards")
+        if any(
+            row[2] != PRE_ADMISSION_BLOCKED_CARD_EVIDENCE for row in card_table.rows
+        ):
+            errors.append(
+                "pre-admission blocked Card verification Evidence is not canonical"
+            )
+    errors.extend(_pre_admission_table_prose_errors(document, "## Card verification"))
+
+    handoff_state = _section_field_values(
+        text, "## Handoff", PRE_ADMISSION_BLOCKED_HANDOFF_STATE_FIELD
+    )
+    if handoff_state != ["`blocked`"]:
+        errors.append("pre-admission blocked Handoff State is not exactly blocked")
+    errors.extend(_pre_admission_handoff_errors(document, blocked_cards))
+
+    probe_table = report_section_table(text, PROBE_RESULTS_HEADING)
+    expected_probe_columns = mandated_report_columns(
+        IMPL_VERIFY_SKILL, VERIFICATION_TEMPLATE_ANCHOR, PROBE_RESULTS_HEADING
+    )
+    if probe_table is None or probe_table.columns != expected_probe_columns:
+        errors.append("pre-admission blocked Probe results table is malformed")
+    elif probe_table.rows:
+        errors.append("pre-admission blocked report has Probe results rows")
+    elif claims_probe_evidence(text):
+        errors.append("pre-admission blocked report claims probe evidence")
+    errors.extend(_pre_admission_table_prose_errors(document, PROBE_RESULTS_HEADING))
+
+    samples = report_section_table(text, "## Falsifiability samples")
+    expected_sample_columns = mandated_report_columns(
+        IMPL_VERIFY_SKILL,
+        VERIFICATION_TEMPLATE_ANCHOR,
+        "## Falsifiability samples",
+    )
+    if samples is None or samples.columns != expected_sample_columns:
+        errors.append("pre-admission blocked Falsifiability samples table is malformed")
+    elif not samples.rows:
+        errors.append("pre-admission blocked Falsifiability samples table is empty")
+    else:
+        sample_cards = tuple(row[0] for row in samples.rows)
+        if sample_cards != blocked_cards:
+            errors.append(
+                "pre-admission blocked Falsifiability samples do not match blocked cards"
+            )
+        if any(row[1:] != PRE_ADMISSION_BLOCKED_SAMPLE_CELLS for row in samples.rows):
+            errors.append(
+                "pre-admission blocked Falsifiability samples are not canonical"
+            )
+    errors.extend(
+        _pre_admission_table_prose_errors(document, "## Falsifiability samples")
+    )
+
+    if PRE_ADMISSION_BLOCKED_IV.search("\n".join(visible)):
+        errors.append("pre-admission blocked report emits IV")
+    errors.extend(_pre_admission_findings_errors(text))
+    errors.extend(
+        f"pre-admission blocked report contains semantic section {heading}"
+        for heading in PRE_ADMISSION_BLOCKED_SEMANTIC_HEADINGS
+        if any(line.startswith(heading) for line in visible)
+    )
+    return errors
+
+
+def verification_admission_report_errors(text: str) -> list[str]:
+    """Strict direct admission unless the report explicitly selects the blocked form."""
+    if PRE_ADMISSION_BLOCKED_MARKER in text:
+        return pre_admission_blocked_report_errors(text)
+    return direct_protected_admission_report_errors(text)
+
+
+def _is_verification_report_document(text: str) -> bool:
+    """Content, rather than a mutable filename, identifies a verification report."""
+    lines = reader_visible_markdown(text).visible
+    return "## Verification moment" in lines and "## Card verification" in lines
+
+
+def direct_protected_admission_report_corpus(
+    boundary: str,
+    *,
+    root: Path = ROOT,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """Every post-rule verification report, even under a deliberately wrong path."""
+    corpus = tracked_report_corpus(
+        boundary, prefix="docs/", role=None, subtree="docs", root=root
+    )
+    if corpus is None:
+        return None
+    post, pre = corpus
+    return (
+        [
+            (record, text)
+            for record, text in post
+            if _is_verification_report_document(text)
+        ],
+        [
+            (record, text)
+            for record, text in pre
+            if _is_verification_report_document(text)
+        ],
+    )
+
+
+def direct_protected_admission_corpus_errors(
+    record: str,
+    text: str,
+    *,
+    root: Path = ROOT,
+) -> list[str]:
+    """Admission-form errors plus the real Git identity of its staged report HEAD."""
+    errors = verification_admission_report_errors(text)
+    admitted_head = _verification_report_admitted_head(text)
+    if admitted_head is not None and (
+        commit_error := report_commit_error(record, admitted_head, root=root)
+    ):
+        errors.append(f"direct-admission Commit is not legitimate: {commit_error}")
+    return errors
+
+
+class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
+    """Post-cutover verification reports publish one independent admission receipt."""
+
+    HEAD = "a" * 40
+    RUN_ID = "fresh-no-history-run"
+    EXECUTION_OWNER = "execution:fresh-verifier"
+    VERDICT_OWNER = "verdict:fresh-verifier"
+    ADMISSION_STARTED_AT = "2026-08-23T10:00:00Z"
+
+    def record(self, head: str | None = None) -> dict[str, object]:
+        """One canonical direct record whose independent facts agree."""
+        admitted_head = self.HEAD if head is None else head
+        return {
+            "admission_started_at": self.ADMISSION_STARTED_AT,
+            "admitted_writer_rows": [
+                {
+                    "final_head": admitted_head,
+                    "joined_at": "2026-08-23T09:59:58Z",
+                    "owner": "writer-a",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                },
+                {
+                    "final_head": admitted_head,
+                    "joined_at": "2026-08-23T09:59:59Z",
+                    "owner": "writer-b",
+                    "terminal_state": "blocked",
+                    "workspace_closeout": "clean",
+                },
+            ],
+            "direct_launch_receipt": {
+                "accepted_effort": "high",
+                "accepted_model": "accepted-verifier-model",
+                "admitted_writer_owners": ["writer-a", "writer-b"],
+                "execution_owner": self.EXECUTION_OWNER,
+                "expected_base": admitted_head,
+                "issued_at": self.ADMISSION_STARTED_AT,
+                "no_history_run_id": self.RUN_ID,
+                "verdict_owner": self.VERDICT_OWNER,
+            },
+            "schema": DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA,
+            "verifier_resolved_effort": "high",
+            "verifier_resolved_model": "accepted-verifier-model",
+        }
+
+    @staticmethod
+    def canonical(record: object) -> str:
+        return json.dumps(
+            record, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
+
+    def report(
+        self,
+        *,
+        record: object | None = None,
+        payload: str | None = None,
+        fence_info: str = "json",
+        before_fence: str = "",
+        after_fence: str = "",
+        head: str | None = None,
+        envelope: str | None = None,
+    ) -> str:
+        """A minimal produced verification report with an optional adverse shape."""
+        admitted_head = self.HEAD if head is None else head
+        materialized_record = self.record(admitted_head) if record is None else record
+        materialized_payload = (
+            self.canonical(materialized_record) if payload is None else payload
+        )
+        full_envelope = (
+            "complete; "
+            "`resolved_model=accepted-verifier-model`; "
+            "`resolved_effort=high`; "
+            f"`expected_base={admitted_head}`; "
+            f"`no_history_run_id={self.RUN_ID}`; "
+            f"`execution_owner={self.EXECUTION_OWNER}`; "
+            f"`verdict_owner={self.VERDICT_OWNER}`"
+            if envelope is None
+            else envelope
+        )
+        section = [DIRECT_PROTECTED_ADMISSION_REPORT_HEADING, ""]
+        if before_fence:
+            section.extend((before_fence, ""))
+        section.extend((f"```{fence_info}", materialized_payload, "```"))
+        if after_fence:
+            section.extend((after_fence, ""))
+        return "\n".join(
+            (
+                "# Implementation Verification Report — fixture",
+                "",
+                "## Verification moment",
+                f"- **Commit:** `{admitted_head}`",
+                f"- **Protected admission:** {full_envelope}",
+                "",
+                *section,
+                "",
+                "## Handoff",
+                "- Source: fixture",
+                "",
+            )
+        )
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = direct_protected_admission_report_corpus(
+            DIRECT_PROTECTED_ADMISSION_REPORT_RULE_COMMIT,
+        )
+        if corpus is None:
+            self.skipTest(
+                "no Git work tree, or the direct protected-admission boundary does "
+                "not resolve here; the prospective corpus cannot be derived"
+            )
+        return corpus
+
+    def test_every_post_rule_verification_report_has_one_valid_direct_record(
+        self,
+    ) -> None:
+        post, _ = self.reports()
+        for report, text in post:
+            with self.subTest(report=report):
+                self.assertEqual(
+                    direct_protected_admission_corpus_errors(report, text),
+                    [],
+                    f"{report}: protected admission is neither a valid direct receipt "
+                    "nor the narrow pre-admission blocked form",
+                )
+
+    def test_valid_canonical_record_binds_the_parseable_existing_envelope(self) -> None:
+        self.assertEqual(direct_protected_admission_report_errors(self.report()), [])
+
+    def test_exact_json_shape_rejects_extra_missing_and_duplicate_fields(self) -> None:
+        top_extra = self.record()
+        top_extra["copied"] = "receipt"
+        top_missing = self.record()
+        top_missing.pop("schema")
+        receipt_extra = self.record()
+        receipt = receipt_extra["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["replay"] = "prior"
+        receipt_missing = self.record()
+        receipt = receipt_missing["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt.pop("accepted_effort")
+        row_extra = self.record()
+        rows = row_extra["admitted_writer_rows"]
+        assert isinstance(rows, list) and isinstance(rows[0], dict)
+        rows[0]["copied"] = "row"
+        row_missing = self.record()
+        rows = row_missing["admitted_writer_rows"]
+        assert isinstance(rows, list) and isinstance(rows[0], dict)
+        rows[0].pop("workspace_closeout")
+        duplicate_payload = self.canonical(self.record()).replace(
+            '"schema":"direct-protected-admission-v1"',
+            '"schema":"direct-protected-admission-v1",'
+            '"schema":"direct-protected-admission-v1"',
+            1,
+        )
+        pretty_payload = json.dumps(self.record(), indent=2, sort_keys=True)
+        cases = (
+            (
+                "extra top-level field",
+                self.report(record=top_extra),
+                "direct protected-admission record fields are not exact",
+            ),
+            (
+                "missing top-level field",
+                self.report(record=top_missing),
+                "direct protected-admission record fields are not exact",
+            ),
+            (
+                "extra receipt field",
+                self.report(record=receipt_extra),
+                "direct launch receipt fields are not exact",
+            ),
+            (
+                "missing receipt field",
+                self.report(record=receipt_missing),
+                "direct launch receipt fields are not exact",
+            ),
+            (
+                "extra writer-row field",
+                self.report(record=row_extra),
+                "admitted writer row fields are not exact",
+            ),
+            (
+                "missing writer-row field",
+                self.report(record=row_missing),
+                "admitted writer row fields are not exact",
+            ),
+            (
+                "duplicate JSON key",
+                self.report(payload=duplicate_payload),
+                "direct protected-admission JSON repeats key",
+            ),
+            (
+                "non-canonical pretty JSON",
+                self.report(payload=pretty_payload),
+                "direct protected-admission JSON is not canonical compact form",
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(shape=name):
+                self.assertTrue(
+                    any(
+                        expected in error
+                        for error in direct_protected_admission_report_errors(text)
+                    )
+                )
+
+    def test_semantics_reject_copy_replay_and_mismatched_facts(self) -> None:
+        replay = self.record()
+        receipt = replay["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["no_history_run_id"] = "prior-no-history-run"
+        wrong_head = self.record()
+        receipt = wrong_head["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["expected_base"] = "b" * 40
+        upper_head = self.record()
+        rows = upper_head["admitted_writer_rows"]
+        assert isinstance(rows, list) and isinstance(rows[0], dict)
+        rows[0]["final_head"] = "A" * 40
+        owner = self.record()
+        rows = owner["admitted_writer_rows"]
+        assert isinstance(rows, list) and isinstance(rows[1], dict)
+        rows[1]["owner"] = "writer-c"
+        timing = self.record()
+        rows = timing["admitted_writer_rows"]
+        assert isinstance(rows, list) and isinstance(rows[1], dict)
+        rows[1]["joined_at"] = self.ADMISSION_STARTED_AT
+        model = self.record()
+        receipt = model["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["accepted_model"] = "prior-verifier-model"
+        effort = self.record()
+        receipt = effort["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["accepted_effort"] = "prior-verifier-effort"
+        empty_writers = self.record()
+        receipt = empty_writers["direct_launch_receipt"]
+        assert isinstance(receipt, dict)
+        receipt["admitted_writer_owners"] = []
+        empty_writers["admitted_writer_rows"] = []
+        verifier_as_writer = self.record()
+        receipt = verifier_as_writer["direct_launch_receipt"]
+        rows = verifier_as_writer["admitted_writer_rows"]
+        assert isinstance(receipt, dict) and isinstance(rows, list)
+        receipt["admitted_writer_owners"] = [self.EXECUTION_OWNER, "writer-b"]
+        assert isinstance(rows[0], dict)
+        rows[0]["owner"] = self.EXECUTION_OWNER
+        missing_commit = self.report().replace(
+            f"- **Commit:** `{self.HEAD}`\n",
+            "",
+            1,
+        )
+        cases = (
+            (
+                "copy/replay receipt",
+                self.report(record=replay),
+                "direct launch receipt no_history_run_id differs from current envelope",
+            ),
+            (
+                "mismatched admitted head",
+                self.report(record=wrong_head),
+                "launch receipt expected base differs from the report's admitted HEAD",
+            ),
+            (
+                "uppercase writer head",
+                self.report(record=upper_head),
+                "writer final HEAD is not a full lowercase HEAD",
+            ),
+            (
+                "mismatched writer owner",
+                self.report(record=owner),
+                "writer rows do not equal admitted writer owners",
+            ),
+            (
+                "late writer",
+                self.report(record=timing),
+                "writer joins at or after admission start",
+            ),
+            (
+                "mismatched model",
+                self.report(record=model),
+                "launch receipt model differs from verifier model",
+            ),
+            (
+                "mismatched effort",
+                self.report(record=effort),
+                "launch receipt effort differs from verifier effort",
+            ),
+            (
+                "empty writer inventory",
+                self.report(record=empty_writers),
+                "launch receipt has no admitted writer owners",
+            ),
+            (
+                "verifier presented as writer",
+                self.report(record=verifier_as_writer),
+                "writer owners overlap protected verifier identities",
+            ),
+            (
+                "missing admitted head",
+                missing_commit,
+                "has no exact full Commit for direct-admission HEAD binding",
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(semantic=name):
+                self.assertTrue(
+                    any(
+                        expected in error
+                        for error in direct_protected_admission_report_errors(text)
+                    )
+                )
+
+    def test_envelope_and_verification_moment_bind_every_direct_identity(self) -> None:
+        missing_envelope = self.report().replace(
+            f"- **Protected admission:** complete; "
+            f"`resolved_model=accepted-verifier-model`; "
+            f"`resolved_effort=high`; `expected_base={self.HEAD}`; "
+            f"`no_history_run_id={self.RUN_ID}`; "
+            f"`execution_owner={self.EXECUTION_OWNER}`; "
+            f"`verdict_owner={self.VERDICT_OWNER}`\n",
+            "",
+            1,
+        )
+        opaque_envelope = self.report(envelope="complete but not parseable")
+        duplicate_envelope = self.report(
+            envelope=(
+                "`resolved_model=accepted-verifier-model`; "
+                "`resolved_effort=high`; "
+                f"`expected_base={self.HEAD}`; "
+                f"`no_history_run_id={self.RUN_ID}`; "
+                f"`execution_owner={self.EXECUTION_OWNER}`; "
+                f"`verdict_owner={self.VERDICT_OWNER}`; "
+                f"`no_history_run_id={self.RUN_ID}`"
+            )
+        )
+        unavailable_model = self.report().replace(
+            "`resolved_model=accepted-verifier-model`",
+            "`resolved_model=unavailable`",
+            1,
+        )
+        wrong_effort = self.report().replace(
+            "`resolved_effort=high`", "`resolved_effort=low`", 1
+        )
+        wrong_base = self.report().replace(
+            f"`expected_base={self.HEAD}`", f"`expected_base={'b' * 40}`", 1
+        )
+        malformed_then_handoff = (
+            self.report()
+            .replace(
+                f"- **Commit:** `{self.HEAD}`",
+                "- **Commit:** `not-a-commit`",
+                1,
+            )
+            .replace(
+                "## Handoff\n- Source: fixture",
+                f"## Handoff\n- **Commit:** `{self.HEAD}`\n- Source: fixture",
+                1,
+            )
+        )
+        ambiguous_commit = self.report().replace(
+            f"- **Commit:** `{self.HEAD}`",
+            f"- **Commit:** `{self.HEAD}` and prior `{'b' * 40}`",
+            1,
+        )
+        suffix_commit = self.report().replace(
+            f"- **Commit:** `{self.HEAD}`",
+            f"- **Commit:** `{self.HEAD}` — verified tree",
+            1,
+        )
+        cases = (
+            (
+                "missing envelope",
+                missing_envelope,
+                "has no parseable current protected-admission envelope",
+            ),
+            (
+                "opaque envelope",
+                opaque_envelope,
+                "has no parseable current protected-admission envelope",
+            ),
+            (
+                "duplicate envelope binding",
+                duplicate_envelope,
+                "has no parseable current protected-admission envelope",
+            ),
+            (
+                "unavailable envelope model",
+                unavailable_model,
+                "verifier model differs from current envelope",
+            ),
+            (
+                "contradictory envelope effort",
+                wrong_effort,
+                "verifier effort differs from current envelope",
+            ),
+            (
+                "contradictory envelope base",
+                wrong_base,
+                "launch receipt expected base differs from current envelope",
+            ),
+            (
+                "malformed verification Commit plus handoff Commit",
+                malformed_then_handoff,
+                "has no exact full Commit for direct-admission HEAD binding",
+            ),
+            (
+                "ambiguous verification Commit",
+                ambiguous_commit,
+                "has no exact full Commit for direct-admission HEAD binding",
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(binding=name):
+                self.assertTrue(
+                    any(
+                        expected in error
+                        for error in direct_protected_admission_report_errors(text)
+                    )
+                )
+        self.assertEqual(direct_protected_admission_report_errors(suffix_commit), [])
+
+    def test_section_refuses_omission_malformed_uppercase_multiple_and_prose_fences(
+        self,
+    ) -> None:
+        omitted = self.report().replace(
+            DIRECT_PROTECTED_ADMISSION_REPORT_HEADING,
+            "## Admission notes",
+            1,
+        )
+        multiple = self.report().replace(
+            "```\n\n## Handoff",
+            "```\n\n```json\n{}\n```\n\n## Handoff",
+            1,
+        )
+        payload = self.canonical(self.record())
+        quoted = self.report().replace(
+            f"```json\n{payload}\n```",
+            f"> ```json\n> {payload}\n> ```",
+            1,
+        )
+        cases = (
+            (
+                "omission",
+                omitted,
+                "expected exactly one reader-visible",
+            ),
+            (
+                "malformed JSON",
+                self.report(payload='{"schema":'),
+                "does not contain strict JSON",
+            ),
+            (
+                "uppercase fence",
+                self.report(fence_info="JSON"),
+                "fence must be lower-case `json`",
+            ),
+            (
+                "multiple fences",
+                multiple,
+                "expected exactly one JSON fence",
+            ),
+            (
+                "prose beside fence",
+                self.report(before_fence="A prose substitute is not a receipt."),
+                "contains prose or content outside its JSON fence",
+            ),
+            (
+                "prose fence",
+                self.report(fence_info="text", payload="not JSON"),
+                "fence must be lower-case `json`",
+            ),
+            (
+                "quoted fence",
+                quoted,
+                "expected exactly one JSON fence",
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(section=name):
+                self.assertTrue(
+                    any(
+                        expected in error
+                        for error in direct_protected_admission_report_errors(text)
+                    )
+                )
+
+    def test_index_visible_post_rule_report_is_a_subject_before_its_commit(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/staged-verify-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            text = self.report(head=head)
+            path.write_text(text, encoding="utf-8")
+            _test_git(root, "add", record)
+            corpus = tracked_report_corpus(
+                head, role=VERIFICATION_REPORT_ROLE, root=root
+            )
+            self.assertIsNotNone(corpus)
+            assert corpus is not None
+            post, pre = corpus
+            self.assertEqual(pre, [])
+            self.assertEqual(post, [(record, text)])
+            self.assertEqual(direct_protected_admission_report_errors(post[0][1]), [])
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(record, post[0][1], root=root),
+                [],
+            )
+            invalid = text.replace(
+                DIRECT_PROTECTED_ADMISSION_REPORT_HEADING,
+                "## Missing direct admission",
+                1,
+            )
+            path.write_text(invalid, encoding="utf-8")
+            _test_git(root, "add", record)
+            invalid_corpus = tracked_report_corpus(
+                head, role=VERIFICATION_REPORT_ROLE, root=root
+            )
+            self.assertIsNotNone(invalid_corpus)
+            assert invalid_corpus is not None
+            invalid_post, invalid_pre = invalid_corpus
+            self.assertEqual(invalid_pre, [])
+            self.assertEqual(invalid_post, [(record, invalid)])
+            self.assertTrue(
+                direct_protected_admission_report_errors(invalid_post[0][1]),
+                "the stage-0 corpus reader must surface a newly staged invalid "
+                "verification report",
+            )
+
+    def test_content_subject_and_real_commit_gate_cover_staged_noncanonical_paths(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/audits/misplaced-verification.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            text = self.report(head=head).replace(
+                "# Implementation Verification Report — fixture",
+                "# Verification report — deliberately noncanonical title",
+                1,
+            )
+            text = text.replace(
+                "## Protected independent admission",
+                "## Card verification\n\n| Card | Outcome | Evidence |\n| --- | --- | --- |\n"
+                "| IMPL-01 | blocked | fixture |\n\n"
+                "## Protected independent admission",
+                1,
+            )
+            path.write_text(text, encoding="utf-8")
+            _test_git(root, "add", record)
+            corpus = direct_protected_admission_report_corpus(head, root=root)
+            self.assertIsNotNone(corpus)
+            assert corpus is not None
+            post, pre = corpus
+            self.assertEqual(pre, [])
+            self.assertEqual(post, [(record, text)])
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(record, text, root=root), []
+            )
+
+            fake_head = "a" * 40
+            forged = text.replace(head, fake_head)
+            path.write_text(forged, encoding="utf-8")
+            _test_git(root, "add", record)
+            self.assertEqual(direct_protected_admission_report_errors(forged), [])
+            self.assertTrue(
+                any(
+                    "is not legitimate: result object" in error
+                    for error in direct_protected_admission_corpus_errors(
+                        record, forged, root=root
+                    )
+                ),
+                "a full-shaped but nonexistent Commit must fail at the staged corpus "
+                "boundary",
+            )
+
+    def test_legacy_pre_rule_reports_are_not_reclassified(self) -> None:
+        legacy = "# Implementation Verification Report — historical fixture\n"
+        self.assertTrue(direct_protected_admission_report_errors(legacy))
+        original_corpus = globals()["tracked_report_corpus"]
+        calls: list[tuple[str, object | None]] = []
+
+        def pre_rule_only(
+            boundary: str, **kwargs: object
+        ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+            calls.append((boundary, kwargs.get("role")))
+            return [], [
+                ("docs/impl-guides/legacy-verify-report-20260822-0000.md", legacy)
+            ]
+
+        try:
+            globals()["tracked_report_corpus"] = pre_rule_only
+            result = unittest.TestResult()
+            DirectProtectedAdmissionInVerificationReportsTests(
+                "test_every_post_rule_verification_report_has_one_valid_direct_record"
+            ).run(result)
+            self.assertTrue(
+                result.wasSuccessful(),
+                "a pre-rule legacy report must not be treated as a new direct-record "
+                "subject",
+            )
+            self.assertEqual(
+                calls,
+                [
+                    (
+                        DIRECT_PROTECTED_ADMISSION_REPORT_RULE_COMMIT,
+                        None,
+                    )
+                ],
+            )
+        finally:
+            globals()["tracked_report_corpus"] = original_corpus
+
+    def test_staged_corpus_assertion_rejects_a_missing_direct_record(self) -> None:
+        invalid = (
+            self.report()
+            .replace(
+                "## Protected independent admission",
+                "## Card verification\n\n| Card | Outcome | Evidence |\n| --- | --- | --- |\n"
+                "| IMPL-01 | blocked | fixture |\n\n"
+                "## Protected independent admission",
+                1,
+            )
+            .replace(
+                DIRECT_PROTECTED_ADMISSION_REPORT_HEADING,
+                "## Missing direct admission",
+                1,
+            )
+        )
+        original_corpus = globals()["tracked_report_corpus"]
+        try:
+            globals()["tracked_report_corpus"] = lambda boundary, **kwargs: (
+                [
+                    (
+                        "docs/impl-guides/staged-verify-report-20990101-0000.md",
+                        invalid,
+                    )
+                ],
+                [],
+            )
+            result = unittest.TestResult()
+            DirectProtectedAdmissionInVerificationReportsTests(
+                "test_every_post_rule_verification_report_has_one_valid_direct_record"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "a staged post-rule verification report without the direct record "
+                "left the corpus assertion green",
+            )
+        finally:
+            globals()["tracked_report_corpus"] = original_corpus
+
+
+class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
+    """A blocked-before-semantics report cannot mimic a direct admission verdict."""
+
+    HEAD = "a" * 40
+    CARDS = (
+        "`docs/impl-guides/fixture.md#IMPL-01`",
+        "`docs/impl-guides/fixture.md#IMPL-02`",
+    )
+
+    def report(
+        self,
+        *,
+        head: str | None = None,
+        marker: str = PRE_ADMISSION_BLOCKED_MARKER_FIELD,
+        outcomes: tuple[str, ...] = ("blocked", "blocked"),
+        handoff_state: str = "`blocked`",
+        probe_rows: str = "",
+        sample_rows: tuple[tuple[str, ...], ...] | None = None,
+        extra: str = "",
+    ) -> str:
+        """One compact report whose pre-admission shape can be independently mutated."""
+        admitted_head = self.HEAD if head is None else head
+        cards = self.CARDS[: len(outcomes)]
+        if sample_rows is None:
+            sample_rows = tuple(
+                (card, *PRE_ADMISSION_BLOCKED_SAMPLE_CELLS) for card in cards
+            )
+        card_rows = "\n".join(
+            f"| {card} | {outcome} | Admission facts unavailable. |"
+            for card, outcome in zip(cards, outcomes, strict=True)
+        )
+        sample_text = "\n".join("| " + " | ".join(row) + " |" for row in sample_rows)
+        return "\n".join(
+            (
+                PRE_ADMISSION_BLOCKED_TITLE,
+                "",
+                "## Verification moment",
+                f"- **Commit:** `{admitted_head}` — fixture",
+                f"- **Protected admission:** {marker}",
+                "",
+                "## Card verification",
+                "",
+                "| Card | Outcome | Evidence |",
+                "|------|---------|----------|",
+                card_rows,
+                "",
+                "## Probe results",
+                "",
+                "| Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |",
+                "|-------|------|--------|----------------------|---------|---------|---------------------------|",
+                probe_rows,
+                "",
+                "## Falsifiability samples",
+                "",
+                "| Card | `A` | Sampled | Mutation (old → new) | Reddened (set difference) | Restored |",
+                "|------|-----|---------|----------------------|---------------------------|----------|",
+                sample_text,
+                "",
+                extra,
+                "## Handoff",
+                "- Source: `docs/impl-guides/fixture.md`, "
+                "`docs/impl-guides/fixture-impl-report.md`, `none`",
+                f"- Scope: {', '.join(cards)}",
+                f"- State: {handoff_state}",
+                f"- Evidence: {PRE_ADMISSION_BLOCKED_MARKER_FIELD}",
+                f"- Next: {PRE_ADMISSION_BLOCKED_HANDOFF_NEXT}",
+                "",
+            )
+        )
+
+    def test_canonical_pre_admission_block_passes_and_normal_reports_stay_direct(
+        self,
+    ) -> None:
+        text = self.report()
+        self.assertEqual(pre_admission_blocked_report_errors(text), [])
+        self.assertEqual(verification_admission_report_errors(text), [])
+        self.assertTrue(
+            verification_admission_report_errors(
+                text.replace(PRE_ADMISSION_BLOCKED_MARKER, "admission unavailable", 1)
+            ),
+            "without the exact marker, every report must return to the direct-record path",
+        )
+
+    def test_marker_is_mutually_exclusive_with_direct_json_and_section(self) -> None:
+        text = self.report(
+            extra=(
+                "## Protected independent admission\n\n```json\n"
+                '{"schema":"direct-protected-admission-v1"}\n```\n'
+            )
+        )
+        defects = pre_admission_blocked_report_errors(text)
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission section", defects
+        )
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission JSON", defects
+        )
+        untyped_fence = self.report(
+            extra=('```text\n{"schema":"direct-protected-admission-v1"}\n```\n')
+        )
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission JSON",
+            pre_admission_blocked_report_errors(untyped_fence),
+        )
+        inline_escaped_json = self.report(
+            extra='{"schema":"direct-protected-admission-\\u0076\\u0031"}\n'
+        )
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission JSON",
+            pre_admission_blocked_report_errors(inline_escaped_json),
+        )
+
+    def test_blocked_form_rejects_every_semantic_or_partial_substitute(self) -> None:
+        altered_samples = [
+            (card, *PRE_ADMISSION_BLOCKED_SAMPLE_CELLS) for card in self.CARDS
+        ]
+        altered_samples[1] = (
+            self.CARDS[1],
+            "0",
+            "0 — documentation-only card, nothing to mutate",
+            "—",
+            "—",
+            "—",
+        )
+        cases = (
+            (
+                "second admission field",
+                self.report().replace(
+                    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}",
+                    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}\n"
+                    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}",
+                    1,
+                ),
+                "one exact Protected admission marker",
+            ),
+            (
+                "nonexact admission marker label",
+                self.report().replace(
+                    "- **Protected admission:**", "- **protected admission:**", 1
+                ),
+                "one exact Protected admission marker",
+            ),
+            (
+                "semantic title",
+                self.report().replace(
+                    PRE_ADMISSION_BLOCKED_TITLE,
+                    "# Implementation Verification Report — all cards verified",
+                    1,
+                ),
+                "report preamble is not canonical",
+            ),
+            (
+                "malformed Commit saved by Handoff",
+                self.report().replace(
+                    f"- **Commit:** `{self.HEAD}` — fixture",
+                    "- **Commit:** `not-a-commit`",
+                    1,
+                ),
+                "has no exact full Commit",
+            ),
+            (
+                "semantic Verification moment field",
+                self.report().replace(
+                    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}",
+                    f"- **Protected admission:** {PRE_ADMISSION_BLOCKED_MARKER_FIELD}\n"
+                    "- **Semantic result:** all card DoD independently verified",
+                    1,
+                ),
+                "Verification moment contains a noncanonical field",
+            ),
+            (
+                "nonblocked card",
+                self.report(outcomes=("blocked", "verified")),
+                "outcomes are not all blocked",
+            ),
+            (
+                "semantic card evidence",
+                self.report().replace(
+                    PRE_ADMISSION_BLOCKED_CARD_EVIDENCE,
+                    "independently verified",
+                    1,
+                ),
+                "Card verification Evidence is not canonical",
+            ),
+            (
+                "nonblocked handoff",
+                self.report(handoff_state="`partial`"),
+                "Handoff State is not exactly blocked",
+            ),
+            (
+                "semantic Handoff Evidence",
+                self.report().replace(
+                    f"- Evidence: {PRE_ADMISSION_BLOCKED_MARKER_FIELD}",
+                    "- Evidence: independently verified all cards; implementation complete",
+                    1,
+                ),
+                "Handoff Evidence is not canonical",
+            ),
+            (
+                "semantic Handoff Source",
+                self.report().replace(
+                    "- Source: `docs/impl-guides/fixture.md`, "
+                    "`docs/impl-guides/fixture-impl-report.md`, `none`",
+                    "- Source: fixture; implementation fully verified",
+                    1,
+                ),
+                "Handoff Source is not canonical",
+            ),
+            (
+                "semantic Handoff Scope",
+                self.report().replace(
+                    f"- Scope: {', '.join(self.CARDS)}",
+                    f"- Scope: all cards verified; {', '.join(self.CARDS)}",
+                    1,
+                ),
+                "Handoff Scope is not canonical",
+            ),
+            (
+                "probe row",
+                self.report(
+                    probe_rows=(
+                        "| `PROBE-01` | `docs/impl-guides/fixture.md#IMPL-01` | `x.py` | "
+                        "`payload` | `cmd` | match | `test_x` |"
+                    )
+                ),
+                "has Probe results rows",
+            ),
+            (
+                "noncanonical samples",
+                self.report(sample_rows=tuple(altered_samples)),
+                "Falsifiability samples are not canonical",
+            ),
+            (
+                "semantic audit",
+                self.report(extra="## Holistic audit\n\nNo semantic claim.\n"),
+                "contains a disallowed heading",
+            ),
+            (
+                "semantic recommendation",
+                self.report(
+                    extra=(
+                        "## Recommendation\n\n"
+                        "✅ **Implementation complete** — all work has been verified.\n"
+                    )
+                ),
+                "contains a disallowed heading",
+            ),
+            (
+                "semantic dashboard",
+                self.report(
+                    extra=(
+                        "## Dashboard\n\n"
+                        "| Metric | Value |\n|---|---|\n| Status | verified |\n"
+                    )
+                ),
+                "contains a disallowed heading",
+            ),
+            (
+                "semantic prose after a canonical table",
+                self.report(extra="Implementation complete — all work is verified.\n"),
+                "Falsifiability samples contains prose outside its table",
+            ),
+            (
+                "emitted IV and finding",
+                self.report(
+                    extra=(
+                        "## Findings (sorted by severity)\n\n"
+                        "| ID | Problem |\n|----|---------|\n| IV-01 | invented |\n"
+                    )
+                ),
+                "emits IV",
+            ),
+        )
+        for name, text, expected in cases:
+            with self.subTest(mutation=name):
+                self.assertTrue(
+                    any(
+                        expected in error
+                        for error in pre_admission_blocked_report_errors(text)
+                    )
+                )
+
+    def test_staged_pre_admission_commit_must_be_real(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/audits/pre-admission-verification.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            text = self.report(head=head)
+            path.write_text(text, encoding="utf-8")
+            _test_git(root, "add", record)
+            self.assertEqual(
+                direct_protected_admission_corpus_errors(record, text, root=root), []
+            )
+
+            forged = text.replace(head, "a" * 40)
+            path.write_text(forged, encoding="utf-8")
+            _test_git(root, "add", record)
+            self.assertEqual(verification_admission_report_errors(forged), [])
+            self.assertTrue(
+                any(
+                    "is not legitimate: result object" in error
+                    for error in direct_protected_admission_corpus_errors(
+                        record, forged, root=root
+                    )
+                )
+            )
+
+
 def report_commit_error(record: str, commit: str, *, root: Path = ROOT) -> str | None:
     """Why a report result commit is not legitimate for that report's history."""
     object_type = git_output("cat-file", "-t", commit, root=root)
@@ -7516,7 +9658,9 @@ class RoutingEvidenceContractTests(unittest.TestCase):
             with self.subTest(skill=skill, fragment="protected admission"):
                 mutated = dict(self.skills)
                 mutated[skill] = mutated[skill].replace(
-                    "**Protected admission:**", "**Admission omitted:**", 1
+                    "- **Protected admission:** {complete recomputed",
+                    "- **Admission omitted:** {complete recomputed",
+                    1,
                 )
                 defects = routing_evidence_contract_defects(mutated)
                 self.assertTrue(

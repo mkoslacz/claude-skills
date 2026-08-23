@@ -515,7 +515,10 @@ def role_fixture_checkout(
     git("add", "--", *dispatch.ROLE_D2_FIXTURE_PATHS)
     git("add", "--", dispatch.ROLE_D2_FIXTURE_SEED_MANIFEST)
     git("add", "--", "references/finding_guard.py")
-    git("commit", "-qm", "role fixture base")
+    # The static role fixture may already be present at the cloned base.  Keep
+    # the fixture's distinct pre-B0 commit in that case too, rather than
+    # letting `git commit` fail solely because its tree is byte-identical.
+    git("commit", "--allow-empty", "-qm", "role fixture base")
     seed_raw = (ROOT / dispatch.ROLE_D2_FIXTURE_SEED_MANIFEST).read_bytes()
     b0_report_path = root / ROLE_D2_FIXTURE_B0_REPORT_PATH
     b0_report_path.parent.mkdir(parents=True, exist_ok=True)
