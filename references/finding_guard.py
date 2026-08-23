@@ -4,14 +4,19 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import bisect
+import contextvars
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -474,6 +479,7 @@ _MARKDOWN_CONTENT_CACHE: dict[
 # line* before it compares semantic guard output between the two arms.
 OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
 OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
+MEMO_D2_OBSERVATION_SCHEMA = "memoized-reader-d2-observation-v3"
 
 
 @dataclass
@@ -609,6 +615,64 @@ def split_optimization_observer_output(output: str) -> tuple[str, int]:
             f"found {len(counts)}"
         )
     return "".join(retained), counts[0]
+
+
+def _d2_normalize_output(raw: bytes) -> bytes:
+    """Normalize only physical line endings for a frozen D2 projection."""
+
+    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _canonical_d2_json(value: Mapping[str, object]) -> bytes:
+    """Serialize an inert D2 adapter result without a second JSON convention."""
+
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
+def memoized_reader_d2_observation(
+    stdout: bytes, stderr: bytes, exit_code: int
+) -> dict[str, object]:
+    """Project one real ``finding_guard check --observer-json`` arm.
+
+    The raw streams remain the caller's provenance.  This helper only removes the
+    one strict V3 observer record from stdout, then provides a canonical semantic
+    projection and the independently extracted parser-call metric for a later D2
+    verifier.  It never chooses a route or changes the default.
+    """
+
+    if type(stdout) is not bytes or type(stderr) is not bytes:
+        raise ValueError("memo D2 observation requires raw stdout and stderr bytes")
+    if type(exit_code) is not int or not -255 <= exit_code <= 255:
+        raise ValueError("memo D2 observation exit code is malformed")
+    try:
+        ordinary, parser_calls = split_optimization_observer_output(
+            stdout.decode("utf-8", errors="strict")
+        )
+    except UnicodeDecodeError as error:
+        raise ValueError("memo D2 stdout is not strict UTF-8") from error
+    normalized_stdout = _d2_normalize_output(ordinary.encode("utf-8"))
+    normalized_stderr = _d2_normalize_output(stderr)
+    return {
+        "schema": MEMO_D2_OBSERVATION_SCHEMA,
+        "primary_metric": {"id": "parser_calls", "value": parser_calls},
+        "semantic_projection": {
+            "exit_code": exit_code,
+            "stderr_b64": base64.b64encode(normalized_stderr).decode("ascii"),
+            "stderr_sha256": hashlib.sha256(normalized_stderr).hexdigest(),
+            "stdout_b64": base64.b64encode(normalized_stdout).decode("ascii"),
+            "stdout_sha256": hashlib.sha256(normalized_stdout).hexdigest(),
+        },
+    }
+
+
+def canonical_memoized_reader_d2_observation(
+    stdout: bytes, stderr: bytes, exit_code: int
+) -> bytes:
+    """Return the one canonical JSON encoding of a memo D2 adapter result."""
+
+    return _canonical_d2_json(memoized_reader_d2_observation(stdout, stderr, exit_code))
 
 
 # The block types whose contents CommonMark does **not** parse as Markdown, so
@@ -2169,11 +2233,12 @@ def analyze(root: Path) -> Analysis:
 # back to the ambient `core.hooksPath`, which is why the refusals above are
 # independent of this line rather than layered on it.
 #
-# Nothing broader is stripped here. Blanket-discarding `GIT_*` or disabling
-# global configuration — as the managed-probe module does, for its own,
-# narrower purpose — would also drop `safe.directory`, which legitimately
-# lives in global config and is what lets an operator run this guard
-# against a checkout owned by another user.
+# The protected role path has a separate subprocess environment boundary from
+# ordinary guard operation.  Its caller-set `GIT_*` can redirect Git to another
+# directory, index, object store, or config file, while `PYTHON*` can change a
+# hook or helper interpreter.  The role-only context below removes that whole
+# surface without silently tightening ordinary operator-facing guard calls or
+# their legitimate `safe.directory` configuration.
 _HOST_GIT_CONFIG = (
     "-c",
     "core.fsmonitor=false",
@@ -2181,6 +2246,81 @@ _HOST_GIT_CONFIG = (
     f"core.hooksPath={os.devnull}",
 )
 _HOST_GIT_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
+_ROLE_D2_TRUSTED_GIT_EXECUTABLE = Path("/usr/bin/git")
+
+
+@dataclass(frozen=True)
+class _RoleD2ProtectedGitBinding:
+    """The dispatcher-verified Git dir and worktree for one role capture."""
+
+    root: Path
+    git_dir: Path
+
+
+_ROLE_D2_PROTECTED_GIT: contextvars.ContextVar[_RoleD2ProtectedGitBinding | None] = (
+    contextvars.ContextVar("finding_guard_role_d2_protected_git", default=None)
+)
+
+
+def _role_d2_trusted_git_executable() -> str | None:
+    """Return the only Git binary accepted in the protected role context."""
+
+    try:
+        metadata = _ROLE_D2_TRUSTED_GIT_EXECUTABLE.lstat()
+    except OSError:
+        return None
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or _ROLE_D2_TRUSTED_GIT_EXECUTABLE.is_symlink()
+        or not os.access(_ROLE_D2_TRUSTED_GIT_EXECUTABLE, os.X_OK)
+    ):
+        return None
+    return str(_ROLE_D2_TRUSTED_GIT_EXECUTABLE)
+
+
+def _role_d2_protected_git_environment() -> dict[str, str]:
+    """Return the full environment allowlist for a protected role Git child."""
+
+    return {
+        "PATH": "/usr/bin:/bin",
+        "LC_ALL": "C",
+        "LANG": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+
+
+@contextmanager
+def role_d2_protected_git_context(root: Path, git_dir: Path) -> Iterator[None]:
+    """Bind protected planner Git to one dispatcher-verified checkout.
+
+    Ordinary guard callers retain their operator-facing configuration and
+    ``safe.directory`` behavior.  The dispatcher passes the exact resolved
+    worktree and its normal or linked-worktree Git directory after rejecting a
+    local ``core.worktree``/bare mismatch.  A ``ContextVar`` keeps that
+    source-owned binding local to the task rather than mutating global state.
+    """
+
+    if not isinstance(root, Path) or not isinstance(git_dir, Path):
+        raise ValueError("role D2 protected Git binding requires Paths")
+    try:
+        bound_root = root.resolve(strict=True)
+        bound_git_dir = git_dir.resolve(strict=True)
+    except OSError as error:
+        raise ValueError("role D2 protected Git binding cannot be resolved") from error
+    if not bound_root.is_dir() or not bound_git_dir.is_dir():
+        raise ValueError("role D2 protected Git binding is not a directory")
+    token = _ROLE_D2_PROTECTED_GIT.set(
+        _RoleD2ProtectedGitBinding(bound_root, bound_git_dir)
+    )
+    try:
+        yield
+    finally:
+        _ROLE_D2_PROTECTED_GIT.reset(token)
 
 
 def _git(
@@ -2232,15 +2372,44 @@ def _git(
     so a sixth site that skips the check fails that test instead of shipping
     silently a fourth time.
     """
+    protected = _ROLE_D2_PROTECTED_GIT.get()
+    executable = "git"
+    environment = {**os.environ, **_HOST_GIT_ENVIRONMENT}
+    prefix: tuple[str, ...] = ()
+    command: list[str]
+    cwd: Path | None = None
+    if protected is not None:
+        trusted_git = _role_d2_trusted_git_executable()
+        if trusted_git is None:
+            return "trusted role D2 Git executable is unavailable"
+        try:
+            actual_root = root.resolve(strict=True)
+        except OSError:
+            return "protected role D2 Git root cannot be resolved"
+        if actual_root != protected.root:
+            return "protected role D2 Git root does not match its binding"
+        executable = trusted_git
+        environment = _role_d2_protected_git_environment()
+        prefix = (
+            "--no-replace-objects",
+            f"--git-dir={protected.git_dir}",
+            f"--work-tree={protected.root}",
+        )
+        command = [executable, *prefix, *_HOST_GIT_CONFIG, *config, *args]
+        cwd = protected.root
+    else:
+        command = [executable, *_HOST_GIT_CONFIG, *config, "-C", str(root), *args]
     try:
         return subprocess.run(
-            ["git", *_HOST_GIT_CONFIG, *config, "-C", str(root), *args],
+            command,
             check=False,
             capture_output=True,
             text=True,
             timeout=60,
             input=stdin,
-            env={**os.environ, **_HOST_GIT_ENVIRONMENT},
+            shell=False,
+            env=environment,
+            cwd=cwd,
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} timed out (60s)"

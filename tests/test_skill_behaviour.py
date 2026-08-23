@@ -437,25 +437,30 @@ B2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
 # The B5 receipt is intentionally complete rather than a bare ceiling bump.  The
 # static component map makes a renamed/moved file fail; the rationale test rejects a
 # fabricated trim claim, and the live check below catches later path growth.
+B5_CONTEXT_REMEASUREMENT_LABEL = (
+    "B5 deterministic Node candidate remeasurement (frozen B6 plus generic B0 "
+    "inventory WIP atop fac1d02)"
+)
+
 B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 115_000,
         "previous_measured_max_bytes": 111_914,
-        "current_measured_max_bytes": 124_306,
-        "delta_bytes": 12_392,
+        "current_measured_max_bytes": 135_908,
+        "delta_bytes": 23_994,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 2_729,
             "references/review-areas.md": 1_954,
             "references/review-lifecycle.md": 2_989,
-            "references/runtime-execution.md": 4_720,
+            "references/runtime-execution.md": 16_322,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 128_000,
         "previous_measured_max_bytes": 123_375,
-        "current_measured_max_bytes": 134_233,
-        "delta_bytes": 10_858,
+        "current_measured_max_bytes": 145_835,
+        "delta_bytes": 22_460,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-guide",
         "current_measured_max_skill": "impl-verify",
@@ -463,7 +468,7 @@ B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
             "impl-verify/SKILL.md": 31,
             "references/protected-delivery-evidence.md newly mandatory": 3_415,
             "references/review-lifecycle.md": 2_989,
-            "references/runtime-execution.md": 4_720,
+            "references/runtime-execution.md": 16_322,
             "the delivery maximum changing hands from impl-guide to impl-verify": -297,
         },
     },
@@ -610,7 +615,7 @@ def canonical_b5_no_trim_rationale(family: str, record: dict[str, Any]) -> str:
     inflated = f"{inflated_tenths // 10:,}.{inflated_tenths % 10}"
     refloored = (((inflated_tenths + 9) // 10 + 999) // 1000) * 1000
     return (
-        f"B5 deterministic Node candidate (fac1d02): {family} {previous:,} -> "
+        f"{B5_CONTEXT_REMEASUREMENT_LABEL}: {family} {previous:,} -> "
         f"{current:,} B ({delta:+,} B); components: {component_text}; "
         "trim_action: none; no unperformed trim is claimed; mandatory reads remain "
         f"measured; ceiling: {current:,} x 1.10 = {inflated}, rounded up to "
@@ -713,7 +718,7 @@ def b5_context_remeasurement_rationale_defects(budget: dict[str, Any]) -> list[s
                     f"{family}: B5 no-trim rationale is not its canonical receipt"
                 )
             continue
-        if "B5 deterministic Node candidate (fac1d02)" not in rationale:
+        if B5_CONTEXT_REMEASUREMENT_LABEL not in rationale:
             defects.append(f"{family}: B5 rationale misses measured commit")
         transition = (
             f"{record['previous_measured_max_bytes']:,} -> "

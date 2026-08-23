@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import ast
+import base64
 import functools
+import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -1931,7 +1934,8 @@ class FindingGuardTests(unittest.TestCase):
             command = args[0]
             if (
                 isinstance(command, list)
-                and "git" in command
+                and command
+                and Path(str(command[0])).name == "git"
                 and any(subcommand in command for subcommand in subcommands)
             ):
                 raise subprocess.TimeoutExpired(command, timeout=60)
@@ -1950,11 +1954,90 @@ class FindingGuardTests(unittest.TestCase):
 
         def no_git(*args: object, **kwargs: object) -> object:
             command = args[0]
-            if isinstance(command, list) and "git" in command:
+            if (
+                isinstance(command, list)
+                and command
+                and Path(str(command[0])).name == "git"
+            ):
                 raise FileNotFoundError(2, "No such file or directory", "git")
             return original_run(*args, **kwargs)  # type: ignore[call-overload]
 
         return no_git
+
+    def test_role_protected_git_context_strips_ambient_routing(self) -> None:
+        """Only the protected role context changes the guard's child boundary."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            original_run = subprocess.run
+            child_environments: list[dict[str, str]] = []
+            commands: list[list[object]] = []
+
+            def captured_run(*args: object, **kwargs: object) -> object:
+                command = args[0]
+                self.assertIsInstance(command, list)
+                environment = kwargs.get("env")
+                self.assertIsInstance(environment, dict)
+                child_environments.append(dict(environment))
+                commands.append(command)
+                self.assertIs(kwargs.get("shell"), False)
+                self.assertEqual(kwargs.get("cwd"), root.resolve())
+                return original_run(*args, **kwargs)  # type: ignore[call-overload]
+
+            poisoned = {
+                "PATH": str(root / "fake-bin"),
+                "HOME": str(root / "hostile-home"),
+                "XDG_CONFIG_HOME": str(root / "hostile-xdg"),
+                "LD_PRELOAD": str(root / "hostile-loader.dylib"),
+                "DYLD_INSERT_LIBRARIES": str(root / "hostile-dyld.dylib"),
+                "GIT_DIR": str(root / ".git"),
+                "GIT_INDEX_FILE": str(root / "foreign.index"),
+                "GIT_WORK_TREE": str(root),
+                "GIT_CONFIG_GLOBAL": str(root / "foreign.gitconfig"),
+                "PYTHONHOME": str(root),
+                "PYTHONPATH": str(root),
+                "PYTHONSTARTUP": str(root / "foreign.py"),
+            }
+            with (
+                patch.dict(os.environ, poisoned, clear=False),
+                patch.object(GUARD.subprocess, "run", side_effect=captured_run),
+                GUARD.role_d2_protected_git_context(root, root / ".git"),
+            ):
+                result = GUARD._git(root, "rev-parse", "--is-inside-work-tree")
+
+            self.assertIsInstance(result, subprocess.CompletedProcess)
+            self.assertEqual(result.stdout.strip(), "true")
+            self.assertEqual(len(child_environments), 1)
+            environment = child_environments[0]
+            for name in poisoned:
+                self.assertNotEqual(environment.get(name), poisoned[name])
+            self.assertEqual(environment, GUARD._role_d2_protected_git_environment())
+            self.assertEqual(commands[0][0], str(GUARD._ROLE_D2_TRUSTED_GIT_EXECUTABLE))
+            self.assertIn("--no-replace-objects", commands[0])
+            self.assertIn(f"--git-dir={root.resolve() / '.git'}", commands[0])
+            self.assertIn(f"--work-tree={root.resolve()}", commands[0])
+
+    def test_normal_git_keeps_operator_environment_outside_role_context(self) -> None:
+        """The protected boundary must not rewrite ordinary guard operation."""
+
+        observed: list[dict[str, str]] = []
+
+        def captured_run(*args: object, **kwargs: object) -> object:
+            environment = kwargs.get("env")
+            self.assertIsInstance(environment, dict)
+            observed.append(dict(environment))
+            command = args[0]
+            return subprocess.CompletedProcess(command, 0, stdout="true\n", stderr="")
+
+        with (
+            patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": "/operator/config"}),
+            patch.object(GUARD.subprocess, "run", side_effect=captured_run),
+        ):
+            result = GUARD._git(Path("/operator/root"), "rev-parse", "--verify")
+
+        self.assertIsInstance(result, subprocess.CompletedProcess)
+        self.assertEqual(observed[0]["GIT_CONFIG_GLOBAL"], "/operator/config")
 
     def test_bare_check_fails_when_rev_parse_times_out(self) -> None:
         """A wedged git must fail a bare `check`, not read as a clean gate.
@@ -1988,7 +2071,12 @@ class FindingGuardTests(unittest.TestCase):
 
         def slow_head_lookup(*args: object, **kwargs: object) -> object:
             command = args[0]
-            if isinstance(command, list) and "git" in command and "--verify" in command:
+            if (
+                isinstance(command, list)
+                and command
+                and Path(str(command[0])).name == "git"
+                and "--verify" in command
+            ):
                 raise subprocess.TimeoutExpired(command, timeout=60)
             return original_run(*args, **kwargs)  # type: ignore[call-overload]
 
@@ -9215,6 +9303,51 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
             GUARD.split_optimization_observer_output(
                 f"{exact}\n{exact.replace('}', ',"extra":true}')}\n"
             )
+
+    def test_d2_observation_is_canonical_raw_adapter_not_a_route_switch(self) -> None:
+        line = GUARD._optimization_observer_line(
+            GUARD._MarkdownReadObserver(canonical_parser_calls=7)
+        )
+        stdout = f"ordinary output\r\n{line}\r\n".encode()
+        stderr = b"seeded failure\r\n"
+
+        observation = GUARD.memoized_reader_d2_observation(stdout, stderr, 1)
+
+        self.assertEqual(observation["schema"], GUARD.MEMO_D2_OBSERVATION_SCHEMA)
+        self.assertEqual(
+            observation["primary_metric"], {"id": "parser_calls", "value": 7}
+        )
+        projection = observation["semantic_projection"]
+        self.assertEqual(projection["exit_code"], 1)
+        self.assertEqual(
+            projection["stdout_b64"],
+            base64.b64encode(b"ordinary output\n").decode("ascii"),
+        )
+        self.assertEqual(
+            projection["stderr_b64"],
+            base64.b64encode(b"seeded failure\n").decode("ascii"),
+        )
+        self.assertEqual(
+            projection["stdout_sha256"],
+            hashlib.sha256(b"ordinary output\n").hexdigest(),
+        )
+        self.assertEqual(
+            projection["stderr_sha256"],
+            hashlib.sha256(b"seeded failure\n").hexdigest(),
+        )
+        self.assertEqual(
+            GUARD.canonical_memoized_reader_d2_observation(stdout, stderr, 1),
+            json.dumps(
+                observation, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8"),
+        )
+
+        with self.assertRaisesRegex(ValueError, "raw stdout and stderr bytes"):
+            GUARD.memoized_reader_d2_observation("not bytes", stderr, 1)
+        with self.assertRaisesRegex(ValueError, "exit code is malformed"):
+            GUARD.memoized_reader_d2_observation(stdout, stderr, True)
+        with self.assertRaisesRegex(ValueError, "strict UTF-8"):
+            GUARD.memoized_reader_d2_observation(b"\xff", stderr, 1)
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):

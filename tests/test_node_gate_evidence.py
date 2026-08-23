@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -13,6 +15,18 @@ import unittest
 from unittest.mock import patch
 
 from tools import node_gate_evidence as node
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+NODE_B0_FIXTURE_PATH = (
+    "design-prototype/tools/test/d2-fixtures/node-gate-b0-baseline.js"
+)
+NODE_B0_SEED_PATH = "tests/fixtures/default-optimization-admission-v3/seeds/node.json"
+NODE_B0_CONSUMERS = ("impl-verify-node-gate-v3", "start-impl-node-gate-v3")
+NODE_B0_ACTION_PLANS = {
+    node.CONTROL_ROUTE: "fa08dc51fb7edd18dc7d7602c7be3fb9940de3eab34a743cdc46b6d6d0763690",
+    node.CANDIDATE_ROUTE: "73d9b7adc499fd8185685201279cf1e44791446d0bfa1bff4a561e91ef954375",
+}
 
 
 class NodeGateEvidenceTests(unittest.TestCase):
@@ -722,6 +736,174 @@ class NodeGateEvidenceTests(unittest.TestCase):
         self.assertFalse((batch / node.ENVELOPE_NAME).exists())
         self.assertEqual(len(self.action_calls), 4)
         self.git("checkout", "--", "design-prototype/tools/local.js")
+
+
+class NodeB0FixtureTests(unittest.TestCase):
+    """The prospective Node seed reaches the real fixed local gate pair."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="node-b0-fixture-test-")
+        self.root = Path(self.temporary.name) / "repository"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "node-b0@example.invalid")
+        self.git("config", "user.name", "Node B0 Fixture")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+
+    def test_canonical_seed_binds_real_gate_input_and_two_named_consumers(
+        self,
+    ) -> None:
+        seed_raw = (PROJECT_ROOT / NODE_B0_SEED_PATH).read_bytes()
+        seed_value = json.loads(seed_raw)
+        self.assertEqual(seed_raw, node.canonical_json_bytes(seed_value))
+        self.assertIsInstance(seed_value, dict)
+        assert isinstance(seed_value, dict)
+        self.assertEqual(seed_value.get("schema"), "optimization-shadow-seed-v3")
+        entries = seed_value.get("entries")
+        self.assertIsInstance(entries, list)
+        assert isinstance(entries, list)
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertIsInstance(entry, dict)
+        assert isinstance(entry, dict)
+        self.assertEqual(
+            set(entry),
+            {
+                "action",
+                "expected_base_sha256",
+                "path",
+                "staged_b64",
+                "staged_sha256",
+            },
+        )
+        self.assertEqual(entry["action"], "replace")
+        self.assertEqual(entry["path"], NODE_B0_FIXTURE_PATH)
+        expected_base = entry["expected_base_sha256"]
+        staged_b64 = entry["staged_b64"]
+        staged_sha256 = entry["staged_sha256"]
+        self.assertIsInstance(expected_base, str)
+        self.assertIsInstance(staged_b64, str)
+        self.assertIsInstance(staged_sha256, str)
+        assert isinstance(expected_base, str)
+        assert isinstance(staged_b64, str)
+        assert isinstance(staged_sha256, str)
+        staged = base64.b64decode(staged_b64, validate=True)
+        self.assertEqual(base64.b64encode(staged).decode("ascii"), staged_b64)
+        self.assertEqual(hashlib.sha256(staged).hexdigest(), staged_sha256)
+
+        source_fixture = PROJECT_ROOT / NODE_B0_FIXTURE_PATH
+        baseline = source_fixture.read_bytes()
+        self.assertEqual(hashlib.sha256(baseline).hexdigest(), expected_base)
+        self.assertNotEqual(baseline, staged)
+
+        shutil.copytree(
+            PROJECT_ROOT / "design-prototype",
+            self.root / "design-prototype",
+            ignore=shutil.ignore_patterns("node_modules"),
+        )
+        (self.root / ".gitignore").write_text(
+            "design-prototype/tools/node_modules\n", encoding="utf-8"
+        )
+        os.symlink(
+            PROJECT_ROOT / "design-prototype" / "tools" / "node_modules",
+            self.root / "design-prototype" / "tools" / "node_modules",
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "Node B0 baseline")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        head_tree = self.git("rev-parse", "HEAD^{tree}").stdout.strip()
+
+        fixture = self.root / NODE_B0_FIXTURE_PATH
+        self.assertEqual(fixture.read_bytes(), baseline)
+        fixture.write_bytes(staged)
+        self.git("add", "--", NODE_B0_FIXTURE_PATH)
+        index_tree = self.git("write-tree").stdout.strip()
+        descriptor = {
+            "schema": node.STAGED_SEED_SCHEMA,
+            "seed_sha256": hashlib.sha256(seed_raw).hexdigest(),
+            "head_tree": head_tree,
+            "index_tree": index_tree,
+            "entries": [
+                {
+                    "path": NODE_B0_FIXTURE_PATH,
+                    "expected_base_sha256": expected_base,
+                    "staged_sha256": staged_sha256,
+                    "worktree_sha256": staged_sha256,
+                }
+            ],
+        }
+
+        self.assertEqual(tuple(NODE_B0_CONSUMERS), tuple(sorted(NODE_B0_CONSUMERS)))
+        for route, expected_hash in NODE_B0_ACTION_PLANS.items():
+            with self.subTest(route=route):
+                self.assertEqual(
+                    node.action_plan_sha256(route, list(NODE_B0_CONSUMERS)),
+                    expected_hash,
+                )
+
+        request = {
+            "schema": node.REQUEST_SCHEMA,
+            "cycle_id": "node-b0-cycle",
+            "batch_id": "node-b0-batch",
+            "producer_id": "node-b0-producer",
+            "run_id": "node-b0-run",
+            "task_class": "gates",
+            "producer_authority": "evidence-only",
+            "producer_route": node.CANDIDATE_ROUTE,
+            "execution_owner": "node-b0-producer",
+            "verdict_owner": "node-b0-verifier",
+            "writer_terminal_evidence": [
+                {
+                    "owner": "node-b0-writer",
+                    "terminal_state": "complete",
+                    "final_head": head,
+                    "joined_at": "2020-01-01T00:00:00Z",
+                    "workspace_closeout": "clean",
+                }
+            ],
+            "verified_base": head,
+            "eligible_consumers": list(NODE_B0_CONSUMERS),
+            "staged_seed": descriptor,
+        }
+        batch_value = node.create_batch("node-b0-batch")
+        batch_dir = Path(batch_value["batch_dir"])
+        try:
+            produced = node.produce(self.root, batch_dir, request)
+            self.assertEqual(produced["decision"], "produced")
+            self.assertEqual(
+                [record["argv"] for record in produced["actions"]],
+                [list(argv) for _, argv in node.FIXED_ACTIONS],
+            )
+            envelope = json.loads((batch_dir / node.ENVELOPE_NAME).read_bytes())
+            binding = envelope["binding"]
+            self.assertIsInstance(binding, dict)
+            assert isinstance(binding, dict)
+            self.assertEqual(binding["staged_seed"], descriptor)
+            self.assertEqual(binding["staged_paths"], [NODE_B0_FIXTURE_PATH])
+            self.assertIn(NODE_B0_FIXTURE_PATH, binding["subject_paths"])
+            self.assertEqual(binding["staged_subject_paths"], [NODE_B0_FIXTURE_PATH])
+
+            for consumer in NODE_B0_CONSUMERS:
+                reused = node.consume(self.root, batch_dir, consumer, request)
+                self.assertEqual(reused["decision"], "reuse")
+        finally:
+            if (
+                batch_dir.exists()
+                and (batch_dir / node.SENTINEL_NAME).exists()
+                and (batch_dir / node.ENVELOPE_NAME).exists()
+            ):
+                node.cleanup(self.root, batch_dir)
 
 
 if __name__ == "__main__":

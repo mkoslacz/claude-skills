@@ -24,7 +24,9 @@ refuses everything.
 from __future__ import annotations
 
 import ast
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -3749,6 +3751,382 @@ class DefaultOptimizationAdmissionTests(_GroupedProbeFixture, unittest.TestCase)
             probe_runner.select_grouping_route(first, "plan.json")["sha256"],
             probe_runner.select_grouping_route(second, "plan.json")["sha256"],
         )
+
+
+class GroupedProbeEvidenceAdapterTests(unittest.TestCase):
+    """B6: a grouped fixture must be a real closed Git checkout, not a receipt.
+
+    These deliberately build a disposable Git repository rather than feeding
+    the adapter pretty-looking 40-character IDs.  The public reader is allowed
+    to derive a local fixture binding from that repository, but never to claim
+    default-admission authority: a prospective B0 report head is verified by a
+    later, independent layer.
+    """
+
+    seed_path = (
+        ROOT / "tests/fixtures/default-optimization-admission-v3/seeds/grouped.json"
+    )
+
+    def git(self, root: Path, *args: str) -> bytes:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            check=False,
+            capture_output=True,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            completed.stderr.decode("utf-8", errors="replace"),
+        )
+        return completed.stdout
+
+    def git_text(self, root: Path, *args: str) -> str:
+        return self.git(root, *args).decode("ascii", errors="strict").strip()
+
+    def checkout_ids(self, root: Path) -> tuple[str, str, str]:
+        return (
+            self.git_text(root, "rev-parse", "HEAD^{commit}"),
+            self.git_text(root, "rev-parse", "HEAD^{tree}"),
+            self.git_text(root, "write-tree"),
+        )
+
+    def seeded_root(
+        self, *, fixture_overrides: dict[str, bytes] | None = None
+    ) -> tuple[Path, bytes, list[object]]:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.assertEqual(
+            (ROOT / probe_runner.GROUPED_PROBE_TARGET_PATH).read_bytes(),
+            probe_runner.GROUPED_PROBE_BASE_TARGET_BYTES,
+        )
+        for relative in (
+            probe_runner.GROUPED_PROBE_TARGET_PATH,
+            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
+        ):
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(
+                (fixture_overrides or {}).get(relative, (ROOT / relative).read_bytes())
+            )
+        seed_raw = self.seed_path.read_bytes()
+        seed_target = root / probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH
+        seed_target.parent.mkdir(parents=True, exist_ok=True)
+        seed_target.write_bytes(seed_raw)
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "grouped-fixture@example.test")
+        self.git(root, "config", "user.name", "Grouped fixture")
+        self.git(
+            root,
+            "add",
+            probe_runner.GROUPED_PROBE_TARGET_PATH,
+            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
+            probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH,
+        )
+        self.git(root, "commit", "-qm", "closed grouped fixture base")
+        seed = json.loads(seed_raw)
+        self.assertEqual(
+            seed_raw,
+            json.dumps(
+                seed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode(),
+        )
+        entries = seed["entries"]
+        self.assertIsInstance(entries, list)
+        entry = entries[0]
+        self.assertIsInstance(entry, dict)
+        staged = base64.b64decode(entry["staged_b64"])
+        (root / probe_runner.GROUPED_PROBE_TARGET_PATH).write_bytes(staged)
+        self.git(root, "add", probe_runner.GROUPED_PROBE_TARGET_PATH)
+        return root, seed_raw, entries
+
+    def payload_for(self, root: Path, route: str) -> dict[str, object]:
+        spec_path = (
+            probe_runner.GROUPED_PROBE_CONTROL_SPEC_PATH
+            if route == probe_runner.FULL_SINGLETON_ROUTE
+            else probe_runner.GROUPED_PROBE_CANDIDATE_SPEC_PATH
+        )
+        spec = probe_runner.load_spec(root / spec_path)
+        batch = probe_runner.execute_with_evidence(spec, root)
+        payload = batch.as_dict()
+        self.assertTrue(batch.ok, payload)
+        return payload
+
+    def extract(
+        self,
+        root: Path,
+        payload: dict[str, object],
+        route: str,
+        seed_raw: bytes,
+        entries: list[object],
+        identities: tuple[str, str, str] | None = None,
+    ) -> dict[str, object]:
+        head, head_tree, index_tree = identities or self.checkout_ids(root)
+        result = probe_runner.extract_shadow_grouped_probe_evidence(
+            payload,
+            route=route,
+            head=head,
+            head_tree=head_tree,
+            index_tree=index_tree,
+            seed_sha256=hashlib.sha256(seed_raw).hexdigest(),
+            seed_entries=entries,
+            root=root,
+        )
+        return dict(result)
+
+    def test_real_seeded_control_and_candidate_share_projection(self) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        control_payload = self.payload_for(root, probe_runner.FULL_SINGLETON_ROUTE)
+        candidate_payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+
+        control = self.extract(
+            root,
+            control_payload,
+            probe_runner.FULL_SINGLETON_ROUTE,
+            seed_raw,
+            entries,
+        )
+        candidate = self.extract(
+            root,
+            candidate_payload,
+            probe_runner.CANDIDATE_GROUPED_ROUTE,
+            seed_raw,
+            entries,
+        )
+
+        self.assertEqual(control_payload["mode"], "full-singleton")
+        self.assertEqual(candidate_payload["mode"], "grouped")
+        self.assertEqual(control["command_actions"], 4)
+        self.assertEqual(candidate["command_actions"], 3)
+        self.assertFalse(control["admission_ready"])
+        self.assertFalse(candidate["admission_ready"])
+        self.assertEqual(control["projection"], candidate["projection"])
+        binding = control["projection"]["binding"]
+        self.assertEqual(
+            binding["trust_boundary"], probe_runner.GROUPED_PROBE_TRUST_BOUNDARY
+        )
+        self.assertEqual(binding["head"], self.checkout_ids(root)[0])
+        self.assertEqual(
+            (root / probe_runner.GROUPED_PROBE_TARGET_PATH).read_bytes(),
+            base64.b64decode(entries[0]["staged_b64"]),  # type: ignore[index]
+        )
+
+    def test_forged_counter_and_result_rows_are_refused(self) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        counter_forgery = json.loads(json.dumps(payload))
+        counter_forgery["counters"]["command_actions"] = 99
+        result_forgery = json.loads(json.dumps(payload))
+        result_forgery["results"][0]["actions"]["total"] = 99
+
+        for name, forged in (
+            ("counter", counter_forgery),
+            ("result", result_forgery),
+        ):
+            with (
+                self.subTest(forgery=name),
+                self.assertRaises(probe_runner.GroupedProbeEvidenceRefused),
+            ):
+                self.extract(
+                    root,
+                    forged,
+                    probe_runner.CANDIDATE_GROUPED_ROUTE,
+                    seed_raw,
+                    entries,
+                )
+
+    def test_adapter_only_reads_frozen_output_and_fixture_bytes(self) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        with mock.patch.object(
+            probe_runner,
+            "execute_with_evidence",
+            side_effect=AssertionError("adapter must not run probes"),
+        ):
+            result = self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+            )
+        self.assertEqual(result["command_actions"], 3)
+
+    def test_forged_ids_and_an_unstaged_target_are_refused(self) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "bound HEAD, tree, and index",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+                identities=("a" * 40, "b" * 40, "c" * 40),
+            )
+        (root / probe_runner.GROUPED_PROBE_TARGET_PATH).write_text(
+            "forged root bytes\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "changes beyond the one staged grouped seed",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+            )
+
+    def test_non_git_root_and_alternate_seed_are_refused(self) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        non_git_root = Path(directory.name)
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "Git worktree root",
+        ):
+            probe_runner.extract_shadow_grouped_probe_evidence(
+                payload,
+                route=probe_runner.CANDIDATE_GROUPED_ROUTE,
+                head="a" * 40,
+                head_tree="b" * 40,
+                index_tree="c" * 40,
+                seed_sha256=hashlib.sha256(seed_raw).hexdigest(),
+                seed_entries=entries,
+                root=non_git_root,
+            )
+        alternate_entries = json.loads(json.dumps(entries))
+        alternate_entries[0]["staged_b64"] = "QUxURVJOQVRFLVNFRUQK"
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "seed_entries do not match",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                alternate_entries,
+            )
+
+    def test_extra_staged_path_is_refused_even_when_its_tree_id_is_rebound(
+        self,
+    ) -> None:
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        (root / "extra-staged.txt").write_text(
+            "not part of the seed\n", encoding="utf-8"
+        )
+        self.git(root, "add", "extra-staged.txt")
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "changes beyond the one staged grouped seed",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+            )
+
+    def test_ignored_extra_path_is_refused(self) -> None:
+        """An ignore rule cannot conceal an input outside the closed seed."""
+
+        root, seed_raw, entries = self.seeded_root()
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        ignored_path = (
+            root
+            / "tests/fixtures/default-optimization-admission-v3/grouped/sitecustomize.py"
+        )
+        ignored_path.parent.mkdir(parents=True, exist_ok=True)
+        (root / ".git" / "info" / "exclude").write_text(
+            "tests/fixtures/default-optimization-admission-v3/grouped/sitecustomize.py\n",
+            encoding="utf-8",
+        )
+        ignored_path.write_text(
+            "raise SystemExit('unexpected input')\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "changes beyond the one staged grouped seed",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+            )
+
+    def test_committed_target_fixture_and_mutable_trusted_source_are_refused(
+        self,
+    ) -> None:
+        root, seed_raw, entries = self.seeded_root(
+            fixture_overrides={
+                probe_runner.GROUPED_PROBE_SUITE_PATH: (
+                    (ROOT / probe_runner.GROUPED_PROBE_SUITE_PATH).read_bytes()
+                    + b"\n# fixture tampering\n"
+                )
+            }
+        )
+        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
+        with self.assertRaisesRegex(
+            probe_runner.GroupedProbeEvidenceRefused,
+            "fixture checkout does not bind static bytes",
+        ):
+            self.extract(
+                root,
+                payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                seed_raw,
+                entries,
+            )
+
+        clean_root, clean_seed_raw, clean_entries = self.seeded_root()
+        clean_payload = self.payload_for(
+            clean_root, probe_runner.CANDIDATE_GROUPED_ROUTE
+        )
+        source_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(source_directory.cleanup)
+        mutable_source = Path(source_directory.name)
+        for relative in (
+            probe_runner.GROUPED_PROBE_TARGET_PATH,
+            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
+            probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH,
+        ):
+            destination = mutable_source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((ROOT / relative).read_bytes())
+        (mutable_source / probe_runner.GROUPED_PROBE_CONTROL_SPEC_PATH).write_bytes(
+            b"{}"
+        )
+        with (
+            mock.patch.object(
+                probe_runner,
+                "_grouped_fixture_source_root",
+                return_value=mutable_source,
+            ),
+            self.assertRaisesRegex(
+                probe_runner.GroupedProbeEvidenceRefused,
+                "trusted fixture differs from the code-owned descriptor",
+            ),
+        ):
+            self.extract(
+                clean_root,
+                clean_payload,
+                probe_runner.CANDIDATE_GROUPED_ROUTE,
+                clean_seed_raw,
+                clean_entries,
+            )
 
 
 if __name__ == "__main__":

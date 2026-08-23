@@ -903,6 +903,39 @@ class DefaultOptimizationAdmissionTests(unittest.TestCase):
     def request(self) -> str:
         return self.fixture.request
 
+    def stage_transport_guide(
+        self, replacement: str = "Read exact staged rows."
+    ) -> tuple[str, str, bytes, bytes]:
+        """Create one real staged seed while keeping the report HEAD detached."""
+
+        guide_path = self.root / "docs/impl-guides/guide.md"
+        base = guide_path.read_bytes()
+        staged = (
+            base.decode("utf-8")
+            .replace("Read exact rows.", replacement)
+            .encode("utf-8")
+        )
+        guide_path.write_bytes(staged)
+        self.fixture.git("add", "docs/impl-guides/guide.md")
+        index_tree = self.fixture.git("write-tree").stdout.strip()
+        seed_sha256 = hashlib.sha256(b"transport-d2-test-seed").hexdigest()
+        return index_tree, seed_sha256, base, staged
+
+    def d2_arguments(self) -> tuple[dict[str, str], list[dict[str, str]]]:
+        index_tree, seed_sha256, base, staged = self.stage_transport_guide()
+        return (
+            {"index_tree": index_tree, "seed_sha256": seed_sha256},
+            [
+                {
+                    "path": "docs/impl-guides/guide.md",
+                    "action": "replace",
+                    "expected_base_sha256": hashlib.sha256(base).hexdigest(),
+                    "staged_b64": base64.b64encode(staged).decode("ascii"),
+                    "staged_sha256": hashlib.sha256(staged).hexdigest(),
+                }
+            ],
+        )
+
     def test_verified_packet_transport_default_requires_admitted_shadow(self) -> None:
         full = context_packet.build_transport_manifest(
             self.root, self.commit, [self.request]
@@ -1047,6 +1080,850 @@ class DefaultOptimizationAdmissionTests(unittest.TestCase):
                 self.assertEqual(decision["route"], context_packet.FULL_PREFIX_ROUTE)
                 self.assertEqual(decision["decision"], context_packet.FULL_PREFIX_ROUTE)
                 self.assertNotIn("packet", decision)
+
+    def test_d2_transport_reads_the_declared_staged_index_and_reopens_it(self) -> None:
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        full_build = context_packet.build_transport_manifest(
+            self.root, self.commit, [self.request], **arguments
+        )
+        full = context_packet.verify_transport_manifest(
+            self.root, self.commit, [self.request], full_build, **arguments
+        )
+        candidate_build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        candidate = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            candidate_build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+
+        for label, result, route in (
+            ("full", full, context_packet.FULL_PREFIX_ROUTE),
+            ("candidate", candidate, context_packet.COMPACT_TRANSPORT_ROUTE),
+        ):
+            with self.subTest(arm=label):
+                receipt = result["transport_index_receipt"]
+                self.assertEqual(receipt["phase"], "verify")
+                self.assertEqual(receipt["route"], route)
+                self.assertEqual(receipt["base"], self.commit)
+                self.assertEqual(receipt["head"], self.commit)
+                self.assertEqual(receipt["head_tree"], head_tree)
+                self.assertEqual(receipt["index_tree"], arguments["index_tree"])
+                guide = next(
+                    row
+                    for row in receipt["paths"]
+                    if row["path"] == "docs/impl-guides/guide.md"
+                )
+                self.assertEqual(
+                    guide["staged_sha256"], seed_entries[0]["staged_sha256"]
+                )
+                self.assertEqual(guide["staged_sha256"], guide["worktree_sha256"])
+                self.assertEqual(guide["staged_sha256"], guide["reopen_sha256"])
+
+        full_projection = context_packet.extract_shadow_semantic_projection(
+            full,
+            route=context_packet.FULL_PREFIX_ROUTE,
+            head=self.commit,
+            head_tree=head_tree,
+            index_tree=arguments["index_tree"],
+            seed_sha256=arguments["seed_sha256"],
+            seed_entries=seed_entries,
+            expected_requests=[self.request],
+            root=self.root,
+        )
+        candidate_projection = context_packet.extract_shadow_semantic_projection(
+            candidate,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            head=self.commit,
+            head_tree=head_tree,
+            index_tree=arguments["index_tree"],
+            seed_sha256=arguments["seed_sha256"],
+            seed_entries=seed_entries,
+            expected_requests=[self.request],
+            root=self.root,
+        )
+        self.assertTrue(full_projection["replay_ready"])
+        self.assertTrue(candidate_projection["replay_ready"])
+        self.assertNotIn("admission_ready", full_projection)
+        self.assertEqual(set(full_projection), {"projection", "replay_ready"})
+        self.assertEqual(
+            full_projection["projection"], candidate_projection["projection"]
+        )
+        self.assertTrue(
+            any(
+                b"Read exact staged rows." in base64.b64decode(anchor["bytes_b64"])
+                for anchor in candidate["transport_index_receipt"]["semantic_packet"][
+                    "anchors"
+                ]
+            )
+        )
+
+    def test_transport_primary_bytes_are_rederived_not_read_from_stdout(self) -> None:
+        """A self-resealed prefix size cannot manufacture an economic saving."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        expected_total = verified["transport_bytes"]["candidate_total"]
+        self.assertIsInstance(expected_total, int)
+        extracted = context_packet.extract_shadow_transport_bytes(
+            verified,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            head=self.commit,
+            head_tree=head_tree,
+            index_tree=arguments["index_tree"],
+            seed_sha256=arguments["seed_sha256"],
+            seed_entries=seed_entries,
+            expected_requests=[self.request],
+            root=self.root,
+        )
+        self.assertEqual(extracted["transport_bytes"], expected_total)
+
+        forged = copy.deepcopy(verified)
+        protocol = forged["protocol"]
+        transport = forged["transport_bytes"]
+        self.assertIsInstance(protocol, dict)
+        self.assertIsInstance(transport, dict)
+        protocol["full_prefix_bytes"] = 900_000
+        protocol["stable_prefix_bytes"] = 1
+        transport["full_prefix"] = 900_000
+        transport["stable_prefix"] = 1
+        transport["control_total"] = 900_000 + transport["complete_originals"]
+        self.assertIsInstance(transport["packet"], int)
+        transport["candidate_total"] = 1 + 2 * transport["packet"]
+        receipt = forged["transport_index_receipt"]
+        self.assertIsInstance(receipt, dict)
+        payload_sha256 = context_packet._transport_manifest_payload_sha256(forged)
+        build_output = receipt["build"]["output"]
+        verify_input = receipt["verify"]["input"]
+        verify_output = receipt["verify"]["output"]
+        self.assertIsInstance(build_output, dict)
+        self.assertIsInstance(verify_input, dict)
+        self.assertIsInstance(verify_output, dict)
+        build_output["payload_sha256"] = payload_sha256
+        verify_input["build_payload_sha256"] = payload_sha256
+        verify_output["payload_sha256"] = payload_sha256
+
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused,
+            "primary receipt differs from the rederived final verify manifest",
+        ):
+            context_packet.extract_shadow_transport_bytes(
+                forged,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_verify_refuses_an_index_tree_changed_after_build(self) -> None:
+        arguments, _seed_entries = self.d2_arguments()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        guide_path = self.root / "docs/impl-guides/guide.md"
+        guide_path.write_text(
+            guide_path.read_text(encoding="utf-8").replace(
+                "Read exact staged rows.", "Read a different staged row."
+            ),
+            encoding="utf-8",
+        )
+        self.fixture.git("add", "docs/impl-guides/guide.md")
+        fallback = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        self.assertEqual(fallback["decision"], "blocked")
+        self.assertEqual(fallback["route"], context_packet.FULL_PREFIX_ROUTE)
+        self.assertIn("index tree differs", "\n".join(fallback["reasons"]))
+
+    def test_transport_build_refuses_staged_worktree_and_reopen_races(self) -> None:
+        arguments, _seed_entries = self.d2_arguments()
+        guide_path = self.root / "docs/impl-guides/guide.md"
+        guide_path.write_text(
+            guide_path.read_text(encoding="utf-8").replace(
+                "Read exact staged rows.", "Read unindexed worktree bytes."
+            ),
+            encoding="utf-8",
+        )
+        mismatch = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        self.assertEqual(mismatch["decision"], "blocked")
+        self.assertIn("worktree bytes differ", "\n".join(mismatch["reasons"]))
+
+        # Restore the staged bytes, then change them only after the first
+        # guarded read.  The protected reopen must catch the between-read race.
+        staged = GUIDE.replace("Read exact rows.", "Read exact staged rows.")
+        guide_path.write_text(staged, encoding="utf-8")
+        self.fixture.git("add", "docs/impl-guides/guide.md")
+        arguments["index_tree"] = self.fixture.git("write-tree").stdout.strip()
+        guide_path.write_text(staged, encoding="utf-8")
+        original_read = context_packet._read_regular_worktree_bytes
+        reads = 0
+
+        def race(root: Path, path: str) -> bytes:
+            nonlocal reads
+            value = original_read(root, path)
+            reads += 1
+            if reads == 1:
+                guide_path.write_text(
+                    staged.replace("Read exact staged rows.", "Read raced bytes."),
+                    encoding="utf-8",
+                )
+            return value
+
+        with patch.object(
+            context_packet, "_read_regular_worktree_bytes", side_effect=race
+        ):
+            raced = context_packet.build_transport_manifest(
+                self.root,
+                self.commit,
+                [self.request],
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                **arguments,
+            )
+        self.assertEqual(raced["decision"], "blocked")
+        self.assertIn("before protected reopen", "\n".join(raced["reasons"]))
+
+    def test_transport_adapter_refuses_build_only_and_mutated_reopen_receipts(
+        self,
+    ) -> None:
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        adapter_arguments = {
+            "route": context_packet.COMPACT_TRANSPORT_ROUTE,
+            "head": self.commit,
+            "head_tree": head_tree,
+            "index_tree": arguments["index_tree"],
+            "seed_sha256": arguments["seed_sha256"],
+            "seed_entries": seed_entries,
+            "expected_requests": [self.request],
+            "root": self.root,
+        }
+        with self.assertRaisesRegex(context_packet.PacketRefused, "phase"):
+            context_packet.extract_shadow_semantic_projection(
+                build, **adapter_arguments
+            )
+
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        mutated = copy.deepcopy(verified)
+        mutated["transport_index_receipt"]["paths"][0]["reopen_sha256"] = "0" * 64
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "exact staged/worktree"
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                mutated, **adapter_arguments
+            )
+
+    def test_transport_adapter_replays_the_complete_seed_without_extra_paths(
+        self,
+    ) -> None:
+        """A caller cannot smuggle a second staged artifact into a D2 tree."""
+        arguments, seed_entries = self.d2_arguments()
+        source_path = self.root / "docs/audits/source.md"
+        source_path.write_text(
+            source_path.read_text(encoding="utf-8").replace(
+                "first", "undeclared staged source"
+            ),
+            encoding="utf-8",
+        )
+        self.fixture.git("add", "docs/audits/source.md")
+        arguments["index_tree"] = self.fixture.git("write-tree").stdout.strip()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "changed paths do not exactly match"
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_adapter_rechecks_live_index_before_admission(self) -> None:
+        """An index mutation after initial replay cannot inherit its receipt."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        original_replay = context_packet._seed_tree_records
+        replay_calls = 0
+
+        def mutate_after_initial_replay(*args: object, **kwargs: object) -> object:
+            nonlocal replay_calls
+            result = original_replay(*args, **kwargs)
+            replay_calls += 1
+            if replay_calls == 1:
+                source_path = self.root / "docs/audits/source.md"
+                source_path.write_text(
+                    source_path.read_text(encoding="utf-8").replace(
+                        "first", "between-replay mutation"
+                    ),
+                    encoding="utf-8",
+                )
+                self.fixture.git("add", "docs/audits/source.md")
+            return result
+
+        with (
+            patch.object(
+                context_packet,
+                "_seed_tree_records",
+                side_effect=mutate_after_initial_replay,
+            ),
+            self.assertRaisesRegex(
+                context_packet.PacketRefused,
+                "current Git index tree differs",
+            ),
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+        self.assertEqual(replay_calls, 1)
+
+    def test_transport_adapter_rechecks_head_after_packet_rebuild(self) -> None:
+        """A same-tree HEAD replacement after the packet build must still refuse."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        replacement = self.fixture.git(
+            "commit-tree",
+            head_tree,
+            "-p",
+            self.commit,
+            "-m",
+            "same tree, different head",
+        ).stdout.strip()
+        original_projection = context_packet._receipt_packet_projection
+
+        def replace_head_after_packet(*args: object, **kwargs: object) -> object:
+            result = original_projection(*args, **kwargs)
+            self.fixture.git("update-ref", "HEAD", replacement)
+            return result
+
+        with (
+            patch.object(
+                context_packet,
+                "_receipt_packet_projection",
+                side_effect=replace_head_after_packet,
+            ),
+            self.assertRaisesRegex(context_packet.PacketRefused, "HEAD"),
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_adapter_rechecks_every_full_read_worktree_path(self) -> None:
+        """A non-seed source cannot drift after the seed replay."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        original_replay = context_packet._seed_tree_records
+        replay_calls = 0
+
+        def change_worktree_after_seed(*args: object, **kwargs: object) -> object:
+            nonlocal replay_calls
+            result = original_replay(*args, **kwargs)
+            replay_calls += 1
+            if replay_calls == 1:
+                source_path = self.root / "docs/audits/source.md"
+                source_path.write_text(
+                    source_path.read_text(encoding="utf-8").replace(
+                        "first", "between-replay worktree mutation"
+                    ),
+                    encoding="utf-8",
+                )
+            return result
+
+        with (
+            patch.object(
+                context_packet,
+                "_seed_tree_records",
+                side_effect=change_worktree_after_seed,
+            ),
+            self.assertRaisesRegex(
+                context_packet.PacketRefused,
+                "worktree bytes differ from declared index bytes",
+            ),
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+        self.assertEqual(replay_calls, 2)
+
+    def test_transport_adapter_rederives_every_receipt_path_digest(self) -> None:
+        """A self-consistent but false non-seed path row is not evidence."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        forged = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        forged = copy.deepcopy(forged)
+        source = next(
+            row
+            for row in forged["transport_index_receipt"]["paths"]
+            if row["path"] == "docs/audits/source.md"
+        )
+        for field in ("staged_sha256", "worktree_sha256", "reopen_sha256"):
+            source[field] = "0" * 64
+        for field in ("staged_bytes", "worktree_bytes", "reopen_bytes"):
+            source[field] = 0
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused,
+            "path inventory differs from re-read index bytes",
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                forged,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_adapter_rederives_packet_bytes_instead_of_trusting_receipt(
+        self,
+    ) -> None:
+        """Self-resealing receipt hashes cannot replace index-derived anchors."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        forged = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        forged = copy.deepcopy(forged)
+        packet = forged["transport_index_receipt"]["semantic_packet"]
+        self.assertIsInstance(packet, dict)
+        anchor = packet["anchors"][0]
+        self.assertIsInstance(anchor, dict)
+        forged_bytes = b"FORGED caller semantics\n"
+        anchor["bytes_b64"] = base64.b64encode(forged_bytes).decode("ascii")
+        anchor["sha256"] = hashlib.sha256(forged_bytes).hexdigest()
+        packet["extracted_sha256"] = hashlib.sha256(
+            b"".join(base64.b64decode(row["bytes_b64"]) for row in packet["anchors"])
+        ).hexdigest()
+        packet_sha256 = hashlib.sha256(
+            context_packet._canonical_json_bytes(packet)
+        ).hexdigest()
+        forged["packet"] = copy.deepcopy(packet)
+        forged["packet_sha256"] = packet_sha256
+        receipt = forged["transport_index_receipt"]
+        for output in (receipt["build"]["output"], receipt["verify"]["output"]):
+            output["semantic_packet_sha256"] = packet_sha256
+        payload_sha256 = context_packet._transport_manifest_payload_sha256(forged)
+        receipt["build"]["output"]["payload_sha256"] = payload_sha256
+        receipt["verify"]["input"]["build_payload_sha256"] = payload_sha256
+        receipt["verify"]["output"]["payload_sha256"] = payload_sha256
+
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused, "differs from rederived index bytes"
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                forged,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_adapter_refuses_a_different_legal_request_tuple(self) -> None:
+        """A receipt cannot change target while reusing the same staged seed."""
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        alternate = "docs/audits/source.md#OP-01"
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [alternate],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [alternate],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        with self.assertRaisesRegex(
+            context_packet.PacketRefused,
+            "requests differ from the frozen declaration",
+        ):
+            context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=self.commit,
+                head_tree=head_tree,
+                index_tree=arguments["index_tree"],
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed_entries,
+                expected_requests=[self.request],
+                root=self.root,
+            )
+
+    def test_transport_adapter_rejects_each_unreplayable_seed_field(self) -> None:
+        arguments, seed_entries = self.d2_arguments()
+        head_tree = self.fixture.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        build = context_packet.build_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        verified = context_packet.verify_transport_manifest(
+            self.root,
+            self.commit,
+            [self.request],
+            build,
+            route=context_packet.COMPACT_TRANSPORT_ROUTE,
+            **arguments,
+        )
+        base_arguments = {
+            "route": context_packet.COMPACT_TRANSPORT_ROUTE,
+            "head": self.commit,
+            "head_tree": head_tree,
+            "index_tree": arguments["index_tree"],
+            "seed_sha256": arguments["seed_sha256"],
+            "root": self.root,
+        }
+        mutations: tuple[tuple[str, Any, str], ...] = (
+            ("action", "add", "action must be replace"),
+            ("expected_base_sha256", "0" * 64, "does not bind HEAD bytes"),
+            (
+                "staged_b64",
+                base64.b64encode(b"not the staged guide").decode("ascii"),
+                "does not bind the staged index bytes",
+            ),
+        )
+        for field, value, message in mutations:
+            with self.subTest(field=field):
+                changed_entries = copy.deepcopy(seed_entries)
+                changed_entries[0][field] = value
+                if field == "staged_b64":
+                    changed_entries[0]["staged_sha256"] = hashlib.sha256(
+                        base64.b64decode(value)
+                    ).hexdigest()
+                with self.assertRaisesRegex(context_packet.PacketRefused, message):
+                    context_packet.extract_shadow_semantic_projection(
+                        verified,
+                        seed_entries=changed_entries,
+                        expected_requests=[self.request],
+                        **base_arguments,
+                    )
+
+    def test_transport_seed_fixture_is_a_replace_only_replayable_index_seed(
+        self,
+    ) -> None:
+        fixture_root = (
+            Path(__file__).resolve().parent
+            / "fixtures/default-optimization-admission-v3"
+        )
+        seed = json.loads((fixture_root / "seeds/transport.json").read_text())
+        self.assertEqual(seed["schema"], "optimization-shadow-seed-v3")
+        self.assertEqual(len(seed["entries"]), 1)
+        entry = seed["entries"][0]
+        self.assertEqual(entry["action"], "replace")
+        self.assertEqual(
+            entry["path"],
+            "tests/fixtures/default-optimization-admission-v3/transport/guide.md",
+        )
+        base = (fixture_root / "transport/guide.md").read_bytes()
+        staged = base64.b64decode(entry["staged_b64"])
+        self.assertEqual(
+            entry["expected_base_sha256"], hashlib.sha256(base).hexdigest()
+        )
+        self.assertEqual(entry["staged_sha256"], hashlib.sha256(staged).hexdigest())
+        self.assertNotEqual(base, staged)
+        canonical_seed = json.dumps(
+            seed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target_source = root / (
+                "tests/fixtures/default-optimization-admission-v3/transport/source.md"
+            )
+            target_guide = root / entry["path"]
+            target_source.parent.mkdir(parents=True)
+            target_source.write_bytes(
+                (fixture_root / "transport/source.md").read_bytes()
+            )
+            target_guide.write_bytes(base)
+            for argv in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "transport@example.com"],
+                ["git", "config", "user.name", "Transport Fixture"],
+                ["git", "add", "tests"],
+                ["git", "commit", "-qm", "transport fixture"],
+            ):
+                subprocess.run(argv, cwd=root, check=True)
+            target_guide.write_bytes(staged)
+            subprocess.run(["git", "add", "--", entry["path"]], cwd=root, check=True)
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            head_tree = subprocess.run(
+                ["git", "rev-parse", "HEAD^{tree}"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            index_tree = subprocess.run(
+                ["git", "write-tree"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            request = f"{entry['path']}#IMPL-01"
+            arguments = {
+                "route": context_packet.COMPACT_TRANSPORT_ROUTE,
+                "index_tree": index_tree,
+                "seed_sha256": hashlib.sha256(canonical_seed).hexdigest(),
+            }
+            build = context_packet.build_transport_manifest(
+                root, head, [request], **arguments
+            )
+            verified = context_packet.verify_transport_manifest(
+                root, head, [request], build, **arguments
+            )
+            projection = context_packet.extract_shadow_semantic_projection(
+                verified,
+                route=context_packet.COMPACT_TRANSPORT_ROUTE,
+                head=head,
+                head_tree=head_tree,
+                index_tree=index_tree,
+                seed_sha256=arguments["seed_sha256"],
+                seed_entries=seed["entries"],
+                expected_requests=[request],
+                root=root,
+            )
+            self.assertTrue(projection["replay_ready"])
+            self.assertNotIn("admission_ready", projection)
+            self.assertEqual(set(projection), {"projection", "replay_ready"})
+
+    def test_transport_d2_cli_carries_the_build_then_final_stdout_receipt(self) -> None:
+        arguments, _seed_entries = self.d2_arguments()
+        build_stdout = io.StringIO()
+        with patch("sys.stdout", build_stdout):
+            status = context_packet.main(
+                [
+                    "transport-build",
+                    "--root",
+                    str(self.root),
+                    "--commit",
+                    self.commit,
+                    "--request",
+                    self.request,
+                    "--route",
+                    context_packet.COMPACT_TRANSPORT_ROUTE,
+                    "--index-tree",
+                    arguments["index_tree"],
+                    "--seed-sha256",
+                    arguments["seed_sha256"],
+                ]
+            )
+        self.assertEqual(status, 0)
+        build = json.loads(build_stdout.getvalue())
+        self.assertEqual(build["transport_index_receipt"]["phase"], "build")
+        verify_stdout = io.StringIO()
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(build))),
+            patch("sys.stdout", verify_stdout),
+        ):
+            status = context_packet.main(
+                [
+                    "transport-verify",
+                    "--root",
+                    str(self.root),
+                    "--commit",
+                    self.commit,
+                    "--request",
+                    self.request,
+                    "--route",
+                    context_packet.COMPACT_TRANSPORT_ROUTE,
+                    "--index-tree",
+                    arguments["index_tree"],
+                    "--seed-sha256",
+                    arguments["seed_sha256"],
+                ]
+            )
+        self.assertEqual(status, 0)
+        verified = json.loads(verify_stdout.getvalue())
+        self.assertEqual(verified["transport_index_receipt"]["phase"], "verify")
 
 
 if __name__ == "__main__":

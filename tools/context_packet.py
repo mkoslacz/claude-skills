@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import sys
 from typing import Any, NoReturn
@@ -26,6 +27,9 @@ from markdown_it.common.utils import normalizeReference
 
 SCHEMA_VERSION = 1
 TRANSPORT_SCHEMA_VERSION = 1
+TRANSPORT_INDEX_RECEIPT_SCHEMA = "context-packet-transport-index-v3"
+TRANSPORT_INDEX_PROJECTION_SCHEMA = "compact-transport-index-projection-v3"
+TRANSPORT_INDEX_ADAPTER = "compact-transport-index-v3"
 PROTOCOL_PATH = "references/worker-execution-protocol.md"
 FULL_PREFIX_ROUTE = "full-prefix"
 COMPACT_TRANSPORT_ROUTE = "candidate-compact-transport-v3"
@@ -35,6 +39,7 @@ RECOVERY_CONTRACT = (
     "--ff-only <base> and PROCEEDS; only a divergent or dirty tree stops."
 )
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
 IDENTITY = re.compile(r"^(?:CR|LCR|PROD|PR|UX|CONV|LEG|VAULT|IV|OP|EFF|IMPL)-\d{1,3}$")
 FINDING_ID = re.compile(r"^(?:CR|LCR|PROD|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d{1,3}$")
 EVIDENCE_ID = re.compile(r"\bE-\d{1,3}\b")
@@ -191,6 +196,43 @@ def _validate_repository_and_commit(root: Path, commit: str) -> Path:
             blocking=True,
         )
     return root
+
+
+def _tree_for_commit(root: Path, commit: str) -> str:
+    """Return the exact tree of an already validated report-head commit."""
+
+    tree = _git(root, "rev-parse", f"{commit}^{{tree}}").decode().strip()
+    if not FULL_SHA.fullmatch(tree):
+        _refuse("report HEAD tree is not an exact Git tree", blocking=True)
+    _git(root, "cat-file", "-e", f"{tree}^{{tree}}")
+    return tree
+
+
+def _current_index_tree(root: Path) -> str:
+    """Freeze the current ordinary Git index as a tree object.
+
+    ``write-tree`` is a Git snapshot operation.  It neither stages a path nor
+    reads a caller-provided alternate index: :func:`_git` clears every Git
+    environment override before invoking it.
+    """
+
+    tree = _git(root, "write-tree").decode().strip()
+    if not FULL_SHA.fullmatch(tree):
+        _refuse("current Git index did not produce an exact tree", blocking=True)
+    _git(root, "cat-file", "-e", f"{tree}^{{tree}}")
+    return tree
+
+
+def _validate_declared_index_tree(root: Path, declared: str) -> str:
+    if not FULL_SHA.fullmatch(declared):
+        _refuse("declared index tree must be an exact lowercase Git SHA", blocking=True)
+    current = _current_index_tree(root)
+    if current != declared:
+        _refuse(
+            "current Git index tree differs from the declared transport index tree",
+            blocking=True,
+        )
+    return current
 
 
 def _blob_at(root: Path, commit: str, path: str) -> bytes:
@@ -637,9 +679,16 @@ def _linked_refs(data: bytes, document: Document) -> tuple[str, ...]:
 
 
 class PacketBuilder:
-    def __init__(self, root: Path, commit: str) -> None:
+    def __init__(
+        self, root: Path, commit: str, *, content_tree: str | None = None
+    ) -> None:
         self.root = _validate_repository_and_commit(root, commit)
         self.commit = commit
+        self.content_tree = content_tree or commit
+        if content_tree is not None:
+            if not FULL_SHA.fullmatch(content_tree):
+                _refuse("packet content tree must be an exact lowercase Git SHA")
+            _git(self.root, "cat-file", "-e", f"{content_tree}^{{tree}}")
         self.documents: dict[str, Document] = {}
         self.attempted_paths: list[str] = []
         self.anchors: dict[str, dict[str, Any]] = {}
@@ -652,7 +701,7 @@ class PacketBuilder:
             self.attempted_paths.append(path)
         if path not in self.documents:
             self.documents[path] = _document(
-                path, _blob_at(self.root, self.commit, path)
+                path, _blob_at(self.root, self.content_tree, path)
             )
         return self.documents[path]
 
@@ -897,13 +946,19 @@ class PacketBuilder:
         }
 
 
-def build_packet(root: Path, commit: str, requests: Sequence[str]) -> dict[str, Any]:
+def build_packet(
+    root: Path,
+    commit: str,
+    requests: Sequence[str],
+    *,
+    content_tree: str | None = None,
+) -> dict[str, Any]:
     if not requests:
         _refuse("at least one exact request is required")
     canonical = ["#".join(parse_ref(item)) for item in requests]
     if len(canonical) != len(set(canonical)):
         _refuse("duplicate requested identity")
-    builder = PacketBuilder(root, commit)
+    builder = PacketBuilder(root, commit, content_tree=content_tree)
     for request in canonical:
         builder.add(request, requested=True)
     return builder.finish(canonical)
@@ -950,10 +1005,16 @@ def refusal(
     }
 
 
-def build_or_refuse(root: Path, commit: str, requests: Sequence[str]) -> dict[str, Any]:
+def build_or_refuse(
+    root: Path,
+    commit: str,
+    requests: Sequence[str],
+    *,
+    content_tree: str | None = None,
+) -> dict[str, Any]:
     builder: PacketBuilder | None = None
     try:
-        builder = PacketBuilder(root, commit)
+        builder = PacketBuilder(root, commit, content_tree=content_tree)
         if not requests:
             _refuse("at least one exact request is required")
         canonical = ["#".join(parse_ref(item)) for item in requests]
@@ -1022,9 +1083,16 @@ def _validate_cross_file_anchors(packet: dict[str, Any]) -> None:
 
 
 def verify_packet(
-    root: Path, commit: str, expected_requests: Sequence[str], packet: Any
+    root: Path,
+    commit: str,
+    expected_requests: Sequence[str],
+    packet: Any,
+    *,
+    content_tree: str | None = None,
 ) -> dict[str, Any]:
-    recomputed = build_or_refuse(root, commit, expected_requests)
+    recomputed = build_or_refuse(
+        root, commit, expected_requests, content_tree=content_tree
+    )
     if recomputed.get("decision") != "packet":
         return recomputed
     trusted_paths = recomputed["full_read_paths"]
@@ -1164,6 +1232,1042 @@ def _committed_originals(
     return canonical, blobs
 
 
+def _read_regular_worktree_bytes(root: Path, path: str) -> bytes:
+    """Read one contained regular file without following any path symlink.
+
+    A packet for a staged D2 seed is useful only when the worker-visible file
+    has precisely those staged bytes.  Descriptor-relative opens keep a
+    renamed parent or a symlink race from silently redirecting the comparison
+    outside the resolved repository root.
+    """
+
+    canonical = _safe_full_read_path(path)
+    root_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    directory_descriptor: int | None = None
+    opened_directories: list[int] = []
+    file_descriptor: int | None = None
+    try:
+        try:
+            root_metadata = root.lstat()
+            if stat.S_ISLNK(root_metadata.st_mode) or not stat.S_ISDIR(
+                root_metadata.st_mode
+            ):
+                _refuse(
+                    "transport repository root must be a real directory", blocking=True
+                )
+            directory_descriptor = os.open(root, root_flags | nofollow)
+            opened_directories.append(directory_descriptor)
+        except OSError as error:
+            _refuse(f"transport repository root is unavailable: {error}", blocking=True)
+        for part in PurePosixPath(canonical).parts[:-1]:
+            try:
+                next_descriptor = os.open(
+                    part,
+                    root_flags | nofollow,
+                    dir_fd=directory_descriptor,
+                )
+            except OSError as error:
+                _refuse(
+                    f"transport worktree parent is unsafe for {canonical}: {error}",
+                    (canonical,),
+                    blocking=True,
+                )
+            metadata = os.fstat(next_descriptor)
+            if not stat.S_ISDIR(metadata.st_mode):
+                os.close(next_descriptor)
+                _refuse(
+                    f"transport worktree parent is not a real directory: {canonical}",
+                    (canonical,),
+                    blocking=True,
+                )
+            opened_directories.append(next_descriptor)
+            directory_descriptor = next_descriptor
+        try:
+            file_descriptor = os.open(
+                PurePosixPath(canonical).name,
+                os.O_RDONLY | nofollow,
+                dir_fd=directory_descriptor,
+            )
+        except OSError as error:
+            _refuse(
+                f"transport worktree file is unavailable or unsafe: {canonical}: {error}",
+                (canonical,),
+                blocking=True,
+            )
+        before = os.fstat(file_descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            _refuse(
+                f"transport worktree path is not a regular file: {canonical}",
+                (canonical,),
+                blocking=True,
+            )
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(file_descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        after = os.fstat(file_descriptor)
+        before_identity = (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
+        after_identity = (
+            after.st_dev,
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        )
+        if before_identity != after_identity:
+            _refuse(
+                f"transport worktree file changed while being read: {canonical}",
+                (canonical,),
+                blocking=True,
+            )
+        return b"".join(chunks)
+    finally:
+        if file_descriptor is not None:
+            os.close(file_descriptor)
+        for descriptor in reversed(opened_directories):
+            os.close(descriptor)
+
+
+def _transport_index_binding(
+    root: Path,
+    commit: str,
+    index_tree: str,
+    seed_sha256: str,
+) -> tuple[Path, str]:
+    """Validate the current checkout against one predeclared staged tree."""
+
+    target_root = _validate_repository_and_commit(root, commit)
+    if not SHA256.fullmatch(seed_sha256):
+        _refuse("transport seed SHA-256 must be exact lowercase hex", blocking=True)
+    head_tree = _tree_for_commit(target_root, commit)
+    current_index = _validate_declared_index_tree(target_root, index_tree)
+    if current_index == head_tree:
+        _refuse(
+            "transport declared index tree must differ from the clean report HEAD tree",
+            blocking=True,
+        )
+    return target_root, head_tree
+
+
+def _transport_path_inventory(
+    root: Path,
+    commit: str,
+    head_tree: str,
+    index_tree: str,
+    paths: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Bind every retained full original to both staged and reopened bytes."""
+
+    ordered = _ordered_unique([_safe_full_read_path(path) for path in paths])
+    records: list[dict[str, Any]] = []
+    staged_blobs: dict[str, bytes] = {}
+    for path in ordered:
+        staged = _blob_at(root, index_tree, path)
+        staged_blobs[path] = staged
+        worktree = _read_regular_worktree_bytes(root, path)
+        if worktree != staged:
+            _refuse(
+                f"transport worktree bytes differ from declared staged index bytes: {path}",
+                (path,),
+                blocking=True,
+            )
+        records.append(
+            {
+                "path": path,
+                "staged_sha256": _sha256(staged),
+                "staged_bytes": len(staged),
+                "worktree_sha256": _sha256(worktree),
+                "worktree_bytes": len(worktree),
+                "reopen_sha256": "",
+                "reopen_bytes": 0,
+            }
+        )
+    for record in records:
+        path = record["path"]
+        assert isinstance(path, str)
+        reopened = _read_regular_worktree_bytes(root, path)
+        staged = staged_blobs[path]
+        if reopened != staged:
+            _refuse(
+                f"transport worktree bytes changed before protected reopen: {path}",
+                (path,),
+                blocking=True,
+            )
+        record["reopen_sha256"] = _sha256(reopened)
+        record["reopen_bytes"] = len(reopened)
+    # The content tree and the report head must still name the values from the
+    # beginning of this build.  This catches an index/checkout race even if a
+    # selected file itself happened to return to identical bytes.
+    final_root = _validate_repository_and_commit(root, commit)
+    if final_root != root:
+        _refuse("transport repository root changed during packet build", blocking=True)
+    if _tree_for_commit(root, commit) != head_tree:
+        _refuse("transport report HEAD tree changed during packet build", blocking=True)
+    _validate_declared_index_tree(root, index_tree)
+    return records
+
+
+def _transport_manifest_payload_sha256(manifest: Mapping[str, Any]) -> str:
+    """Hash the transport result without its self-referential D2 receipt."""
+
+    payload = dict(manifest)
+    payload.pop("transport_index_receipt", None)
+    return _sha256(_canonical_json_bytes(payload))
+
+
+def _transport_index_output(
+    manifest: Mapping[str, Any], semantic_packet: Mapping[str, Any]
+) -> dict[str, Any]:
+    paths = manifest.get("full_read_paths")
+    if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
+        _refuse("transport manifest has malformed full-read paths", blocking=True)
+    return {
+        "decision": manifest.get("decision"),
+        "route": manifest.get("route"),
+        "full_read_paths": list(paths),
+        "full_read_paths_sha256": _sha256(_canonical_json_bytes(list(paths))),
+        "payload_sha256": _transport_manifest_payload_sha256(manifest),
+        "semantic_packet_sha256": _sha256(_canonical_json_bytes(semantic_packet)),
+    }
+
+
+def _transport_index_input(
+    *,
+    route: str,
+    source_kind: str,
+    commit: str,
+    head_tree: str,
+    index_tree: str,
+    seed_sha256: str,
+    requests: Sequence[str],
+    original_paths: Sequence[str],
+) -> dict[str, Any]:
+    return {
+        "base": commit,
+        "head": commit,
+        "head_tree": head_tree,
+        "index_tree": index_tree,
+        "seed_sha256": seed_sha256,
+        "route": route,
+        "source_kind": source_kind,
+        "requests": list(requests),
+        "original_paths": list(original_paths),
+    }
+
+
+def _attach_transport_index_receipt(
+    manifest: dict[str, Any],
+    *,
+    phase: str,
+    input_facts: Mapping[str, Any],
+    path_inventory: Sequence[Mapping[str, Any]],
+    semantic_packet: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Attach the stdout-only build/verify receipt for the staged D2 path.
+
+    The receipt deliberately carries the independently recomputable packet for
+    *both* arms.  It is observation evidence, not worker prompt input, so the
+    control's ``transport_bytes`` remain the ordinary full-prefix accounting.
+    """
+
+    if phase not in {"build", "verify"}:
+        _refuse("transport receipt phase is not closed", blocking=True)
+    output = _transport_index_output(manifest, semantic_packet)
+    build_input = dict(input_facts)
+    verify: dict[str, Any]
+    if phase == "build":
+        verify = {"input": None, "output": None}
+    else:
+        verify_input = {**build_input, "build_payload_sha256": output["payload_sha256"]}
+        verify = {"input": verify_input, "output": dict(output)}
+    manifest["transport_index_receipt"] = {
+        "schema": TRANSPORT_INDEX_RECEIPT_SCHEMA,
+        "phase": phase,
+        "route": build_input["route"],
+        "base": build_input["base"],
+        "head": build_input["head"],
+        "head_tree": build_input["head_tree"],
+        "index_tree": build_input["index_tree"],
+        "seed_sha256": build_input["seed_sha256"],
+        "paths": [dict(record) for record in path_inventory],
+        "semantic_packet": dict(semantic_packet),
+        "build": {"input": build_input, "output": dict(output)},
+        "verify": verify,
+    }
+    return manifest
+
+
+def _receipt_object(value: object, label: str, keys: Sequence[str]) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        _refuse(f"{label} must be an object")
+    result: dict[str, Any] = {}
+    for key, item in value.items():
+        if type(key) is not str:
+            _refuse(f"{label} has a non-string key")
+        result[key] = item
+    if set(result) != set(keys):
+        missing = sorted(set(keys) - set(result))
+        unknown = sorted(set(result) - set(keys))
+        detail = ", ".join(
+            [
+                *(f"missing {key}" for key in missing),
+                *(f"unknown {key}" for key in unknown),
+            ]
+        )
+        _refuse(f"{label} has an invalid field set ({detail})")
+    return result
+
+
+def _receipt_string(value: object, label: str) -> str:
+    if type(value) is not str or not value:
+        _refuse(f"{label} must be a non-empty string")
+    return value
+
+
+def _receipt_sha256(value: object, label: str) -> str:
+    digest = _receipt_string(value, label)
+    if not SHA256.fullmatch(digest):
+        _refuse(f"{label} must be a lowercase SHA-256")
+    return digest
+
+
+def _receipt_git_tree(value: object, label: str) -> str:
+    tree = _receipt_string(value, label)
+    if not FULL_SHA.fullmatch(tree):
+        _refuse(f"{label} must be an exact lowercase Git tree SHA")
+    return tree
+
+
+def _receipt_nonnegative_integer(value: object, label: str) -> int:
+    if type(value) is not int or value < 0:
+        _refuse(f"{label} must be a non-negative integer")
+    return value
+
+
+def _receipt_path_list(value: object, label: str) -> list[str]:
+    if type(value) is not list:
+        _refuse(f"{label} must be an array")
+    paths = [_safe_full_read_path(item) for item in value]
+    if len(paths) != len(set(paths)):
+        _refuse(f"{label} must not contain duplicate paths")
+    return paths
+
+
+def _receipt_request_list(value: object, label: str) -> list[str]:
+    if type(value) is not list:
+        _refuse(f"{label} must be an array")
+    requests = ["#".join(parse_ref(item)) for item in value]
+    if len(requests) != len(set(requests)):
+        _refuse(f"{label} must not contain duplicate requests")
+    return requests
+
+
+def _receipt_packet_projection(
+    value: object,
+    *,
+    head: str,
+    requests: Sequence[str],
+    full_read_paths: Sequence[str],
+) -> dict[str, Any]:
+    """Validate enough packet structure to make the semantic projection data."""
+
+    packet = _receipt_object(
+        value,
+        "transport_index_receipt.semantic_packet",
+        (
+            "schema_version",
+            "decision",
+            "commit",
+            "requests",
+            "full_read_paths",
+            "artifacts",
+            "anchors",
+            "coverage",
+            "extracted_sha256",
+        ),
+    )
+    if (
+        packet["schema_version"] != SCHEMA_VERSION
+        or packet["decision"] != "packet"
+        or packet["commit"] != head
+        or _receipt_request_list(
+            packet["requests"], "transport_index_receipt.semantic_packet.requests"
+        )
+        != list(requests)
+        or _receipt_path_list(
+            packet["full_read_paths"],
+            "transport_index_receipt.semantic_packet.full_read_paths",
+        )
+        != list(full_read_paths)
+    ):
+        _refuse("transport receipt semantic packet is not bound to its index input")
+    artifacts_value = packet["artifacts"]
+    if type(artifacts_value) is not list or len(artifacts_value) != len(
+        full_read_paths
+    ):
+        _refuse("transport receipt semantic packet artifacts are malformed")
+    artifacts: list[dict[str, Any]] = []
+    for index, raw in enumerate(artifacts_value):
+        artifact = _receipt_object(
+            raw,
+            f"transport_index_receipt.semantic_packet.artifacts[{index}]",
+            ("path", "whole_sha256", "byte_count", "handoff", "package_tuple"),
+        )
+        path = _safe_path(_receipt_string(artifact["path"], "artifact path"))
+        if path != full_read_paths[index]:
+            _refuse(
+                "transport receipt semantic packet artifact order is not full-read order"
+            )
+        digest = _receipt_sha256(artifact["whole_sha256"], "artifact whole_sha256")
+        count = _receipt_nonnegative_integer(
+            artifact["byte_count"], "artifact byte_count"
+        )
+        if not isinstance(artifact["handoff"], Mapping):
+            _refuse("transport receipt semantic packet handoff is malformed")
+        if artifact["package_tuple"] is not None and not isinstance(
+            artifact["package_tuple"], Mapping
+        ):
+            _refuse("transport receipt semantic packet package tuple is malformed")
+        artifacts.append({"path": path, "whole_sha256": digest, "byte_count": count})
+    anchors_value = packet["anchors"]
+    if type(anchors_value) is not list or not anchors_value:
+        _refuse("transport receipt semantic packet anchors are malformed")
+    anchors: list[dict[str, Any]] = []
+    for index, raw in enumerate(anchors_value):
+        anchor = _receipt_object(
+            raw,
+            f"transport_index_receipt.semantic_packet.anchors[{index}]",
+            (
+                "key",
+                "kind",
+                "artifact_path",
+                "heading",
+                "start_byte",
+                "end_byte",
+                "sha256",
+                "bytes_b64",
+            ),
+        )
+        path = _safe_path(
+            _receipt_string(anchor["artifact_path"], "anchor artifact_path")
+        )
+        if path not in full_read_paths:
+            _refuse("transport receipt semantic packet anchor is outside full reads")
+        start = _receipt_nonnegative_integer(anchor["start_byte"], "anchor start_byte")
+        end = _receipt_nonnegative_integer(anchor["end_byte"], "anchor end_byte")
+        if end <= start:
+            _refuse("transport receipt semantic packet anchor range is empty")
+        encoded = _receipt_string(anchor["bytes_b64"], "anchor bytes_b64")
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError) as error:
+            _refuse(f"transport receipt semantic packet anchor is not base64: {error}")
+        if base64.b64encode(decoded).decode("ascii") != encoded:
+            _refuse("transport receipt semantic packet anchor is not canonical base64")
+        digest = _receipt_sha256(anchor["sha256"], "anchor sha256")
+        if digest != _sha256(decoded):
+            _refuse(
+                "transport receipt semantic packet anchor digest differs from bytes"
+            )
+        anchors.append(
+            {
+                "key": _receipt_string(anchor["key"], "anchor key"),
+                "kind": _receipt_string(anchor["kind"], "anchor kind"),
+                "artifact_path": path,
+                "start_byte": start,
+                "end_byte": end,
+                "sha256": digest,
+            }
+        )
+    coverage = _receipt_object(
+        packet["coverage"],
+        "transport_index_receipt.semantic_packet.coverage",
+        ("requested", "included", "exact_once"),
+    )
+    if coverage["exact_once"] is not True or type(coverage["requested"]) is not list:
+        _refuse("transport receipt semantic packet coverage is malformed")
+    if len(coverage["requested"]) != len(requests):
+        _refuse("transport receipt semantic packet requested coverage is incomplete")
+    for index, raw in enumerate(coverage["requested"]):
+        item = _receipt_object(
+            raw,
+            f"transport_index_receipt.semantic_packet.coverage.requested[{index}]",
+            ("ref", "occurrences", "primary_anchor"),
+        )
+        if (
+            "#".join(parse_ref(_receipt_string(item["ref"], "coverage ref")))
+            != requests[index]
+            or item["occurrences"] != 1
+            or item["primary_anchor"] != f"primary:{requests[index]}"
+        ):
+            _refuse(
+                "transport receipt semantic packet requested coverage is not exact-once"
+            )
+    if type(coverage["included"]) is not list:
+        _refuse("transport receipt semantic packet included coverage is malformed")
+    _receipt_sha256(
+        packet["extracted_sha256"], "transport receipt semantic packet extracted_sha256"
+    )
+    return {
+        "artifacts": artifacts,
+        "anchors": anchors,
+        "coverage": coverage,
+        "extracted_sha256": packet["extracted_sha256"],
+    }
+
+
+def _seed_entry_records(value: object) -> dict[str, dict[str, object]]:
+    """Parse the complete B0 seed declaration, never just its convenient hash.
+
+    The semantic adapter is the last code-owned consumer before its replay
+    evidence reaches a protected verifier.  It must therefore replay every
+    declared ``replace`` entry and reject an index that has any other change,
+    rather than trusting a caller-selected subset of paths.
+    """
+
+    entries_value = value.get("entries") if isinstance(value, Mapping) else value
+    if type(entries_value) is not list or not entries_value:
+        _refuse("transport semantic adapter seed entries are malformed")
+    result: dict[str, dict[str, object]] = {}
+    for index, raw in enumerate(entries_value):
+        if not isinstance(raw, Mapping):
+            _refuse(f"transport semantic adapter seed entry {index} is malformed")
+        path = _safe_full_read_path(
+            _receipt_string(raw.get("path"), f"transport seed entry {index}.path")
+        )
+        if raw.get("action") != "replace":
+            _refuse("transport semantic adapter seed action must be replace")
+        expected_base = _receipt_sha256(
+            raw.get("expected_base_sha256"),
+            f"transport seed entry {index}.expected_base_sha256",
+        )
+        staged_sha = _receipt_sha256(
+            raw.get("staged_sha256"), f"transport seed entry {index}.staged_sha256"
+        )
+        staged_b64 = _receipt_string(
+            raw.get("staged_b64"), f"transport seed entry {index}.staged_b64"
+        )
+        try:
+            staged = base64.b64decode(staged_b64, validate=True)
+        except (TypeError, ValueError) as error:
+            _refuse(f"transport seed entry {index}.staged_b64 is invalid: {error}")
+        if base64.b64encode(staged).decode("ascii") != staged_b64:
+            _refuse("transport seed entry staged_b64 is not canonical base64")
+        if _sha256(staged) != staged_sha:
+            _refuse("transport seed entry staged_sha256 does not bind staged_b64")
+        if expected_base == staged_sha:
+            _refuse("transport seed entry must describe a real staged replacement")
+        if path in result:
+            _refuse("transport semantic adapter seed entries duplicate a path")
+        result[path] = {
+            "expected_base_sha256": expected_base,
+            "staged_sha256": staged_sha,
+            "staged": staged,
+        }
+    return result
+
+
+def _seed_tree_records(
+    root: Path,
+    head_tree: str,
+    index_tree: str,
+    seed_entries: object,
+) -> dict[str, dict[str, object]]:
+    """Replay the full seed declaration against exactly one staged tree.
+
+    ``index_tree`` is a complete Git tree, so checking only the entries a
+    caller chooses to mention would let a second staged Markdown change enter
+    the semantic packet.  The changed-path set must be *exactly* the declared
+    replacement set, and every declared byte sequence must be present both in
+    the index and in the worktree that the later protected reopen reads.
+    """
+
+    declared = _seed_entry_records(seed_entries)
+    raw_paths = _git(
+        root,
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        head_tree,
+        index_tree,
+    )
+    try:
+        changed = [
+            _safe_full_read_path(item.decode("utf-8", errors="strict"))
+            for item in raw_paths.split(b"\0")
+            if item
+        ]
+    except UnicodeDecodeError as error:
+        _refuse(f"transport staged tree has a non-UTF-8 path: {error}")
+    if len(changed) != len(set(changed)):
+        _refuse("transport staged tree reports a duplicate changed path")
+    if set(changed) != set(declared):
+        _refuse(
+            "transport staged tree changed paths do not exactly match the declared seed"
+        )
+    for path, entry in declared.items():
+        base = _blob_at(root, head_tree, path)
+        staged = _blob_at(root, index_tree, path)
+        worktree = _read_regular_worktree_bytes(root, path)
+        expected_base = entry["expected_base_sha256"]
+        expected_staged = entry["staged"]
+        staged_sha = entry["staged_sha256"]
+        assert isinstance(expected_base, str)
+        assert isinstance(expected_staged, bytes)
+        assert isinstance(staged_sha, str)
+        if _sha256(base) != expected_base:
+            _refuse(
+                "transport seed entry expected_base_sha256 does not bind HEAD bytes"
+            )
+        if staged != expected_staged or _sha256(staged) != staged_sha:
+            _refuse("transport seed entry does not bind the staged index bytes")
+        if worktree != staged:
+            _refuse("transport seed entry worktree bytes differ from staged bytes")
+    return declared
+
+
+def _reopen_index_paths(
+    root: Path,
+    index_tree: str,
+    paths: Sequence[str],
+) -> list[dict[str, object]]:
+    """Read every protected full-read path twice from one still-live index.
+
+    A seed can change only one artifact while the packet recursively depends on
+    many.  The final semantic adapter must therefore not treat the producer's
+    path inventory as proof that *all* of those worktree bytes matched the
+    declared tree.  This local replay deliberately mirrors the build-time
+    staged/worktree/reopen boundary and returns facts used to cross-check the
+    untrusted stdout receipt.
+    """
+
+    _validate_declared_index_tree(root, index_tree)
+    staged_blobs: dict[str, bytes] = {}
+    records: list[dict[str, object]] = []
+    for path in paths:
+        staged = _blob_at(root, index_tree, path)
+        worktree = _read_regular_worktree_bytes(root, path)
+        if worktree != staged:
+            _refuse(
+                "transport semantic adapter worktree bytes differ from declared "
+                f"index bytes: {path}"
+            )
+        staged_blobs[path] = staged
+        records.append(
+            {
+                "path": path,
+                "staged_sha256": _sha256(staged),
+                "staged_bytes": len(staged),
+                "worktree_sha256": _sha256(worktree),
+                "worktree_bytes": len(worktree),
+            }
+        )
+    for record in records:
+        record_path = record["path"]
+        assert isinstance(record_path, str)
+        reopened = _read_regular_worktree_bytes(root, record_path)
+        staged = staged_blobs[record_path]
+        if reopened != staged:
+            _refuse(
+                "transport semantic adapter worktree bytes changed before final "
+                f"reopen: {record_path}"
+            )
+        record["reopen_sha256"] = _sha256(reopened)
+        record["reopen_bytes"] = len(reopened)
+    _validate_declared_index_tree(root, index_tree)
+    return records
+
+
+def extract_shadow_semantic_projection(
+    payload: Mapping[str, object],
+    *,
+    route: str,
+    head: str,
+    head_tree: str,
+    index_tree: str,
+    seed_sha256: str,
+    seed_entries: object,
+    expected_requests: Sequence[str],
+    root: Path | None = None,
+) -> Mapping[str, object]:
+    """Derive compact-transport semantic parity from one verified index receipt.
+
+    This is the producer-side adapter consumed by ``optimization_shadow``.  It
+    accepts only the final ``transport-verify`` stdout; a build receipt cannot
+    stand in for the protected reopen.  The return deliberately excludes route
+    and byte accounting, so the full and compact arms can be compared for the
+    same semantic packet while the core independently binds their route facts.
+    """
+
+    if not expected_requests:
+        _refuse("transport semantic adapter expected requests are empty")
+    frozen_requests = tuple(
+        "#".join(parse_ref(request)) for request in expected_requests
+    )
+    if len(frozen_requests) != len(set(frozen_requests)):
+        _refuse("transport semantic adapter expected requests duplicate a ref")
+    data = _receipt_object(
+        payload,
+        "transport stdout",
+        (
+            "schema_version",
+            "requested_route",
+            "route",
+            "decision",
+            "source_kind",
+            "commit",
+            "requests",
+            "protocol",
+            "recovery_contract",
+            "full_read_paths",
+            "protected_reopen_paths",
+            "transport_bytes",
+            "reasons",
+            "transport_index_receipt",
+            *(("packet", "packet_sha256") if route == COMPACT_TRANSPORT_ROUTE else ()),
+        ),
+    )
+    candidate = route == COMPACT_TRANSPORT_ROUTE
+    if (
+        data["schema_version"] != TRANSPORT_SCHEMA_VERSION
+        or data["requested_route"] != route
+        or data["route"] != route
+        or data["decision"] != ("packet" if candidate else FULL_PREFIX_ROUTE)
+        or data["source_kind"] != TARGET_MARKDOWN_TRANSPORT_KIND
+        or data["commit"] != head
+        or data["recovery_contract"] != RECOVERY_CONTRACT
+        or not isinstance(data["protocol"], Mapping)
+        or not isinstance(data["transport_bytes"], Mapping)
+        or type(data["reasons"]) is not list
+    ):
+        _refuse("transport stdout does not bind the requested closed route")
+    full_read_paths = _receipt_path_list(
+        data["full_read_paths"], "transport stdout full_read_paths"
+    )
+    top_requests = _receipt_request_list(data["requests"], "transport stdout requests")
+    if tuple(top_requests) != frozen_requests:
+        _refuse("transport stdout requests differ from the frozen declaration")
+    if data["protected_reopen_paths"] != full_read_paths:
+        _refuse("transport stdout does not retain the protected reopen paths")
+    receipt = _receipt_object(
+        data["transport_index_receipt"],
+        "transport_index_receipt",
+        (
+            "schema",
+            "phase",
+            "route",
+            "base",
+            "head",
+            "head_tree",
+            "index_tree",
+            "seed_sha256",
+            "paths",
+            "semantic_packet",
+            "build",
+            "verify",
+        ),
+    )
+    if receipt["phase"] != "verify":
+        _refuse("transport index receipt phase must be final verify")
+    if (
+        receipt["schema"] != TRANSPORT_INDEX_RECEIPT_SCHEMA
+        or receipt["route"] != route
+        or receipt["base"] != head
+        or receipt["head"] != head
+        or receipt["head_tree"] != head_tree
+        or receipt["index_tree"] != index_tree
+        or receipt["seed_sha256"] != seed_sha256
+    ):
+        _refuse("transport index receipt does not bind the supplied D2 facts")
+    _receipt_git_tree(receipt["head"], "transport receipt head")
+    _receipt_git_tree(receipt["head_tree"], "transport receipt head_tree")
+    _receipt_git_tree(receipt["index_tree"], "transport receipt index_tree")
+    _receipt_sha256(receipt["seed_sha256"], "transport receipt seed_sha256")
+    build = _receipt_object(
+        receipt["build"], "transport_index_receipt.build", ("input", "output")
+    )
+    build_input = _receipt_object(
+        build["input"],
+        "transport_index_receipt.build.input",
+        (
+            "base",
+            "head",
+            "head_tree",
+            "index_tree",
+            "seed_sha256",
+            "route",
+            "source_kind",
+            "requests",
+            "original_paths",
+        ),
+    )
+    expected_input = {
+        "base": head,
+        "head": head,
+        "head_tree": head_tree,
+        "index_tree": index_tree,
+        "seed_sha256": seed_sha256,
+        "route": route,
+        "source_kind": TARGET_MARKDOWN_TRANSPORT_KIND,
+    }
+    if any(build_input[key] != expected for key, expected in expected_input.items()):
+        _refuse("transport build input differs from the supplied D2 facts")
+    requests = _receipt_request_list(
+        build_input["requests"], "transport_index_receipt.build.input.requests"
+    )
+    if tuple(requests) != frozen_requests:
+        _refuse("transport build input requests differ from the frozen declaration")
+    _receipt_path_list(
+        build_input["original_paths"],
+        "transport_index_receipt.build.input.original_paths",
+    )
+    output_keys = (
+        "decision",
+        "route",
+        "full_read_paths",
+        "full_read_paths_sha256",
+        "payload_sha256",
+        "semantic_packet_sha256",
+    )
+    build_output = _receipt_object(
+        build["output"], "transport_index_receipt.build.output", output_keys
+    )
+    verify = _receipt_object(
+        receipt["verify"], "transport_index_receipt.verify", ("input", "output")
+    )
+    verify_input = _receipt_object(
+        verify["input"],
+        "transport_index_receipt.verify.input",
+        (*build_input.keys(), "build_payload_sha256"),
+    )
+    verify_output = _receipt_object(
+        verify["output"], "transport_index_receipt.verify.output", output_keys
+    )
+    if (
+        {key: verify_input[key] for key in build_input} != build_input
+        or verify_input["build_payload_sha256"] != build_output["payload_sha256"]
+        or verify_output != build_output
+    ):
+        _refuse("transport verify input/output does not bind the build receipt")
+    # The stdout receipt is untrusted input.  Rebuild the entire semantic
+    # packet from the declared seeded tree instead of merely checking that its
+    # own nested hashes are internally consistent.  Tests pass ``root`` for a
+    # temporary checkout; real D2 execution imports this module from its
+    # detached worktree, so the module's repository is the trusted default.
+    adapter_root = (root or Path(__file__).resolve().parents[1]).resolve()
+    _validate_repository_and_commit(adapter_root, head)
+    if _tree_for_commit(adapter_root, head) != head_tree:
+        _refuse("transport adapter report HEAD tree changed during semantic replay")
+    _validate_declared_index_tree(adapter_root, index_tree)
+    _seed_tree_records(adapter_root, head_tree, index_tree, seed_entries)
+    expected_packet = build_packet(
+        adapter_root,
+        head,
+        requests,
+        content_tree=index_tree,
+    )
+    if receipt["semantic_packet"] != expected_packet:
+        _refuse("transport receipt semantic packet differs from rederived index bytes")
+    semantic_projection = _receipt_packet_projection(
+        expected_packet,
+        head=head,
+        requests=requests,
+        full_read_paths=full_read_paths,
+    )
+    semantic_packet_sha = _sha256(_canonical_json_bytes(expected_packet))
+    payload_sha = _transport_manifest_payload_sha256(data)
+    expected_output = {
+        "decision": data["decision"],
+        "route": route,
+        "full_read_paths": full_read_paths,
+        "full_read_paths_sha256": _sha256(_canonical_json_bytes(full_read_paths)),
+        "payload_sha256": payload_sha,
+        "semantic_packet_sha256": semantic_packet_sha,
+    }
+    if build_output != expected_output:
+        _refuse("transport build output is not the canonical stdout receipt")
+    if candidate:
+        packet = data["packet"]
+        if packet != expected_packet or data["packet_sha256"] != semantic_packet_sha:
+            _refuse("transport compact packet does not match its semantic receipt")
+    paths_value = receipt["paths"]
+    if type(paths_value) is not list or len(paths_value) != len(full_read_paths):
+        _refuse("transport index receipt path inventory is incomplete")
+    staged_paths: list[dict[str, object]] = []
+    inventory: dict[str, dict[str, object]] = {}
+    for index, raw in enumerate(paths_value):
+        item = _receipt_object(
+            raw,
+            f"transport_index_receipt.paths[{index}]",
+            (
+                "path",
+                "staged_sha256",
+                "staged_bytes",
+                "worktree_sha256",
+                "worktree_bytes",
+                "reopen_sha256",
+                "reopen_bytes",
+            ),
+        )
+        path = _safe_full_read_path(_receipt_string(item["path"], "receipt path"))
+        if path != full_read_paths[index] or path in inventory:
+            _refuse("transport index receipt path order is not the full-read order")
+        staged_sha = _receipt_sha256(item["staged_sha256"], "receipt staged_sha256")
+        staged_bytes = _receipt_nonnegative_integer(
+            item["staged_bytes"], "receipt staged_bytes"
+        )
+        worktree_sha = _receipt_sha256(
+            item["worktree_sha256"], "receipt worktree_sha256"
+        )
+        worktree_bytes = _receipt_nonnegative_integer(
+            item["worktree_bytes"], "receipt worktree_bytes"
+        )
+        reopen_sha = _receipt_sha256(item["reopen_sha256"], "receipt reopen_sha256")
+        reopen_bytes = _receipt_nonnegative_integer(
+            item["reopen_bytes"], "receipt reopen_bytes"
+        )
+        if (
+            staged_sha != worktree_sha
+            or staged_sha != reopen_sha
+            or staged_bytes != worktree_bytes
+            or staged_bytes != reopen_bytes
+        ):
+            _refuse("transport index receipt does not bind exact staged/worktree bytes")
+        record = {
+            "path": path,
+            "staged_sha256": staged_sha,
+            "staged_bytes": staged_bytes,
+        }
+        inventory[path] = record
+        staged_paths.append(record)
+    # The packet rebuild above is deliberately not a lock.  Rebind the live
+    # index before consuming its declared seed again so a writer cannot stage
+    # another artifact in the gap and leave the adapter with a stale tree
+    # assertion.
+    _validate_declared_index_tree(adapter_root, index_tree)
+    declared_seed = _seed_tree_records(
+        adapter_root, head_tree, index_tree, seed_entries
+    )
+    actual_paths = _reopen_index_paths(adapter_root, index_tree, full_read_paths)
+    if len(actual_paths) != len(staged_paths):
+        _refuse("transport semantic adapter protected path replay is incomplete")
+    for declared, actual in zip(staged_paths, actual_paths, strict=True):
+        if declared != {
+            "path": actual["path"],
+            "staged_sha256": actual["staged_sha256"],
+            "staged_bytes": actual["staged_bytes"],
+        }:
+            _refuse(
+                "transport index receipt path inventory differs from re-read "
+                "index bytes"
+            )
+    for path, entry in declared_seed.items():
+        digest = entry["staged_sha256"]
+        assert isinstance(digest, str)
+        if path not in inventory or inventory[path]["staged_sha256"] != digest:
+            _refuse("transport index receipt does not reopen every declared seed path")
+    # This is the final mutable-checkout boundary for replay evidence.  A later
+    # protected verifier still owns the exclusive detached checkout and any
+    # admission decision, but an in-process index drift must fail closed here
+    # rather than silently inheriting an old tree receipt.
+    _validate_repository_and_commit(adapter_root, head)
+    if _tree_for_commit(adapter_root, head) != head_tree:
+        _refuse("transport adapter report HEAD tree changed before admission")
+    _validate_declared_index_tree(adapter_root, index_tree)
+    return {
+        "projection": {
+            "schema": TRANSPORT_INDEX_PROJECTION_SCHEMA,
+            "requests": requests,
+            "full_read_paths": full_read_paths,
+            "semantic_packet": semantic_projection,
+            "staged_paths": staged_paths,
+        },
+        "replay_ready": True,
+    }
+
+
+def extract_shadow_transport_bytes(
+    payload: Mapping[str, object],
+    *,
+    route: str,
+    head: str,
+    head_tree: str,
+    index_tree: str,
+    seed_sha256: str,
+    seed_entries: object,
+    expected_requests: Sequence[str],
+    root: Path | None = None,
+) -> Mapping[str, object]:
+    """Recompute the closed transport primary metric from the live target.
+
+    The JSON emitted by a transport arm is evidence, not an authority for its
+    byte arithmetic.  In particular, a caller must not be able to increase the
+    reported full-prefix size or decrease the packet cost and thereby turn an
+    otherwise blocked candidate into an economic pass.  Rebuild the exact
+    final verify manifest from the verifier-owned checkout facts and require
+    its canonical bytes to match the producer stdout before exposing one
+    scenario-primary value.
+    """
+
+    extract_shadow_semantic_projection(
+        payload,
+        route=route,
+        head=head,
+        head_tree=head_tree,
+        index_tree=index_tree,
+        seed_sha256=seed_sha256,
+        seed_entries=seed_entries,
+        expected_requests=expected_requests,
+        root=root,
+    )
+    adapter_root = (root or Path(__file__).resolve().parents[1]).resolve()
+    rebuilt_build = build_transport_manifest(
+        adapter_root,
+        head,
+        expected_requests,
+        route=route,
+        index_tree=index_tree,
+        seed_sha256=seed_sha256,
+    )
+    rebuilt = verify_transport_manifest(
+        adapter_root,
+        head,
+        expected_requests,
+        rebuilt_build,
+        route=route,
+        index_tree=index_tree,
+        seed_sha256=seed_sha256,
+    )
+    if _canonical_json_bytes(payload) != _canonical_json_bytes(rebuilt):
+        _refuse(
+            "transport primary receipt differs from the rederived final verify manifest"
+        )
+    transport = rebuilt.get("transport_bytes")
+    if not isinstance(transport, Mapping):
+        _refuse("rederived transport primary receipt has no byte accounting")
+    field = "candidate_total" if route == COMPACT_TRANSPORT_ROUTE else "control_total"
+    value = transport.get(field)
+    if type(value) is not int or value < 0:
+        _refuse("rederived transport primary metric is malformed")
+    _validate_repository_and_commit(adapter_root, head)
+    if _tree_for_commit(adapter_root, head) != head_tree:
+        _refuse("transport primary report HEAD tree changed before metric return")
+    _validate_declared_index_tree(adapter_root, index_tree)
+    return {"transport_bytes": value}
+
+
 def _transport_envelope(
     *,
     requested_route: Any,
@@ -1280,6 +2384,8 @@ def build_transport_manifest(
     source_kind: str = TARGET_MARKDOWN_TRANSPORT_KIND,
     original_paths: Sequence[str] = (),
     toolkit_root: Path | None = None,
+    index_tree: str | None = None,
+    seed_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Select a stateless worker transport route for one pinned launch tuple.
 
@@ -1288,6 +2394,9 @@ def build_transport_manifest(
     never records admission or changes a launch default.
     """
     requested_route: Any = route
+    staged_d2 = index_tree is not None or seed_sha256 is not None
+    head_tree: str | None = None
+    content_tree = commit
     try:
         target_root = _validate_repository_and_commit(root, commit)
         protocol = _transport_protocol_binding(toolkit_root)
@@ -1295,6 +2404,16 @@ def build_transport_manifest(
             _full_read_path_from_request(request) for request in requests
         ]
         supplied_paths = [_safe_full_read_path(path) for path in original_paths]
+        if staged_d2:
+            if index_tree is None or seed_sha256 is None:
+                _refuse(
+                    "staged transport evidence requires both declared index tree and seed SHA-256",
+                    blocking=True,
+                )
+            target_root, head_tree = _transport_index_binding(
+                target_root, commit, index_tree, seed_sha256
+            )
+            content_tree = index_tree
     except PacketRefused as error:
         fallback_paths: list[str] = []
         for request in requests:
@@ -1317,7 +2436,9 @@ def build_transport_manifest(
             toolkit_root=toolkit_root,
         )
 
-    packet_result = build_or_refuse(target_root, commit, requests)
+    packet_result = build_or_refuse(
+        target_root, commit, requests, content_tree=content_tree
+    )
     packet_paths = packet_result.get("full_read_paths", [])
     if not isinstance(packet_paths, list) or any(
         not isinstance(path, str) for path in packet_paths
@@ -1334,7 +2455,7 @@ def build_transport_manifest(
     try:
         full_read_paths, originals = _committed_originals(
             target_root,
-            commit,
+            content_tree,
             [*requested_paths, *supplied_paths, *packet_paths],
         )
     except PacketRefused as error:
@@ -1349,6 +2470,7 @@ def build_transport_manifest(
         )
 
     fallback_reasons: list[str] = []
+    result: dict[str, Any] | None = None
     if route != COMPACT_TRANSPORT_ROUTE:
         fallback_reasons.append("full-prefix remains the unflagged default route")
         if route != FULL_PREFIX_ROUTE:
@@ -1383,7 +2505,7 @@ def build_transport_manifest(
                     "candidate compact transport caller originals differ from the verified full-read tuple"
                 )
             else:
-                return _transport_envelope(
+                result = _transport_envelope(
                     requested_route=requested_route,
                     route=COMPACT_TRANSPORT_ROUTE,
                     decision="packet",
@@ -1396,19 +2518,65 @@ def build_transport_manifest(
                     reasons=[],
                     packet=packet,
                 )
+    if result is None:
+        result = _transport_envelope(
+            requested_route=requested_route,
+            route=FULL_PREFIX_ROUTE,
+            decision=FULL_PREFIX_ROUTE,
+            source_kind=source_kind,
+            commit=commit,
+            requests=requests,
+            protocol=protocol,
+            full_read_paths=full_read_paths,
+            original_bytes=originals,
+            reasons=fallback_reasons,
+        )
 
-    return _transport_envelope(
-        requested_route=requested_route,
-        route=FULL_PREFIX_ROUTE,
-        decision=FULL_PREFIX_ROUTE,
-        source_kind=source_kind,
-        commit=commit,
-        requests=requests,
-        protocol=protocol,
-        full_read_paths=full_read_paths,
-        original_bytes=originals,
-        reasons=fallback_reasons,
-    )
+    # A D2 observation is usable only when the explicit requested route was
+    # selected.  A candidate that safely fell back stays ordinary full-route
+    # behavior and intentionally receives no admission receipt.
+    if (
+        staged_d2
+        and head_tree is not None
+        and index_tree is not None
+        and seed_sha256 is not None
+        and packet_result.get("decision") == "packet"
+        and result["route"] == route
+        and result["decision"] in {"packet", FULL_PREFIX_ROUTE}
+    ):
+        try:
+            path_inventory = _transport_path_inventory(
+                target_root, commit, head_tree, index_tree, full_read_paths
+            )
+            semantic_packet = packet_result
+            input_facts = _transport_index_input(
+                route=route,
+                source_kind=source_kind,
+                commit=commit,
+                head_tree=head_tree,
+                index_tree=index_tree,
+                seed_sha256=seed_sha256,
+                requests=result["requests"],
+                original_paths=supplied_paths,
+            )
+            return _attach_transport_index_receipt(
+                result,
+                phase="build",
+                input_facts=input_facts,
+                path_inventory=path_inventory,
+                semantic_packet=semantic_packet,
+            )
+        except PacketRefused as error:
+            return _transport_blocked(
+                requested_route=requested_route,
+                source_kind=source_kind,
+                commit=commit,
+                requests=requests,
+                reasons=[str(error)],
+                full_read_paths=full_read_paths,
+                toolkit_root=toolkit_root,
+            )
+    return result
 
 
 def verify_transport_manifest(
@@ -1421,6 +2589,8 @@ def verify_transport_manifest(
     source_kind: str = TARGET_MARKDOWN_TRANSPORT_KIND,
     original_paths: Sequence[str] = (),
     toolkit_root: Path | None = None,
+    index_tree: str | None = None,
+    seed_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Recompute the exact candidate manifest after recovery or retain full reads."""
     expected = build_transport_manifest(
@@ -1431,10 +2601,32 @@ def verify_transport_manifest(
         source_kind=source_kind,
         original_paths=original_paths,
         toolkit_root=toolkit_root,
+        index_tree=index_tree,
+        seed_sha256=seed_sha256,
     )
-    if expected["decision"] != "packet":
+    if expected["decision"] != "packet" and route != FULL_PREFIX_ROUTE:
         return expected
     if manifest == expected:
+        receipt = expected.get("transport_index_receipt")
+        if isinstance(receipt, dict):
+            final = dict(expected)
+            semantic_packet = receipt.get("semantic_packet")
+            path_inventory = receipt.get("paths")
+            build = receipt.get("build")
+            if not (
+                isinstance(semantic_packet, Mapping)
+                and isinstance(path_inventory, list)
+                and isinstance(build, Mapping)
+                and isinstance(build.get("input"), Mapping)
+            ):
+                _refuse("transport build receipt is malformed", blocking=True)
+            return _attach_transport_index_receipt(
+                final,
+                phase="verify",
+                input_facts=build["input"],
+                path_inventory=path_inventory,
+                semantic_packet=semantic_packet,
+            )
         return expected
     fallback = build_transport_manifest(
         root,
@@ -1444,6 +2636,8 @@ def verify_transport_manifest(
         source_kind=source_kind,
         original_paths=expected["full_read_paths"],
         toolkit_root=toolkit_root,
+        index_tree=index_tree,
+        seed_sha256=seed_sha256,
     )
     fallback["requested_route"] = route
     fallback["reasons"] = [
@@ -1480,6 +2674,8 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--source-kind", default=TARGET_MARKDOWN_TRANSPORT_KIND)
         command.add_argument("--original-path", action="append", default=[])
         command.add_argument("--toolkit-root", type=Path)
+        command.add_argument("--index-tree")
+        command.add_argument("--seed-sha256")
     return parser
 
 
@@ -1524,6 +2720,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_kind=arguments.source_kind,
             original_paths=arguments.original_path,
             toolkit_root=arguments.toolkit_root,
+            index_tree=arguments.index_tree,
+            seed_sha256=arguments.seed_sha256,
         )
     else:
         try:
@@ -1542,6 +2740,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_kind=arguments.source_kind,
             original_paths=arguments.original_path,
             toolkit_root=arguments.toolkit_root,
+            index_tree=arguments.index_tree,
+            seed_sha256=arguments.seed_sha256,
         )
         if parse_reason:
             payload["reasons"] = [parse_reason, *payload["reasons"]]
