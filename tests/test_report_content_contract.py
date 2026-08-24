@@ -5868,11 +5868,6 @@ PRE_ADMISSION_BLOCKED_HANDOFF_SOURCE = re.compile(
     r"(?:, `(?:docs/(?:audits|impl-guides)/[^`]+\.md|none)`){2}$"
 )
 PRE_ADMISSION_BLOCKED_IV = re.compile(r"\bIV-[0-9A-Za-z][0-9A-Za-z._-]*\b")
-PRE_ADMISSION_BLOCKED_SEMANTIC_HEADINGS = (
-    "## Per-card verification",
-    "## Holistic audit",
-    "## Expected effects",
-)
 PRE_ADMISSION_BLOCKED_ALLOWED_H2 = frozenset(
     {
         "## Verification moment",
@@ -6552,11 +6547,6 @@ def pre_admission_blocked_report_errors(text: str) -> list[str]:
     if PRE_ADMISSION_BLOCKED_IV.search("\n".join(visible)):
         errors.append("pre-admission blocked report emits IV")
     errors.extend(_pre_admission_findings_errors(text))
-    errors.extend(
-        f"pre-admission blocked report contains semantic section {heading}"
-        for heading in PRE_ADMISSION_BLOCKED_SEMANTIC_HEADINGS
-        if any(line.startswith(heading) for line in visible)
-    )
     return errors
 
 
@@ -7507,10 +7497,17 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                 self.report(sample_rows=tuple(altered_samples)),
                 "Falsifiability samples are not canonical",
             ),
-            (
-                "semantic audit",
-                self.report(extra="## Holistic audit\n\nNo semantic claim.\n"),
-                "contains a disallowed heading",
+            *(
+                (
+                    f"semantic heading {heading}",
+                    self.report(extra=f"{heading}\n\nNo semantic claim.\n"),
+                    "contains a disallowed heading",
+                )
+                for heading in (
+                    "## Per-card verification",
+                    "## Holistic audit",
+                    "## Expected effects",
+                )
             ),
             (
                 "semantic recommendation",
