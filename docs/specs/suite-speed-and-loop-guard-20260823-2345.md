@@ -139,6 +139,29 @@ It stays in the plan, sequenced last and gated on a recall measurement.
     107.95 s standalone — so absolute seconds here are upper bounds and every figure must be
     re-derived on a quiet machine before it is written into a budget.
 
+## Operator decisions of 2026-08-24
+
+The operator was walked through the open items and answered. `P2` and `P4` move into `## Asked for`
+as items 13 and 14; both open questions are answered below; `P1` and `P3` dissolved into tasks
+before the walkthrough, on evidence recorded there.
+
+| Item | Decision | What it means |
+|---|---|---|
+| `P2` — concurrency in the published gate block | **accepted** | The documented Python gate command runs one process per module concurrently, and the change lands in all four byte-identical copies (`CLAUDE.md`, `AGENTS.md`, `README.md`, `.github/workflows/tests.yml`). The implementing card must measure all four coverage floors under the concurrent runner before claiming the change; assumption `A-02` in the source report stays gated until it does. |
+| `P4` — git process fan-out | **accepted**, with the magnitude corrected after the decision | Both sites are in scope: the per-path `git show` loop in `references/finding_guard.py` and the four-process commit validation in `tools/context_packet.py`. See the correction note below — the production per-run saving is far smaller than presented at decision time, and the operator may revise on the corrected figures. |
+| Open question 1 — the compact-transport candidate | **fix the accounting first, then decide** | The double-counted verification arm is repaired so a valid paired reading exists; only then is the candidate enabled or deleted. It is the one item permitted to remain in the third state for one round, and that exception is recorded rather than silent. |
+| Open question 2 — the Node half at `impl-verify` | **the verifier runs both suites** | Independent verification re-runs the Node block rather than trusting the integration run from another session, at a measured 194 s. Verifier independence outranks the saving. |
+
+**Correction owed on `P4`.** At decision time this was presented as "about 145 s per gate run, and the
+only speed fix that also helps CI". Measured afterwards, that is wrong in production: one
+`references/finding_guard.py check` spawns 54 git processes against `HEAD`, 58 against `HEAD~5` and
+71 against `HEAD~20`, so the per-run saving is roughly 1.5 s, not 145 s. The 145 s figure was
+measured inside the test suite, where the same fan-out is exercised thousands of times — chiefly by
+`tests/test_context_packet.py`. The saving is therefore real and does reach CI, because CI runs the
+suite, but it is a test-speed win obtained by changing production code rather than a per-gate
+production win. Part of it also evaporates with the wave-2 deletions, since the shadow tests that
+hammered the same paths are being removed.
+
 ## Proposed (not asked for)
 
 1. **P1 — Record the git resolution as a host fact in CLAUDE.md rather than manipulating `PATH`
