@@ -545,14 +545,16 @@ def context_remeasurement_defects(
             defects.append(f"{family}: transition does not equal delta")
         if sum(components.values()) != delta:
             defects.append(f"{family}: components do not sum to delta")
-        inflated = (current * 11 + 9) // 10
-        refloored = ((inflated + 999) // 1000) * 1000
-        expected_ceiling = refloored if current > previous_ceiling else previous_ceiling
+        # No ceiling is derived here. A ceiling is an ordinary pinned constant: it is
+        # checked against the live measurement by `test_every_family_has_a_recorded_
+        # ceiling` and `test_no_invocation_exceeds_its_family_ceiling`, and moving one
+        # is an operator decision taken outside this test. Deriving the expected
+        # ceiling from `current` made the only gate bounding per-invocation cost
+        # unable to redden on growth, and its equality also forbade *lowering* a
+        # ceiling.
         if require_live_maximum:
             if current != spec.get("measured_max_bytes"):
                 defects.append(f"{family}: receipt does not reach recorded maximum")
-            if spec.get("ceiling_bytes") != expected_ceiling:
-                defects.append(f"{family}: ceiling does not follow the headroom rule")
             skill = spec.get("measured_max_skill")
             if not isinstance(skill, str) or current != invocation_bytes(skill):
                 defects.append(f"{family}: receipt does not equal live maximum")
@@ -569,7 +571,7 @@ def context_remeasurement_defects(
                 defects.append(f"{family}: missing successor receipt {successor_key}")
             elif (
                 successor.get("previous_measured_max_bytes") != current
-                or successor.get("previous_ceiling_bytes") != expected_ceiling
+                or successor.get("previous_ceiling_bytes") != previous_ceiling
             ):
                 defects.append(
                     f"{family}: successor receipt does not continue this receipt"
@@ -606,20 +608,19 @@ def canonical_b5_no_trim_rationale(family: str, record: dict[str, Any]) -> str:
     assert type(previous_ceiling) is int
     assert isinstance(components, dict)
     assert record["trim_action"] == "none"
-    assert current > previous_ceiling
     component_text = "; ".join(
         f"{component} {component_delta:+,} B"
         for component, component_delta in components.items()
     )
-    inflated_tenths = current * 11
-    inflated = f"{inflated_tenths // 10:,}.{inflated_tenths % 10}"
-    refloored = (((inflated_tenths + 9) // 10 + 999) // 1000) * 1000
+    # No ratchet tail: templating `current x 1.10 = ..., rounded up to ... B` onto every
+    # future receipt is what made a raised ceiling look like arithmetic rather than a
+    # decision. The rendered explanation carries the transition, the delta and the
+    # components; the ceiling is a pinned constant recorded and argued elsewhere.
     return (
         f"{B5_CONTEXT_REMEASUREMENT_LABEL}: {family} {previous:,} -> "
         f"{current:,} B ({delta:+,} B); components: {component_text}; "
         "trim_action: none; no unperformed trim is claimed; mandatory reads remain "
-        f"measured; ceiling: {current:,} x 1.10 = {inflated}, rounded up to "
-        f"{refloored:,} B."
+        "measured."
     )
 
 
@@ -744,16 +745,12 @@ def b5_context_remeasurement_rationale_defects(budget: dict[str, Any]) -> list[s
                 defects.append(
                     f"{family}: B5 rationale misses {component} {component_literal}"
                 )
+        # Arm B keeps only the recorded history it actually reaches: every non-canonical
+        # row (`design`, `memory`) is unbreached and says its ceiling stayed. The
+        # deleted sibling branch demanded ratchet arithmetic of a future receipt, which
+        # is the self-derivation this module no longer performs.
         previous_ceiling = record["previous_ceiling_bytes"]
-        current = record["current_measured_max_bytes"]
-        if current > previous_ceiling:
-            inflated_tenths = current * 11
-            inflated = f"{inflated_tenths // 10:,}.{inflated_tenths % 10}"
-            refloored = (((inflated_tenths + 9) // 10 + 999) // 1000) * 1000
-            formula = f"{current:,} x 1.10 = {inflated}"
-            if formula not in rationale or f"{refloored:,} B" not in rationale:
-                defects.append(f"{family}: B5 rationale misses ceiling arithmetic")
-        elif f"{previous_ceiling:,} B ceiling stays" not in rationale:
+        if f"{previous_ceiling:,} B ceiling stays" not in rationale:
             defects.append(f"{family}: B5 rationale misses unchanged ceiling")
     return defects
 
@@ -1733,6 +1730,22 @@ def context_budget_gotcha_defects(text: str) -> list[str]:
     return defects
 
 
+def recorded_ceiling_defects(budget: dict[str, Any]) -> list[str]:
+    """The floor a pinned ceiling still owes: real headroom over the live maximum.
+
+    Nothing derives a ceiling any more, so this — together with
+    `test_no_invocation_exceeds_its_family_ceiling` — is the whole rule. Written as a
+    defects function rather than inline assertions so a probe can redden it on a mutated
+    budget and prove the check is alive, instead of asserting a copy of it.
+    """
+    return [
+        f"{family}: ceiling {spec['ceiling_bytes']} B leaves no headroom over the "
+        f"{spec['measured_max_bytes']} B measured maximum"
+        for family, spec in budget.get("families", {}).items()
+        if spec["ceiling_bytes"] <= spec["measured_max_bytes"]
+    ]
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -1743,9 +1756,9 @@ class ContextCostTests(unittest.TestCase):
 
     def test_every_family_has_a_recorded_ceiling(self) -> None:
         self.assertEqual(set(self.budget["families"]), set(self.families))
+        self.assertEqual(recorded_ceiling_defects(self.budget), [])
         for family, spec in self.budget["families"].items():
             with self.subTest(family=family):
-                self.assertGreater(spec["ceiling_bytes"], spec["measured_max_bytes"])
                 self.assertTrue(spec["rationale"].strip())
 
     def test_no_invocation_exceeds_its_family_ceiling(self) -> None:
@@ -2042,15 +2055,52 @@ class ContextCostTests(unittest.TestCase):
                     "changing a B2 transition or component must invalidate its receipt",
                 )
 
+    def test_a_receipt_does_not_pin_its_family_ceiling(self) -> None:
+        """OP-01: the receipt validator derived `ceiling_bytes` from the very bytes it
+        bounds, so growth could never redden it — and because the derivation was an
+        equality, it forbade *lowering* a ceiling too. A ceiling is now an ordinary
+        pinned constant: no receipt check reads it, in either direction."""
         for family in ("review", "design"):
-            with self.subTest(ceiling_mutation=family):
-                mutated = copy.deepcopy(self.budget)
-                mutated["families"][family]["ceiling_bytes"] += 1_000
-                self.assertTrue(
-                    b5_context_remeasurement_defects(mutated),
-                    "over-raising a breached ceiling or moving an unbreached ceiling "
-                    "must invalidate the receipt",
-                )
+            for delta in (1_000, -1_000):
+                with self.subTest(family=family, ceiling_delta=delta):
+                    mutated = copy.deepcopy(self.budget)
+                    mutated["families"][family]["ceiling_bytes"] += delta
+                    self.assertEqual(
+                        b5_context_remeasurement_defects(mutated),
+                        [],
+                        "moving a ceiling is an operator decision, not a receipt defect",
+                    )
+
+    def test_a_lowered_ceiling_is_legal_but_one_at_the_maximum_is_not(self) -> None:
+        """The two halves IMPL-04 depends on: `review` may be re-floored down to a real
+        number, and the floor that survives is the live one — a ceiling at or below the
+        family's measured maximum still fails, through the recorded-ceiling test."""
+        lowered = copy.deepcopy(self.budget)
+        lowered["families"]["review"]["ceiling_bytes"] = 140_000
+        self.assertEqual(
+            [
+                defect
+                for defect in b5_context_remeasurement_defects(lowered)
+                if "headroom" in defect or "ceiling" in defect
+            ],
+            [],
+            "lowering review to 140,000 B must raise no ceiling defect",
+        )
+
+        self.assertEqual(
+            recorded_ceiling_defects(lowered),
+            [],
+            "140,000 B still clears review's measured maximum",
+        )
+
+        at_maximum = copy.deepcopy(self.budget)
+        review = at_maximum["families"]["review"]
+        review["ceiling_bytes"] = review["measured_max_bytes"]
+        self.assertEqual(
+            [defect.split(":")[0] for defect in recorded_ceiling_defects(at_maximum)],
+            ["review"],
+            "a ceiling equal to the measured maximum must still fail",
+        )
 
     def test_b5_remeasurement_receipts_are_mutation_sensitive(self) -> None:
         mutations = (
