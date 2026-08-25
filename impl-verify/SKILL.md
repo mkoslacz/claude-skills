@@ -141,9 +141,8 @@ earlier closure. A genuine regression found by the global sweep still uses `part
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
 block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
 needs that full look to catch a card an earlier committed report marked `verified` being regressed
-by the very repair made for a `partial` one. Scoping the per-card walk without this exemption is a
-**worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
-only one half can be written, write neither and say so.
+by the very repair made for a `partial` one. If only one half can be written, write neither and
+say so.
 
 ### Whole-block evidence reuse
 
@@ -189,6 +188,8 @@ For each point in the Definition of Done:
 - Do required scenario/edge unit/integration/e2e tests exist?
 - Do they PASS? Redirect; read **exit code** and **failure block**, never a live pipe; read runner
   files likewise.
+- Background a run past the foreground bound; **block once** — an `until` loop on a done marker
+  — not repeated log reads: a poll is a model turn.
 - **Can they fail?** A green test that cannot be reddened clears those checks; sample it.
 
 **The falsifiability sample — mandatory for every card this pass walks.** For raw `A` new/changed

@@ -194,7 +194,7 @@ For each guide execution wave in the execution plan:
  - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
  - Card merges from step 7 of "Before you start"
  - Path to CLAUDE.md for project conventions
- - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure
+ - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's
  - The canonical worker-protocol path/digest from the prefix; never maintain a second textual copy,
    while full-route transport reads the exact canonical blob dynamically
  - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
