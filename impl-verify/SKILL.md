@@ -409,6 +409,8 @@ Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `sk
 `Command` is only that `run-probes` call, not the inner test command.
 `Reddened` is this run's baseline **set difference**, never the spec's
 `predicted_reddened_tests` or the tested row; keep the exact invocation, not only `ran=`.
+A declared green control writes `—` alone: an empty set has no members to name, and a
+count is not one.
 Staged/untracked sets move with the index; name staged inputs because this report changes the
 measured tree.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.

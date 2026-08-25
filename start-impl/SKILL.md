@@ -378,6 +378,9 @@ Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `sk
 `Reddened` is its baseline **set difference**, never the spec's
 `predicted_reddened_tests` or a raw total; report mismatches. Name staged inputs because they
 alter the exact index state.
+A declared green control writes `—` in `Reddened`, alone: the set difference is empty, so
+there are no test names to list, and a cell adding prose or a count beside the marker is read
+as neither a named member nor an empty set, and fails.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Architectural changes

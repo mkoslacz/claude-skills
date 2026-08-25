@@ -574,6 +574,66 @@ CUTOVER_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     },
 }
 
+# The cutover receipt stopped being the live one when IMPL-03 documented the `—`
+# form for a declared green control: one sentence on `impl-verify/SKILL.md`, the
+# delivery maximum, is +106 B. A successor receipt rather than an edit of the cutover
+# numbers, for the same reason B5 was pinned rather than moved — the cutover's fall is
+# a dated measurement, and rewriting it to today's bytes would erase it. The other four
+# families measured no movement at all, which is itself the evidence that the sentence
+# reached only the delivery path.
+GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "green_control_remeasurement",
+)
+
+GREEN_CONTROL_CONTEXT_REMEASUREMENT_LABEL = (
+    "Green-control documentation remeasurement (IMPL-03, measured against wave "
+    "base 86925d2)"
+)
+
+GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 110_112,
+        "current_measured_max_bytes": 110_112,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 122_168,
+        "current_measured_max_bytes": 122_274,
+        "delta_bytes": 106,
+        "trim_action": "none",
+        "component_deltas": {"impl-verify/SKILL.md": 106},
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 124_221,
+        "current_measured_max_bytes": 124_221,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 75_523,
+        "current_measured_max_bytes": 75_523,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+}
+
 
 def context_remeasurement_defects(
     budget: dict[str, Any],
@@ -793,12 +853,46 @@ def canonical_cutover_rationale(family: str, record: dict[str, Any]) -> str:
     )
 
 
+def canonical_green_control_rationale(family: str, record: dict[str, Any]) -> str:
+    """Render the green-control explanation from its own measured facts.
+
+    Deliberately the same four things in the same order as the cutover rendering: a
+    reader comparing two consecutive receipts should be reading one sentence shape,
+    and a family that measured no movement says so with `+0 B` and `none` rather than
+    being omitted, because an omitted family and an unmeasured one read identically.
+    """
+    previous = record["previous_measured_max_bytes"]
+    current = record["current_measured_max_bytes"]
+    delta = record["delta_bytes"]
+    components = record["component_deltas"]
+    trim_action = record["trim_action"]
+    assert type(previous) is int
+    assert type(current) is int
+    assert type(delta) is int
+    assert isinstance(components, dict)
+    assert isinstance(trim_action, str)
+    component_text = (
+        "; ".join(
+            f"{component} {component_delta:+,} B"
+            for component, component_delta in components.items()
+        )
+        or "none"
+    )
+    return (
+        f"{GREEN_CONTROL_CONTEXT_REMEASUREMENT_LABEL}: {family} {previous:,} -> "
+        f"{current:,} B ({delta:+,} B); components: {component_text}; "
+        f"trim_action: {trim_action}; no unperformed trim is claimed; mandatory reads "
+        "remain measured."
+    )
+
+
 def cutover_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate the live cutover receipt against today's measured maxima."""
+    """Validate the retained cutover receipt and its handoff to the live successor."""
     defects = context_remeasurement_defects(
         budget,
         keys=CUTOVER_CONTEXT_REMEASUREMENT_KEYS,
-        require_live_maximum=True,
+        require_live_maximum=False,
+        successor_keys=GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS,
     )
     for family, expected in CUTOVER_CONTEXT_REMEASUREMENT_HISTORY.items():
         actual = (
@@ -852,6 +946,45 @@ def cutover_context_remeasurement_rationale_defects(
             continue
         if rationale != canonical_cutover_rationale(family, record):
             defects.append(f"{family}: cutover rationale is not its canonical receipt")
+    return defects
+
+
+def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate the live green-control receipt against today's measured maxima."""
+    defects = context_remeasurement_defects(
+        budget,
+        keys=GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS,
+        require_live_maximum=True,
+    )
+    defects.extend(
+        retained_context_remeasurement_history_defects(
+            budget,
+            keys=GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY,
+            label="green-control",
+        )
+    )
+    for family in GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("green_control_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing green-control rationale")
+            continue
+        if not isinstance(record, dict):
+            defects.append(f"{family}: missing green-control receipt")
+            continue
+        if rationale != canonical_green_control_rationale(family, record):
+            defects.append(
+                f"{family}: green-control rationale is not its canonical receipt"
+            )
     return defects
 
 
@@ -2060,9 +2193,13 @@ class ContextCostTests(unittest.TestCase):
                 self.assertEqual(current - previous, delta)
                 self.assertEqual(sum(components.values()), delta)
 
+        # The live receipt is the chain's last link, not the cutover one: IMPL-03's
+        # green-control sentence moved delivery 106 B past the cutover figure, and
+        # pinning this to a receipt that is no longer live would have forced the choice
+        # the whole chain exists to avoid — rewriting a dated measurement.
         self.assertEqual(
             delivery["measured_max_bytes"],
-            CUTOVER_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+            GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
                 "current_measured_max_bytes"
             ],
         )
@@ -2156,11 +2293,70 @@ class ContextCostTests(unittest.TestCase):
         self.assertEqual(b5_context_remeasurement_defects(self.budget), [])
         self.assertEqual(b5_context_remeasurement_rationale_defects(self.budget), [])
 
-    def test_cutover_receipts_match_live_maxima_and_exact_arithmetic(self) -> None:
+    def test_cutover_receipts_hand_off_to_the_live_receipt_and_stay_exact(self) -> None:
         self.assertEqual(cutover_context_remeasurement_defects(self.budget), [])
         self.assertEqual(
             cutover_context_remeasurement_rationale_defects(self.budget), []
         )
+
+    def test_the_green_control_receipt_is_live_and_carries_its_own_arithmetic(
+        self,
+    ) -> None:
+        """IMPL-03: the successor receipt, checked against today's bytes.
+
+        The delivery row is the only one with a component, and it is the whole point:
+        documenting the `—` form put 106 B on `impl-verify/SKILL.md`, which carries the
+        delivery maximum. `start-impl/SKILL.md` gained the identical sentence and does
+        not appear, because it is not the maximum — the same shape every handover in
+        this fixture's history takes.
+        """
+        self.assertEqual(green_control_context_remeasurement_defects(self.budget), [])
+        delivery = self.budget["families"]["delivery"]["green_control_remeasurement"]
+        self.assertEqual(delivery["component_deltas"], {"impl-verify/SKILL.md": 106})
+        self.assertEqual(
+            delivery["current_measured_max_bytes"], invocation_bytes("impl-verify")
+        )
+
+    def test_green_control_receipts_are_mutation_sensitive(self) -> None:
+        mutations = (
+            lambda budget: budget["families"]["delivery"][
+                "green_control_remeasurement"
+            ].__setitem__("delta_bytes", 0),
+            lambda budget: budget["families"]["delivery"][
+                "green_control_remeasurement"
+            ]["component_deltas"].__setitem__("impl-verify/SKILL.md", 0),
+            lambda budget: budget["families"]["review"][
+                "green_control_remeasurement"
+            ].__setitem__("current_measured_max_bytes", 110_113),
+            lambda budget: budget["families"]["memory"][
+                "green_control_remeasurement"
+            ].__setitem__("previous_measured_max_bytes", 75_522),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    green_control_context_remeasurement_defects(mutated),
+                    "changing a green-control transition or component must invalidate "
+                    "the live receipt",
+                )
+
+        for family in GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY:
+            with self.subTest(no_fake_trim_append=family):
+                mutated = copy.deepcopy(self.budget)
+                rationale = mutated["families"][family][
+                    "green_control_remeasurement_rationale"
+                ]
+                self.assertIn("no unperformed trim is claimed", rationale)
+                mutated["families"][family]["green_control_remeasurement_rationale"] = (
+                    f"{rationale} A further 500 B trim was performed."
+                )
+                self.assertTrue(
+                    green_control_context_remeasurement_defects(mutated),
+                    "an appended fictional trim must reject even while the no-trim "
+                    "phrase remains present",
+                )
 
     def test_the_cutover_receipt_records_a_fall_rather_than_rewriting_b5(self) -> None:
         """The half IMPL-01 unblocked, asserted rather than assumed.
@@ -2315,6 +2511,11 @@ class ContextCostTests(unittest.TestCase):
                         cutover_context_remeasurement_defects(mutated),
                         [],
                         "moving a ceiling is an operator decision, not a receipt defect",
+                    )
+                    self.assertEqual(
+                        green_control_context_remeasurement_defects(mutated),
+                        [],
+                        "the live receipt must not read a ceiling either",
                     )
 
     def test_a_lowered_ceiling_is_legal_but_one_at_the_maximum_is_not(self) -> None:
