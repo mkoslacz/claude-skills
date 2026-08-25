@@ -27,6 +27,20 @@ from tools import review_route_plan as planner
 class ReviewRoutePlanTests(unittest.TestCase):
     DEFAULT_PATHS = ("config/secrets.yml", "src/safe.py", "src/unknown.py")
 
+    # The refusal reasons this module tells apart. Every containment defect the
+    # planner rejects is *also* rejected one step downstream — as an unavailable
+    # source, or as a path outside `expected_paths` — so a test that reads only
+    # `decision` cannot see the containment branch disappear. Naming them here
+    # keeps the two halves of each pair spelled once and asserted apart.
+    CONTAINMENT_REASON = "is not a safe repository-relative path"
+    CANONICAL_REASON = "is not a canonical repository-relative path"
+    UNSAFE_INVENTORY_REASON = "expected_paths contains an unsafe source"
+    AVAILABILITY_REASON = "is unavailable"
+    INCOMPLETE_INVENTORY_REASON = (
+        "expected source inventory could not be read completely"
+    )
+    OUTSIDE_INVENTORY_REASON = "sources contains a path outside expected_paths"
+
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -138,6 +152,32 @@ class ReviewRoutePlanTests(unittest.TestCase):
             )
         for path in self.DEFAULT_PATHS:
             self.assertNotIn(path, json.dumps(result["routes"]))
+
+    def assert_refused_by(
+        self,
+        result: dict[str, object],
+        *,
+        present: str,
+        absent: tuple[str, ...],
+    ) -> None:
+        """Refused for the named reason, and not satisfiable by the named others.
+
+        That a plan was refused is not evidence that the guard under test fired.
+        Measured: deleting `_safe_path`'s containment branch left every test in
+        this module green, because containment then rested on a downstream
+        availability check that refuses the same payload for a different reason.
+        A refusal is attributable to one guard only when the reason it emits is
+        asserted and the reasons that could stand in for it are denied.
+        """
+
+        self.assert_refused(result, reason_fragment=present)
+        reasons = [str(reason) for reason in result["reasons"]]
+        for fragment in absent:
+            self.assertEqual(
+                [reason for reason in reasons if fragment in reason],
+                [],
+                reasons,
+            )
 
     # -- the one route -----------------------------------------------------
 
@@ -402,11 +442,20 @@ class ReviewRoutePlanTests(unittest.TestCase):
         )
 
     def test_an_unsafe_or_empty_expected_inventory_is_non_actionable(self) -> None:
-        for expected in ([], ["../escape.py"], ["src//safe.py"], [".git/config"]):
+        cases: list[tuple[list[str], str]] = [
+            ([], "expected_paths must be a non-empty JSON array"),
+            (["../escape.py"], self.UNSAFE_INVENTORY_REASON),
+            (["src//safe.py"], self.UNSAFE_INVENTORY_REASON),
+            ([".git/config"], self.UNSAFE_INVENTORY_REASON),
+        ]
+        for expected, reason in cases:
             with self.subTest(expected=expected):
                 payload = self.payload()
                 payload["expected_paths"] = expected
-                self.assert_refused(planner.build_route_plan(self.root, payload))
+                self.assert_refused(
+                    planner.build_route_plan(self.root, payload),
+                    reason_fragment=reason,
+                )
 
     def test_an_unreadable_expected_source_refuses(self) -> None:
         payload = self.payload()
@@ -509,8 +558,79 @@ class ReviewRoutePlanTests(unittest.TestCase):
                 self.assert_refused(
                     planner.build_route_plan(
                         self.root, self.payload(expected_paths=[unsafe])
-                    )
+                    ),
+                    reason_fragment=self.UNSAFE_INVENTORY_REASON,
                 )
+
+    # -- which guard refused ------------------------------------------------
+    #
+    # The two containment tests below and the availability test after them are
+    # written as one pair on purpose: each names the reason its own guard emits
+    # and denies the reason that would be emitted in its place if that guard
+    # were gone, so neither half can satisfy the other.
+
+    def test_a_traversal_or_git_source_is_refused_as_unsafe_not_as_uncovered(
+        self,
+    ) -> None:
+        """A declared source row naming `..` or `.git` is refused by the
+        containment branch, which reports the path it read. Without that branch
+        the same row is accepted as a path and then refused for sitting outside
+        `expected_paths` — a statement about the caller's inventory, not about
+        the path being unsafe, and one that would keep this test green."""
+        for unsafe in ("../src/safe.py", "src/../src/safe.py", ".git/config"):
+            with self.subTest(path=unsafe):
+                row = self.source("src/safe.py")
+                row["path"] = unsafe
+                payload = self.payload(
+                    sources=[row, self.source("src/unknown.py")],
+                    expected_paths=["src/safe.py", "src/unknown.py"],
+                )
+                self.assert_refused_by(
+                    planner.build_route_plan(self.root, payload),
+                    present=f"sources[0].path {self.CONTAINMENT_REASON}",
+                    absent=(
+                        self.OUTSIDE_INVENTORY_REASON,
+                        self.CANONICAL_REASON,
+                        self.AVAILABILITY_REASON,
+                    ),
+                )
+
+    def test_a_traversal_or_git_expected_path_is_refused_before_it_is_looked_up(
+        self,
+    ) -> None:
+        """Containment is decided on the declared string, never on what happens
+        to exist. `.git/config` exists in every checkout and `../src/safe.py`
+        exists in some; the first would be read and the second reported merely
+        unavailable if the containment branch stopped answering first."""
+        for unsafe in ("../src/safe.py", "src/../src/safe.py", ".git/config"):
+            with self.subTest(path=unsafe):
+                result = planner.build_route_plan(
+                    self.root, self.payload(expected_paths=[unsafe])
+                )
+                self.assert_refused_by(
+                    result,
+                    present=self.UNSAFE_INVENTORY_REASON,
+                    absent=(
+                        self.AVAILABILITY_REASON,
+                        self.INCOMPLETE_INVENTORY_REASON,
+                        self.OUTSIDE_INVENTORY_REASON,
+                    ),
+                )
+                self.assertEqual(result["reasons"], [self.UNSAFE_INVENTORY_REASON])
+
+    def test_a_missing_but_well_formed_source_is_refused_as_unavailable(self) -> None:
+        """The other half of the pair. A safe, canonical, contained path that is
+        simply absent is refused by the availability check and never by the
+        containment branch, so the availability message cannot be read as
+        evidence that containment held."""
+        payload = self.payload()
+        (self.root / "src/safe.py").unlink()
+
+        self.assert_refused_by(
+            planner.build_route_plan(self.root, payload),
+            present=f"source 'src/safe.py' {self.AVAILABILITY_REASON}",
+            absent=(self.CONTAINMENT_REASON, self.UNSAFE_INVENTORY_REASON),
+        )
 
     def test_a_duplicate_expected_path_is_refused(self) -> None:
         self.assert_refused(
