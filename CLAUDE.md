@@ -429,7 +429,10 @@ guard.
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
 - **CI is red on every push and has been since at least 2026-08-07** (v7.1.1, v7.2.0, v7.3.0,
-  v8.0.0, v9.0.0). Every recorded `tests.yml` run concludes `failure` in the same second it
+  v8.0.0, v9.0.0, v11.0.0). Re-measured 2026-08-25 (`docs/audits/code-review-report-v15.md#CR-01`):
+  0 of the newest 20 runs succeeded, latest `2026-08-25T17:32:48Z`. The workflow **file** is
+  eliminated as the cause — it parses cleanly under `yaml.safe_load` (`name: tests`, 2 jobs) and its
+  record is `state: active`. Every recorded `tests.yml` run concludes `failure` in the same second it
   started, with jobs `total_count: 0` and the check suite's `latest_check_runs_count: 0`;
   check-runs for HEAD is 0. Workflow-scoped, 0 of the newest 40 `tests.yml` runs concluded
   success. **Actions billing on this private repo is a still-unconfirmed hypothesis, not a
@@ -447,7 +450,8 @@ guard.
   --limit 40 --json conclusion` — that command counts `Dependabot Updates` successes alongside
   `tests.yml` failures and reads 6 successes when `tests.yml` itself has 0. **Green local gates
   therefore do not imply green CI**; run the documented block locally before trusting a merge.
-- Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
+- Medium debt: split `design-prototype/tools/comments.js` (1,622 LOC) and
+  `design-prototype/templates/proto-comments.js` (1,903 LOC, the larger of the two); the project
   allowlist is constrained and tested.
 
 ## Gotchas
@@ -477,6 +481,9 @@ guard.
   alike. The root is the exported `INVENTORY_ROOT`; import it rather than recomputing a root
   locally, which is how `run-node-coverage.js` silently narrowed the sweep back to `tools/`
   after IMPL-19 widened it.
+- **`docs/tech-debt.md` is stale against the deleted `lineage/` package** and its line-8 read
+  instruction names `references/lineage-v4.py`, which does not exist; `session-wrap-up` still routes
+  overflow items into it (`docs/audits/code-review-report-v15.md#CR-04`).
 - Ruff's root docs exclusion is `./docs`, not `/docs`.
 - **An expected-effect observable must never be pinned to an absolute line range in a file the fix
   will edit.** Measured as `EFF-02` of the 2146 review: three rows used `sed -n <start>,<end>p` into
@@ -637,6 +644,9 @@ guard.
   `node --test` reporter contract; select `node@22` on PATH before either suite.
 - Use the configured Python venv for `ruff`, `mypy`, `coverage`, `markdown-it-py` and `PyYAML`;
   Homebrew Python is externally managed and missing `yaml` surfaces as import-test failures.
+  **Nothing checks that the running toolchain is the pinned one** — CI installs `[dev]`'s exact pins
+  while a drifted local `ruff` formats differently, so local green and CI green are not the same
+  measurement (`docs/audits/code-review-report-v15.md#CR-05`).
 - **An isolated agent worktree is cut from `origin/main`, never from local `HEAD`.** Git's own
   reflog says `branch: Created from origin/main`. Since `git push` is excluded from every allowlist
   tier, local `main` ahead of the remote is this repository's normal state — so every isolated
