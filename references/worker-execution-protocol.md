@@ -3,12 +3,12 @@
 This is the single on-demand procedure for implementation workers, whether a card runs in an
 isolated worktree, a shared directory, or the sequential fallback. `start-impl/SKILL.md` owns
 orchestration and report integration; this file owns the worker procedure. Do not copy this
-procedure into another skill or reference. The pre-cutover full route transports this exact blob
+procedure into another skill or reference. The full route transports this exact blob
 dynamically; it does not maintain a second textual authority.
 
 ## Stable launch prefix
 
-Before D2 admission, every generated worker brief starts with the exact stdout of:
+Every generated worker brief starts with the exact stdout of:
 
 ```text
 python3 <resolved-toolkit>/tools/context_packet.py full-prefix --toolkit-root <resolved-toolkit>
@@ -31,9 +31,8 @@ blocks; prompt-prefix caching is optional and never an admission dependency.
 
 `full-prefix` emits the path/digest prefix followed by this file's exact bytes. This is full-route
 transport from the canonical file, not a copied procedure. The path/digest-only `prefix` command
-is only the compact arm's bootstrap; an explicit `candidate-compact-transport-v3` request cannot
-replace full bytes until its prospective shadow is admitted; no CLI flag claims or manufactures
-that admission.
+emits that bootstrap alone and never replaces the full bytes until its prospective shadow is
+admitted; no CLI flag claims or manufactures that admission.
 
 ## Context packet admission
 
@@ -44,22 +43,20 @@ the caller passes that stdout on stdin to `python3 <resolved-toolkit>/tools/cont
 --root <target-repository> --commit <expected-base> --request <same-exact-path#ID> [--request
 <same-exact-path#ID> ...]`; trusted request order must match. After recovery,
 the worker repeats that validation from its own checkout. Only `decision: packet` admits the
-inventory's integrity; it does not admit repository-default routing. Until the canonical D2
-contract records a prospective same-commit shadow for this revision, complete original reads remain
-the launch route and the packet may accompany them only as shadow evidence. After such admission,
+inventory's integrity; it does not admit repository-default routing. Complete original reads are
+the launch route and the packet only ever accompanies them.
 `decision: full-read`, malformed output, or any mismatch selects
 complete reads of every original artifact named by `full_read_paths` before work; it never selects
 a summary or a degraded semantic route. The CLI exits zero for either usable route (`packet` or
 `full-read`) so the caller consumes stdout, and nonzero only for `blocked`; `decision: blocked`
 means an original cannot be read, so no worker launches.
 
-`candidate-compact-transport-v3` is shadow-only and uses the same primitives through
-`transport-build` and `transport-verify` with that exact `--route`. It accepts only one exact
-committed target-Markdown request tuple and binds request order, base, packet, protocol digest,
-the recovery sentence, and every `full_read_paths` / protected-reopen path. A code, vault,
-cross-file, ambiguous, changed, malformed, or protocol-mismatched input selects `full-prefix`
-plus complete originals instead. Its byte fields include packet verification input; they are a
-mechanical measurement, never a token, price, or model-savings claim.
+A compact transport arm that replaced those originals with the packet alone was built, measured,
+and deleted. On the one input it ever accepted it delivered 9,725 B against the full route's
+16,837 B — but the whole difference was the 14,210 B of protocol it declined to send, while its
+packet was 9,174 B carrying 2,076 B of originals, 4.42x the material it transported. Every
+semantic consumer opens the originals anyway, per the paragraph below, so the packet is additive
+in real use and never a substitute.
 
 Packets carry no authority over intent, security, correctness, closure, outcomes, routing, or
 default admission. A planner, implementer making semantic decisions, reviewer, verifier, or outcome
@@ -116,9 +113,10 @@ If the pattern is absent, create it — that is the fix.
 9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,
    record its assertion, exact change, and **what applying that change actually did**—apply, run,
    restore. A predicted redden is not a measured one. Each bullet gets exactly one `## Card walk`
-   row. Only explicit `grouping_route: candidate-grouped-v3` with a valid ephemeral top-level
-   `evidence_plan` opts in; legacy `Probe`s with absent routes are full-singleton, while a static
-   invalid plan selects singleton before allocation and an unknown/malformed route refuses. Retain raw
+   row. A valid ephemeral top-level `evidence_plan` selects grouped evidence; a spec without one
+   measures every `Probe` singly, a statically invalid plan is refused before allocation rather
+   than degraded into that singleton batch, and the retired `grouping_route` key is refused by
+   name. Retain raw
    `A`, integer `S = ceil(sqrt(A))`, full ordered assertion IDs, exactly-once membership and disjoint member red sets;
    each `Probe` is one evidence group/product mutation/command/predicted red set equal to the direct
    member union, and observation must discriminate all members. Plan: command groups, planned
@@ -126,7 +124,7 @@ If the pattern is absent, create it — that is the fix.
    predicted/observed, reset/restore. One serial owner pilots the first one or two compile-safe groups; matches count.
    Baseline reuse needs exact command+target+verified restore; unsafe spec boundaries reset. Any grouped mismatch, neutral,
    uncollected, compile/refusal or restore failure stops: record remaining `skipped`, recommend a
-   later full-singleton run, never fallback in-run. No cache/store/routing state or
+   later all-singleton run, never fallback in-run. No cache/store/routing state or
    tier/verdict selection.
    Runner-executed rows use the runner-derived verdict
    vocabulary: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.

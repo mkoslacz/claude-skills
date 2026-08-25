@@ -85,12 +85,13 @@ payload inert in the bytes on disk rather than in the decoded text
 before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
-Grouping is a closed explicit route: only top-level
-``grouping_route: "candidate-grouped-v3"`` together with a valid
-``evidence_plan`` selects grouped execution. An omitted route, including an
-otherwise valid legacy plan, remains full-singleton. A statically invalid plan
-with valid ordinary probes is selected as full-singleton *before* any checkout
-is allocated; malformed or unknown routes are refused. The plan records raw
+Grouping is selected by the evidence plan itself: a top-level ``evidence_plan``
+selects grouped execution and its absence measures every Probe singly. There is
+no route key and no arm to pick — ``grouping_route`` is retired and supplying it
+is refused by name rather than aliased to the surviving behaviour. A statically
+invalid plan is refused *before* any checkout is allocated; it never degrades
+into a singleton batch, because a plan its author wrote and got wrong is a defect
+of the spec rather than a reason to measure something else. The plan records raw
 ``raw_assertion_count``, ordered ``selected_assertions``, one or two leading
 ``pilot_group_ids``, and ordered ``groups``. Each group names one ``probe_id``,
 an optional ``pilot_compile_safety`` rationale (required for a pilot), and
@@ -107,6 +108,8 @@ command+target identity before the first action. A grouped observation that
 cannot discriminate every member reports ``group-discrimination-mismatch:``. Any non-match reports
 ``grouped-fail-stop:`` and every remaining Probe gets a
 ``grouped-run-skipped:`` row; the same run never executes a singleton fallback.
+A plan that does not validate statically never runs at all: every Probe gets a
+``grouped-plan-refused:`` row instead, before a checkout is allocated.
 
 That last pair is the difference between a result and the absence of one. A set
 difference is evidence only when both runs actually executed the suite; when
@@ -228,8 +231,6 @@ Exit code 0 only when every probe was executable and matched its prediction.
 from __future__ import annotations
 
 import argparse
-import base64
-import binascii
 import contextlib
 import hashlib
 import json
@@ -245,9 +246,9 @@ import tempfile
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import FrameType
-from typing import Any, NoReturn
+from typing import Any
 
 REQUIRED_FIELDS = (
     "probe_id",
@@ -257,74 +258,12 @@ REQUIRED_FIELDS = (
     "command",
     "predicted_reddened_tests",
 )
-FULL_SINGLETON_ROUTE = "full-singleton"
-"""The retained no-grouping route and the default when no route is supplied."""
+RETIRED_GROUPING_ROUTE_KEY = "grouping_route"
+"""The retired arm selector. Its presence is an error, never a silent alias."""
 
-CANDIDATE_GROUPED_ROUTE = "candidate-grouped-v3"
-"""The only explicit V3 grouping arm; it is not a global default selector."""
+GROUPING_SELECTION_SCHEMA_VERSION = 2
 
-GROUPING_SELECTION_SCHEMA_VERSION = 1
-GROUPED_PROBE_EVIDENCE_ADAPTER = "grouped-probe-managed-fixture-v3"
-"""Closed semantic reader for the deterministic D2 grouped-probe fixture."""
 
-GROUPED_PROBE_PROJECTION_SCHEMA = "grouped-managed-probe-projection-v3"
-GROUPED_PROBE_FIXTURE_ID = "default-optimization-admission-v3/grouped"
-GROUPED_PROBE_FIXTURE_RELATIVE_ROOT = (
-    "tests/fixtures/default-optimization-admission-v3/grouped"
-)
-GROUPED_PROBE_TARGET_PATH = f"{GROUPED_PROBE_FIXTURE_RELATIVE_ROOT}/target.txt"
-GROUPED_PROBE_SUITE_PATH = f"{GROUPED_PROBE_FIXTURE_RELATIVE_ROOT}/grouped_suite.py"
-GROUPED_PROBE_CONTROL_SPEC_PATH = f"{GROUPED_PROBE_FIXTURE_RELATIVE_ROOT}/control.json"
-GROUPED_PROBE_CANDIDATE_SPEC_PATH = (
-    f"{GROUPED_PROBE_FIXTURE_RELATIVE_ROOT}/candidate.json"
-)
-GROUPED_PROBE_SEED_MANIFEST_PATH = (
-    "tests/fixtures/default-optimization-admission-v3/seeds/grouped.json"
-)
-"""The one checked-in seed descriptor for the managed grouped-probe fixture."""
-
-GROUPED_PROBE_SEED_SCHEMA = "optimization-shadow-seed-v3"
-GROUPED_PROBE_FIXTURE_DESCRIPTOR_SCHEMA = "grouped-probe-fixture-descriptor-v3"
-GROUPED_PROBE_FIXTURE_BINDING_SCHEMA = "grouped-probe-fixture-binding-v3"
-GROUPED_PROBE_TRUST_BOUNDARY = "prospective-b0-report-head"
-"""Authority that this local fixture reader deliberately does not possess.
-
-The reader can prove a temporary checkout is a byte-exact instance of the
-closed fixture.  It cannot itself prove that its commit is the B0 report head
-accepted by an independent verifier, so it never upgrades that local proof to
-an admission decision.
-"""
-
-GROUPED_PROBE_FIXTURE_STATIC_PATHS = (
-    GROUPED_PROBE_CONTROL_SPEC_PATH,
-    GROUPED_PROBE_CANDIDATE_SPEC_PATH,
-    GROUPED_PROBE_SUITE_PATH,
-)
-_GIT_OBJECT_SHA = re.compile(r"^[0-9a-f]{40}$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_GROUPED_PROBE_EXPECTED_ASSERTIONS = (
-    ("assert-alpha", ("fake.Grouped.test_alpha",)),
-    ("assert-beta", ("fake.Grouped.test_beta",)),
-    ("assert-gamma", ("fake.Grouped.test_gamma",)),
-)
-GROUPED_PROBE_BASE_TARGET_BYTES = b"ALPHA\nBETA\nGAMMA\n"
-_GROUPED_PROBE_EXPECTED_RAN = "3"
-_MAX_GROUPED_FIXTURE_FILE_BYTES = 128 * 1024
-# These values are intentionally code-owned rather than recomputed from a
-# caller-selected root.  A fixture edit is a protocol edit: it must update this
-# descriptor in the same reviewed change as the new frozen fixture bytes.
-_GROUPED_PROBE_CANONICAL_FILE_SHA256 = {
-    GROUPED_PROBE_TARGET_PATH: "b4b1a7d3857b4ff81d5c42b52628560bdb5bd37aee65c98bfe06906fb71a14fa",
-    GROUPED_PROBE_CONTROL_SPEC_PATH: "71cd6a75bdcf1699ff77b400efb849724ebd0ab1d3be9069bdda541d0f01e7ac",
-    GROUPED_PROBE_CANDIDATE_SPEC_PATH: "ecd9bae614399ecf0521ecd9230fdd8beade54c99723dd9173177dd95fa4382f",
-    GROUPED_PROBE_SUITE_PATH: "12714867c12171e643977745f83793463664bcecc143656ba24fce712a1bcc43",
-}
-_GROUPED_PROBE_CANONICAL_SEED_SHA256 = (
-    "7afd8cf75974fe8d346dce0948d2b6aa90f9ae2c48c3568dd396ef6f0ea5bc89"
-)
-_GROUPED_PROBE_CANONICAL_STAGED_TARGET_SHA256 = (
-    "0a1e0ede21f0cf96ff64fe1fbf0e8d463321cc4f2703919c3a7a3a8ce841811c"
-)
 # Two fields are legitimately empty and must not read as missing: `payload_new`
 # is empty whenever the probe deletes its payload, and an empty prediction is how
 # a declared green control says it expects nothing to redden.
@@ -460,16 +399,19 @@ class EvidencePlan:
 
 @dataclass(frozen=True)
 class GroupingSelection:
-    """A pure, pre-allocation route choice bound to the exact spec bytes.
+    """A pure, pre-allocation reading of the spec bytes, bound to their digest.
 
     The caller can compare this compact echo with the child JSON without trusting
     a top-level `evidence_plan` key or a worker's interpretation of it.  The
     digest intentionally covers only the stable selection fields: it is not a
     lifecycle receipt and it never persists outside the emitted evidence.
+
+    ``mode`` is what the spec says to measure, not which arm won a comparison:
+    ``grouped`` when a valid evidence plan is present, ``singleton`` when none
+    is, and ``refused`` when the spec cannot be executed at all.
     """
 
-    requested_route: str | None
-    selected_route: str
+    mode: str
     reason: str
     input_sha256: str
     evidence_plan_sha256: str | None
@@ -477,8 +419,7 @@ class GroupingSelection:
     def as_dict(self) -> dict[str, Any]:
         payload = {
             "schema_version": GROUPING_SELECTION_SCHEMA_VERSION,
-            "requested_route": self.requested_route,
-            "selected_route": self.selected_route,
+            "mode": self.mode,
             "reason": self.reason,
             "input_sha256": self.input_sha256,
             "evidence_plan_sha256": self.evidence_plan_sha256,
@@ -547,7 +488,6 @@ class Spec:
     errors: list[str] = field(default_factory=list)
     evidence_plan: EvidencePlan | None = None
     plan_errors: list[str] = field(default_factory=list)
-    grouping_route: str | None = None
     grouping_requested: bool = False
     selection: dict[str, Any] = field(default_factory=dict)
 
@@ -568,8 +508,10 @@ class BatchEvidence:
             if self.spec.grouping_requested
             else {"match", "green-control", "valid"}
         )
-        return not self.spec.errors and all(
-            result.verdict in accepted for result in self.results
+        return (
+            not self.spec.errors
+            and not self.spec.plan_errors
+            and all(result.verdict in accepted for result in self.results)
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -907,35 +849,31 @@ def _selection_from_spec(spec: Spec, data: bytes) -> dict[str, Any]:
     if isinstance(raw, dict) and "evidence_plan" in raw:
         evidence_plan_sha256 = _canonical_json_sha256(raw["evidence_plan"])
 
-    if spec.errors:
+    if spec.plan_errors:
         selection = GroupingSelection(
-            requested_route=spec.grouping_route,
-            selected_route="refused",
-            reason="invalid-or-unknown-grouping-route-or-probe",
+            mode="refused",
+            reason="evidence-plan-invalid-before-allocation",
+            input_sha256=input_sha256,
+            evidence_plan_sha256=evidence_plan_sha256,
+        )
+    elif spec.errors:
+        selection = GroupingSelection(
+            mode="refused",
+            reason="invalid-or-unknown-evidence-plan-or-probe",
             input_sha256=input_sha256,
             evidence_plan_sha256=evidence_plan_sha256,
         )
     elif spec.grouping_requested:
         selection = GroupingSelection(
-            requested_route=CANDIDATE_GROUPED_ROUTE,
-            selected_route=CANDIDATE_GROUPED_ROUTE,
+            mode="grouped",
             reason="valid-attributable-evidence-plan",
-            input_sha256=input_sha256,
-            evidence_plan_sha256=evidence_plan_sha256,
-        )
-    elif spec.grouping_route == CANDIDATE_GROUPED_ROUTE:
-        selection = GroupingSelection(
-            requested_route=CANDIDATE_GROUPED_ROUTE,
-            selected_route=FULL_SINGLETON_ROUTE,
-            reason="candidate-plan-invalid-before-allocation",
             input_sha256=input_sha256,
             evidence_plan_sha256=evidence_plan_sha256,
         )
     else:
         selection = GroupingSelection(
-            requested_route=None,
-            selected_route=FULL_SINGLETON_ROUTE,
-            reason="default-route-omitted",
+            mode="singleton",
+            reason="evidence-plan-omitted",
             input_sha256=input_sha256,
             evidence_plan_sha256=evidence_plan_sha256,
         )
@@ -955,23 +893,17 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
         spec.errors.append(f"{source}: spec must be an object with a `probes` list")
         spec.selection = _selection_from_spec(spec, data)
         return spec
-    route_raw = raw.get("grouping_route")
-    if "grouping_route" not in raw:
-        spec.grouping_route = None
-    elif isinstance(route_raw, str):
-        spec.grouping_route = route_raw
-        if route_raw != CANDIDATE_GROUPED_ROUTE:
-            spec.errors.append(
-                f"{source}: grouping_route must be exactly "
-                f"{CANDIDATE_GROUPED_ROUTE!r} when supplied"
-            )
-    else:
+    if RETIRED_GROUPING_ROUTE_KEY in raw:
+        # Rejected by name rather than aliased to the surviving behaviour: a
+        # spec that still asks for an arm was written against a world with two
+        # of them, and silently running the other one hides that from its author.
         spec.errors.append(
-            f"{source}: grouping_route must be exactly "
-            f"{CANDIDATE_GROUPED_ROUTE!r} when supplied"
+            f"{source}: {RETIRED_GROUPING_ROUTE_KEY} is retired; a top-level "
+            f"evidence_plan selects grouped execution and "
+            f"{raw[RETIRED_GROUPING_ROUTE_KEY]!r} names no route"
         )
-    candidate_requested = spec.grouping_route == CANDIDATE_GROUPED_ROUTE
-    candidate_plan_errors: list[str] = []
+    grouped_requested = "evidence_plan" in raw
+    grouped_plan_errors: list[str] = []
     for index, item in enumerate(raw["probes"]):
         if not isinstance(item, dict):
             spec.errors.append(f"{source}: probe {index} is not an object")
@@ -1003,7 +935,7 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "entries must be strings"
             )
             continue
-        if candidate_requested:
+        if grouped_requested:
             string_fields = (
                 "probe_id",
                 "target_path",
@@ -1012,12 +944,12 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 "command",
             )
             if any(not isinstance(item[name], str) for name in string_fields):
-                candidate_plan_errors.append(
+                grouped_plan_errors.append(
                     f"probe {index}: grouped Probe identity, target, payload, and "
                     "command fields must be strings"
                 )
             if any(not CANONICAL_TEST_ID.fullmatch(name) for name in predicted):
-                candidate_plan_errors.append(
+                grouped_plan_errors.append(
                     f"{item['probe_id']}: grouped predicted_reddened_tests require "
                     "full unittest IDs (module.Class.test_method)"
                 )
@@ -1034,8 +966,8 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
                 canonical_predictions=False,
             )
         )
-    if candidate_requested and not spec.errors:
-        plan_errors = list(candidate_plan_errors)
+    if grouped_requested and not spec.errors:
+        plan_errors = list(grouped_plan_errors)
         if not plan_errors:
             spec.evidence_plan = _parse_evidence_plan(
                 raw.get("evidence_plan"), spec.probes, source, plan_errors
@@ -1046,19 +978,21 @@ def parse_spec_bytes(data: bytes, source: str | Path) -> Spec:
             ]
             spec.grouping_requested = True
         else:
-            # An invalid static plan is not an execution failure.  The caller can
-            # select an ordinary full-singleton batch before any checkout exists;
-            # a runtime grouped mismatch remains fail-stop below.
+            # An invalid static plan is refused before any checkout exists.  It
+            # used to select an ordinary singleton batch instead, which was the
+            # one automatic fallback in this runner: the author asked for grouped
+            # evidence, wrote the plan wrong, and got a different measurement
+            # back under a verdict vocabulary that could not say so.
             spec.plan_errors.extend(plan_errors)
     spec.selection = _selection_from_spec(spec, data)
     return spec
 
 
-def select_grouping_route(data: bytes, source: str | Path) -> dict[str, Any]:
-    """Choose the closed grouping route without touching a checkout or command.
+def read_grouping_selection(data: bytes, source: str | Path) -> dict[str, Any]:
+    """Read what the spec asks to measure, without a checkout or a command.
 
     This is deliberately exported for ``scratch_workspace``.  It is the one
-    source of the pre-allocation choice and the child emits the exact same JSON
+    source of the pre-allocation reading and the child emits the exact same JSON
     object, including the digest, after its pinned source has been materialised.
     """
     return parse_spec_bytes(data, source).selection
@@ -2417,7 +2351,7 @@ def _grouped_skipped(
             (
                 f"grouped-run-skipped: {failed_group.group_id} did not produce "
                 "accepted mutation evidence, so this action was not executed; "
-                "run a full-singleton plan separately — no automatic fallback "
+                "run a singleton plan separately — no automatic fallback "
                 "was executed in this run",
             ),
         )
@@ -2434,15 +2368,15 @@ def execute_with_evidence(
     """Execute serially and retain the ephemeral plan, counters, and timings."""
     started = time.monotonic()
     results: list[Result] = []
-    if spec.grouping_requested and spec.evidence_plan is None:
+    if spec.plan_errors or (spec.grouping_requested and spec.evidence_plan is None):
         results.extend(
             Result(
                 probe.probe_id,
-                "skipped",
+                "refused",
                 (
-                    "grouped-run-skipped: evidence_plan validation failed before "
-                    "execution; run a corrected plan or a separate full-singleton "
-                    "plan — no automatic fallback was executed",
+                    "grouped-plan-refused: evidence_plan validation failed before "
+                    "execution, so nothing was measured; correct the plan or "
+                    "remove it — no automatic fallback was executed",
                 ),
             )
             for probe in spec.probes
@@ -2477,7 +2411,7 @@ def execute_with_evidence(
                 reasons=(
                     *result.reasons,
                     "grouped-fail-stop: remaining actions were skipped; execute a "
-                    "full-singleton plan only in a separate run — no automatic "
+                    "singleton plan only in a separate run — no automatic "
                     "fallback was executed",
                 ),
             )
@@ -2508,7 +2442,7 @@ def execute(
 
 
 def _legacy_planned_groups(probes: list[Probe]) -> list[EvidenceGroup]:
-    """Build the full-singleton pre-run action plan before any command executes."""
+    """Build the singleton pre-run action plan before any command executes."""
     previous: tuple[str, str] | None = None
     command_group_number = 0
     command_group_id = ""
@@ -2592,7 +2526,7 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
         selected = [probe.probe_id for probe in spec.probes]
         raw_count = None
         sample_size = len(spec.probes)
-        formula = "full-singleton (legacy spec; raw A unavailable)"
+        formula = "singleton (no evidence plan; raw A unavailable)"
         planned_groups = _legacy_planned_groups(spec.probes)
         pilot_ids = set()
         planned_total_actions = sum(
@@ -2684,12 +2618,16 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
     )
     return {
         "schema_version": 1,
-        "mode": "grouped" if grouping_requested else "full-singleton",
+        "mode": "grouped" if grouping_requested else "singleton",
         "errors": list(spec.errors),
         "plan_errors": list(spec.plan_errors),
         "selection": spec.selection,
         "plan": {
-            "valid": grouped_plan_valid if grouping_requested else True,
+            # A plan that failed static validation is not valid just because
+            # no grouped run was attempted: `plan_errors` above is exactly why
+            # nothing ran, and reporting `valid: true` beside it would let a
+            # reader take the refusal for an ordinary singleton batch.
+            "valid": grouped_plan_valid if grouping_requested else not spec.plan_errors,
             "grouping_requested": grouping_requested,
             "raw_assertion_count": raw_count,
             "sample_formula": formula,
@@ -2751,7 +2689,7 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
             "triggered": fail_stop,
             "failed_group_id": failed_group_id,
             "remaining_skipped": len(skipped_results),
-            "recommendation": "full-singleton" if fail_stop else None,
+            "recommendation": "singleton" if fail_stop else None,
             "automatic_fallback_executed": False,
         },
         "duration": {
@@ -2769,934 +2707,6 @@ def _batch_evidence_payload(batch: BatchEvidence) -> dict[str, Any]:
             ),
         },
         "success": batch.ok,
-    }
-
-
-class GroupedProbeEvidenceRefused(ValueError):
-    """A closed grouped-probe fixture fact could not be independently read."""
-
-
-@dataclass(frozen=True)
-class GroupedProbeFixtureBinding:
-    """A local, verifier-owned checkout binding for the grouped fixture.
-
-    This records what the reader can establish on its own: the exact Git
-    checkout, canonical seed, and code-owned fixture descriptor.  It is not an
-    admission credential.  A later B0 verifier must bind it to the accepted
-    prospective report head before a selector can consider the mechanism.
-    """
-
-    route: str
-    head: str
-    head_tree: str
-    index_tree: str
-    seed_sha256: str
-    seed_entries_sha256: str
-    fixture_descriptor_sha256: str
-    fixture_binding_sha256: str
-
-
-def _refuse_grouped_probe_evidence(message: str) -> NoReturn:
-    raise GroupedProbeEvidenceRefused(f"grouped probe evidence: {message}")
-
-
-def _grouped_fixture_canonical_json(value: object, label: str) -> bytes:
-    try:
-        return json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode("utf-8")
-    except (TypeError, ValueError) as error:
-        _refuse_grouped_probe_evidence(f"{label} is not canonical JSON: {error}")
-
-
-def _grouped_fixture_mapping(value: object, label: str) -> dict[str, object]:
-    if not isinstance(value, Mapping):
-        _refuse_grouped_probe_evidence(f"{label} must be an object")
-    result = dict(value)
-    if any(type(key) is not str for key in result):
-        _refuse_grouped_probe_evidence(f"{label} contains a non-string key")
-    return result
-
-
-def _grouped_fixture_sha(value: object, label: str, *, git_object: bool = False) -> str:
-    pattern = _GIT_OBJECT_SHA if git_object else _SHA256
-    if type(value) is not str or not pattern.fullmatch(value):
-        kind = "Git object SHA" if git_object else "SHA-256"
-        _refuse_grouped_probe_evidence(f"{label} must be an exact lowercase {kind}")
-    return value
-
-
-def _read_grouped_fixture_bytes(root: Path, relative: str, label: str) -> bytes:
-    """Read a fixed fixture file under one real root without following links.
-
-    The adapter is deliberately read-only: the protected verifier owns the
-    actual managed-probe execution.  Descriptor-relative reads still make the
-    fixture comparison meaningful if a caller tries to redirect one component
-    through a symlink while the evidence is being parsed.
-    """
-
-    pure = PurePosixPath(relative)
-    if (
-        pure.is_absolute()
-        or not pure.parts
-        or any(part in {"", ".", ".."} for part in pure.parts)
-    ):
-        _refuse_grouped_probe_evidence(f"{label} has an unsafe fixture path")
-    try:
-        resolved_root = root.resolve(strict=True)
-        root_metadata = resolved_root.lstat()
-    except OSError as error:
-        _refuse_grouped_probe_evidence(f"{label} root is unavailable: {error}")
-    if stat.S_ISLNK(root_metadata.st_mode) or not stat.S_ISDIR(root_metadata.st_mode):
-        _refuse_grouped_probe_evidence(f"{label} root is not a real directory")
-
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    opened_directories: list[int] = []
-    file_descriptor: int | None = None
-    try:
-        descriptor = os.open(resolved_root, directory_flags | nofollow)
-        opened_directories.append(descriptor)
-        for part in pure.parts[:-1]:
-            next_descriptor = os.open(
-                part, directory_flags | nofollow, dir_fd=descriptor
-            )
-            metadata = os.fstat(next_descriptor)
-            if not stat.S_ISDIR(metadata.st_mode):
-                os.close(next_descriptor)
-                _refuse_grouped_probe_evidence(
-                    f"{label} parent is not a real directory: {relative}"
-                )
-            opened_directories.append(next_descriptor)
-            descriptor = next_descriptor
-        file_descriptor = os.open(pure.name, os.O_RDONLY | nofollow, dir_fd=descriptor)
-        before = os.fstat(file_descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            _refuse_grouped_probe_evidence(
-                f"{label} is not a regular fixture file: {relative}"
-            )
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(file_descriptor, 64 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > _MAX_GROUPED_FIXTURE_FILE_BYTES:
-                _refuse_grouped_probe_evidence(
-                    f"{label} exceeds the closed fixture byte bound: {relative}"
-                )
-            chunks.append(chunk)
-        after = os.fstat(file_descriptor)
-        before_identity = (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-            before.st_ctime_ns,
-        )
-        after_identity = (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-            after.st_ctime_ns,
-        )
-        if before_identity != after_identity:
-            _refuse_grouped_probe_evidence(
-                f"{label} changed while being read: {relative}"
-            )
-        return b"".join(chunks)
-    except GroupedProbeEvidenceRefused:
-        raise
-    except OSError as error:
-        _refuse_grouped_probe_evidence(f"{label} cannot read {relative}: {error}")
-    finally:
-        if file_descriptor is not None:
-            with contextlib.suppress(OSError):
-                os.close(file_descriptor)
-        for opened in reversed(opened_directories):
-            with contextlib.suppress(OSError):
-                os.close(opened)
-
-
-def _grouped_fixture_source_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def _grouped_fixture_seed_bytes(seed_entries: object) -> bytes:
-    if type(seed_entries) is not list or len(seed_entries) != 1:
-        _refuse_grouped_probe_evidence(
-            "seed_entries must be the one closed grouped fixture replacement"
-        )
-    entry = _grouped_fixture_mapping(seed_entries[0], "seed_entries[0]")
-    required = {
-        "path",
-        "action",
-        "expected_base_sha256",
-        "staged_b64",
-        "staged_sha256",
-    }
-    if set(entry) != required:
-        _refuse_grouped_probe_evidence("seed_entries[0] has an open schema")
-    if entry["path"] != GROUPED_PROBE_TARGET_PATH or entry["action"] != "replace":
-        _refuse_grouped_probe_evidence(
-            "seed_entries[0] does not replace the fixed grouped target"
-        )
-    encoded = entry["staged_b64"]
-    if type(encoded) is not str:
-        _refuse_grouped_probe_evidence("seed_entries[0].staged_b64 must be text")
-    try:
-        staged = base64.b64decode(encoded.encode("ascii"), validate=True)
-    except (UnicodeEncodeError, binascii.Error, ValueError) as error:
-        _refuse_grouped_probe_evidence(
-            f"seed_entries[0].staged_b64 is not strict base64: {error}"
-        )
-    if base64.b64encode(staged).decode("ascii") != encoded:
-        _refuse_grouped_probe_evidence(
-            "seed_entries[0].staged_b64 is not canonical base64"
-        )
-    declared_staged_sha = _grouped_fixture_sha(
-        entry["staged_sha256"], "seed_entries[0].staged_sha256"
-    )
-    if hashlib.sha256(staged).hexdigest() != declared_staged_sha:
-        _refuse_grouped_probe_evidence(
-            "seed_entries[0].staged_sha256 does not bind staged_b64"
-        )
-    return staged
-
-
-def _fixture_groups(spec: Spec) -> tuple[EvidenceGroup, ...]:
-    if spec.evidence_plan is not None:
-        return spec.evidence_plan.groups
-    return tuple(_legacy_planned_groups(spec.probes))
-
-
-def _validate_grouped_fixture_spec(spec: Spec, route: str, source: str) -> None:
-    if spec.errors or spec.plan_errors:
-        _refuse_grouped_probe_evidence(f"{source} fixture spec is not executable")
-    if spec.selection.get("selected_route") != route:
-        _refuse_grouped_probe_evidence(f"{source} fixture spec selected another route")
-    if (route == CANDIDATE_GROUPED_ROUTE) != spec.grouping_requested:
-        _refuse_grouped_probe_evidence(f"{source} fixture grouping selection is open")
-    expected_command = f"python3 {GROUPED_PROBE_SUITE_PATH}"
-    if any(
-        probe.target_path != GROUPED_PROBE_TARGET_PATH
-        or probe.command != expected_command
-        for probe in spec.probes
-    ):
-        _refuse_grouped_probe_evidence(f"{source} fixture probes lost their fixed root")
-    observed_assertions = tuple(
-        (member.assertion_id, member.predicted)
-        for group in _fixture_groups(spec)
-        for member in group.members
-    )
-    if observed_assertions != _GROUPED_PROBE_EXPECTED_ASSERTIONS:
-        _refuse_grouped_probe_evidence(
-            f"{source} fixture assertion semantics differ from the closed contract"
-        )
-
-
-def _expected_grouped_fixture_payload(spec: Spec) -> dict[str, Any]:
-    """Materialize the deterministic result shape without executing a command."""
-
-    probe_by_id = {probe.probe_id: probe for probe in spec.probes}
-    results: list[Result] = []
-    for group in _fixture_groups(spec):
-        probe = probe_by_id.get(group.probe_id)
-        if probe is None:
-            _refuse_grouped_probe_evidence("fixed fixture group has no Probe")
-        reddened = (
-            probe.predicted
-            if spec.grouping_requested
-            else tuple(method_name(name) for name in probe.predicted)
-        )
-        results.append(
-            Result(
-                probe_id=probe.probe_id,
-                verdict="match",
-                reddened=reddened,
-                ran=_GROUPED_PROBE_EXPECTED_RAN,
-                baseline_ran=_GROUPED_PROBE_EXPECTED_RAN,
-                baseline_source=group.planned_baseline_source,
-                restore_verified=True,
-                baseline_actions=int(group.planned_baseline_source == "measured"),
-                mutation_actions=1,
-            )
-        )
-    return BatchEvidence(spec, tuple(results), 0.0, 0.0).as_dict()
-
-
-def _finite_fixture_duration(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        _refuse_grouped_probe_evidence(f"{label} must be a finite number")
-    numeric = float(value)
-    if not math.isfinite(numeric) or numeric < 0:
-        _refuse_grouped_probe_evidence(f"{label} must be a non-negative finite number")
-    return numeric
-
-
-def _validate_fixture_duration(value: object, label: str, *, batch: bool) -> None:
-    duration = _grouped_fixture_mapping(value, label)
-    expected = (
-        {
-            "clock",
-            "started_seconds",
-            "ended_seconds",
-            "total_seconds",
-            "baseline_seconds",
-            "mutation_seconds",
-        }
-        if batch
-        else {"clock", "baseline_seconds", "mutation_seconds", "total_seconds"}
-    )
-    if set(duration) != expected or duration.get("clock") != "time.monotonic":
-        _refuse_grouped_probe_evidence(f"{label} has an open duration schema")
-    baseline = _finite_fixture_duration(
-        duration["baseline_seconds"], f"{label}.baseline"
-    )
-    mutation = _finite_fixture_duration(
-        duration["mutation_seconds"], f"{label}.mutation"
-    )
-    total = _finite_fixture_duration(duration["total_seconds"], f"{label}.total")
-    if not batch and not math.isclose(
-        total, baseline + mutation, rel_tol=1e-9, abs_tol=1e-9
-    ):
-        _refuse_grouped_probe_evidence(f"{label}.total does not bind its phases")
-    if batch:
-        started = _finite_fixture_duration(
-            duration["started_seconds"], f"{label}.started"
-        )
-        ended = _finite_fixture_duration(duration["ended_seconds"], f"{label}.ended")
-        if ended < started or not math.isclose(
-            total, ended - started, rel_tol=1e-9, abs_tol=1e-9
-        ):
-            _refuse_grouped_probe_evidence(f"{label}.total does not bind its interval")
-        if total + 1e-9 < baseline + mutation:
-            _refuse_grouped_probe_evidence(f"{label}.total is shorter than its phases")
-
-
-def _stable_grouped_fixture_payload(
-    payload: Mapping[str, object], expected: Mapping[str, object]
-) -> dict[str, object]:
-    """Remove only monotonic timestamps after validating their closed shape."""
-
-    data = _grouped_fixture_mapping(payload, "stdout")
-    if set(data) != set(expected):
-        _refuse_grouped_probe_evidence("stdout has an open probe-runner schema")
-    _validate_fixture_duration(data["duration"], "stdout.duration", batch=True)
-    raw_results = data["results"]
-    expected_results = expected.get("results")
-    if type(raw_results) is not list or type(expected_results) is not list:
-        _refuse_grouped_probe_evidence("stdout.results has an invalid type")
-    if len(raw_results) != len(expected_results):
-        _refuse_grouped_probe_evidence("stdout.results has an unexpected count")
-    stable_results: list[dict[str, object]] = []
-    for index, (raw_result, expected_result) in enumerate(
-        zip(raw_results, expected_results, strict=True)
-    ):
-        row = _grouped_fixture_mapping(raw_result, f"stdout.results[{index}]")
-        expected_row = _grouped_fixture_mapping(
-            expected_result, f"expected.results[{index}]"
-        )
-        if set(row) != set(expected_row):
-            _refuse_grouped_probe_evidence(
-                f"stdout.results[{index}] has an open result schema"
-            )
-        _validate_fixture_duration(
-            row["duration"], f"stdout.results[{index}].duration", batch=False
-        )
-        stable_results.append(
-            {name: value for name, value in row.items() if name != "duration"}
-        )
-    return {
-        name: (stable_results if name == "results" else value)
-        for name, value in data.items()
-        if name != "duration"
-    }
-
-
-def _grouped_fixture_command_actions(payload: Mapping[str, object]) -> int:
-    results = payload.get("results")
-    if type(results) is not list:
-        _refuse_grouped_probe_evidence("stdout.results has an invalid type")
-    actions = 0
-    for index, raw_result in enumerate(results):
-        result = _grouped_fixture_mapping(raw_result, f"stdout.results[{index}]")
-        action_row = _grouped_fixture_mapping(
-            result.get("actions"), f"stdout.results[{index}].actions"
-        )
-        if set(action_row) != {"baseline", "mutation", "total"}:
-            _refuse_grouped_probe_evidence(
-                f"stdout.results[{index}].actions has an open schema"
-            )
-        values: dict[str, int] = {}
-        for name in ("baseline", "mutation", "total"):
-            value = action_row[name]
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                _refuse_grouped_probe_evidence(
-                    f"stdout.results[{index}].actions.{name} is not a count"
-                )
-            values[name] = value
-        if values["total"] != values["baseline"] + values["mutation"]:
-            _refuse_grouped_probe_evidence(
-                f"stdout.results[{index}].actions.total is inconsistent"
-            )
-        actions += values["total"]
-    counters = _grouped_fixture_mapping(payload.get("counters"), "stdout.counters")
-    economics = _grouped_fixture_mapping(payload.get("economics"), "stdout.economics")
-    if counters.get("command_actions") != actions:
-        _refuse_grouped_probe_evidence("stdout counters do not bind result actions")
-    if economics.get("observed_command_actions") != actions:
-        _refuse_grouped_probe_evidence("stdout economics do not bind result actions")
-    return actions
-
-
-def _grouped_fixture_assertion_projection(
-    payload: Mapping[str, object],
-) -> list[dict[str, object]]:
-    groups = payload.get("groups")
-    if type(groups) is not list:
-        _refuse_grouped_probe_evidence("stdout.groups has an invalid type")
-    assertions: list[dict[str, object]] = []
-    for index, raw_group in enumerate(groups):
-        group = _grouped_fixture_mapping(raw_group, f"stdout.groups[{index}]")
-        members = group.get("members")
-        observed = group.get("observed_reddened_tests")
-        if type(members) is not list or type(observed) is not list:
-            _refuse_grouped_probe_evidence(
-                f"stdout.groups[{index}] has malformed member observations"
-            )
-        if any(type(value) is not str for value in observed):
-            _refuse_grouped_probe_evidence(
-                f"stdout.groups[{index}].observed_reddened_tests is not text"
-            )
-        observed_methods = {method_name(value) for value in observed}
-        for member_index, raw_member in enumerate(members):
-            member = _grouped_fixture_mapping(
-                raw_member, f"stdout.groups[{index}].members[{member_index}]"
-            )
-            assertion_id = member.get("assertion_id")
-            predicted = member.get("predicted_reddened_tests")
-            if (
-                type(assertion_id) is not str
-                or type(predicted) is not list
-                or any(type(value) is not str for value in predicted)
-            ):
-                _refuse_grouped_probe_evidence(
-                    f"stdout.groups[{index}].members[{member_index}] is malformed"
-                )
-            normalized_observed = [
-                prediction
-                for prediction in predicted
-                if method_name(prediction) in observed_methods
-            ]
-            assertions.append(
-                {
-                    "assertion_id": assertion_id,
-                    "predicted_reddened_tests": list(predicted),
-                    "observed_reddened_tests": normalized_observed,
-                    "verdict": group.get("verdict"),
-                    "restore_verified": group.get("restore_verified"),
-                }
-            )
-    expected = [
-        {
-            "assertion_id": assertion_id,
-            "predicted_reddened_tests": list(predicted),
-            "observed_reddened_tests": list(predicted),
-            "verdict": "match",
-            "restore_verified": True,
-        }
-        for assertion_id, predicted in _GROUPED_PROBE_EXPECTED_ASSERTIONS
-    ]
-    if _grouped_fixture_canonical_json(
-        assertions, "assertions"
-    ) != _grouped_fixture_canonical_json(expected, "expected assertions"):
-        _refuse_grouped_probe_evidence(
-            "stdout assertions do not match the fixed managed-probe outcome"
-        )
-    return assertions
-
-
-def _grouped_fixture_git_environment() -> dict[str, str]:
-    """Drop environment-level Git redirects before inspecting a checkout."""
-
-    environment = dict(os.environ)
-    for name in (
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_CONFIG",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-    ):
-        environment.pop(name, None)
-    return environment
-
-
-def _grouped_fixture_git_bytes(root: Path, *args: str, label: str) -> bytes:
-    """Run one closed Git read against the verifier-selected checkout."""
-
-    try:
-        completed = subprocess.run(
-            [
-                "git",
-                "-c",
-                f"core.hooksPath={os.devnull}",
-                "-C",
-                str(root),
-                *args,
-            ],
-            check=False,
-            capture_output=True,
-            env=_grouped_fixture_git_environment(),
-            timeout=60,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        _refuse_grouped_probe_evidence(
-            f"cannot read {label} from the grouped fixture checkout: {error}"
-        )
-    if completed.returncode != 0:
-        _refuse_grouped_probe_evidence(
-            f"cannot read {label} from the grouped fixture checkout"
-        )
-    return completed.stdout
-
-
-def _grouped_fixture_git_text(root: Path, *args: str, label: str) -> str:
-    """Read one ASCII Git identity field without consulting caller-provided IDs."""
-
-    raw = _grouped_fixture_git_bytes(root, *args, label=label)
-    try:
-        return raw.decode("ascii", errors="strict").strip()
-    except UnicodeDecodeError:
-        _refuse_grouped_probe_evidence(
-            f"{label} from the grouped fixture checkout is not ASCII"
-        )
-
-
-def _grouped_fixture_checkout_root(root: Path) -> Path:
-    """Resolve one physical Git worktree whose top-level is exactly ``root``."""
-
-    if not isinstance(root, Path):
-        _refuse_grouped_probe_evidence("root must be a trusted Path")
-    try:
-        root_metadata = root.lstat()
-        resolved = root.resolve(strict=True)
-        resolved_metadata = resolved.lstat()
-    except OSError as error:
-        _refuse_grouped_probe_evidence(f"fixture root is unavailable: {error}")
-    if (
-        stat.S_ISLNK(root_metadata.st_mode)
-        or stat.S_ISLNK(resolved_metadata.st_mode)
-        or not stat.S_ISDIR(resolved_metadata.st_mode)
-    ):
-        _refuse_grouped_probe_evidence("fixture root is not a physical directory")
-    top_level = _grouped_fixture_git_text(
-        resolved,
-        "rev-parse",
-        "--show-toplevel",
-        label="Git worktree root",
-    )
-    try:
-        if Path(top_level).resolve(strict=True) != resolved:
-            _refuse_grouped_probe_evidence(
-                "fixture root is not the Git worktree top-level"
-            )
-    except OSError as error:
-        _refuse_grouped_probe_evidence(f"Git worktree root is unavailable: {error}")
-    return resolved
-
-
-def _grouped_fixture_seed_descriptor(
-    root: Path, seed_sha256: str, seed_entries: object
-) -> tuple[bytes, list[object], bytes]:
-    """Accept only the code-owned, canonical grouped seed manifest."""
-
-    source_root = _grouped_fixture_source_root()
-    source_raw = _read_grouped_fixture_bytes(
-        source_root, GROUPED_PROBE_SEED_MANIFEST_PATH, "trusted seed manifest"
-    )
-    target_raw = _read_grouped_fixture_bytes(
-        root, GROUPED_PROBE_SEED_MANIFEST_PATH, "target seed manifest"
-    )
-    if hashlib.sha256(source_raw).hexdigest() != _GROUPED_PROBE_CANONICAL_SEED_SHA256:
-        _refuse_grouped_probe_evidence(
-            "trusted grouped seed manifest differs from the code-owned descriptor"
-        )
-    if target_raw != source_raw:
-        _refuse_grouped_probe_evidence(
-            "target grouped seed manifest differs from the trusted descriptor"
-        )
-    try:
-        parsed = json.loads(source_raw.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        _refuse_grouped_probe_evidence(
-            f"trusted grouped seed manifest is not canonical JSON: {error}"
-        )
-    if (
-        type(parsed) is not dict
-        or set(parsed) != {"schema", "entries"}
-        or parsed.get("schema") != GROUPED_PROBE_SEED_SCHEMA
-        or _grouped_fixture_canonical_json(parsed, "trusted seed manifest")
-        != source_raw
-    ):
-        _refuse_grouped_probe_evidence(
-            "trusted grouped seed manifest has an open schema"
-        )
-    canonical_entries = parsed.get("entries")
-    if type(canonical_entries) is not list:
-        _refuse_grouped_probe_evidence(
-            "trusted grouped seed manifest entries are malformed"
-        )
-    if seed_sha256 != _GROUPED_PROBE_CANONICAL_SEED_SHA256:
-        _refuse_grouped_probe_evidence(
-            "seed_sha256 does not match the canonical grouped seed manifest"
-        )
-    if seed_entries != canonical_entries:
-        _refuse_grouped_probe_evidence(
-            "seed_entries do not match the canonical grouped seed manifest"
-        )
-    staged_target = _grouped_fixture_seed_bytes(canonical_entries)
-    if (
-        hashlib.sha256(staged_target).hexdigest()
-        != _GROUPED_PROBE_CANONICAL_STAGED_TARGET_SHA256
-    ):
-        _refuse_grouped_probe_evidence(
-            "canonical grouped staged target differs from the code-owned descriptor"
-        )
-    return staged_target, canonical_entries, source_raw
-
-
-def _grouped_fixture_source_files() -> dict[str, bytes]:
-    """Read and hash-check the immutable fixture bytes the tool owns."""
-
-    source_root = _grouped_fixture_source_root()
-    files: dict[str, bytes] = {}
-    for path in (GROUPED_PROBE_TARGET_PATH, *GROUPED_PROBE_FIXTURE_STATIC_PATHS):
-        data = _read_grouped_fixture_bytes(source_root, path, "trusted fixture")
-        if (
-            hashlib.sha256(data).hexdigest()
-            != _GROUPED_PROBE_CANONICAL_FILE_SHA256[path]
-        ):
-            _refuse_grouped_probe_evidence(
-                f"trusted fixture differs from the code-owned descriptor: {path}"
-            )
-        files[path] = data
-    if files[GROUPED_PROBE_TARGET_PATH] != GROUPED_PROBE_BASE_TARGET_BYTES:
-        _refuse_grouped_probe_evidence(
-            "trusted grouped target differs from the closed base bytes"
-        )
-    return files
-
-
-def _grouped_fixture_descriptor_sha256() -> str:
-    """Digest the code-owned fixture descriptor, never a caller root inventory."""
-
-    return hashlib.sha256(
-        _grouped_fixture_canonical_json(
-            {
-                "files": _GROUPED_PROBE_CANONICAL_FILE_SHA256,
-                "schema": GROUPED_PROBE_FIXTURE_DESCRIPTOR_SCHEMA,
-                "seed_sha256": _GROUPED_PROBE_CANONICAL_SEED_SHA256,
-                "staged_target_sha256": _GROUPED_PROBE_CANONICAL_STAGED_TARGET_SHA256,
-            },
-            "code-owned grouped fixture descriptor",
-        )
-    ).hexdigest()
-
-
-def _grouped_fixture_assert_checkout(
-    root: Path,
-    *,
-    head: str,
-    head_tree: str,
-    index_tree: str,
-    staged_target: bytes,
-    source_files: Mapping[str, bytes],
-    seed_raw: bytes,
-) -> None:
-    """Prove this Git worktree contains only the closed staged replacement."""
-
-    actual_head = _grouped_fixture_git_text(
-        root,
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        "HEAD^{commit}",
-        label="HEAD",
-    )
-    actual_head_tree = _grouped_fixture_git_text(
-        root,
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        "HEAD^{tree}",
-        label="HEAD tree",
-    )
-    actual_index_tree = _grouped_fixture_git_text(
-        root, "write-tree", label="index tree"
-    )
-    if (
-        actual_head != head
-        or actual_head_tree != head_tree
-        or actual_index_tree != index_tree
-        or actual_index_tree == actual_head_tree
-    ):
-        _refuse_grouped_probe_evidence(
-            "fixture checkout does not match its bound HEAD, tree, and index"
-        )
-    expected_status = f"M  {GROUPED_PROBE_TARGET_PATH}\0".encode()
-    actual_status = _grouped_fixture_git_bytes(
-        root,
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-        "--ignored=matching",
-        label="worktree status",
-    )
-    if actual_status != expected_status:
-        _refuse_grouped_probe_evidence(
-            "fixture checkout has changes beyond the one staged grouped seed"
-        )
-
-    target_base = _grouped_fixture_git_bytes(
-        root,
-        "show",
-        "--end-of-options",
-        f"HEAD:{GROUPED_PROBE_TARGET_PATH}",
-        label="HEAD grouped target",
-    )
-    target_index = _grouped_fixture_git_bytes(
-        root,
-        "show",
-        "--end-of-options",
-        f":{GROUPED_PROBE_TARGET_PATH}",
-        label="index grouped target",
-    )
-    target_worktree = _read_grouped_fixture_bytes(
-        root, GROUPED_PROBE_TARGET_PATH, "target fixture"
-    )
-    if (
-        target_base != GROUPED_PROBE_BASE_TARGET_BYTES
-        or target_index != staged_target
-        or target_worktree != staged_target
-    ):
-        _refuse_grouped_probe_evidence(
-            "target root does not carry exactly the staged grouped seed bytes"
-        )
-
-    tracked_static = {
-        **{
-            path: data
-            for path, data in source_files.items()
-            if path != GROUPED_PROBE_TARGET_PATH
-        },
-        GROUPED_PROBE_SEED_MANIFEST_PATH: seed_raw,
-    }
-    for path, expected in tracked_static.items():
-        base = _grouped_fixture_git_bytes(
-            root,
-            "show",
-            "--end-of-options",
-            f"HEAD:{path}",
-            label=f"HEAD fixture {path}",
-        )
-        indexed = _grouped_fixture_git_bytes(
-            root,
-            "show",
-            "--end-of-options",
-            f":{path}",
-            label=f"index fixture {path}",
-        )
-        worktree = _read_grouped_fixture_bytes(root, path, "target fixture")
-        if base != expected or indexed != expected or worktree != expected:
-            _refuse_grouped_probe_evidence(
-                f"fixture checkout does not bind static bytes at {path}"
-            )
-
-
-def grouped_probe_fixture_binding(
-    *,
-    root: Path,
-    route: str,
-    head: str,
-    head_tree: str,
-    index_tree: str,
-    seed_sha256: str,
-    seed_entries: object,
-) -> GroupedProbeFixtureBinding:
-    """Derive a closed local binding for a verifier-owned grouped fixture checkout.
-
-    The function executes no probe and accepts no caller-authored Git identity:
-    it derives all three identities from ``root`` and requires one, and only
-    one, staged replacement.  Its result intentionally remains a local
-    capability.  The prospective B0/report-head authority sits above this
-    module, so callers must not interpret it as a default-admission verdict.
-    """
-
-    if route not in {FULL_SINGLETON_ROUTE, CANDIDATE_GROUPED_ROUTE}:
-        _refuse_grouped_probe_evidence("route is not a closed grouped-probe arm")
-    _grouped_fixture_sha(head, "head", git_object=True)
-    _grouped_fixture_sha(head_tree, "head_tree", git_object=True)
-    _grouped_fixture_sha(index_tree, "index_tree", git_object=True)
-    _grouped_fixture_sha(seed_sha256, "seed_sha256")
-    if head_tree == index_tree:
-        _refuse_grouped_probe_evidence("index_tree must differ after the staged seed")
-    checkout = _grouped_fixture_checkout_root(root)
-    staged_target, canonical_entries, seed_raw = _grouped_fixture_seed_descriptor(
-        checkout, seed_sha256, seed_entries
-    )
-    source_files = _grouped_fixture_source_files()
-    _grouped_fixture_assert_checkout(
-        checkout,
-        head=head,
-        head_tree=head_tree,
-        index_tree=index_tree,
-        staged_target=staged_target,
-        source_files=source_files,
-        seed_raw=seed_raw,
-    )
-    control = parse_spec_bytes(
-        source_files[GROUPED_PROBE_CONTROL_SPEC_PATH], GROUPED_PROBE_CONTROL_SPEC_PATH
-    )
-    candidate = parse_spec_bytes(
-        source_files[GROUPED_PROBE_CANDIDATE_SPEC_PATH],
-        GROUPED_PROBE_CANDIDATE_SPEC_PATH,
-    )
-    _validate_grouped_fixture_spec(control, FULL_SINGLETON_ROUTE, "control")
-    _validate_grouped_fixture_spec(candidate, CANDIDATE_GROUPED_ROUTE, "candidate")
-    seed_entries_sha256 = hashlib.sha256(
-        _grouped_fixture_canonical_json(canonical_entries, "canonical seed entries")
-    ).hexdigest()
-    descriptor_sha256 = _grouped_fixture_descriptor_sha256()
-    # A fixture reader may spend time parsing the two specs.  Repeat the Git
-    # binding immediately before returning so a later mutation cannot be
-    # represented by an earlier, pre-parse checkout observation.
-    _grouped_fixture_assert_checkout(
-        checkout,
-        head=head,
-        head_tree=head_tree,
-        index_tree=index_tree,
-        staged_target=staged_target,
-        source_files=source_files,
-        seed_raw=seed_raw,
-    )
-    binding_sha256 = hashlib.sha256(
-        _grouped_fixture_canonical_json(
-            {
-                "fixture_descriptor_sha256": descriptor_sha256,
-                "head": head,
-                "head_tree": head_tree,
-                "index_tree": index_tree,
-                "schema": GROUPED_PROBE_FIXTURE_BINDING_SCHEMA,
-                "seed_entries_sha256": seed_entries_sha256,
-                "seed_sha256": seed_sha256,
-            },
-            "grouped fixture binding",
-        )
-    ).hexdigest()
-    return GroupedProbeFixtureBinding(
-        route=route,
-        head=head,
-        head_tree=head_tree,
-        index_tree=index_tree,
-        seed_sha256=seed_sha256,
-        seed_entries_sha256=seed_entries_sha256,
-        fixture_descriptor_sha256=descriptor_sha256,
-        fixture_binding_sha256=binding_sha256,
-    )
-
-
-def extract_shadow_grouped_probe_evidence(
-    payload: Mapping[str, object],
-    *,
-    route: str,
-    head: str,
-    head_tree: str,
-    index_tree: str,
-    seed_sha256: str,
-    seed_entries: object,
-    root: Path,
-) -> Mapping[str, object]:
-    """Derive local D2 grouping facts without running a command or mutating a tree.
-
-    The fresh protected verifier executes the one managed probe.  This adapter
-    only verifies that its stdout describes the fixed, seeded fixture and
-    derives the semantic assertion result plus command actions from that output.
-    It deliberately never accepts a caller-authored semantic JSON or economics
-    counter as the primary value.  It also deliberately returns
-    ``admission_ready: false``: a local Git binding cannot prove that its HEAD
-    is the independently accepted prospective B0/report head.
-    """
-
-    fixture_binding = grouped_probe_fixture_binding(
-        route=route,
-        head=head,
-        head_tree=head_tree,
-        index_tree=index_tree,
-        seed_sha256=seed_sha256,
-        seed_entries=seed_entries,
-        root=root,
-    )
-    source_files = _grouped_fixture_source_files()
-    spec = parse_spec_bytes(
-        source_files[
-            (
-                GROUPED_PROBE_CONTROL_SPEC_PATH
-                if route == FULL_SINGLETON_ROUTE
-                else GROUPED_PROBE_CANDIDATE_SPEC_PATH
-            )
-        ],
-        (
-            GROUPED_PROBE_CONTROL_SPEC_PATH
-            if route == FULL_SINGLETON_ROUTE
-            else GROUPED_PROBE_CANDIDATE_SPEC_PATH
-        ),
-    )
-    _validate_grouped_fixture_spec(
-        spec,
-        route,
-        "control" if route == FULL_SINGLETON_ROUTE else "candidate",
-    )
-    expected = _expected_grouped_fixture_payload(spec)
-    stable_actual = _stable_grouped_fixture_payload(payload, expected)
-    stable_expected = _stable_grouped_fixture_payload(expected, expected)
-    if _grouped_fixture_canonical_json(
-        stable_actual, "stdout stable receipt"
-    ) != _grouped_fixture_canonical_json(stable_expected, "expected stable receipt"):
-        _refuse_grouped_probe_evidence(
-            "stdout does not match the fixed seeded managed-probe receipt"
-        )
-    command_actions = _grouped_fixture_command_actions(stable_actual)
-    assertions = _grouped_fixture_assertion_projection(stable_actual)
-    binding = {
-        "fixture_binding_sha256": fixture_binding.fixture_binding_sha256,
-        "fixture_descriptor_sha256": fixture_binding.fixture_descriptor_sha256,
-        "head": fixture_binding.head,
-        "head_tree": fixture_binding.head_tree,
-        "index_tree": fixture_binding.index_tree,
-        "seed_entries_sha256": fixture_binding.seed_entries_sha256,
-        "seed_sha256": fixture_binding.seed_sha256,
-        "staged_target_sha256": _GROUPED_PROBE_CANONICAL_STAGED_TARGET_SHA256,
-        "trust_boundary": GROUPED_PROBE_TRUST_BOUNDARY,
-    }
-    return {
-        "projection": {
-            "schema": GROUPED_PROBE_PROJECTION_SCHEMA,
-            "fixture": GROUPED_PROBE_FIXTURE_ID,
-            "binding": binding,
-            "assertions": assertions,
-            "success": True,
-        },
-        "command_actions": command_actions,
-        "admission_ready": False,
     }
 
 

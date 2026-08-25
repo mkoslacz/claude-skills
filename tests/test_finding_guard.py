@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import ast
-import base64
 import functools
-import hashlib
 import io
 import json
 import os
@@ -4182,250 +4180,6 @@ class FindingGuardTests(unittest.TestCase):
 
         self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
         self.assertGreater(quoted_lines, 1_000, "the sweep saw almost no quoted line")
-
-    def _test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count(
-        self,
-    ) -> None:
-        """The process cache preserves the reader's output, not just its speed.
-
-        The control parser has the canonical block-only configuration but a
-        different object identity, so the production reader must bypass its
-        memoization and parse every document.  The canonical pass then runs
-        once per distinct text and a second pass reuses only those exact
-        contents.  Comparing the whole returned values keeps a cache from
-        changing a diagnostic while still making the performance claim
-        measurable.
-        """
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-
-        texts = tracked_markdown_texts()
-        self.assertGreater(len(texts), 400, "the corpus sweep found almost nothing")
-        distinct_contents = {text for _relative, text in texts}
-        self.assertGreater(
-            len(distinct_contents),
-            400,
-            "the corpus has too few distinct contents to measure content keys",
-        )
-
-        control_parser = MarkdownIt(GUARD.PRESET)
-        GUARD._disable_inline(control_parser)
-        self.assertIsNot(control_parser, GUARD._CANONICAL_BLOCK_ONLY)
-        self.assertEqual(
-            parser_configuration(control_parser),
-            parser_configuration(GUARD._CANONICAL_BLOCK_ONLY),
-        )
-
-        with patch.object(GUARD, "_BLOCK_ONLY", control_parser):
-            uncached = tuple(
-                (relative, *GUARD._read_markdown(text)) for relative, text in texts
-            )
-        self.assertEqual(
-            cache,
-            {},
-            "a differential parser must not fill the canonical content cache",
-        )
-
-        with patch.object(
-            GUARD._CANONICAL_BLOCK_ONLY.core,
-            "process",
-            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-        ) as parse:
-            cached_once = tuple(
-                (relative, *GUARD._read_markdown(text)) for relative, text in texts
-            )
-            cached_twice = tuple(
-                (relative, *GUARD._read_markdown(text)) for relative, text in texts
-            )
-
-        self.assertEqual(uncached, cached_once)
-        self.assertEqual(cached_once, cached_twice)
-        self.assertEqual(parse.call_count, len(distinct_contents))
-        self.assertEqual(set(cache), distinct_contents)
-
-    def _test_content_cache_uses_equal_bytes_across_different_paths_once(self) -> None:
-        """Paths and string identities do not participate in the cache key."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            first = root / "docs/audits/first.md"
-            second = root / "docs/impl-guides/second.md"
-            first.parent.mkdir(parents=True)
-            second.parent.mkdir(parents=True)
-            payload = SOURCE.encode("utf-8")
-            first.write_bytes(payload)
-            second.write_bytes(payload)
-            first_content = first.read_text(encoding="utf-8")
-            second_content = second.read_text(encoding="utf-8")
-
-            self.assertEqual(first_content, second_content)
-            self.assertIsNot(first_content, second_content)
-            with patch.object(
-                GUARD._CANONICAL_BLOCK_ONLY.core,
-                "process",
-                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-            ) as parse:
-                first_result = GUARD._read_markdown(first_content)
-                second_result = GUARD._read_markdown(second_content)
-
-        self.assertEqual(first_result, second_result)
-        self.assertEqual(parse.call_count, 1)
-        self.assertEqual(set(cache), {first_content})
-
-    def _test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key(self) -> None:
-        """Re-reading one path after a one-byte edit cannot reuse its old parse."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-        changed = SOURCE.replace("first", "first!", 1)
-
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "docs/audits/review.md"
-            path.parent.mkdir(parents=True)
-            path.write_bytes(SOURCE.encode("utf-8"))
-
-            with patch.object(
-                GUARD._CANONICAL_BLOCK_ONLY.core,
-                "process",
-                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-            ) as parse:
-                original_result = GUARD._read_markdown(path.read_text(encoding="utf-8"))
-                path.write_bytes(changed.encode("utf-8"))
-                changed_result = GUARD._read_markdown(path.read_text(encoding="utf-8"))
-                repeated_changed_result = GUARD._read_markdown(
-                    path.read_text(encoding="utf-8")
-                )
-
-        self.assertNotEqual(original_result, changed_result)
-        self.assertEqual(changed_result, repeated_changed_result)
-        self.assertEqual(parse.call_count, 2)
-        self.assertEqual(set(cache), {SOURCE, changed})
-
-    def _test_content_cache_returns_independent_mutable_containers(self) -> None:
-        """A caller cannot mutate the process cache or another caller's result."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-        content = "visible\n```\nquoted\n```\n"
-
-        with patch.object(
-            GUARD._CANONICAL_BLOCK_ONLY.core,
-            "process",
-            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-        ) as parse:
-            first_lines, first_quoted = GUARD._read_markdown(content)
-            second_lines, second_quoted = GUARD._read_markdown(content)
-
-        expected_lines = list(first_lines)
-        expected_quoted = dict(first_quoted)
-        cached_lines, cached_quoted = cache[content]
-        self.assertIsInstance(cached_lines, tuple)
-        self.assertIsInstance(cached_quoted, tuple)
-        self.assertIsNot(first_lines, second_lines)
-        self.assertIsNot(first_quoted, second_quoted)
-        self.assertEqual(parse.call_count, 1)
-
-        first_lines.clear()
-        first_quoted.clear()
-        third_lines, third_quoted = GUARD._read_markdown(content)
-
-        self.assertEqual(second_lines, expected_lines)
-        self.assertEqual(second_quoted, expected_quoted)
-        self.assertEqual(third_lines, expected_lines)
-        self.assertEqual(third_quoted, expected_quoted)
-
-    def _test_content_cache_bypasses_lookup_and_fill_for_parser_differentials(
-        self,
-    ) -> None:
-        """A patched parser reads even when canonical content is already cached."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-        content = SOURCE
-        patched_only_content = f"{SOURCE}\n# differential-only"
-        canonical_result = GUARD._read_markdown(content)
-
-        with (
-            patch.object(GUARD, "_BLOCK_ONLY", GUARD._COMMONMARK),
-            patch.object(
-                GUARD._COMMONMARK.core,
-                "process",
-                wraps=GUARD._COMMONMARK.core.process,
-            ) as differential_parse,
-        ):
-            differential_result = GUARD._read_markdown(content)
-            differential_only_result = GUARD._read_markdown(patched_only_content)
-
-        self.assertEqual(canonical_result, differential_result)
-        self.assertEqual(differential_parse.call_count, 2)
-        self.assertEqual(set(cache), {content})
-
-        with patch.object(
-            GUARD._CANONICAL_BLOCK_ONLY.core,
-            "process",
-            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-        ) as canonical_parse:
-            canonical_only_result = GUARD._read_markdown(patched_only_content)
-
-        self.assertEqual(differential_only_result, canonical_only_result)
-        self.assertEqual(canonical_parse.call_count, 1)
-        self.assertEqual(set(cache), {content, patched_only_content})
-
-    def _test_a_fresh_guard_module_starts_with_no_markdown_content_cache(self) -> None:
-        """Module state is process-local rather than a persistent reader store."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-        GUARD._read_markdown(SOURCE)
-        self.assertIn(SOURCE, cache)
-
-        module_name = "finding_guard_fresh_content_cache"
-        fresh = load_guard(module_name)
-        self.addCleanup(lambda: sys.modules.pop(module_name, None))
-
-        self.assertIsNot(fresh._MARKDOWN_CONTENT_CACHE, cache)
-        self.assertEqual(fresh._MARKDOWN_CONTENT_CACHE, {})
-        fresh._MARKDOWN_READER_ROUTE = fresh.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
-        with patch.object(
-            fresh._CANONICAL_BLOCK_ONLY.core,
-            "process",
-            wraps=fresh._CANONICAL_BLOCK_ONLY.core.process,
-        ) as parse:
-            fresh._read_markdown(SOURCE)
-
-        self.assertEqual(parse.call_count, 1)
-        self.assertEqual(set(fresh._MARKDOWN_CONTENT_CACHE), {SOURCE})
-
-        module_path = ROOT / "references" / "finding_guard.py"
-        script = (
-            "import importlib.util\n"
-            "import sys\n"
-            f"path = {str(module_path)!r}\n"
-            "spec = importlib.util.spec_from_file_location('fresh_guard_process', path)\n"
-            "assert spec and spec.loader\n"
-            "module = importlib.util.module_from_spec(spec)\n"
-            "sys.modules[spec.name] = module\n"
-            "spec.loader.exec_module(module)\n"
-            "assert module._MARKDOWN_CONTENT_CACHE == {}\n"
-            "module._MARKDOWN_READER_ROUTE = module.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3\n"
-            "module._read_markdown('# fresh process\\n')\n"
-            "assert set(module._MARKDOWN_CONTENT_CACHE) == {'# fresh process\\n'}\n"
-            "print('fresh-cache-empty')\n"
-        )
-        process = subprocess.run(
-            [sys.executable, "-c", script],
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-
-        self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(process.stdout.strip(), "fresh-cache-empty")
 
     def test_reader_visible_masking_preserves_every_source_line(self) -> None:
         """Inline comments and strikes disappear without moving later lines.
@@ -8959,312 +8713,39 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
 
 
-class MarkdownReadMemoizationTests(unittest.TestCase):
-    """B2's process-local, content-keyed Markdown-reader contract."""
+class OptimizationObserverTests(unittest.TestCase):
+    """The opt-in parser-call observer survived the memoized reader it measured.
 
-    # These checks stay beside the parser differential they extend, but expose
-    # one dedicated, runnable B2 test scope without duplicating the corpus
-    # measurement in the full guard class.
-    def setUp(self) -> None:
-        route = patch.object(
-            GUARD,
-            "_MARKDOWN_READER_ROUTE",
-            GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
-        )
-        route.start()
-        self.addCleanup(route.stop)
+    That candidate is deleted, but `--observer-json` is still the one machine
+    readable count a `check` process emits, and `references/runtime-execution.md`
+    still names its collector. These tests were the memoized arm's; the arm is
+    gone and the observer is not, so they move here rather than out.
+    """
 
-    test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count = FindingGuardTests._test_content_cache_matches_an_uncached_corpus_and_bounds_parse_count
-    test_content_cache_uses_equal_bytes_across_different_paths_once = FindingGuardTests._test_content_cache_uses_equal_bytes_across_different_paths_once
-    test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key = FindingGuardTests._test_content_cache_treats_changed_bytes_at_one_path_as_a_new_key
-    test_content_cache_returns_independent_mutable_containers = (
-        FindingGuardTests._test_content_cache_returns_independent_mutable_containers
-    )
-    test_content_cache_bypasses_lookup_and_fill_for_parser_differentials = FindingGuardTests._test_content_cache_bypasses_lookup_and_fill_for_parser_differentials
-    test_a_fresh_guard_module_starts_with_no_markdown_content_cache = FindingGuardTests._test_a_fresh_guard_module_starts_with_no_markdown_content_cache
-
-    def test_parse_artifact_treats_lf_to_crlf_as_changed_bytes(self) -> None:
-        """The real file reader cannot normalize a byte change into a cache hit."""
-        cache = GUARD._MARKDOWN_CONTENT_CACHE
-        cache.clear()
-        self.addCleanup(cache.clear)
-        lf = SOURCE.encode("utf-8")
-        crlf = lf.replace(b"\n", b"\r\n")
-        self.assertNotEqual(lf, crlf)
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "docs/audits/review.md"
-            path.parent.mkdir(parents=True)
-            path.write_bytes(lf)
-            with patch.object(
-                GUARD._CANONICAL_BLOCK_ONLY.core,
-                "process",
-                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-            ) as parse:
-                lf_artifact = GUARD.parse_artifact(root, path)
-                path.write_bytes(crlf)
-                crlf_artifact = GUARD.parse_artifact(root, path)
-                repeated_crlf_artifact = GUARD.parse_artifact(root, path)
-
-        self.assertEqual(lf_artifact, crlf_artifact)
-        self.assertEqual(crlf_artifact, repeated_crlf_artifact)
-        self.assertEqual(parse.call_count, 2)
-        self.assertEqual(len(cache), 2)
-        self.assertEqual(set(cache), {lf.decode("utf-8"), crlf.decode("utf-8")})
-
-
-class MarkdownReaderCandidateDefaultTests(unittest.TestCase):
-    """B6: B2 is a candidate revision until a prospective D2 admission."""
-
-    def setUp(self) -> None:
-        GUARD._MARKDOWN_CONTENT_CACHE.clear()
-        self.addCleanup(GUARD._MARKDOWN_CONTENT_CACHE.clear)
-        self.addCleanup(
-            setattr,
-            GUARD,
-            "_MARKDOWN_READER_ROUTE",
-            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
-        )
-
-    def test_full_no_cache_is_the_actual_default_and_candidate_is_explicit(
+    def test_the_observer_counts_only_canonical_reads_and_retains_nothing(
         self,
     ) -> None:
-        self.assertIs(
-            GUARD._MARKDOWN_READER_ROUTE,
-            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
-        )
-        with patch.object(
-            GUARD._CANONICAL_BLOCK_ONLY.core,
-            "process",
-            wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-        ) as parse:
-            control_one = GUARD._read_markdown(SOURCE)
-            control_two = GUARD._read_markdown(SOURCE)
-        self.assertEqual(control_one, control_two)
-        self.assertEqual(parse.call_count, 2)
-        self.assertEqual(GUARD._MARKDOWN_CONTENT_CACHE, {})
+        observer = GUARD._MarkdownReadObserver()
+        previous = GUARD._MARKDOWN_READ_OBSERVER
+        GUARD._MARKDOWN_READ_OBSERVER = observer
+        self.addCleanup(setattr, GUARD, "_MARKDOWN_READ_OBSERVER", previous)
 
-        with (
-            patch.object(
-                GUARD,
-                "_MARKDOWN_READER_ROUTE",
-                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
-            ),
-            patch.object(
-                GUARD._CANONICAL_BLOCK_ONLY.core,
-                "process",
-                wraps=GUARD._CANONICAL_BLOCK_ONLY.core.process,
-            ) as parse,
-        ):
-            candidate_one = GUARD._read_markdown(SOURCE)
-            candidate_two = GUARD._read_markdown(SOURCE)
-        self.assertEqual(candidate_one, candidate_two)
-        self.assertEqual(candidate_one, control_one)
-        self.assertEqual(parse.call_count, 1)
-        self.assertEqual(set(GUARD._MARKDOWN_CONTENT_CACHE), {SOURCE})
+        first = GUARD._read_markdown(SOURCE)
+        second = GUARD._read_markdown(SOURCE)
 
-    def test_cli_omission_selects_full_reader_and_candidate_needs_a_flag(self) -> None:
-        plan = GUARD.StagedGatePlan(
-            "refused",
-            (),
-            (),
-            ("control",),
-            GUARD.StagedGateRoute.FULL_V2,
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            for argv, expected in (
-                (
-                    ["finding_guard.py", "gate-plan", "--root", directory],
-                    GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
-                ),
-                (
-                    [
-                        "finding_guard.py",
-                        "gate-plan",
-                        "--root",
-                        directory,
-                        "--reader-route",
-                        GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3.value,
-                    ],
-                    GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
-                ),
-            ):
-                with (
-                    self.subTest(argv=argv),
-                    patch.object(sys, "argv", argv),
-                    patch.object(GUARD, "derive_staged_gate_plan", return_value=plan),
-                    redirect_stdout(io.StringIO()),
-                    redirect_stderr(io.StringIO()),
-                ):
-                    self.assertEqual(GUARD.main(), 1)
-                    self.assertIs(GUARD._MARKDOWN_READER_ROUTE, expected)
+        # No cache: the same content parses again, and both reads are counted.
+        self.assertEqual(first, second)
+        self.assertEqual(observer.canonical_parser_calls, 2)
+        self.assertFalse(hasattr(GUARD, "_MARKDOWN_CONTENT_CACHE"))
 
-    def test_retired_v2_reader_flag_is_rejected_not_aliased(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "references" / "finding_guard.py"),
-                    "check",
-                    "--root",
-                    directory,
-                    "--reader-route",
-                    "candidate-memoized-v2",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("invalid choice", result.stderr)
-
-
-class DefaultOptimizationAdmissionTests(unittest.TestCase):
-    """OP-01: a measurement candidate cannot promote itself by being exercised."""
-
-    def test_memoized_reader_default_requires_admitted_shadow(self) -> None:
-        self.assertIs(
-            GUARD._MARKDOWN_READER_ROUTE,
-            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
-        )
-        self.assertEqual(
-            tuple(route.value for route in GUARD.MarkdownReaderRoute),
-            ("full-no-cache-v2", "candidate-memoized-v3"),
-        )
-        self.assertNotIn(
-            "candidate-memoized-v2",
-            tuple(route.value for route in GUARD.MarkdownReaderRoute),
-        )
-
-
-class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
-    """OP-01: the paired reader observation uses the real ``check`` path."""
-
-    def write(self, root: Path, relative: str, content: str) -> None:
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-
-    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", "-C", str(root), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-
-    def init_git(self, root: Path) -> None:
-        self.git(root, "init", "-q")
-        self.git(root, "config", "user.email", "test@example.com")
-        self.git(root, "config", "user.name", "Test")
-
-    def setUp(self) -> None:
-        GUARD._MARKDOWN_CONTENT_CACHE.clear()
-        self.addCleanup(GUARD._MARKDOWN_CONTENT_CACHE.clear)
-        self.addCleanup(
-            setattr,
-            GUARD,
-            "_MARKDOWN_READER_ROUTE",
-            GUARD.MarkdownReaderRoute.FULL_NO_CACHE_V2,
-        )
-
-    def run_seeded_check(
-        self,
-        root: Path,
-        route: GUARD.MarkdownReaderRoute | None,
-    ) -> tuple[int, str, str, int]:
-        """Run a new guard process and retain its tagged parser count only."""
-
-        argv = [
-            sys.executable,
-            str(ROOT / "references" / "finding_guard.py"),
-            "check",
-            "--root",
-            str(root),
-            "--base",
-            "HEAD",
-            "--observer-json",
-        ]
-        if route is not None:
-            argv.extend(("--reader-route", route.value))
-        completed = subprocess.run(
-            argv,
-            cwd=ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        normalized_stdout, parser_calls = GUARD.split_optimization_observer_output(
-            completed.stdout
-        )
-        return completed.returncode, normalized_stdout, completed.stderr, parser_calls
-
-    def test_same_staged_defect_exercises_default_and_explicit_candidate_once(
-        self,
-    ) -> None:
-        """A route change, seed change, parity loss, or cache leak reddens this pair."""
-
-        source = """# Review
-
-## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| CR-01 | medium | duplicate-content control |
-
-## Handoff
-- Source: `operator request`
-- Scope: `CR-01`
-- State: `reviewed`
-- Evidence: `uncommitted`
-- Next: `none`
-"""
-        malformed_guide = """# D2 memo shadow
-
-### IMPL-01: Deliberately mismatched seed
-**Source:** `docs/audits/review.md#CR-01`
-
-## Handoff
-- Source: `docs/audits/review.md`
-- Scope: none
-- State: planned
-- Evidence: `uncommitted`
-- Next: `none`
-"""
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.init_git(root)
-            self.write(root, "docs/audits/review.md", source)
-            # Same bytes on another active Markdown artifact make content caching
-            # observable through the real whole-guard reader, not a direct helper.
-            self.write(root, "docs/audits/duplicate.md", source)
-            self.git(root, "add", ".")
-            self.git(root, "commit", "-qm", "baseline")
-            self.write(
-                root,
-                "docs/impl-guides/d2-memo-op01-shadow.md",
-                malformed_guide,
-            )
-            self.git(root, "add", "docs/impl-guides/d2-memo-op01-shadow.md")
-            staged_tree = self.git(root, "write-tree").stdout.strip()
-
-            control = self.run_seeded_check(root, None)
-            candidate = self.run_seeded_check(
-                root,
-                GUARD.MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3,
-            )
-            self.assertEqual(self.git(root, "write-tree").stdout.strip(), staged_tree)
-
-        control_code, control_out, control_err, control_calls = control
-        candidate_code, candidate_out, candidate_err, candidate_calls = candidate
-        self.assertEqual(control_code, 1)
-        self.assertEqual(candidate_code, 1)
-        self.assertEqual(control_out, candidate_out)
-        self.assertEqual(control_err, candidate_err)
-        self.assertIn("Handoff Scope exact refs differ", control_err)
-        self.assertEqual(control_calls, 3)
-        self.assertEqual(candidate_calls, 2)
-        self.assertLess(candidate_calls, control_calls)
+        # A parser differential swaps `_BLOCK_ONLY`; those reads still execute
+        # but are not canonical, so they must not inflate the count.
+        control = MarkdownIt(GUARD.PRESET)
+        GUARD._disable_inline(control)
+        with patch.object(GUARD, "_BLOCK_ONLY", control):
+            differential = GUARD._read_markdown(SOURCE)
+        self.assertEqual(differential, first)
+        self.assertEqual(observer.canonical_parser_calls, 2)
 
     def test_observer_normalization_removes_only_its_exact_line(self) -> None:
         exact = GUARD._optimization_observer_line(
@@ -9276,7 +8757,7 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
         self.assertEqual(normalized, "ordinary output\n")
         self.assertEqual(count, 3)
 
-        ordinary = "ordinary \x00 bytes \u2028 stay verbatim\r\n"
+        ordinary = "ordinary \x00 bytes   stay verbatim\r\n"
         crlf_normalized, crlf_count = GUARD.split_optimization_observer_output(
             ordinary + exact + "\r\n"
         )
@@ -9304,50 +8785,70 @@ class MemoizedReaderD2ShadowContractTests(unittest.TestCase):
                 f"{exact}\n{exact.replace('}', ',"extra":true}')}\n"
             )
 
-    def test_d2_observation_is_canonical_raw_adapter_not_a_route_switch(self) -> None:
-        line = GUARD._optimization_observer_line(
-            GUARD._MarkdownReadObserver(canonical_parser_calls=7)
-        )
-        stdout = f"ordinary output\r\n{line}\r\n".encode()
-        stderr = b"seeded failure\r\n"
+    def test_a_check_process_emits_exactly_one_observer_line(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.git(root, "init", "-q")
+            self.git(root, "config", "user.email", "test@example.com")
+            self.git(root, "config", "user.name", "Test")
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "seed")
 
-        observation = GUARD.memoized_reader_d2_observation(stdout, stderr, 1)
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "references" / "finding_guard.py"),
+                    "check",
+                    "--root",
+                    str(root),
+                    "--base",
+                    "HEAD",
+                    "--observer-json",
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
 
-        self.assertEqual(observation["schema"], GUARD.MEMO_D2_OBSERVATION_SCHEMA)
-        self.assertEqual(
-            observation["primary_metric"], {"id": "parser_calls", "value": 7}
+        ordinary, parser_calls = GUARD.split_optimization_observer_output(
+            completed.stdout
         )
-        projection = observation["semantic_projection"]
-        self.assertEqual(projection["exit_code"], 1)
-        self.assertEqual(
-            projection["stdout_b64"],
-            base64.b64encode(b"ordinary output\n").decode("ascii"),
-        )
-        self.assertEqual(
-            projection["stderr_b64"],
-            base64.b64encode(b"seeded failure\n").decode("ascii"),
-        )
-        self.assertEqual(
-            projection["stdout_sha256"],
-            hashlib.sha256(b"ordinary output\n").hexdigest(),
-        )
-        self.assertEqual(
-            projection["stderr_sha256"],
-            hashlib.sha256(b"seeded failure\n").hexdigest(),
-        )
-        self.assertEqual(
-            GUARD.canonical_memoized_reader_d2_observation(stdout, stderr, 1),
-            json.dumps(
-                observation, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            ).encode("utf-8"),
-        )
+        self.assertNotIn(GUARD.OPTIMIZATION_OBSERVER_PREFIX, ordinary)
+        self.assertGreater(parser_calls, 0)
+        self.assertIn("finding guard:", ordinary)
 
-        with self.assertRaisesRegex(ValueError, "raw stdout and stderr bytes"):
-            GUARD.memoized_reader_d2_observation("not bytes", stderr, 1)
-        with self.assertRaisesRegex(ValueError, "exit code is malformed"):
-            GUARD.memoized_reader_d2_observation(stdout, stderr, True)
-        with self.assertRaisesRegex(ValueError, "strict UTF-8"):
-            GUARD.memoized_reader_d2_observation(b"\xff", stderr, 1)
+    def test_observer_json_is_accepted_only_by_check(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "references" / "finding_guard.py"),
+                    "gate-plan",
+                    "--root",
+                    directory,
+                    "--observer-json",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("--observer-json is accepted only by check", completed.stderr)
+
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
@@ -9375,8 +8876,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self,
         files: dict[str, str],
         requested: tuple[str, ...] | None = None,
-        *,
-        route: object = GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
     ) -> object:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -9385,24 +8884,115 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         for path, content in files.items():
             self.write(root, path, content)
         self.git(root, "add", "--", *files)
-        return GUARD.derive_staged_gate_plan(
-            root,
-            requested,
-            route=route,
-        )
+        return GUARD.derive_staged_gate_plan(root, requested)
 
-    def test_full_staged_route_is_default_and_role_route_is_candidate_only(
+    def test_gate_plan_main_prints_the_plan_in_process_and_returns_its_status(
         self,
     ) -> None:
-        control = self.staged_plan(
-            {"docs/audits/review.md": SOURCE},
-            route=GUARD.StagedGateRoute.FULL_V2,
-        )
-        candidate = self.staged_plan({"docs/audits/review.md": SOURCE})
+        """In-process on purpose: a CLI exercised only through a real subprocess
+        is invisible to coverage, so it scores as dead code while being tested."""
 
-        self.assertEqual(control.route, GUARD.StagedGateRoute.FULL_V2)
-        self.assertEqual(control.disposition, "full")
-        expected_full = (
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", "--", "docs/audits/review.md")
+
+            stdout = io.StringIO()
+            with (
+                patch.object(
+                    sys, "argv", ["finding_guard.py", "gate-plan", "--root", str(root)]
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(GUARD.main(), 0)
+
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["disposition"], "exact")
+            self.assertNotIn("route", payload)
+            self.assertIn("lossless", payload["gates"])
+            self.assertEqual(payload["paths"][0]["role"], "source")
+            self.assertNotIn("argv", payload)
+
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "finding_guard.py",
+                        "gate-plan",
+                        "--root",
+                        str(root),
+                        "--base",
+                        "HEAD",
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(GUARD.main(), 1)
+            self.assertIn("gate-plan reads the index", stderr.getvalue())
+
+    def test_gate_plan_main_returns_one_for_a_refused_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            stdout = io.StringIO()
+            with (
+                patch.object(
+                    sys, "argv", ["finding_guard.py", "gate-plan", "--root", str(root)]
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(GUARD.main(), 1)
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["disposition"], "refused")
+            self.assertTrue(payload["reasons"])
+
+    def test_path_is_accepted_only_by_gate_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "finding_guard.py",
+                        "check",
+                        "--root",
+                        directory,
+                        "--path",
+                        "docs/audits/review.md",
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(GUARD.main(), 1)
+            self.assertIn("--path is accepted only by gate-plan", stderr.getvalue())
+
+    def test_the_role_plan_is_the_only_plan_and_carries_no_route(self) -> None:
+        plan = self.staged_plan({"docs/audits/review.md": SOURCE})
+
+        # The control this used to be measured against ran every Markdown gate
+        # on every staged path and read no role at all. It is gone, so there is
+        # no arm to name and nothing to select.
+        self.assertFalse(hasattr(GUARD, "StagedGateRoute"))
+        self.assertFalse(hasattr(plan, "route"))
+        self.assertEqual(plan.disposition, "exact")
+        self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.SOURCE)
+        self.assertEqual(
+            plan.gates,
+            (
+                GUARD.GateId.LOSSLESS,
+                GUARD.GateId.FINDING_READER,
+                GUARD.GateId.REPORT_READER,
+            ),
+        )
+        superset = (
             GUARD.GateId.LOSSLESS,
             GUARD.GateId.FINDING_READER,
             GUARD.GateId.FALSIFIABILITY_READER,
@@ -9412,15 +9002,59 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             GUARD.GateId.REVIEW_CYCLE_READER,
             GUARD.GateId.RUNTIME_READER,
         )
-        self.assertEqual(control.gates, expected_full)
-        self.assertEqual(control.evidence[0].role, GUARD.StagedRole.UNKNOWN)
+        self.assertLess(len(plan.gates), len(superset))
+
+    def test_the_retired_gate_route_flag_is_rejected_by_name_not_aliased(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "references" / "finding_guard.py"),
+                    "gate-plan",
+                    "--root",
+                    directory,
+                    "--gate-route",
+                    "candidate-role-aware-v3",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unrecognized arguments", result.stderr)
+        self.assertIn("--gate-route", result.stderr)
+        self.assertIn("candidate-role-aware-v3", result.stderr)
+
+    def test_the_retired_reader_route_value_is_rejected_by_name_not_aliased(
+        self,
+    ) -> None:
+        for retired in ("candidate-memoized-v3", "candidate-memoized-v2"):
+            with (
+                self.subTest(retired=retired),
+                tempfile.TemporaryDirectory() as (directory),
+            ):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "references" / "finding_guard.py"),
+                        "check",
+                        "--root",
+                        directory,
+                        "--reader-route",
+                        retired,
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("invalid choice", result.stderr)
+                self.assertIn(retired, result.stderr)
         self.assertEqual(
-            candidate.route,
-            GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
+            tuple(route.value for route in GUARD.MarkdownReaderRoute),
+            ("full-no-cache-v2",),
         )
-        self.assertEqual(candidate.disposition, "exact")
-        self.assertEqual(candidate.evidence[0].role, GUARD.StagedRole.SOURCE)
-        self.assertLess(len(candidate.gates), len(control.gates))
+        self.assertFalse(hasattr(GUARD, "_MARKDOWN_CONTENT_CACHE"))
 
     def test_exact_roles_select_closed_reader_sets(self) -> None:
         cases = (
@@ -9607,7 +9241,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             plan = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
         self.assertFalse(plan.executable)
@@ -9635,7 +9268,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             renamed = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertEqual(renamed.disposition, "safe-superset")
@@ -9652,7 +9284,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             deleted = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertEqual(deleted.disposition, "safe-superset")
@@ -9671,7 +9302,6 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             typechanged = GUARD.derive_staged_gate_plan(
                 root,
-                route=GUARD.StagedGateRoute.CANDIDATE_ROLE_AWARE_V3,
             )
 
             self.assertFalse(typechanged.executable)

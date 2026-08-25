@@ -24,9 +24,7 @@ refuses everything.
 from __future__ import annotations
 
 import ast
-import base64
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -3294,7 +3292,6 @@ print("Ran 3 tests")
     ) -> probe_runner.Spec:
         payload: dict[str, object] = {"probes": probes}
         if plan is not None:
-            payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
             payload["evidence_plan"] = plan
         return probe_runner.parse_spec_bytes(
             json.dumps(payload).encode(), "fixture.json"
@@ -3435,43 +3432,37 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
         self.assertIn("across evidence_plan", errors)
         self.assertIn("batch-wide disjoint", errors)
 
-    def test_invalid_candidate_plan_selects_singletons_before_execution(
+    def test_an_invalid_plan_refuses_before_execution_rather_than_degrading(
         self,
     ) -> None:
         probes, _plan = self.valid_input()
         spec = probe_runner.parse_spec_bytes(
-            json.dumps(
-                {
-                    "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
-                    "probes": probes,
-                    "evidence_plan": None,
-                }
-            ).encode(),
+            json.dumps({"probes": probes, "evidence_plan": None}).encode(),
             "invalid-plan.json",
         )
 
-        with mock.patch.object(
-            probe_runner,
-            "_run_probe",
-            side_effect=(
-                probe_runner.Result("P1", "match"),
-                probe_runner.Result("P2", "match"),
-            ),
-        ) as run_probe:
+        with mock.patch.object(probe_runner, "_run_probe") as run_probe:
             batch = probe_runner.execute_with_evidence(spec, Path("."))
 
-        self.assertEqual(run_probe.call_count, 2)
+        # Nothing ran: the plan is the measurement its author asked for, and a
+        # singleton batch would answer a question nobody put.
+        self.assertEqual(run_probe.call_count, 0)
         evidence = batch.as_dict()
-        self.assertEqual(evidence["mode"], "full-singleton")
-        self.assertTrue(evidence["plan"]["valid"])
-        self.assertEqual(evidence["selection"]["selected_route"], "full-singleton")
+        self.assertEqual(evidence["selection"]["mode"], "refused")
         self.assertEqual(
             evidence["selection"]["reason"],
-            "candidate-plan-invalid-before-allocation",
+            "evidence-plan-invalid-before-allocation",
         )
-        self.assertFalse(evidence["fail_stop"]["triggered"])
+        self.assertNotIn("candidate", evidence["selection"]["reason"])
         self.assertFalse(evidence["fail_stop"]["automatic_fallback_executed"])
-        self.assertTrue(all(row.verdict == "match" for row in batch.results))
+        self.assertFalse(batch.ok)
+        self.assertTrue(all(row.verdict == "refused" for row in batch.results))
+        self.assertTrue(
+            all(
+                row.reasons[0].startswith("grouped-plan-refused: ")
+                for row in batch.results
+            )
+        )
 
     def test_pathological_json_integer_is_a_named_parse_refusal(self) -> None:
         payload = (
@@ -3509,7 +3500,7 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
             payload = batch.as_dict()
             self.assertTrue(payload["fail_stop"]["triggered"])
             self.assertEqual(payload["fail_stop"]["remaining_skipped"], 1)
-            self.assertEqual(payload["fail_stop"]["recommendation"], "full-singleton")
+            self.assertEqual(payload["fail_stop"]["recommendation"], "singleton")
             self.assertFalse(payload["fail_stop"]["automatic_fallback_executed"])
             self.assertEqual(payload["economics"]["F"], 1)
 
@@ -3573,7 +3564,7 @@ class GroupedProbePlanExecutionTests(_GroupedProbeFixture, unittest.TestCase):
                     evidence = batch.as_dict()
                     self.assertTrue(evidence["fail_stop"]["triggered"])
                     self.assertEqual(
-                        evidence["fail_stop"]["recommendation"], "full-singleton"
+                        evidence["fail_stop"]["recommendation"], "singleton"
                     )
                     self.assertFalse(
                         evidence["fail_stop"]["automatic_fallback_executed"]
@@ -3655,7 +3646,7 @@ class ProbeBatchEconomicsTests(_GroupedProbeFixture, unittest.TestCase):
             self.assertEqual(
                 [row.verdict for row in batch.results], ["mismatch", "match"]
             )
-            self.assertEqual(batch.as_dict()["mode"], "full-singleton")
+            self.assertEqual(batch.as_dict()["mode"], "singleton")
             self.assertFalse(batch.as_dict()["fail_stop"]["triggered"])
             self.assertEqual((root / "target.txt").read_bytes(), before)
 
@@ -3681,452 +3672,76 @@ class DefaultOptimizationAdmissionTests(_GroupedProbeFixture, unittest.TestCase)
         ]
         return probes, self.plan(groups)
 
-    def test_valid_grouping_is_default_only_for_attributable_plan(self) -> None:
+    def test_a_valid_plan_alone_selects_grouped_evidence(self) -> None:
         probes, plan = self.valid_input()
-        candidate = self.load(Path("."), probes, plan)
-        self.assertEqual(candidate.errors, [])
-        self.assertTrue(candidate.grouping_requested)
+        grouped = self.load(Path("."), probes, plan)
+        self.assertEqual(grouped.errors, [])
+        self.assertTrue(grouped.grouping_requested)
+        self.assertEqual(grouped.selection["mode"], "grouped")
         self.assertEqual(
-            candidate.selection["selected_route"],
-            probe_runner.CANDIDATE_GROUPED_ROUTE,
-        )
-        self.assertEqual(
-            candidate.selection["reason"], "valid-attributable-evidence-plan"
+            grouped.selection["reason"], "valid-attributable-evidence-plan"
         )
 
         omitted = probe_runner.parse_spec_bytes(
-            json.dumps({"probes": probes, "evidence_plan": plan}).encode(),
-            "omitted-route.json",
+            json.dumps({"probes": probes}).encode(), "no-plan.json"
         )
         self.assertEqual(omitted.errors, [])
         self.assertFalse(omitted.grouping_requested)
         self.assertIsNone(omitted.evidence_plan)
-        self.assertEqual(
-            omitted.selection["selected_route"], probe_runner.FULL_SINGLETON_ROUTE
-        )
-        self.assertEqual(omitted.selection["reason"], "default-route-omitted")
+        self.assertEqual(omitted.selection["mode"], "singleton")
+        self.assertEqual(omitted.selection["reason"], "evidence-plan-omitted")
 
         invalid = json.loads(json.dumps(plan))
         del invalid["planned_total_actions"]
-        fallback = self.load(Path("."), probes, invalid)
-        self.assertEqual(fallback.errors, [])
-        self.assertTrue(fallback.plan_errors)
-        self.assertFalse(fallback.grouping_requested)
+        refused = self.load(Path("."), probes, invalid)
+        self.assertEqual(refused.errors, [])
+        self.assertTrue(refused.plan_errors)
+        self.assertFalse(refused.grouping_requested)
+        self.assertEqual(refused.selection["mode"], "refused")
         self.assertEqual(
-            fallback.selection["selected_route"], probe_runner.FULL_SINGLETON_ROUTE
+            refused.selection["reason"], "evidence-plan-invalid-before-allocation"
         )
-        self.assertEqual(
-            fallback.selection["reason"], "candidate-plan-invalid-before-allocation"
-        )
+        # The renamed reason carries no `candidate-` prefix: it never named a
+        # route, and wearing the prefix made a non-route read as one.
+        self.assertNotIn("candidate-", refused.selection["reason"])
 
-    def test_unknown_or_malformed_route_is_refused_and_digest_binds_input(self) -> None:
+    def test_the_retired_route_key_is_refused_by_name_and_the_digest_binds_input(
+        self,
+    ) -> None:
         probes, plan = self.valid_input()
-        cases = (
-            {"grouping_route": "group-everything", "probes": probes},
-            {
-                "grouping_route": [probe_runner.CANDIDATE_GROUPED_ROUTE],
-                "probes": probes,
-            },
-        )
-        for payload in cases:
-            with self.subTest(route=payload["grouping_route"]):
-                raw = json.dumps(payload).encode()
-                spec = probe_runner.parse_spec_bytes(raw, "bad-route.json")
+        for retired in (
+            "candidate-grouped-v3",
+            "full-singleton",
+            "group-everything",
+            7,
+        ):
+            with self.subTest(route=retired):
+                raw = json.dumps({"grouping_route": retired, "probes": probes}).encode()
+                spec = probe_runner.parse_spec_bytes(raw, "retired-route.json")
                 self.assertTrue(spec.errors)
-                self.assertEqual(spec.selection["selected_route"], "refused")
+                self.assertTrue(
+                    any(repr(retired) in error for error in spec.errors), spec.errors
+                )
+                self.assertEqual(spec.selection["mode"], "refused")
                 self.assertEqual(
                     spec.selection,
-                    probe_runner.select_grouping_route(raw, "bad-route.json"),
+                    probe_runner.read_grouping_selection(raw, "retired-route.json"),
                 )
 
-        first = json.dumps(
-            {
-                "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
-                "probes": probes,
-                "evidence_plan": plan,
-            }
-        ).encode()
+        first = json.dumps({"probes": probes, "evidence_plan": plan}).encode()
         second = first.replace(b"assert-alpha", b"assert-ALPHA", 1)
         self.assertNotEqual(
-            probe_runner.select_grouping_route(first, "plan.json")["sha256"],
-            probe_runner.select_grouping_route(second, "plan.json")["sha256"],
+            probe_runner.read_grouping_selection(first, "plan.json")["sha256"],
+            probe_runner.read_grouping_selection(second, "plan.json")["sha256"],
         )
 
-
-class GroupedProbeEvidenceAdapterTests(unittest.TestCase):
-    """B6: a grouped fixture must be a real closed Git checkout, not a receipt.
-
-    These deliberately build a disposable Git repository rather than feeding
-    the adapter pretty-looking 40-character IDs.  The public reader is allowed
-    to derive a local fixture binding from that repository, but never to claim
-    default-admission authority: a prospective B0 report head is verified by a
-    later, independent layer.
-    """
-
-    seed_path = (
-        ROOT / "tests/fixtures/default-optimization-admission-v3/seeds/grouped.json"
-    )
-
-    def git(self, root: Path, *args: str) -> bytes:
-        completed = subprocess.run(
-            ["git", *args],
-            cwd=root,
-            check=False,
-            capture_output=True,
-        )
-        self.assertEqual(
-            completed.returncode,
-            0,
-            completed.stderr.decode("utf-8", errors="replace"),
-        )
-        return completed.stdout
-
-    def git_text(self, root: Path, *args: str) -> str:
-        return self.git(root, *args).decode("ascii", errors="strict").strip()
-
-    def checkout_ids(self, root: Path) -> tuple[str, str, str]:
-        return (
-            self.git_text(root, "rev-parse", "HEAD^{commit}"),
-            self.git_text(root, "rev-parse", "HEAD^{tree}"),
-            self.git_text(root, "write-tree"),
-        )
-
-    def seeded_root(
-        self, *, fixture_overrides: dict[str, bytes] | None = None
-    ) -> tuple[Path, bytes, list[object]]:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        self.assertEqual(
-            (ROOT / probe_runner.GROUPED_PROBE_TARGET_PATH).read_bytes(),
-            probe_runner.GROUPED_PROBE_BASE_TARGET_BYTES,
-        )
-        for relative in (
-            probe_runner.GROUPED_PROBE_TARGET_PATH,
-            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
-        ):
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(
-                (fixture_overrides or {}).get(relative, (ROOT / relative).read_bytes())
-            )
-        seed_raw = self.seed_path.read_bytes()
-        seed_target = root / probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH
-        seed_target.parent.mkdir(parents=True, exist_ok=True)
-        seed_target.write_bytes(seed_raw)
-        self.git(root, "init", "-q")
-        self.git(root, "config", "user.email", "grouped-fixture@example.test")
-        self.git(root, "config", "user.name", "Grouped fixture")
-        self.git(
-            root,
-            "add",
-            probe_runner.GROUPED_PROBE_TARGET_PATH,
-            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
-            probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH,
-        )
-        self.git(root, "commit", "-qm", "closed grouped fixture base")
-        seed = json.loads(seed_raw)
-        self.assertEqual(
-            seed_raw,
-            json.dumps(
-                seed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            ).encode(),
-        )
-        entries = seed["entries"]
-        self.assertIsInstance(entries, list)
-        entry = entries[0]
-        self.assertIsInstance(entry, dict)
-        staged = base64.b64decode(entry["staged_b64"])
-        (root / probe_runner.GROUPED_PROBE_TARGET_PATH).write_bytes(staged)
-        self.git(root, "add", probe_runner.GROUPED_PROBE_TARGET_PATH)
-        return root, seed_raw, entries
-
-    def payload_for(self, root: Path, route: str) -> dict[str, object]:
-        spec_path = (
-            probe_runner.GROUPED_PROBE_CONTROL_SPEC_PATH
-            if route == probe_runner.FULL_SINGLETON_ROUTE
-            else probe_runner.GROUPED_PROBE_CANDIDATE_SPEC_PATH
-        )
-        spec = probe_runner.load_spec(root / spec_path)
-        batch = probe_runner.execute_with_evidence(spec, root)
-        payload = batch.as_dict()
-        self.assertTrue(batch.ok, payload)
-        return payload
-
-    def extract(
-        self,
-        root: Path,
-        payload: dict[str, object],
-        route: str,
-        seed_raw: bytes,
-        entries: list[object],
-        identities: tuple[str, str, str] | None = None,
-    ) -> dict[str, object]:
-        head, head_tree, index_tree = identities or self.checkout_ids(root)
-        result = probe_runner.extract_shadow_grouped_probe_evidence(
-            payload,
-            route=route,
-            head=head,
-            head_tree=head_tree,
-            index_tree=index_tree,
-            seed_sha256=hashlib.sha256(seed_raw).hexdigest(),
-            seed_entries=entries,
-            root=root,
-        )
-        return dict(result)
-
-    def test_real_seeded_control_and_candidate_share_projection(self) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        control_payload = self.payload_for(root, probe_runner.FULL_SINGLETON_ROUTE)
-        candidate_payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-
-        control = self.extract(
-            root,
-            control_payload,
-            probe_runner.FULL_SINGLETON_ROUTE,
-            seed_raw,
-            entries,
-        )
-        candidate = self.extract(
-            root,
-            candidate_payload,
-            probe_runner.CANDIDATE_GROUPED_ROUTE,
-            seed_raw,
-            entries,
-        )
-
-        self.assertEqual(control_payload["mode"], "full-singleton")
-        self.assertEqual(candidate_payload["mode"], "grouped")
-        self.assertEqual(control["command_actions"], 4)
-        self.assertEqual(candidate["command_actions"], 3)
-        self.assertFalse(control["admission_ready"])
-        self.assertFalse(candidate["admission_ready"])
-        self.assertEqual(control["projection"], candidate["projection"])
-        binding = control["projection"]["binding"]
-        self.assertEqual(
-            binding["trust_boundary"], probe_runner.GROUPED_PROBE_TRUST_BOUNDARY
-        )
-        self.assertEqual(binding["head"], self.checkout_ids(root)[0])
-        self.assertEqual(
-            (root / probe_runner.GROUPED_PROBE_TARGET_PATH).read_bytes(),
-            base64.b64decode(entries[0]["staged_b64"]),  # type: ignore[index]
-        )
-
-    def test_forged_counter_and_result_rows_are_refused(self) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        counter_forgery = json.loads(json.dumps(payload))
-        counter_forgery["counters"]["command_actions"] = 99
-        result_forgery = json.loads(json.dumps(payload))
-        result_forgery["results"][0]["actions"]["total"] = 99
-
-        for name, forged in (
-            ("counter", counter_forgery),
-            ("result", result_forgery),
-        ):
-            with (
-                self.subTest(forgery=name),
-                self.assertRaises(probe_runner.GroupedProbeEvidenceRefused),
-            ):
-                self.extract(
-                    root,
-                    forged,
-                    probe_runner.CANDIDATE_GROUPED_ROUTE,
-                    seed_raw,
-                    entries,
-                )
-
-    def test_adapter_only_reads_frozen_output_and_fixture_bytes(self) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        with mock.patch.object(
-            probe_runner,
-            "execute_with_evidence",
-            side_effect=AssertionError("adapter must not run probes"),
-        ):
-            result = self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-            )
-        self.assertEqual(result["command_actions"], 3)
-
-    def test_forged_ids_and_an_unstaged_target_are_refused(self) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "bound HEAD, tree, and index",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-                identities=("a" * 40, "b" * 40, "c" * 40),
-            )
-        (root / probe_runner.GROUPED_PROBE_TARGET_PATH).write_text(
-            "forged root bytes\n", encoding="utf-8"
-        )
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "changes beyond the one staged grouped seed",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-            )
-
-    def test_non_git_root_and_alternate_seed_are_refused(self) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        non_git_root = Path(directory.name)
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "Git worktree root",
-        ):
-            probe_runner.extract_shadow_grouped_probe_evidence(
-                payload,
-                route=probe_runner.CANDIDATE_GROUPED_ROUTE,
-                head="a" * 40,
-                head_tree="b" * 40,
-                index_tree="c" * 40,
-                seed_sha256=hashlib.sha256(seed_raw).hexdigest(),
-                seed_entries=entries,
-                root=non_git_root,
-            )
-        alternate_entries = json.loads(json.dumps(entries))
-        alternate_entries[0]["staged_b64"] = "QUxURVJOQVRFLVNFRUQK"
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "seed_entries do not match",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                alternate_entries,
-            )
-
-    def test_extra_staged_path_is_refused_even_when_its_tree_id_is_rebound(
-        self,
-    ) -> None:
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        (root / "extra-staged.txt").write_text(
-            "not part of the seed\n", encoding="utf-8"
-        )
-        self.git(root, "add", "extra-staged.txt")
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "changes beyond the one staged grouped seed",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-            )
-
-    def test_ignored_extra_path_is_refused(self) -> None:
-        """An ignore rule cannot conceal an input outside the closed seed."""
-
-        root, seed_raw, entries = self.seeded_root()
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        ignored_path = (
-            root
-            / "tests/fixtures/default-optimization-admission-v3/grouped/sitecustomize.py"
-        )
-        ignored_path.parent.mkdir(parents=True, exist_ok=True)
-        (root / ".git" / "info" / "exclude").write_text(
-            "tests/fixtures/default-optimization-admission-v3/grouped/sitecustomize.py\n",
-            encoding="utf-8",
-        )
-        ignored_path.write_text(
-            "raise SystemExit('unexpected input')\n", encoding="utf-8"
-        )
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "changes beyond the one staged grouped seed",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-            )
-
-    def test_committed_target_fixture_and_mutable_trusted_source_are_refused(
-        self,
-    ) -> None:
-        root, seed_raw, entries = self.seeded_root(
-            fixture_overrides={
-                probe_runner.GROUPED_PROBE_SUITE_PATH: (
-                    (ROOT / probe_runner.GROUPED_PROBE_SUITE_PATH).read_bytes()
-                    + b"\n# fixture tampering\n"
-                )
-            }
-        )
-        payload = self.payload_for(root, probe_runner.CANDIDATE_GROUPED_ROUTE)
-        with self.assertRaisesRegex(
-            probe_runner.GroupedProbeEvidenceRefused,
-            "fixture checkout does not bind static bytes",
-        ):
-            self.extract(
-                root,
-                payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                seed_raw,
-                entries,
-            )
-
-        clean_root, clean_seed_raw, clean_entries = self.seeded_root()
-        clean_payload = self.payload_for(
-            clean_root, probe_runner.CANDIDATE_GROUPED_ROUTE
-        )
-        source_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(source_directory.cleanup)
-        mutable_source = Path(source_directory.name)
-        for relative in (
-            probe_runner.GROUPED_PROBE_TARGET_PATH,
-            *probe_runner.GROUPED_PROBE_FIXTURE_STATIC_PATHS,
-            probe_runner.GROUPED_PROBE_SEED_MANIFEST_PATH,
-        ):
-            destination = mutable_source / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes((ROOT / relative).read_bytes())
-        (mutable_source / probe_runner.GROUPED_PROBE_CONTROL_SPEC_PATH).write_bytes(
-            b"{}"
-        )
-        with (
-            mock.patch.object(
-                probe_runner,
-                "_grouped_fixture_source_root",
-                return_value=mutable_source,
-            ),
-            self.assertRaisesRegex(
-                probe_runner.GroupedProbeEvidenceRefused,
-                "trusted fixture differs from the code-owned descriptor",
-            ),
-        ):
-            self.extract(
-                clean_root,
-                clean_payload,
-                probe_runner.CANDIDATE_GROUPED_ROUTE,
-                clean_seed_raw,
-                clean_entries,
-            )
+    def test_no_grouping_route_literal_survives_in_the_runner(self) -> None:
+        for retired in ("candidate-grouped-v3", "full-singleton"):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, RUNNER.read_text(encoding="utf-8"))
+        self.assertFalse(hasattr(probe_runner, "CANDIDATE_GROUPED_ROUTE"))
+        self.assertFalse(hasattr(probe_runner, "FULL_SINGLETON_ROUTE"))
+        self.assertFalse(hasattr(probe_runner, "select_grouping_route"))
 
 
 if __name__ == "__main__":

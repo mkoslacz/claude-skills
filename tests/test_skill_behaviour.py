@@ -2599,11 +2599,9 @@ def review_cluster_contract_defects(
         "reopens cross-cluster hotspots",
         "owns findings, clean/security meaning, deduplication, root-cause claims",
         "emits no finding, clean/security verdict, deduplication, root-cause conclusion",
-        "Before a prospective D2 admission for this exact revision",
-        "existing full semantic route remains the default",
-        "candidate rows cannot replace its source or checklist coverage",
-        "same-commit, same-defect B0 receipt before the optimized run",
-        "missing or failed shadow keeps the existing full semantic route",
+        "These rows are the route",
+        "never a semantic verdict",
+        "it never replaces the checklist coverage the cluster it names carries",
     )
     defects.extend(
         f"authority boundary lost {phrase!r}"
@@ -2611,21 +2609,24 @@ def review_cluster_contract_defects(
         if phrase not in policy
     )
 
-    full_route_phrases = {
+    # No source may vanish because its lens was unclear, and no refusal may be
+    # read as permission to review less: these are the two ends the deleted
+    # whole-plan full fallback used to hold, and each consumer states its own.
+    no_loss_phrases = {
         "extended-code-review": (
-            "pre-admission full route launches one protected semantic agent per canonical cluster",
-            "full codebase source set plus its cluster checklist",
-            "Missing or failed shadow evidence keeps this full route",
+            "launch one protected semantic agent per canonical cluster the plan populates",
+            "its cluster's source set plus its cluster checklist",
+            "A refused plan is fixed and re-run; it is not a licence to review less",
         ),
         "redo-code-review": (
-            "pre-admission full route launches one protected semantic agent per canonical cluster",
+            "full route launches one protected semantic agent per canonical cluster",
             "full codebase source set and that cluster's checklist",
-            "missing or failed shadow keeps the full route",
+            "A refused plan is corrected and re-run; a refusal is never a licence to review less",
         ),
         "latest-changes-review": (
-            "existing route still opens every changed source and the complete relevant-area set",
-            "candidate rows cannot reduce either",
-            "missing/failed shadow keeps this route",
+            "no changed source disappears because its lens is unclear",
+            "Every changed source still receives mandatory C1 and C2 coverage",
+            "A refusal is never a licence to review less",
         ),
     }
     for skill in CODE_LENS_CONSUMERS:
@@ -2637,8 +2638,8 @@ def review_cluster_contract_defects(
         ):
             defects.append(f"{skill} lost protected semantic ownership")
         defects.extend(
-            f"{skill} lost pre-admission full route phrase {phrase!r}"
-            for phrase in full_route_phrases[skill]
+            f"{skill} lost no-loss route phrase {phrase!r}"
+            for phrase in no_loss_phrases[skill]
             if phrase not in collapsed
         )
     return defects
@@ -2679,12 +2680,13 @@ class ReviewClusterCoverageTests(unittest.TestCase):
             any("authority boundary lost" in defect for defect in defects), defects
         )
 
-    def test_pre_admission_full_route_is_load_bearing(self) -> None:
+    def test_the_no_loss_route_boundary_is_load_bearing(self) -> None:
         mutated_reference = self.reference.replace(
-            "existing full semantic route remains the default",
-            "candidate route becomes the default",
+            "These rows are the route",
+            "These rows are shadow evidence",
             1,
         )
+        self.assertNotEqual(mutated_reference, self.reference)
         self.assertTrue(
             any(
                 "authority boundary lost" in defect
@@ -2694,18 +2696,21 @@ class ReviewClusterCoverageTests(unittest.TestCase):
             )
         )
         mutations = {
-            "extended-code-review": "pre-admission full route",
-            "redo-code-review": "pre-admission full route",
-            "latest-changes-review": "existing route still opens every changed source",
+            "extended-code-review": "it is not a licence to review less",
+            "redo-code-review": "a refusal is\nnever a licence to review less",
+            "latest-changes-review": "A refusal is never a licence to review less",
         }
         for skill, phrase in mutations.items():
             consumers = dict(self.skills)
-            consumers[skill] = consumers[skill].replace(phrase, "candidate route", 1)
+            consumers[skill] = consumers[skill].replace(
+                phrase, "the review is skipped", 1
+            )
             with self.subTest(skill=skill):
+                self.assertNotEqual(consumers[skill], self.skills[skill], skill)
                 defects = review_cluster_contract_defects(self.reference, consumers)
                 self.assertTrue(
                     any(
-                        defect.startswith(f"{skill} lost pre-admission")
+                        defect.startswith(f"{skill} lost no-loss route phrase")
                         for defect in defects
                     ),
                     defects,
@@ -2767,14 +2772,15 @@ class ReviewClusterCoverageTests(unittest.TestCase):
 
 
 def extended_route_candidate_defects(reference: str, extended: str) -> list[str]:
-    """Return default/authority drift for the one explicit extended V3 arm."""
+    """Return default/authority drift for the one extended route."""
     defects: list[str] = []
     collapsed_reference = " ".join(reference.split())
     collapsed_extended = " ".join(extended.split())
     reference_requirements = (
         "tools/review_route_plan.py",
-        "candidate-extended-review-route-v3",
-        "omitting it keeps that consumer's existing full V2 route",
+        "there is no `route` key",
+        "refused by name rather than aliased to the surviving behaviour",
+        "**refuses** the plan",
         "no command, finding, clean/security, deduplication, root-cause, or lifecycle verdict",
         "A valid row classified `unknown`, `ambiguous`, or `sensitive` expands only that row",
     )
@@ -2784,12 +2790,13 @@ def extended_route_candidate_defects(reference: str, extended: str) -> list[str]
         if phrase not in collapsed_reference
     )
     extended_requirements = (
-        "`full-extended-review-v2` remains the active default",
-        "`candidate-extended-review-route-v3` shadow",
+        "The rows are the route",
+        'consumer: "extended"',
         "planner is routes-and-bytes evidence only",
         "it never launches a review or owns a semantic result",
+        "A structural error refuses the plan rather than expanding every source to every cluster",
         "Protected synthesis keeps and reopens the complete original bytes",
-        "no candidate use changes the default",
+        "A refused plan is fixed and re-run; it is not a licence to review less",
     )
     defects.extend(
         f"extended route-plan contract lost {phrase!r}"
@@ -2800,28 +2807,18 @@ def extended_route_candidate_defects(reference: str, extended: str) -> list[str]
 
 
 def redo_route_candidate_defects(redo: str) -> list[str]:
-    """Return selector or fresh-first drift for redo's explicit V3 shadow."""
+    """Return selector or fresh-first drift for redo's one route."""
     collapsed = " ".join(redo.split())
     requirements = (
-        "`full-redo-review-v2` remains the active default",
-        "`candidate-redo-review-route-v3` shadow",
-        '`consumer: "redo"`',
+        'consumer: "redo"',
         "The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic result",
+        "there is no `route` key to supply",
         "Every planned source remains available in its original bytes to protected synthesis",
-        "unknown, ambiguous, sensitive, changed, malformed, or non-positive-payback plan uses `full-redo-review-v2` for every source instead",
-        "explicit candidate requires a closed `delivery` input",
-        "same bound source inventory and delivery input",
-        "an absent, malformed, or non-positive receipt stays full",
+        "**refuses** the plan rather than widening every source to every cluster",
         "one brief per cluster rather than per source-cluster pair",
-        "full call emits only the control receipt; its candidate call emits only the candidate receipt with candidate planner stdout",
-        "normalized delivery input and SHA-256",
         "must omit that path and every prior-audit byte, ID, finding, statistic, and audited commit from route construction and every semantic worker brief",
-        "A route candidate therefore sees current-tree rows only",
-        "no candidate use changes the default",
-        "`D2-REVIEW-REDO-v1` is a later same-commit controlled shadow, not a release selector",
-        "control/candidate pair must carry its prospective B0 receipt",
-        "covered, ambiguous, and sensitive current-tree sources",
-        "a seeded miss invalidates `clean` and requires one fresh stronger semantic review",
+        "The route therefore sees current-tree rows only",
+        "A refused plan is corrected and re-run; a refusal is never a licence to review less",
         "Only protected synthesis after the freeze may read the prior report and apply the complete ten-status taxonomy",
     )
     return [
@@ -2832,30 +2829,19 @@ def redo_route_candidate_defects(redo: str) -> list[str]:
 
 
 def latest_route_candidate_defects(latest: str) -> list[str]:
-    """Return selector, coverage, or payback drift for latest's V3 shadow."""
+    """Return selector, coverage, or minimum-scope drift for latest's one route."""
     collapsed = " ".join(latest.split())
     requirements = (
-        "`full-latest-review-v2` remains the active default",
-        "`candidate-latest-review-route-v3` shadow",
-        '`consumer: "latest"`',
+        'consumer: "latest"',
         "The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic result",
-        "validated plan containing at least two changed sources",
-        "strictly positive same-run delivery-byte saving",
-        "closed `delivery` input names the full-prefix bytes per brief and an exact C1--C5 control route for every changed source",
+        "there is no `route` key to supply",
+        "A `latest` plan needs at least two changed sources",
         "canonical non-empty cluster briefs with ordered path/digest rows: one brief per cluster, never one per source-cluster pair",
-        "explicit `full-latest-review-v2` and the candidate route separately with the same bound inventory and normalized delivery input",
-        "full call emits a control-only receipt; the candidate call emits a candidate-only receipt, including its own canonical stdout",
-        "Both expose that delivery input and its SHA-256, so the B0 observer cannot substitute arms",
-        "Each receipt derives its prefix from its own brief count rather than trusting a caller-supplied aggregate",
-        "full observer command itself is coordination overhead, not control delivery",
-        "Every changed source must still receive mandatory C1 and C2 coverage plus its valid route-specific clusters",
+        "Every changed source still receives mandatory C1 and C2 coverage plus its valid route-specific clusters",
         "An unknown, ambiguous, or sensitive source expands to C1 through C5",
         "complete original bytes for every changed source",
-        "A one-source scope, invalid or malformed plan, non-positive payback, missing shadow, failed shadow, or unadmitted shadow uses `full-latest-review-v2`",
-        "no candidate use changes the default",
-        "`D2-REVIEW-LATEST-v1` is a later same-commit controlled shadow, not a release selector",
-        "control/candidate pair must carry its prospective B0 receipt",
-        "a separate admitted selector-only guide would be required before any default changes",
+        "A one-source scope or an invalid or malformed plan is **refused**, not silently widened to every cluster",
+        "A refusal is never a licence to review less",
     )
     return [
         f"latest route-plan contract lost {phrase!r}"
@@ -2865,7 +2851,7 @@ def latest_route_candidate_defects(latest: str) -> list[str]:
 
 
 class DefaultOptimizationAdmissionTests(unittest.TestCase):
-    """OP-05..07: V3 routes are explicit evidence, never default selectors."""
+    """OP-02: one route per review consumer, and a refusal where a control was."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2874,135 +2860,145 @@ class DefaultOptimizationAdmissionTests(unittest.TestCase):
         cls.redo = read(skill_files()["redo-code-review"])
         cls.latest = read(skill_files()["latest-changes-review"])
 
-    def test_extended_routed_coverage_default_requires_admitted_shadow(self) -> None:
-        self.assertEqual(
-            review_route_plan.CONSUMER_ROUTES["extended"],
-            ("full-extended-review-v2", "candidate-extended-review-route-v3"),
+    def test_no_review_route_literal_survives_in_the_planner_or_its_skills(
+        self,
+    ) -> None:
+        retired = (
+            "full-extended-review-v2",
+            "candidate-extended-review-route-v3",
+            "full-redo-review-v2",
+            "candidate-redo-review-route-v3",
+            "full-latest-review-v2",
+            "candidate-latest-review-route-v3",
+            "full-fallback",
         )
+        sources = {
+            "planner": (ROOT / "tools" / "review_route_plan.py").read_text(
+                encoding="utf-8"
+            ),
+            "review-areas": self.reference,
+            "extended": self.extended,
+            "redo": self.redo,
+            "latest": self.latest,
+        }
+        for name, text in sources.items():
+            for literal in retired:
+                with self.subTest(source=name, literal=literal):
+                    self.assertNotIn(literal, text)
+        self.assertEqual(
+            sorted(review_route_plan.CLOSED_CONSUMERS),
+            ["extended", "latest", "redo"],
+        )
+        self.assertFalse(hasattr(review_route_plan, "CONSUMER_ROUTES"))
+
+    def test_extended_routes_from_its_own_rows_and_refuses_a_bad_inventory(
+        self,
+    ) -> None:
         self.assertEqual(
             extended_route_candidate_defects(self.reference, self.extended), []
         )
 
-    def test_default_and_protected_synthesis_are_load_bearing(self) -> None:
-        mutations = {
-            "default": self.extended.replace(
-                "`full-extended-review-v2` remains the active default",
-                "`candidate-extended-review-route-v3` remains the active default",
-                1,
+    def test_extended_route_and_protected_synthesis_are_load_bearing(self) -> None:
+        extended_mutations = {
+            "refusal": (
+                "A structural error refuses the plan rather than expanding every source",
+                "A structural error expands every source",
             ),
-            "authority": self.extended.replace(
+            "authority": (
                 "Protected synthesis keeps and reopens",
                 "Economy scouting keeps and reopens",
-                1,
             ),
-            "candidate": self.extended.replace(
-                "`candidate-extended-review-route-v3` shadow",
-                "`candidate-unbound-route-v3` shadow",
-                1,
+            "no-licence": (
+                "it is not a licence to review less",
+                "it means the review is skipped",
             ),
         }
-        for label, mutated in mutations.items():
+        for label, (old, new) in extended_mutations.items():
             with self.subTest(label=label):
-                defects = extended_route_candidate_defects(self.reference, mutated)
-                self.assertTrue(defects, defects)
-
-    def test_redo_routed_coverage_default_requires_admitted_shadow(self) -> None:
-        self.assertEqual(
-            review_route_plan.CONSUMER_ROUTES["redo"],
-            ("full-redo-review-v2", "candidate-redo-review-route-v3"),
+                mutated = self.extended.replace(old, new, 1)
+                self.assertNotEqual(mutated, self.extended, label)
+                self.assertTrue(
+                    extended_route_candidate_defects(self.reference, mutated)
+                )
+        reference_mutated = self.reference.replace(
+            "there is no `route` key", "the `route` key selects an arm", 1
         )
+        self.assertNotEqual(reference_mutated, self.reference)
+        self.assertTrue(
+            extended_route_candidate_defects(reference_mutated, self.extended)
+        )
+
+    def test_redo_routes_from_its_own_rows_and_refuses_a_bad_inventory(self) -> None:
         self.assertEqual(redo_route_candidate_defects(self.redo), [])
 
-    def test_redo_default_prior_boundary_and_seeded_escalation_are_load_bearing(
-        self,
-    ) -> None:
+    def test_redo_route_prior_boundary_and_refusal_are_load_bearing(self) -> None:
         mutations = {
-            "default": self.redo.replace(
-                "`full-redo-review-v2` remains the active default",
-                "`candidate-redo-review-route-v3` remains the active default",
-                1,
+            "route key": (
+                "there is no `route` key to supply",
+                "a `route` key selects the arm",
             ),
-            "prior input": self.redo.replace(
+            "prior input": (
                 "from route construction and every semantic worker brief",
                 "in route construction and every semantic worker brief",
-                1,
             ),
-            "seeded escalation": self.redo.replace(
-                "a seeded miss invalidates `clean`",
-                "a seeded miss preserves `clean`",
-                1,
+            "refusal": (
+                "**refuses** the plan rather than widening every source",
+                "widens every source",
             ),
-            "receipt pairing": self.redo.replace(
-                "one brief per cluster rather than per\nsource-cluster pair",
-                "one brief per source-cluster pair",
-                1,
+            "receipt pairing": (
+                "one brief per",
+                "one brief per source-cluster pair and per",
             ),
-            "payback binding": self.redo.replace(
-                "an absent, malformed, or non-positive receipt stays full",
-                "an absent receipt still routes",
-                1,
+            "no-licence": (
+                "a refusal is\nnever a licence to review less",
+                "a refusal ends the review",
             ),
         }
-        for label, mutated in mutations.items():
+        for label, (old, new) in mutations.items():
             with self.subTest(label=label):
-                defects = redo_route_candidate_defects(mutated)
-                self.assertTrue(defects, defects)
+                mutated = self.redo.replace(old, new, 1)
+                self.assertNotEqual(mutated, self.redo, label)
+                self.assertTrue(redo_route_candidate_defects(mutated))
 
-    def test_latest_routed_coverage_default_requires_admitted_shadow(self) -> None:
-        self.assertEqual(
-            review_route_plan.CONSUMER_ROUTES["latest"],
-            ("full-latest-review-v2", "candidate-latest-review-route-v3"),
-        )
+    def test_latest_routes_from_its_own_rows_and_refuses_a_bad_inventory(self) -> None:
         self.assertEqual(latest_route_candidate_defects(self.latest), [])
 
-    def test_latest_minimum_scope_payback_and_coverage_are_load_bearing(self) -> None:
+    def test_latest_minimum_scope_and_coverage_are_load_bearing(self) -> None:
         mutations = {
-            "default": self.latest.replace(
-                "`full-latest-review-v2` remains the active default",
-                "`candidate-latest-review-route-v3` remains the active default",
-                1,
+            "route key": (
+                "there is no `route` key to supply",
+                "a `route` key selects the arm",
             ),
-            "minimum source count": self.latest.replace(
-                "at least two changed sources", "one changed source", 1
+            "minimum source count": (
+                "A `latest` plan needs at least two changed sources",
+                "A `latest` plan needs one changed source",
             ),
-            "payback": self.latest.replace(
-                "strictly positive same-run delivery-byte saving",
-                "estimated later delivery-byte saving",
-                1,
+            "mandatory coverage": (
+                "Every changed source still receives mandatory C1 and C2 coverage",
+                "Every changed source receives",
             ),
-            "derived bytes": self.latest.replace(
-                "rather than trusting a caller-supplied\naggregate",
-                "from a caller",
-                1,
+            "unsafe expansion": (
+                "An unknown, ambiguous, or sensitive source expands to C1 through C5",
+                "An unknown source keeps its narrow assignment",
             ),
-            "per-brief prefix": self.latest.replace(
-                "full-prefix\nbytes per brief",
-                "one aggregate full-prefix total",
-                1,
+            "brief multiplicity": (
+                "one brief per cluster, never one per source-cluster pair",
+                "one brief per source-cluster pair",
             ),
-            "brief multiplicity": self.latest.replace(
-                "from its own brief count",
-                "from one full-prefix count",
-                1,
+            "refusal": (
+                "is **refused**, not silently widened to every cluster",
+                "is widened to every cluster",
             ),
-            "independent full receipt": self.latest.replace(
-                "full call emits a\ncontrol-only receipt",
-                "candidate call emits the control receipt",
-                1,
-            ),
-            "cross binding": self.latest.replace(
-                "its SHA-256, so the B0 observer cannot substitute arms",
-                "no cross-arm binding",
-                1,
-            ),
-            "mandatory coverage": self.latest.replace(
-                "mandatory C1 and C2", "optional C1 and C2", 1
+            "no-licence": (
+                "A refusal is never a licence to review less",
+                "A refusal means the review is skipped",
             ),
         }
-        for label, mutated in mutations.items():
+        for label, (old, new) in mutations.items():
             with self.subTest(label=label):
-                defects = latest_route_candidate_defects(mutated)
-                self.assertTrue(defects, defects)
+                mutated = self.latest.replace(old, new, 1)
+                self.assertNotEqual(mutated, self.latest, label)
+                self.assertTrue(latest_route_candidate_defects(mutated))
 
 
 REDO_TAXONOMY = frozenset(
@@ -8562,13 +8558,13 @@ class StableWorkerProtocolTests(unittest.TestCase):
         self.assertIn("before launching anything", start)
         self.assertIn("validate the installed protocol digest", start)
         self.assertIn("full_read_paths", start)
-        self.assertIn("Full original reads remain the route", start)
+        self.assertIn("Full original reads are the route", start)
         self.assertIn("`full-prefix` plus every complete original", start)
         self.assertIn("candidate shadow arm", start)
         self.assertIn("Before launch", protocol)
         self.assertIn("complete reads of every original artifact", protocol)
         self.assertIn("exits zero for either usable route", protocol)
-        self.assertIn("full reads remain the default", planner)
+        self.assertIn("Full reads are the route", planner)
         self.assertIn("protected planner always reopens original rows", planner)
 
     def test_transport_switch_requires_exact_d2_admission_and_keeps_bootstrap(

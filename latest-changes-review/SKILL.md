@@ -100,46 +100,25 @@ area clusters are defined there and nowhere else.
 
 Apply that reference's **Code-lens source routing** to every changed source and retain the complete
 source-to-cluster rows ephemerally. An empty, unknown, or ambiguously sensitive assignment takes
-`FULL`; no changed source disappears because its lens is unclear. Before prospective D2 admission,
-the existing route still opens every changed source and the complete relevant-area set from the
-table plus the always-included areas; candidate rows cannot reduce either. An economy pass may
+`FULL`; no changed source disappears because its lens is unclear. An economy pass may
 collect only the diff inventory and exact metrics. The `standard/promoted` or stronger protected
 reviewer reopens cross-cluster conflicts and alone owns findings, clean/security/root-cause
 meaning, deduplication, and the final result. Keep one protected review whenever a scout's
-protocol-plus-evidence cost does not show a same-run saving. Candidate routed coverage may run only
-as a same-commit controlled shadow; missing/failed shadow keeps this route, and only prospective
-admission for that revision may replace it later.
+protocol-plus-evidence cost does not show a same-run saving.
 
-`full-latest-review-v2` remains the active default: it gives every changed source the complete
-relevant-area route from the table and the always-included areas. The only routed V3 arm is the
-explicit `candidate-latest-review-route-v3` shadow. Under that label alone, a protected caller may
-send the exact current HEAD, complete changed-source inventory, digests, classifications, and
-assignments to `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>`
-on stdin with `consumer: "latest"`. The planner is routes-and-bytes evidence only; it never
-launches a review or owns a semantic result.
+The routed plan is this review's own: a protected caller sends the exact current HEAD, complete
+changed-source inventory, digests, classifications, and assignments to
+`python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin with
+`consumer: "latest"`. The planner is routes-and-bytes evidence only; it never launches a review or
+owns a semantic result, and there is no `route` key to supply.
 
-The candidate is eligible only for a validated plan containing at least two changed sources and a
-strictly positive same-run delivery-byte saving. Its closed `delivery` input names the full-prefix
-bytes per brief and an exact C1--C5 control route for every changed source. The planner emits
-canonical non-empty cluster briefs with ordered path/digest rows: one brief per cluster, never one
-per source-cluster pair. A measurement calls explicit `full-latest-review-v2` and the candidate
-route separately with the same bound inventory and normalized delivery input. The full call emits a
-control-only receipt; the candidate call emits a candidate-only receipt, including its own canonical
-stdout. Both expose that delivery input and its SHA-256, so the B0 observer cannot substitute arms.
-Each receipt derives its prefix from its own brief count rather than trusting a caller-supplied
-aggregate; the full observer command itself is coordination overhead, not control delivery. Equality
-is not a saving. Every changed source must still receive mandatory C1 and C2 coverage plus its valid
-route-specific clusters. An unknown, ambiguous, or sensitive source expands to C1 through C5, while
-the protected reviewer keeps the complete original bytes for every changed source. A one-source
-scope, invalid or malformed plan, non-positive payback, missing shadow, failed shadow, or unadmitted
-shadow uses `full-latest-review-v2`; no candidate use changes the default.
-
-`D2-REVIEW-LATEST-v1` is a later same-commit controlled shadow, not a release selector. Its one
-control/candidate pair must carry its prospective B0 receipt, include safely covered and unsafe
-changed sources, bind the exact delivery-byte calculation, and require protected synthesis to
-preserve all semantic results. The candidate never hides a source or creates a
-clean/security/root-cause conclusion; a separate admitted selector-only guide would be required
-before any default changes.
+A `latest` plan needs at least two changed sources. The planner emits canonical non-empty cluster
+briefs with ordered path/digest rows: one brief per cluster, never one per source-cluster pair.
+Every changed source still receives mandatory C1 and C2 coverage plus its valid route-specific
+clusters. An unknown, ambiguous, or sensitive source expands to C1 through C5, while the protected
+reviewer keeps the complete original bytes for every changed source. A one-source scope or an
+invalid or malformed plan is **refused**, not silently widened to every cluster: fix the inventory
+and re-run it. A refusal is never a licence to review less.
 
 ### Step 4: Quality gates (opt-in)
 

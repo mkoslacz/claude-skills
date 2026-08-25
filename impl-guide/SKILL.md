@@ -200,10 +200,7 @@ An admitted context packet is mechanical inventory only. Build it from exact req
 the matching `verify` command with the same trusted requests; any refusal/mismatch selects every
 complete original in `full_read_paths`. The protected
 planner always reopens original rows for intent, security, scope, tiers, dependencies, and DoD.
-Until a prospective D2 same-commit shadow admits this mechanism revision, full reads remain the
-default. Only an explicit `candidate-compact-transport-v3` `transport-build`/`transport-verify`
-shadow may test one same-file committed Markdown tuple; code, vault, cross-file, ambiguous, or
-mismatched inputs retain `full-prefix` plus complete originals. Never persist the packet or treat it
+Full reads are the route: a packet only ever accompanies them. Never persist the packet or treat it
 as lifecycle/routing authority.
 
 1. Read README, CLAUDE.md, directory structure.

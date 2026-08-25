@@ -4081,7 +4081,7 @@ def _probe_spec_tools(
             sys.modules[module_name] = previous
     requirements_candidate = getattr(module, "spec_requirements", None)
     validator_candidate = getattr(module, "validate_preflight_spec_bytes", None)
-    selector_candidate = getattr(module, "select_grouping_route", None)
+    selector_candidate = getattr(module, "read_grouping_selection", None)
     if (
         not callable(requirements_candidate)
         or not callable(validator_candidate)
@@ -4130,8 +4130,7 @@ def _probe_spec_tools(
             )
         required = {
             "schema_version",
-            "requested_route",
-            "selected_route",
+            "mode",
             "reason",
             "input_sha256",
             "evidence_plan_sha256",
@@ -4142,11 +4141,8 @@ def _probe_spec_tools(
                 "installed toolkit probe runner grouping selector returned an invalid schema"
             )
         if (
-            result["schema_version"] != 1
-            or result["requested_route"] is not None
-            and not isinstance(result["requested_route"], str)
-            or result["selected_route"]
-            not in {"full-singleton", "candidate-grouped-v3", "refused"}
+            result["schema_version"] != 2
+            or result["mode"] not in {"singleton", "grouped", "refused"}
             or not isinstance(result["reason"], str)
             or not result["reason"].strip()
             or not isinstance(result["input_sha256"], str)
@@ -4178,11 +4174,11 @@ def _probe_spec_tools(
             raise ScratchWorkspaceSafetyError(
                 "installed toolkit probe runner grouping selector has an invalid digest"
             )
-        if result["selected_route"] == "candidate-grouped-v3" and (
-            result["requested_route"] != "candidate-grouped-v3"
+        if result["mode"] == "grouped" and (
+            result["reason"] != "valid-attributable-evidence-plan"
         ):
             raise ScratchWorkspaceSafetyError(
-                "installed toolkit probe runner selected grouping without its closed request"
+                "installed toolkit probe runner read grouping without a valid plan"
             )
         return result
 
@@ -4228,7 +4224,7 @@ def _validated_probe_evidence(
         )
     if raw["schema_version"] != 1 or raw["mode"] not in {
         "grouped",
-        "full-singleton",
+        "singleton",
     }:
         raise ScratchWorkspaceSafetyError(
             "probe runner JSON evidence has an unsupported schema or mode"
@@ -4392,7 +4388,7 @@ def _validated_probe_evidence(
         else (
             "S=ceil(sqrt(A)) unavailable: invalid evidence_plan"
             if raw["mode"] == "grouped"
-            else "full-singleton (legacy spec; raw A unavailable)"
+            else "singleton (no evidence plan; raw A unavailable)"
         )
     )
     if plan["sample_formula"] != expected_formula:
@@ -4541,7 +4537,7 @@ def _validated_probe_evidence(
         or not isinstance(fail_stop["automatic_fallback_executed"], bool)
         or fail_stop["automatic_fallback_executed"]
         or fail_stop["triggered"]
-        and fail_stop["recommendation"] != "full-singleton"
+        and fail_stop["recommendation"] != "singleton"
         or not fail_stop["triggered"]
         and (
             fail_stop["failed_group_id"] is not None
@@ -4924,9 +4920,9 @@ def _validated_probe_evidence(
             "successful managed probe aggregate does not complete its pre-run plan"
         )
 
-    if raw["mode"] == "full-singleton" and fail_stop["triggered"]:
+    if raw["mode"] == "singleton" and fail_stop["triggered"]:
         raise ScratchWorkspaceSafetyError(
-            "legacy singleton JSON must not invent grouped fail-stop evidence"
+            "singleton JSON must not invent grouped fail-stop evidence"
         )
     if raw["mode"] == "grouped" and plan["valid"]:
         failed_indices = [
@@ -5047,7 +5043,7 @@ def _skipped_spec_evidence(
         "stderr": "",
         "evidence": None,
         "grouping_requested": grouping_requested,
-        "expected_mode": "grouped" if grouping_requested else "full-singleton",
+        "expected_mode": "grouped" if grouping_requested else "singleton",
         "selection": dict(selection) if selection is not None else None,
         "child_started": False,
         "child_attempts": 0,
@@ -5214,7 +5210,7 @@ def _run_probes(
                     for child in child_evidence
                 ),
                 "grouped_fail_stop": grouped_fail_stop,
-                "recommendation": "full-singleton" if grouped_fail_stop else None,
+                "recommendation": "singleton" if grouped_fail_stop else None,
                 "automatic_fallback_executed": False,
             },
             "success": False,
@@ -5252,14 +5248,14 @@ def _run_probes(
         refused = [
             spec.as_posix()
             for spec, selection in selections.items()
-            if selection["selected_route"] == "refused"
+            if selection["mode"] == "refused"
         ]
         if refused:
             raise ScratchWorkspaceSafetyError(
-                "grouping route refused before allocation: " + ", ".join(refused)
+                "probe spec refused before allocation: " + ", ".join(refused)
             )
         grouped_specs = {
-            spec: selection["selected_route"] == "candidate-grouped-v3"
+            spec: selection["mode"] == "grouped"
             for spec, selection in selections.items()
         }
         workspace = ScratchWorkspace(
@@ -5304,7 +5300,7 @@ def _run_probes(
         with workspace:
             for index, spec in enumerate(spec_paths):
                 grouping_requested = grouped_specs.get(spec, False)
-                expected_mode = "grouped" if grouping_requested else "full-singleton"
+                expected_mode = "grouped" if grouping_requested else "singleton"
                 expected_selection = selections.get(spec)
                 reset_count_before = workspace.reset_count
                 reset_failures_before = workspace.reset_failures
@@ -5353,7 +5349,7 @@ def _run_probes(
                     )
                     refusal_reason = (
                         "grouped-preexecution-refusal: no action ran; correct the "
-                        "refusal or run full-singleton separately — no automatic "
+                        "refusal or run a singleton spec separately — no automatic "
                         "fallback was executed"
                         if preexecution_refusal
                         else None
@@ -5398,7 +5394,7 @@ def _run_probes(
                                 or (
                                     f"grouped-spec-fail-stop: {spec.as_posix()} "
                                     "failed before child execution; run "
-                                    "full-singleton separately — no automatic "
+                                    "a singleton spec separately — no automatic "
                                     "fallback was executed"
                                 ),
                                 skipped_at,
@@ -5465,7 +5461,7 @@ def _run_probes(
                                 remaining,
                                 (
                                     f"grouped-spec-fail-stop: {spec.as_posix()} "
-                                    "failed; run full-singleton separately — no "
+                                    "failed; run a singleton spec separately — no "
                                     "automatic fallback was executed"
                                 ),
                                 skipped_at,
@@ -5521,7 +5517,7 @@ def _run_probes(
             _skipped_spec_evidence(
                 spec,
                 "grouped-preexecution-refusal: no action ran; correct the refusal "
-                "or run full-singleton separately — no automatic fallback was executed",
+                "or run a singleton spec separately — no automatic fallback was executed",
                 skipped_at,
                 grouping_requested=grouped_specs.get(spec, False),
                 selection=selections.get(spec),

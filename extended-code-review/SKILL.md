@@ -59,27 +59,22 @@ otherwise, or hand the whole question to `/pragmatic-review`, which owns this le
 **Execution strategy:**
 - Apply `references/review-areas.md` **Code-lens source routing** to every selected source before
   dispatch. Retain the complete source-to-cluster rows ephemerally; an empty, unknown, or
-  ambiguously sensitive assignment takes `FULL`. The rows are candidate/shadow evidence and do not
-  select execution before their revision has prospective D2 admission.
-- `full-extended-review-v2` remains the active default: every protected semantic worker receives
-  the full source set and its canonical checklist. The only routed V3 arm is the explicit
-  `candidate-extended-review-route-v3` shadow. Under that label alone, a protected caller may feed
-  its exact head, complete source inventory, digests, classifications, and assignments to
-  `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin.
-  The planner is routes-and-bytes evidence only; it never launches a review or owns a semantic
-  result. Any structural fallback remains full for every source, while a valid unknown, ambiguous,
-  or sensitive row is full only for that row. Protected synthesis keeps and reopens the complete
-  original bytes for every planner `protected_reopen` path. Missing, failed, or unadmitted shadow
-  evidence keeps `full-extended-review-v2`; no candidate use changes the default.
-- **Projects with >10 source files:** the pre-admission full route launches one protected semantic
-  agent per canonical cluster and gives each the full codebase source set plus its cluster
-  checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:
+  ambiguously sensitive assignment takes `FULL`. The rows are the route.
+- The routed plan is the review's own: a protected caller feeds its exact head, complete source
+  inventory, digests, classifications, and assignments to
+  `python3 <resolved-toolkit>/tools/review_route_plan.py --root <target-repository>` on stdin with
+  `consumer: "extended"`. The planner is routes-and-bytes evidence only; it never launches a review
+  or owns a semantic result. A structural error refuses the plan rather than expanding every source
+  to every cluster, while a valid unknown, ambiguous, or sensitive row is full only for that row.
+  Protected synthesis keeps and reopens the complete original bytes for every planner
+  `protected_reopen` path. A refused plan is fixed and re-run; it is not a licence to review less.
+- **Projects with >10 source files:** launch one protected semantic
+  agent per canonical cluster the plan populates and give each its cluster's source set plus its
+  cluster checklist (with the AI cluster explicitly N/A when absent). Each launched agent receives:
     - first, the exact stdout of `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
       --toolkit-root <resolved-toolkit>`, validated before any volatile field;
     - then the expected base, full codebase source set, its checklist sections,
       `references/untrusted-content.md`, and requested findings table, never a protocol copy.
-  `candidate-compact-transport-v3` is an explicit same-commit Markdown shadow only; a code review's
-  code, cross-file, ambiguous, or mismatched inputs keep full-prefix plus complete originals.
   When agents launch, resolve every semantic agent at `standard/promoted` or stronger through
   `references/runtime-execution.md`.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
@@ -88,10 +83,7 @@ otherwise, or hand the whole question to `/pragmatic-review`, which owns this le
 An economy scout is optional and evidence-only: inventory, metrics, and exact observations, never
 findings or a clean/security/root-cause verdict. Skip it unless its protocol-plus-evidence cost
 shows a same-run saving. After the workers return, protected synthesis reopens cross-cluster
-hotspots and owns deduplication, semantic findings, clean/security meaning, and the final report;
-candidate routed workers may run only as the controlled shadow the shared policy defines. Missing
-or failed shadow evidence keeps this full route; only prospective admission for the exact revision
-may replace its source/checklist coverage later.
+hotspots and owns deduplication, semantic findings, clean/security meaning, and the final report.
 
 **Merging agent results:** After all agents complete, collect their findings and:
 1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.

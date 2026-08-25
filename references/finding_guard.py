@@ -4,10 +4,8 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import bisect
 import contextvars
-import hashlib
 import json
 import os
 import re
@@ -303,18 +301,6 @@ class StagedRole(StrEnum):
     AMBIGUOUS = "ambiguous"
 
 
-class StagedGateRoute(StrEnum):
-    """One explicit mechanism revision for staged lifecycle gates.
-
-    The full route is the shipped default.  The role-aware revision remains an
-    opt-in shadow arm until a separately recorded D2 admission changes this
-    default in a future commit.
-    """
-
-    FULL_V2 = "full-staged-v2"
-    CANDIDATE_ROLE_AWARE_V3 = "candidate-role-aware-v3"
-
-
 @dataclass(frozen=True)
 class StagedPathEvidence:
     path: str
@@ -332,7 +318,6 @@ class StagedGatePlan:
     gates: tuple[GateId, ...]
     evidence: tuple[StagedPathEvidence, ...]
     reasons: tuple[str, ...] = ()
-    route: StagedGateRoute = StagedGateRoute.FULL_V2
 
     @property
     def executable(self) -> bool:
@@ -397,10 +382,14 @@ _GATE_ORDER = tuple(GateId)
 
 
 class MarkdownReaderRoute(StrEnum):
-    """One process-local Markdown reader revision selected before analysis."""
+    """The one process-local Markdown reader revision, kept as a named value.
+
+    The memoized revision that once sat beside it was measured and deleted:
+    -5.3% parse CPU against +174% peak RSS. The uncached reader is now the sole
+    route, so this enum names a fact rather than offering a choice.
+    """
 
     FULL_NO_CACHE_V2 = "full-no-cache-v2"
-    CANDIDATE_MEMOIZED_V3 = "candidate-memoized-v3"
 
 
 # The document is read by an implementation of CommonMark. Nothing in this
@@ -457,29 +446,18 @@ def _disable_inline(parser: MarkdownIt) -> None:
 _BLOCK_ONLY = MarkdownIt(PRESET)
 _disable_inline(_BLOCK_ONLY)
 
-# `_BLOCK_ONLY` is the parser whose results are safe to memoize.  Tests (and
-# parser differentials) temporarily replace that binding with another parser;
-# those reads must always execute the replacement rather than compare a parser
-# against a cached result made by this one.
+# `_BLOCK_ONLY` is the canonical parser.  Tests (and parser differentials)
+# temporarily replace that binding with another parser; the observer below
+# counts only reads that actually executed this one, so a differential's reads
+# never inflate a canonical parser-call count.
 _CANONICAL_BLOCK_ONLY = _BLOCK_ONLY
 
-# The reader accepts strict UTF-8 decoded from raw file bytes, without universal-
-# newline translation, so the exact decoded byte sequence is the only cache key.
-# This module-local map vanishes with the guard process: it has no
-# path, object-identity, disk, or other persistent component.  Freeze both
-# mutable return values before retaining them; callers always receive copies.
-_MARKDOWN_CONTENT_CACHE: dict[
-    str, tuple[tuple[str, ...], tuple[tuple[int, int], ...]]
-] = {}
-
-# A prospective D2 run needs a count from the process that actually executed
-# ``check``.  This is deliberately an opt-in observation, not a cache or a
-# selector: normal guard output and routing do not change.  The exact tagged
-# line is intentionally easy for the later collector to remove *and only that
-# line* before it compares semantic guard output between the two arms.
+# The observer is an opt-in count from the process that actually executed
+# ``check``.  It is not a cache and not a selector: normal guard output does not
+# change.  The exact tagged line is intentionally easy for a later collector to
+# remove *and only that line* before it compares semantic guard output.
 OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
 OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
-MEMO_D2_OBSERVATION_SCHEMA = "memoized-reader-d2-observation-v3"
 
 
 @dataclass
@@ -489,52 +467,29 @@ class _MarkdownReadObserver:
 
 _MARKDOWN_READ_OBSERVER: _MarkdownReadObserver | None = None
 
-# D2 chronology matters here: the memoized reader was implemented before a
-# durable same-commit shadow receipt existed.  Therefore this new revision
-# deliberately ships with the uncached route selected.  The candidate can be
-# exercised explicitly in one process for the controlled shadow, but no test,
-# elapsed-time reading, or previous implementation evidence may flip this
-# value automatically.
+# The uncached reader is the executed reader, and the only one.  A memoizing
+# revision was measured beside it and deleted rather than enabled: -5.3% parse
+# CPU bought +174% peak RSS, so retaining the content map was the worse trade
+# on the corpus this guard actually reads.
 _MARKDOWN_READER_ROUTE = MarkdownReaderRoute.FULL_NO_CACHE_V2
 
 
-def _candidate_content_cache(
+def _observed_reader(
     reader: Callable[[str], tuple[list[str], dict[int, int]]],
 ) -> Callable[[str], tuple[list[str], dict[int, int]]]:
-    """Memoize canonical reads only when the explicit candidate route is active.
+    """Count canonical reads for the opt-in observer; retain nothing.
 
-    This is a real process-local cache boundary rather than an annotation: the
-    wrapper owns lookup, immutable storage, and defensive copies.  A parser
-    differential swaps ``_BLOCK_ONLY`` to another object, so it bypasses both
-    lookup and fill.  Rechecking that identity and the route after the parse
-    prevents an in-flight patch from contaminating the canonical cache.
+    A parser differential swaps ``_BLOCK_ONLY`` to another object.  Those reads
+    still execute, but they are not canonical reads and are therefore not
+    counted.
     """
 
-    def cached(content: str) -> tuple[list[str], dict[int, int]]:
-        candidate = _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
-        canonical = _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
-        if candidate and canonical:
-            retained = _MARKDOWN_CONTENT_CACHE.get(content)
-            if retained is not None:
-                retained_lines, retained_quoted = retained
-                return list(retained_lines), dict(retained_quoted)
-
-        if canonical and _MARKDOWN_READ_OBSERVER is not None:
+    def observed(content: str) -> tuple[list[str], dict[int, int]]:
+        if _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY and _MARKDOWN_READ_OBSERVER is not None:
             _MARKDOWN_READ_OBSERVER.canonical_parser_calls += 1
-        lines, quoted = reader(content)
-        if (
-            candidate
-            and canonical
-            and _MARKDOWN_READER_ROUTE is MarkdownReaderRoute.CANDIDATE_MEMOIZED_V3
-            and _BLOCK_ONLY is _CANONICAL_BLOCK_ONLY
-        ):
-            retained_lines = tuple(lines)
-            retained_quoted = tuple(quoted.items())
-            _MARKDOWN_CONTENT_CACHE[content] = (retained_lines, retained_quoted)
-            return list(retained_lines), dict(retained_quoted)
-        return lines, quoted
+        return reader(content)
 
-    return cached
+    return observed
 
 
 def _optimization_observer_line(observer: _MarkdownReadObserver) -> str:
@@ -617,64 +572,6 @@ def split_optimization_observer_output(output: str) -> tuple[str, int]:
     return "".join(retained), counts[0]
 
 
-def _d2_normalize_output(raw: bytes) -> bytes:
-    """Normalize only physical line endings for a frozen D2 projection."""
-
-    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-
-
-def _canonical_d2_json(value: Mapping[str, object]) -> bytes:
-    """Serialize an inert D2 adapter result without a second JSON convention."""
-
-    return json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-
-
-def memoized_reader_d2_observation(
-    stdout: bytes, stderr: bytes, exit_code: int
-) -> dict[str, object]:
-    """Project one real ``finding_guard check --observer-json`` arm.
-
-    The raw streams remain the caller's provenance.  This helper only removes the
-    one strict V3 observer record from stdout, then provides a canonical semantic
-    projection and the independently extracted parser-call metric for a later D2
-    verifier.  It never chooses a route or changes the default.
-    """
-
-    if type(stdout) is not bytes or type(stderr) is not bytes:
-        raise ValueError("memo D2 observation requires raw stdout and stderr bytes")
-    if type(exit_code) is not int or not -255 <= exit_code <= 255:
-        raise ValueError("memo D2 observation exit code is malformed")
-    try:
-        ordinary, parser_calls = split_optimization_observer_output(
-            stdout.decode("utf-8", errors="strict")
-        )
-    except UnicodeDecodeError as error:
-        raise ValueError("memo D2 stdout is not strict UTF-8") from error
-    normalized_stdout = _d2_normalize_output(ordinary.encode("utf-8"))
-    normalized_stderr = _d2_normalize_output(stderr)
-    return {
-        "schema": MEMO_D2_OBSERVATION_SCHEMA,
-        "primary_metric": {"id": "parser_calls", "value": parser_calls},
-        "semantic_projection": {
-            "exit_code": exit_code,
-            "stderr_b64": base64.b64encode(normalized_stderr).decode("ascii"),
-            "stderr_sha256": hashlib.sha256(normalized_stderr).hexdigest(),
-            "stdout_b64": base64.b64encode(normalized_stdout).decode("ascii"),
-            "stdout_sha256": hashlib.sha256(normalized_stdout).hexdigest(),
-        },
-    }
-
-
-def canonical_memoized_reader_d2_observation(
-    stdout: bytes, stderr: bytes, exit_code: int
-) -> bytes:
-    """Return the one canonical JSON encoding of a memo D2 adapter result."""
-
-    return _canonical_d2_json(memoized_reader_d2_observation(stdout, stderr, exit_code))
-
-
 # The block types whose contents CommonMark does **not** parse as Markdown, so
 # no line inside one can carry lifecycle identity. That is the meaning; the
 # names are the parser's list of such types, not a judgement of ours.
@@ -711,7 +608,7 @@ QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 Quoted = Mapping[int, int]
 
 
-@_candidate_content_cache
+@_observed_reader
 def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     """Split a document into lines and say which of them a reader sees as code.
 
@@ -2774,18 +2671,14 @@ def _ordered_gates(gates: Iterable[GateId]) -> tuple[GateId, ...]:
 def derive_staged_gate_plan(
     root: Path,
     requested_paths: Sequence[str] | None = None,
-    *,
-    route: StagedGateRoute = StagedGateRoute.FULL_V2,
 ) -> StagedGatePlan:
     """Derive a gate plan from the index; execute nothing and persist nothing.
 
-    ``FULL_V2`` is intentionally the default.  The V3 role-aware branch is a
-    candidate mechanism revision whose only legal pre-admission use is an
-    explicitly selected controlled shadow.
+    Every staged lifecycle path is classified by role and selects only the
+    gates that role can fail.  The route that read no roles and ran every
+    Markdown gate on every path was the control this plan was measured against;
+    it is gone, so there is no arm to select and no fallback to take.
     """
-
-    if type(route) is not StagedGateRoute:
-        raise ValueError("staged gate route must be one closed StagedGateRoute")
 
     root = root.resolve()
     entries, status_errors = _staged_status(root)
@@ -2833,7 +2726,7 @@ def derive_staged_gate_plan(
             "no staged paths; a role plan cannot be derived from unstaged state"
         )
     if refusals:
-        return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))), route)
+        return StagedGatePlan("refused", (), (), tuple(sorted(set(refusals))))
 
     evidence: list[StagedPathEvidence] = []
     selected_gates: list[GateId] = []
@@ -2873,10 +2766,7 @@ def derive_staged_gate_plan(
             )
             continue
 
-        if (
-            _lifecycle_path(entry.path)
-            and route is StagedGateRoute.CANDIDATE_ROLE_AWARE_V3
-        ):
+        if _lifecycle_path(entry.path):
             content, content_error = _index_text(root, entry.path)
             if content_error or content is None:
                 refusals.append(
@@ -2890,13 +2780,6 @@ def derive_staged_gate_plan(
             ) as error:  # parser failures are a refusal, never a fallback
                 refusals.append(f"parser-failed {entry.path}: {error}")
                 continue
-        elif _lifecycle_path(entry.path):
-            role = StagedRole.UNKNOWN
-            shape = "not parsed — full staged route"
-            reason = (
-                "full-staged-v2 is the default until a prospective same-commit "
-                "D2 admission for candidate-role-aware-v3"
-            )
         else:
             role = _fallback_role(entry.path)
             shape = "non-lifecycle repository path"
@@ -2922,20 +2805,13 @@ def derive_staged_gate_plan(
 
     if refusals:
         return StagedGatePlan(
-            "refused", (), tuple(evidence), tuple(sorted(set(refusals))), route
+            "refused", (), tuple(evidence), tuple(sorted(set(refusals)))
         )
     return StagedGatePlan(
-        (
-            "full"
-            if route is StagedGateRoute.FULL_V2
-            else "safe-superset"
-            if safe_superset
-            else "exact"
-        ),
+        "safe-superset" if safe_superset else "exact",
         _ordered_gates(selected_gates),
         tuple(evidence),
         (),
-        route,
     )
 
 
@@ -3735,7 +3611,6 @@ def _print_gate_plan(plan: StagedGatePlan) -> None:
         json.dumps(
             {
                 "disposition": plan.disposition,
-                "route": plan.route.value,
                 "gates": [gate.value for gate in plan.gates],
                 "paths": [
                     {
@@ -3776,17 +3651,8 @@ def main() -> int:
         choices=tuple(route.value for route in MarkdownReaderRoute),
         default=MarkdownReaderRoute.FULL_NO_CACHE_V2.value,
         help=(
-            "explicit process-local reader revision; full-no-cache-v2 is the "
-            "default and candidate-memoized-v3 is a pre-admission shadow arm"
-        ),
-    )
-    parser.add_argument(
-        "--gate-route",
-        choices=tuple(route.value for route in StagedGateRoute),
-        default=StagedGateRoute.FULL_V2.value,
-        help=(
-            "gate-plan revision; full-staged-v2 is the default and the "
-            "role-aware V3 revision is a pre-admission shadow arm"
+            "the one process-local reader revision; a retired value is rejected "
+            "by name rather than aliased to it"
         ),
     )
     parser.add_argument(
@@ -3847,18 +3713,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        plan = derive_staged_gate_plan(
-            root,
-            args.paths,
-            route=StagedGateRoute(args.gate_route),
-        )
+        plan = derive_staged_gate_plan(root, args.paths)
         _print_gate_plan(plan)
         return 0 if plan.executable else 1
     if args.paths:
         print("ERROR: --path is accepted only by gate-plan", file=sys.stderr)
-        return 1
-    if args.gate_route != StagedGateRoute.FULL_V2.value:
-        print("ERROR: --gate-route is accepted only by gate-plan", file=sys.stderr)
         return 1
     observer = _MarkdownReadObserver() if args.observer_json else None
     previous_observer = _MARKDOWN_READ_OBSERVER

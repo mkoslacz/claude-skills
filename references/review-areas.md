@@ -24,34 +24,31 @@ Before semantic review, inventory every selected source and retain one ephemeral
 decision where the project has no AI surface. The rows live only in the current run and its cost
 evidence; never persist a routing registry, cache, manifest, or vendor matrix.
 
-These rows are candidate/shadow evidence, not an admitted route. Before a prospective D2 admission
-for this exact revision, the existing full semantic route remains the default and candidate rows
-cannot replace its source or checklist coverage. A controlled shadow needs its same-commit,
-same-defect B0 receipt before the optimized run; a missing or failed shadow keeps the existing full
-semantic route. Only a valid prospective admission may switch later runs to routed coverage.
+These rows are the route. A row is mechanical evidence about one source, never a semantic verdict,
+and it never replaces the checklist coverage the cluster it names carries.
 
-### V3 mechanical route-plan candidate
+### The mechanical route plan
 
 `tools/review_route_plan.py` is the one stateless, stdout-only planner shared by extended, redo,
-and latest review candidates. A protected caller supplies the exact current `expected_head`, complete
+and latest review. A protected caller supplies the exact current `expected_head`, complete
 expected path set, per-source SHA-256, classification, and C1–C5/`FULL` assignment; the planner
-recomputes the HEAD and every regular, contained source byte. The V3 route is explicit per consumer
-(`candidate-extended-review-route-v3`, `candidate-redo-review-route-v3`, or
-`candidate-latest-review-route-v3`); omitting it keeps that consumer's existing full V2 route.
+recomputes the HEAD and every regular, contained source byte. `consumer` is `extended`, `redo`, or
+`latest`; there is no `route` key, and a plan still carrying one is refused by name rather than
+aliased to the surviving behaviour.
 
 Its canonical JSON contains only source-to-cluster routes, digests, and byte accounting. It carries
 no command, finding, clean/security, deduplication, root-cause, or lifecycle verdict. Every routed
 consumer retains the complete original bytes for all `protected_reopen` paths, and the established
 protected synthesis reopens them before it owns semantic meaning.
 
-A structural error — an omitted or duplicate source, changed digest/head, unknown route, malformed
-assignment, extra record, invalid candidate path, symlink, unreadable candidate file, or unknown
-consumer — expands every recoverable expected source to all five clusters before a worker launches.
-The protected expected-path inventory remains independently held; if that inventory is invalid,
-cannot be read completely, or the target root is unavailable, the response is non-actionable rather
-than falsely partial. An unavailable Git identity still returns the recoverable full plan, but cannot
-select a candidate route. An unknown consumer receives the non-executable `full-fallback` plan
-sentinel plus those full rows; it never invents a consumer default.
+A structural error — an omitted or duplicate source, changed digest/head, retired route key,
+malformed assignment, extra record, unsafe path, symlink, unreadable file, or unknown consumer —
+**refuses** the plan. It used to expand every recoverable expected source to all five clusters
+instead, which turned one bad row into the widest possible review and reported that as a route; a
+refusal says the inventory was not trustworthy, and expanding a source is now something only its
+own classification does. The protected expected-path inventory remains independently held; if that
+inventory is invalid, cannot be read completely, or the target root is unavailable, the response is
+non-actionable rather than falsely partial.
 A valid row classified `unknown`, `ambiguous`, or `sensitive` expands only that row to all five
 clusters; safely covered rows keep their valid narrow assignments. `FULL` is losslessly C1 through
 C5, never an omission.

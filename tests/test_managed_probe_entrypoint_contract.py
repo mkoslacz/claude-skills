@@ -2256,7 +2256,6 @@ class ManagedSpecPackingTests(unittest.TestCase):
         }
         payload: dict[str, object] = {"probes": [probe]}
         if grouped:
-            payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
             payload["evidence_plan"] = {
                 "raw_assertion_count": 4,
                 "selected_assertions": ["assert-value", "assert-other"],
@@ -2314,9 +2313,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         rows = evidence["results"]
         self.assertEqual(len(rows), 2)
         self.assertEqual([row["reset"]["count"] for row in rows], [1, 1])
-        self.assertTrue(
-            all(row["evidence"]["mode"] == "full-singleton" for row in rows)
-        )
+        self.assertTrue(all(row["evidence"]["mode"] == "singleton" for row in rows))
         self.assertTrue(all(json.loads(row["stdout"])["success"] for row in rows))
         batch = evidence["batch_evidence"]
         self.assertEqual(batch["reset_count"], 2)
@@ -2328,30 +2325,26 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertEqual((self.repository / "target.py").read_bytes(), before)
         self.assertTrue(evidence["owner_closeout"]["clean"])
 
-    def test_static_invalid_candidate_selects_singleton_before_allocation(self) -> None:
+    def test_a_static_invalid_plan_refuses_before_allocation(self) -> None:
         payload = json.loads(
             (self.repository / "legacy-a.json").read_text(encoding="utf-8")
         )
-        payload["grouping_route"] = probe_runner.CANDIDATE_GROUPED_ROUTE
         payload["evidence_plan"] = None
-        (self.repository / "candidate-invalid.json").write_text(
+        (self.repository / "plan-invalid.json").write_text(
             json.dumps(payload), encoding="utf-8"
         )
 
-        status, evidence = self._run(("candidate-invalid.json",))
+        status, evidence = self._run(("plan-invalid.json",))
 
-        self.assertEqual(status, 0, evidence)
-        self.assertTrue(evidence["allocation_attempted"])
-        selection = evidence["selections"]["candidate-invalid.json"]
-        self.assertEqual(selection["selected_route"], "full-singleton")
-        self.assertEqual(
-            selection["reason"], "candidate-plan-invalid-before-allocation"
-        )
-        row = evidence["results"][0]
-        self.assertEqual(row["expected_mode"], "full-singleton")
-        self.assertEqual(row["selection"], selection)
-        self.assertEqual(row["evidence"]["selection"], selection)
-        self.assertEqual(row["evidence"]["mode"], "full-singleton")
+        # No checkout is allocated for a plan that cannot run: the refusal is
+        # the whole result, and no singleton batch is substituted for it.
+        self.assertEqual(status, 1)
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertEqual(evidence["results"], [])
+        selection = evidence["selections"]["plan-invalid.json"]
+        self.assertEqual(selection["mode"], "refused")
+        self.assertEqual(selection["reason"], "evidence-plan-invalid-before-allocation")
+        self.assertNotIn("candidate-", selection["reason"])
 
     def test_selection_drift_refuses_before_child_or_action(self) -> None:
         """A changed source cannot swap a selected singleton for a grouped child."""
@@ -2386,30 +2379,29 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertEqual(evidence["results"], [])
         self.assertEqual(evidence["batch_evidence"]["children_started"], 0)
         self.assertEqual(evidence["batch_evidence"]["known_command_actions"], 0)
-        self.assertEqual(
-            evidence["selections"]["legacy-a.json"]["selected_route"],
-            "full-singleton",
-        )
+        self.assertEqual(evidence["selections"]["legacy-a.json"]["mode"], "singleton")
         self.assertIn("grouping selection drifted before allocation", evidence["error"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
 
-    def test_unknown_candidate_route_refuses_before_allocation(self) -> None:
-        payload = json.loads(
-            (self.repository / "legacy-a.json").read_text(encoding="utf-8")
-        )
-        payload["grouping_route"] = "group-everything"
-        (self.repository / "bad-route.json").write_text(
-            json.dumps(payload), encoding="utf-8"
-        )
+    def test_a_retired_grouping_route_key_refuses_before_allocation(self) -> None:
+        for retired in ("candidate-grouped-v3", "full-singleton", "group-everything"):
+            with self.subTest(retired=retired):
+                payload = json.loads(
+                    (self.repository / "legacy-a.json").read_text(encoding="utf-8")
+                )
+                payload["grouping_route"] = retired
+                (self.repository / "bad-route.json").write_text(
+                    json.dumps(payload), encoding="utf-8"
+                )
 
-        status, evidence = self._run(("bad-route.json",))
+                status, evidence = self._run(("bad-route.json",))
 
-        self.assertEqual(status, 1)
-        self.assertFalse(evidence["allocation_attempted"])
-        self.assertEqual(evidence["results"], [])
-        self.assertEqual(
-            evidence["selections"]["bad-route.json"]["selected_route"], "refused"
-        )
+                self.assertEqual(status, 1)
+                self.assertFalse(evidence["allocation_attempted"])
+                self.assertEqual(evidence["results"], [])
+                self.assertEqual(
+                    evidence["selections"]["bad-route.json"]["mode"], "refused"
+                )
 
     def test_child_selection_must_exactly_echo_the_preallocation_digest(self) -> None:
         spec = probe_runner.load_spec(self.repository / "grouped-success.json")
@@ -2454,12 +2446,12 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertEqual(rows[1]["returncode"], None)
         self.assertTrue(rows[1]["skipped"])
         self.assertEqual(rows[1]["reset"]["count"], 0)
-        self.assertIn("full-singleton", rows[1]["skip_reason"])
+        self.assertIn("singleton", rows[1]["skip_reason"])
         batch = evidence["batch_evidence"]
         self.assertEqual(batch["specs_started"], 1)
         self.assertEqual(batch["specs_skipped"], 1)
         self.assertTrue(batch["grouped_fail_stop"])
-        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["recommendation"], "singleton")
         self.assertFalse(batch["automatic_fallback_executed"])
         self.assertEqual((self.repository / "target.py").read_bytes(), before)
         self.assertTrue(evidence["owner_closeout"]["clean"])
@@ -2480,7 +2472,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         batch = evidence["batch_evidence"]
         self.assertEqual(batch["specs_started"], 0)
         self.assertEqual(batch["specs_skipped"], 2)
-        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["recommendation"], "singleton")
         self.assertFalse(batch["automatic_fallback_executed"])
         self.assertTrue(evidence["owner_closeout"]["clean"])
 
@@ -2504,7 +2496,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
             scratch_workspace._validated_probe_evidence(
                 json.dumps(valid),
                 child_returncode,
-                expected_mode="full-singleton",
+                expected_mode="singleton",
             ),
             valid,
         )
@@ -2516,7 +2508,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
             scratch_workspace._validated_probe_evidence(
                 json.dumps(malformed_nested),
                 child_returncode,
-                expected_mode="full-singleton",
+                expected_mode="singleton",
             )
         with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "source spec"):
             scratch_workspace._validated_probe_evidence(
@@ -2549,7 +2541,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
                 scratch_workspace._validated_probe_evidence(
                     json.dumps(malformed),
                     child_returncode,
-                    expected_mode="full-singleton",
+                    expected_mode="singleton",
                 )
 
         dropped = json.loads(json.dumps(valid))
@@ -2574,7 +2566,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         dropped["success"] = True
         with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "exactly cover"):
             scratch_workspace._validated_probe_evidence(
-                json.dumps(dropped), 0, expected_mode="full-singleton"
+                json.dumps(dropped), 0, expected_mode="singleton"
             )
 
     def test_malformed_grouped_child_evidence_fail_stops_with_unknown_actions(
@@ -2595,7 +2587,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertTrue(second["skipped"])
         batch = evidence["batch_evidence"]
         self.assertTrue(batch["grouped_fail_stop"])
-        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["recommendation"], "singleton")
         self.assertIsNone(batch["command_actions"])
         self.assertEqual(batch["known_command_actions"], 0)
         self.assertEqual(batch["children_without_validated_evidence"], 1)
@@ -2779,7 +2771,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         ).as_dict()
 
         accepted = scratch_workspace._validated_probe_evidence(
-            json.dumps(evidence), 0, expected_mode="full-singleton"
+            json.dumps(evidence), 0, expected_mode="singleton"
         )
 
         self.assertEqual(accepted["counters"]["groups_matched"], 2)
@@ -2792,7 +2784,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         batch = evidence["batch_evidence"]
         self.assertTrue(batch["grouped_fail_stop"])
         self.assertEqual(batch["specs_skipped"], 0)
-        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["recommendation"], "singleton")
         self.assertFalse(batch["automatic_fallback_executed"])
 
     def test_reset_failure_is_recorded_before_the_grouped_child_boundary(self) -> None:
@@ -2833,7 +2825,7 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertEqual(batch["reset_count"], 2)
         self.assertEqual(batch["reset_failures"], 1)
         self.assertTrue(batch["grouped_fail_stop"])
-        self.assertEqual(batch["recommendation"], "full-singleton")
+        self.assertEqual(batch["recommendation"], "singleton")
         self.assertEqual(batch["command_actions"], 2)
         self.assertEqual(batch["command_action_evidence"], "complete")
         self.assertTrue(evidence["owner_closeout"]["clean"])

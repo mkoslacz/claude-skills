@@ -681,12 +681,14 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
 
     RULES = {
         "opt-in": (
-            r"only explicit `grouping_route: candidate-grouped-v3` with a valid "
-            r"ephemeral top-level `evidence_plan` opts in"
+            r"a valid ephemeral top-level `evidence_plan` selects grouped evidence"
         ),
-        "legacy-singletons": r"legacy `Probe`s with absent routes are full-singleton",
-        "static-fallback": r"static invalid plan selects singleton before allocation",
-        "bad-route": r"unknown/malformed route refuses",
+        "singletons": r"a spec without one measures every `Probe` singly",
+        "static-refusal": (
+            r"a statically invalid plan is refused before allocation rather than "
+            r"degraded into that singleton batch"
+        ),
+        "retired-key": r"the retired `grouping_route` key is refused by name",
         "integer-sample": r"raw `A`, integer `S = ceil\(sqrt\(A\)\)`",
         "ordered-membership": (
             r"full ordered assertion IDs, exactly-once membership and disjoint "
@@ -981,7 +983,6 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
     @staticmethod
     def payload() -> dict[str, object]:
         return {
-            "grouping_route": probe_runner.CANDIDATE_GROUPED_ROUTE,
             "probes": [
                 {
                     "probe_id": "P1",
