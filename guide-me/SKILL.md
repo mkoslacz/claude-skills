@@ -100,7 +100,10 @@ Asked by: the exact producer — gate name, handover field, card ref, or the con
 Every option gets its own row, including doing nothing where that is genuinely on the table. An
 option already foreclosed by evidence is written as foreclosed **with** that evidence — a fact, not
 a recommendation. An unknown consequence is written as unknown, together with what would establish
-it; a blank cell is a defect of the block.
+it; a blank cell is a defect of the block. Every subject a block names is defined in the block, in
+the operator's vocabulary, or given as an exact path, ref or command the operator can open; a
+session-internal identifier is expanded to what it says. A cell filled with terms only its author
+can resolve is as much a defect as a blank one.
 
 ```text
 ### T-1 — the task

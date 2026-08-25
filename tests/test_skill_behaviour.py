@@ -8123,5 +8123,91 @@ class HandoverIntentPrecedenceTests(unittest.TestCase):
         )
 
 
+class TerminalBlockOperatorRoutingTests(unittest.TestCase):
+    """IMPL-10 (`operator-findings-20260825-0016-cutover-and-speed.md#OP-04`, replaying
+    `…-20260824-1901-delivery-terminal-states.md#OP-04` and
+    `…-20260824-1727-guide-me-self-containment.md#OP-01`) — a correct stop that reached
+    nobody. Seven of nine tracked ledgers recorded `BLOCKED` and none named an
+    operator-facing step, because `guide-me` was named by exactly one `SKILL.md`: its
+    own. Measured in a second repository, that cost 49 sessions and zero commits over
+    three days while the machinery was right every time. The omission survived because
+    no test ever opened the orchestrator and the walkthrough together. Pin what each
+    half *is* — never the sentence currently carrying it: the orchestrator routes a
+    terminal block to the walkthrough by path, and the walkthrough constrains the
+    block's language rather than only its shape.
+    """
+
+    def test_the_walkthrough_skill_is_not_isolated_to_its_own_file(self) -> None:
+        """The exact metric `#OP-04` measured, derived rather than counted.
+
+        A literal count would go stale the moment a second orchestrator routes here,
+        so assert the invariant: some shipped skill other than `guide-me` names it.
+        Deleting the routing sentence from `review-cycle/SKILL.md` empties that
+        difference and reddens this on its own.
+        """
+        namers = {
+            name for name, path in skill_files().items() if "guide-me" in read(path)
+        }
+        self.assertIn("guide-me", namers, "the walkthrough skill must name itself")
+        self.assertTrue(
+            namers - {"guide-me"},
+            "`guide-me` is named by exactly one SKILL.md — its own. That is the "
+            "isolation #OP-04 measured: a blocked cycle is a file, and nothing "
+            "directs the operator to open it",
+        )
+
+    def test_a_terminal_block_routes_the_operator_to_the_walkthrough(self) -> None:
+        """The routing belongs where the terminators are defined, not anywhere."""
+        text = read(skill_files()["review-cycle"])
+        termination = text.split("## Termination", 1)[1].split("## Operator gates", 1)[
+            0
+        ]
+        normalized = " ".join(termination.split())
+        for element in (
+            "guide-me/SKILL.md",
+            "in the reply",
+            "exact question",
+            "without the operator",
+            "row per option",
+            "ledger",
+        ):
+            with self.subTest(element=element):
+                self.assertIn(
+                    element,
+                    normalized,
+                    "review-cycle/SKILL.md no longer ends a terminal `BLOCKED` by "
+                    "producing the operator walkthrough — the exact question, why "
+                    "it cannot be answered without the operator, one row per option "
+                    "with its cost — and copying it into the ledger, naming the "
+                    "walkthrough skill by path",
+                )
+
+    def test_the_walkthrough_constrains_the_blocks_language(self) -> None:
+        """Read the raw bytes, which is what `#OP-01`'s own observable reads.
+
+        The recorded expected effect counts these substrings in the file as written,
+        so a reflow that splits one across a line break would leave the rule stated
+        and the observable dead — a false negative indistinguishable from a fix that
+        never landed. Asserting the raw form keeps the observable readable.
+        """
+        text = read(skill_files()["guide-me"])
+        for element in (
+            "defined in the block",
+            "exact path, ref or command",
+            "operator can open",
+            "expanded to what it says",
+        ):
+            with self.subTest(element=element):
+                self.assertIn(
+                    element,
+                    text,
+                    "guide-me/SKILL.md no longer requires every subject a block "
+                    "names to be resolvable by the operator; the template still "
+                    "constrains the block's structure and completeness, and a block "
+                    "whose every cell is filled with the author's own vocabulary "
+                    "satisfies it exactly",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

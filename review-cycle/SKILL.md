@@ -128,8 +128,7 @@ emits none. Carry the phase reference's printout and blocked ledger.
 
 **Every verification needs newer implementation evidence.** There is no verify-only shortcut for a
 `partial`, `failed`, or `blocked` card: repair the phase reference's exact selection, emit a new
-implementation report, then use `/impl-verify {guide} {newer-impl-report}`. Unselected cards record
-`not checked`; full regression, quality gates, and holistic audit remain global.
+implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
 This is selective re-measurement, not a verify-only pass. A finding no card plans, and a
 card that `failed` on a blocker, still need a new guide. Every open target IV also needs its own IV
@@ -266,7 +265,11 @@ dispatches, its stricter target-lineage and drained-queue rules, are.
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
-No terminator ends silently — a loop that stops without a report has lost its only artifact.
+No terminator ends silently — a loop that stops without a report has lost its only artifact. A
+terminal `BLOCKED` also ends the driven turn by **producing the `guide-me` walkthrough in the
+reply**: the exact question, why it cannot be answered without the operator, and one row per option
+with what it costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path. Restating the
+block is not ending the turn — the operator is the blocker and nothing else tells him.
 
 ## Operator gates — the loop stops and asks; it never decides
 
