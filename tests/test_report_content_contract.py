@@ -957,6 +957,134 @@ def rows_naming_no_model(rows: list[str]) -> list[str]:
     return [row for row in rows_resolving_a_tier(rows) if not names_a_model(row)]
 
 
+# --- the executable readings for the post-rule subject observable ---------------------
+#
+# EFF-01 (`…-0957-delivery-authoring-waste-20260825-1418.md`): the expected effect
+# recorded `tracked_report_corpus(TIER_RULE_COMMIT)` — the **ungated** corpus — as its
+# `Read how`, while its `Observable` named "the post-rule subjects one rule asserts
+# over". Those are two different sets by construction: `IMPL-05` of the previous round
+# added the gate *on top of* the ungated corpus and deliberately left that corpus
+# intact, because the two floors read it. Run verbatim the row therefore reported a
+# regression that did not happen — the ungated counts rose from 837/176 to 842/178 with
+# the corpus, while the delivered effect was 176 asserted subjects falling to 2.
+#
+# The repair is two readings, never one. The gated reading is the effect; the ungated
+# counts and both floor values are the parser-drift alarm the sweep exists for, and the
+# recommendation is explicit that they must stay visible. A single number that hid the
+# floors would be a worse artifact than the defective row it replaces, so they are
+# separate functions with separate published commands and a test that keeps them apart.
+# `…-delivery-authoring-waste.md#OP-03` and its row are untouched.
+POST_RULE_GATED_READING_COMMAND = (
+    "python3 -c \"import sys; sys.path.insert(0, '.'); from "
+    "tests.test_report_content_contract import post_rule_gated_reading; "
+    'print(post_rule_gated_reading())"'
+)
+POST_RULE_FLOOR_READING_COMMAND = (
+    "python3 -c \"import sys; sys.path.insert(0, '.'); from "
+    "tests.test_report_content_contract import post_rule_floor_reading; "
+    'print(post_rule_floor_reading())"'
+)
+
+
+@dataclass(frozen=True)
+class TierFieldCorpus:
+    """Carriers of the `Reasoning tier applied` field, with the corpus they came from.
+
+    `post_reports` and `pre_reports` are the sizes of the *unfiltered* role corpus on
+    each side. They are what distinguishes "the inventory went dark" from "no report
+    carries the field any more" — two failures with two different repairs that read
+    identically without them.
+    """
+
+    post: list[tuple[str, list[str]]]
+    pre: list[tuple[str, list[str]]]
+    post_reports: int
+    pre_reports: int
+
+
+def tier_field_reports(*, root: Path = ROOT) -> TierFieldCorpus | None:
+    """Post-rule and pre-rule `Reasoning tier applied` carriers as `(path, rows)`.
+
+    ``None`` when the corpus or the boundary cannot be derived. One derivation, shared
+    by the sweep and by both readings below, so a reading can never drift into
+    describing a subject set the assertion does not use — which is the whole of
+    `EFF-01`.
+    """
+    corpus = tracked_report_corpus(TIER_RULE_COMMIT, root=root)
+    if corpus is None:
+        return None
+    post: list[tuple[str, list[str]]] = []
+    pre: list[tuple[str, list[str]]] = []
+    for source, target in zip(corpus, (post, pre), strict=True):
+        for record, text in source:
+            block = tier_field_block(text)
+            if block is not None:
+                target.append((record, tier_rows(block)))
+    return TierFieldCorpus(post, pre, len(corpus[0]), len(corpus[1]))
+
+
+def post_rule_gated_reading(*, root: Path = ROOT) -> str:
+    """`N of M` — subjects the sweep still asserts per subject, and the boundary.
+
+    Composed exactly as the live assertion composes it,
+    `narrow_to_unsettled(post, settled_report_paths())`, so the reading cannot report a
+    set the rule does not use. It names the boundary because the number is meaningless
+    without it: a round that changes the rule module has no boundary at all and asserts
+    over everything, which is a full sweep rather than a regression.
+
+    Run it with `POST_RULE_GATED_READING_COMMAND`. Read
+    `post_rule_floor_reading()` beside it, never instead of it.
+    """
+    reports = tier_field_reports(root=root)
+    if reports is None:
+        return (
+            "unavailable: no Git work tree, or "
+            f"{TIER_RULE_COMMIT} does not resolve here"
+        )
+    post = reports.post
+    boundary = rule_module_boundary(root=root)
+    unsettled = narrow_to_unsettled(post, settled_report_paths(root=root))
+    where = (
+        f"boundary {boundary[:7]}"
+        if boundary is not None
+        else "no boundary — the rule module differs from HEAD, so the full sweep is "
+        "in force"
+    )
+    return (
+        f"{len(unsettled)} of {len(post)} post-rule field carrier(s) are asserted per "
+        f"subject ({where})"
+    )
+
+
+def post_rule_floor_reading(*, root: Path = ROOT) -> str:
+    """The ungated corpus counts and both floors — the parser-drift alarm, separately.
+
+    Reported apart from the gated reading on purpose: the gated set shrinks to what one
+    round added, so a floor moved onto it would be trivially satisfiable, and a reading
+    that collapsed the two into one number would hide exactly the value that fires when
+    a parser stops matching.
+
+    Run it with `POST_RULE_FLOOR_READING_COMMAND`.
+    """
+    reports = tier_field_reports(root=root)
+    if reports is None:
+        return (
+            "unavailable: no Git work tree, or "
+            f"{TIER_RULE_COMMIT} does not resolve here"
+        )
+    post = reports.post
+    rows = sum(len(rows_resolving_a_tier(carried)) for _record, carried in post)
+
+    def against(measured: int, floor: int) -> str:
+        return f"floor {floor}: {'holds' if measured >= floor else 'BREACHED'}"
+
+    return (
+        f"ungated post-rule corpus: {reports.post_reports} report(s), {len(post)} "
+        f"field carrier(s) ({against(len(post), POST_RULE_REPORT_FLOOR)}), {rows} "
+        f"resolving tier row(s) ({against(rows, POST_RULE_TIER_ROW_FLOOR)})"
+    )
+
+
 class VendorModelMatcherTests(unittest.TestCase):
     """LCR-07: model evidence and planner neutrality share one token-safe matcher."""
 
@@ -1047,21 +1175,18 @@ class NamedModelInReportsTests(unittest.TestCase):
     def reports(
         self,
     ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
-        """Post-rule and pre-rule reports, each as `(path, rows)`."""
-        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
-        if corpus is None:
+        """Post-rule and pre-rule reports, each as `(path, rows)`.
+
+        The derivation itself is `tier_field_reports`, shared with the two published
+        readings so neither can describe a set this sweep does not assert over.
+        """
+        reports = tier_field_reports()
+        if reports is None:
             self.skipTest(
                 f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve here; "
                 "the pre-rule boundary cannot be derived"
             )
-        post: list[tuple[str, list[str]]] = []
-        pre: list[tuple[str, list[str]]] = []
-        for source, target in zip(corpus, (post, pre), strict=True):
-            for record, text in source:
-                block = tier_field_block(text)
-                if block is not None:
-                    target.append((record, tier_rows(block)))
-        return post, pre
+        return reports.post, reports.pre
 
     def test_every_post_rule_report_names_the_model_its_tier_resolved_to(self) -> None:
         post, _ = self.reports()
@@ -1763,6 +1888,155 @@ class SettledSubjectGateTests(unittest.TestCase):
                     )
         finally:
             globals()["settled_report_paths"] = original_gate
+
+
+class PostRuleSubjectReadingTests(unittest.TestCase):
+    """`IMPL-04`: the two readings re-emitted for `…-1418.md#EFF-01`, run as published.
+
+    The gated reading is the effect; the floor reading is the parser-drift alarm. The
+    tests below keep them two values, tie each to the derivation the live assertion
+    uses, and drive the pair to the extreme the recorded row could not distinguish — a
+    gate that has settled every subject, with a parser that has stopped matching.
+    """
+
+    def readings(self) -> TierFieldCorpus:
+        reports = tier_field_reports()
+        if reports is None:
+            self.skipTest("the Git report corpus is unavailable")
+        return reports
+
+    def test_the_gated_reading_reports_the_set_the_assertion_narrows_to(self) -> None:
+        reports = self.readings()
+        unsettled = narrow_to_unsettled(reports.post, settled_report_paths())
+        self.assertTrue(
+            post_rule_gated_reading().startswith(
+                f"{len(unsettled)} of {len(reports.post)} post-rule field carrier(s)"
+            ),
+            f"the gated reading is {post_rule_gated_reading()!r}, which is not the "
+            f"{len(unsettled)} subject(s) the sweep asserts over",
+        )
+
+    def test_the_floor_reading_reports_the_ungated_counts_and_both_floors(self) -> None:
+        reports = self.readings()
+        rows = sum(len(rows_resolving_a_tier(carried)) for _r, carried in reports.post)
+        reading = post_rule_floor_reading()
+        for value in (
+            f"{reports.post_reports} report(s)",
+            f"{len(reports.post)} field carrier(s)",
+            f"{rows} resolving tier row(s)",
+            f"floor {POST_RULE_REPORT_FLOOR}",
+            f"floor {POST_RULE_TIER_ROW_FLOOR}",
+        ):
+            with self.subTest(value=value):
+                self.assertIn(value, reading)
+
+    def test_the_two_readings_are_two_values_and_are_never_collapsed(self) -> None:
+        """The recommendation's explicit condition: the floors stay visible.
+
+        A single number reporting the gated count alone would hide the alarm, and a
+        single number reporting the ungated one is the defect `EFF-01` measured. So the
+        gated reading states no floor, the floor reading states both, and the gated
+        subject set is a subset of the ungated one.
+        """
+        reports = self.readings()
+        gated = post_rule_gated_reading()
+        floors = post_rule_floor_reading()
+        self.assertNotEqual(gated, floors)
+        self.assertNotIn("floor", gated)
+        self.assertIn(f"floor {POST_RULE_REPORT_FLOOR}", floors)
+        self.assertIn(f"floor {POST_RULE_TIER_ROW_FLOOR}", floors)
+        self.assertLessEqual(
+            len(narrow_to_unsettled(reports.post, settled_report_paths())),
+            len(reports.post),
+        )
+
+    def test_a_blinded_parser_still_breaches_a_floor_with_every_subject_gated(
+        self,
+    ) -> None:
+        """The gated reading falling to zero must not silence the alarm beside it.
+
+        `SettledSubjectGateTests` proves this for the sweep; this proves it for the
+        published readings, which is where a future `outcome-review` will look. The gate
+        is forced to its extreme — every post-rule subject settled — and then each
+        parser is blinded in turn: the gated reading reports `0 of N`, and the floor
+        reading beside it reports `BREACHED` regardless.
+        """
+        reports = self.readings()
+        everything = frozenset(record for record, _rows in reports.post)
+        blinded = re.compile(r"(?!)")
+        blinded_with_indent = re.compile(r"()(?!)")
+        cases = {
+            "field parser blinded": (
+                {"TIER_FIELD_BULLET": blinded_with_indent},
+                f"floor {POST_RULE_REPORT_FLOOR}: BREACHED",
+            ),
+            "resolution predicates blinded": (
+                {
+                    "TIER_NAME_RESOLVED": blinded,
+                    "WORKSTREAM_TIER_RESOLVED": blinded,
+                    "COORDINATE_BOUND_TO_VALUE": blinded,
+                    "COORDINATE_IDENTIFIED": blinded,
+                },
+                f"floor {POST_RULE_TIER_ROW_FLOOR}: BREACHED",
+            ),
+        }
+        original_gate = settled_report_paths
+        globals()["settled_report_paths"] = lambda **_kwargs: everything
+        try:
+            self.assertTrue(post_rule_gated_reading().startswith("0 of "))
+            for label, (mutation, expected) in cases.items():
+                with self.subTest(mutation=label):
+                    restore = {name: globals()[name] for name in mutation}
+                    globals().update(mutation)
+                    try:
+                        floors = post_rule_floor_reading()
+                        gated = post_rule_gated_reading()
+                    finally:
+                        globals().update(restore)
+                    self.assertIn(expected, floors)
+                    self.assertTrue(
+                        gated.startswith("0 of "),
+                        f"{label}: the gated reading was {gated!r}, so the extreme "
+                        "this case is measured at was never reached",
+                    )
+        finally:
+            globals()["settled_report_paths"] = original_gate
+
+    def test_an_underivable_corpus_reads_unavailable_and_never_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for reading in (
+                post_rule_gated_reading(root=root),
+                post_rule_floor_reading(root=root),
+            ):
+                with self.subTest(reading=reading):
+                    self.assertTrue(reading.startswith("unavailable"))
+
+    def test_both_documented_commands_print_what_their_readings_return(self) -> None:
+        published = {
+            POST_RULE_GATED_READING_COMMAND: post_rule_gated_reading,
+            POST_RULE_FLOOR_READING_COMMAND: post_rule_floor_reading,
+        }
+        for command, reading in published.items():
+            with self.subTest(command=command):
+                argv = shlex.split(command)
+                self.assertEqual(argv[0], "python3")
+                # The published spelling names `python3`; the run uses this
+                # interpreter, so the assertion is about the command rather than about
+                # which Python some PATH resolves.
+                completed = subprocess.run(
+                    [sys.executable, *argv[1:]],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    completed.returncode,
+                    0,
+                    f"the documented command failed: {completed.stderr}",
+                )
+                self.assertEqual(completed.stdout.strip(), reading())
 
 
 # --- confirmation-style measurement evidence ------------------------------------------
