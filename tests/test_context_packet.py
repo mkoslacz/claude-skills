@@ -375,6 +375,35 @@ class LosslessContextPacketTests(unittest.TestCase):
         for decision in (invalid_sha, missing_commit, subdirectory, not_repository):
             self.assertEqual(decision["decision"], "blocked")
 
+    def test_repository_and_commit_validate_in_one_positional_rev_parse(self) -> None:
+        """One `rev-parse` answers all three questions, and order is the contract.
+
+        `git rev-parse` reports one line per argument in argv order, so
+        `--show-toplevel` has to stay first for the unpacking to hold.  A reply that
+        is not three lines refuses rather than raising an unpacking error.
+        """
+
+        calls: list[tuple[str, ...]] = []
+        real_git = context_packet._git
+
+        def recording_git(root: Path, *argv: str) -> bytes:
+            calls.append(argv)
+            return real_git(root, *argv)
+
+        with patch.object(context_packet, "_git", recording_git):
+            context_packet._validate_repository_and_commit(self.root, self.commit)
+        self.assertEqual(
+            calls,
+            [("rev-parse", "--show-toplevel", f"{self.commit}^{{commit}}", "HEAD")],
+        )
+
+        with (
+            patch.object(context_packet, "_git", lambda *_args: b"only\ntwo\n"),
+            self.assertRaises(context_packet.PacketRefused) as refusal,
+        ):
+            context_packet._validate_repository_and_commit(self.root, self.commit)
+        self.assertIn("did not report three revisions: 2", str(refusal.exception))
+
     def test_unsupported_identity_retains_its_safe_original_path(self) -> None:
         decision = context_packet.build_or_refuse(
             self.root, self.commit, ["docs/audits/source.md#BAD-01"]

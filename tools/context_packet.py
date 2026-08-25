@@ -174,14 +174,29 @@ def _validate_repository_and_commit(root: Path, commit: str) -> Path:
     root = root.resolve()
     if not FULL_SHA.fullmatch(commit):
         _refuse("commit must be an exact lowercase 40-character SHA", blocking=True)
-    top = Path(_git(root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+    # One `rev-parse` answers all three questions this function asks.  Its output is
+    # strictly positional — one line per argument, in argv order — so `--show-toplevel`
+    # must stay first for the unpacking below to hold.  A commit that does not exist or
+    # does not peel to a commit exits non-zero, so `_git`'s blocking refusal still fires
+    # and the separate `cat-file -e` existence probe this replaced was redundant.
+    reported = (
+        _git(root, "rev-parse", "--show-toplevel", f"{commit}^{{commit}}", "HEAD")
+        .decode()
+        .splitlines()
+    )
+    if len(reported) != 3:
+        _refuse(
+            f"git rev-parse did not report three revisions: {len(reported)}",
+            blocking=True,
+        )
+    top_line, resolved_line, head_line = reported
+    top = Path(top_line.strip()).resolve()
     if top != root:
         _refuse(f"root must be the repository top level: {top}", blocking=True)
-    _git(root, "cat-file", "-e", f"{commit}^{{commit}}")
-    resolved = _git(root, "rev-parse", f"{commit}^{{commit}}").decode().strip()
+    resolved = resolved_line.strip()
     if resolved != commit:
         _refuse(f"commit did not resolve byte-exactly: {commit}", blocking=True)
-    head = _git(root, "rev-parse", "HEAD").decode().strip()
+    head = head_line.strip()
     if head != commit:
         _refuse(
             f"consumer checkout HEAD {head} is not the expected base {commit}",
