@@ -23,7 +23,9 @@ import html
 import json
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tempfile
 import unicodedata
 import unittest
@@ -10161,6 +10163,68 @@ def cost_vector_defect(field: str) -> str | None:
     )
 
 
+# --- the executable reading for the prompt/context observable -------------------------
+#
+# EFF-03 (`…-0016-cutover-and-speed-20260825-1400.md`): the expected effect recorded a
+# **case-sensitive whole-file substring sweep** for `prompt/context byte` as its `Read
+# how`. Run verbatim against the delivered tree it reported four of five post-boundary
+# reports omitting a number none of them omits — the label ships as `**Prompt/context
+# bytes**` — and a whole-file sweep additionally counts every report that merely
+# *quotes* the string in a `## Findings` cell, which is how that census drifted from
+# `15 of 15` to `15 of 16` by self-contamination.
+#
+# The predicate this module already ships gets all three right: it is case-insensitive,
+# it reads the `Cost vector` field bullet rather than the whole file, and it requires a
+# number carrying a byte unit after the dimension. The corrected observable is therefore
+# not a new recipe — it is that predicate, given one durable executable spelling here so
+# a later `outcome-review` reads it instead of re-deriving a substring sweep. The closed
+# finding and its expected-effect row are untouched: this is a re-emission beside them,
+# never an edit of them.
+COST_VECTOR_READING_COMMAND = (
+    "python3 -c \"import sys; sys.path.insert(0, '.'); from "
+    "tests.test_report_content_contract import cost_vector_reading; "
+    'print(cost_vector_reading())"'
+)
+
+
+def cost_vector_reading(*, root: Path = ROOT) -> str:
+    """`N of M` — post-boundary `Cost vector` carriers stating no byte number.
+
+    `M` counts **carriers**, not files: a report that only quotes the dimension carries
+    no field bullet and is not a subject, which is the self-contamination the recorded
+    substring sweep could not avoid. An underivable corpus reports `unavailable` and
+    never a zero — "nothing was counted" and "nothing was defective" are the two states
+    this reading exists to keep apart, and the recorded recipe conflated them.
+
+    Run it with `COST_VECTOR_READING_COMMAND`.
+    """
+    corpus = tracked_report_corpus(
+        COST_VECTOR_RULE_COMMIT,
+        prefix="docs/",
+        role=COST_REPORT_ROLE_NAME,
+        subtree="docs",
+        root=root,
+    )
+    if corpus is None:
+        return (
+            "unavailable: no Git work tree, or "
+            f"{COST_VECTOR_RULE_COMMIT} does not resolve here"
+        )
+    carriers: list[tuple[str, str]] = []
+    for record, text in corpus[0]:
+        if record.startswith(D2_FIXTURE_PREFIX):
+            continue
+        field = cost_vector_field(text)
+        if field is not None:
+            carriers.append((record, field))
+    defective = [record for record, field in carriers if cost_vector_defect(field)]
+    named = f": {', '.join(defective)}" if defective else ""
+    return (
+        f"{len(defective)} of {len(carriers)} post-boundary `Cost vector` carrier(s) "
+        f"state no prompt/context byte number{named}"
+    )
+
+
 class CostVectorStatesItsNumberTests(unittest.TestCase):
     """`IMPL-11`: the `Cost vector` rule, enforced against what a report says.
 
@@ -10423,6 +10487,16 @@ class CostVectorPredicateTests(unittest.TestCase):
         self.assertIn("149,190 B", field)
         self.assertIsNone(cost_vector_defect(field))
 
+    def test_the_dimension_is_matched_whatever_its_case_or_number(self) -> None:
+        # The recorded `Read how` swept case-sensitively for `prompt/context byte`,
+        # while every delivered report writes `Prompt/context bytes`. Both spellings
+        # are the same dimension, and the reading has to say so.
+        for label in ("Prompt/context bytes", "prompt/context byte"):
+            with self.subTest(label=label):
+                field = self.field(f"wall clock 61 s. {label}: `delivery` 149,190 B.")
+                assert field is not None
+                self.assertIsNone(cost_vector_defect(field))
+
     def test_a_report_only_quoting_the_field_in_a_table_carries_no_field(self) -> None:
         # The finding report and this package's guide both do exactly this. A whole-file
         # substring sweep counts them as carriers; reading the bullet does not.
@@ -10435,6 +10509,56 @@ class CostVectorPredicateTests(unittest.TestCase):
                 "| OP-05 | The **Cost vector:** row omits `prompt/context byte`. |\n"
             )
         )
+
+
+class CostVectorReadingTests(unittest.TestCase):
+    """`IMPL-03`: the reading re-emitted for `…-1400.md#EFF-03`, run as published.
+
+    The predicate's own three demonstrations live in `CostVectorPredicateTests` above —
+    the capitalised and lower-case labels both pass, a report that only quotes the
+    dimension in a table carries no field at all, and a bullet naming the dimension
+    without a number is a defect. What is left to this class is the published spelling:
+    that the documented command runs verbatim and that what it prints is what the
+    function returns, because a recipe nobody executes is exactly the defect `EFF-03`
+    measured.
+    """
+
+    def test_the_reading_finds_no_defective_carrier_on_the_current_tree(self) -> None:
+        reading = cost_vector_reading()
+        if reading.startswith("unavailable"):
+            self.skipTest(reading)
+        # `0 of 0` would be the recorded recipe's failure wearing new clothes, so the
+        # denominator is asserted non-zero rather than merely present.
+        self.assertRegex(reading, r"^0 of [1-9]\d* post-boundary ")
+
+    def test_an_underivable_corpus_reads_unavailable_and_never_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            reading = cost_vector_reading(root=Path(raw))
+        self.assertTrue(
+            reading.startswith("unavailable"),
+            f"a tree with no corpus at all reported {reading!r} as a measurement",
+        )
+
+    def test_the_documented_command_prints_exactly_what_the_reading_returns(
+        self,
+    ) -> None:
+        argv = shlex.split(COST_VECTOR_READING_COMMAND)
+        self.assertEqual(argv[0], "python3")
+        # The published spelling names `python3`; the run uses this interpreter, so the
+        # assertion is about the command and not about which Python a PATH resolves.
+        completed = subprocess.run(
+            [sys.executable, *argv[1:]],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the documented command failed: {completed.stderr}",
+        )
+        self.assertEqual(completed.stdout.strip(), cost_vector_reading())
 
 
 if __name__ == "__main__":
