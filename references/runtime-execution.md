@@ -55,7 +55,8 @@ same-run overhead: its total includes its own dynamic cost plus every candidate-
 overhead. Coordination is derived from local launches and actions, never typed as a convenient manual
 zero. A default needs one controlled shadow per unchanged revision; repeat only after revision
 change/operator decision. Post-result primary-metric/noise/tolerance selection refuses; changing the
-semantic adapter after the result refuses too. A failed pilot/shadow keeps full route.
+semantic adapter after the result refuses too. A failed pilot/shadow keeps full route; one declared
+and never run records `failed` — dormant by design, no candidate declared today.
 
 The B1/B2 observations made before a durable B0 receipt are historical and inadmissible for
 cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` observations remain
@@ -210,21 +211,22 @@ Inspect what this session actually exposes, in this order:
    **workspace-isolation** parameter, a **per-agent model** selector, and a **per-agent
    reasoning-effort** selector, plus the values each accepts right now. The choice of call is itself
    a tier-resolution lever: the weaker call silently drops a coordinate from every tier in the
-   guide execution wave, and a finer one may charge for the control it adds — an explicit user opt-in, a different
-   execution model, a different failure mode — a cost to state and weigh, never to avoid silently.
+   guide execution wave, and a finer one may charge for the control it adds — an explicit user
+   opt-in, a different execution model or failure mode — a cost to state and weigh, never to avoid
+   silently.
    Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
    `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
-   orchestration, gated on an explicit user opt-in to multi-agent orchestration. Verify both against
-   the live session, not against this sentence; parameter sets change without notice. One call is
-   the common case and answers all of this in a line.
+   orchestration, gated on an explicit user opt-in to multi-agent orchestration. Verify both
+   against the live session, not this sentence; parameter sets change without notice. One call is
+   the common case and answers this in a line.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
    and `AGENTS.md`, so their presence proves nothing about who is running.
 
 If detection stays ambiguous after (1), **ask the user one question** and record the answer in the
-implementation report. Never guess a capability — a wrong guess is discovered only after agents have
-already written to the wrong place.
+implementation report. Never guess a capability — a wrong guess is discovered only after agents
+have written to the wrong place.
 
 ## Step 2 — map the reasoning tier
 
@@ -258,8 +260,8 @@ Rules:
   used to implement the card, and never at `economy`.
 - A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
   Step 4). A bundle a plan knowingly kept and said so runs at the strongest tier among its cards —
-  the `max()` a bare tier range hides — and the implementation report names the cards that were
-  uplifted and the guide-execution-wave boundary the split would have cost. This is the only home of that rule;
+  the `max()` a bare tier range hides — and the implementation report names the uplifted cards and
+  the guide-execution-wave boundary the split would have cost. This is the only home of that rule;
   planner and executor cite it.
 - A mixed-start-profile agent is the same plan defect: one agent resolves to one tier/profile
   combination. Default and `promoted` standard cards are distinct pairs. With per-agent model and
@@ -303,7 +305,9 @@ Rules:
   When it cannot, name which cards resolve off-table and to what — running off-table is an outcome
   the orchestrator states, not a failure that stops the guide execution wave.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
-  recorded in the implementation report. A missing tier never fails the guide execution wave.
+  recorded in the implementation report. A missing tier never fails the guide execution wave. This
+  clause governs implementation-wave tier mapping; the `BLOCKED` clause governs protected
+  verdict admission.
 - **A card that fails is re-attempted one calibrated rung up, once.** `economy` advances to
   `standard/default`; `standard/default` uses a same-tier promoted rung when the advisory declares
   one, otherwise `high`; `standard/promoted` advances to `high`; and `high` uses its within-row
@@ -317,14 +321,14 @@ Rules:
   this repository cannot verify.
 
 Capability requirements work the same way. `**Requires:** isolated workspace` means the card's files
-would otherwise be written by two agents at once; if the runtime cannot provide isolation, satisfy the
-requirement with the shared-directory path below or move the card into its own guide execution wave — do not ignore it.
+would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the
+shared-directory path below or move the card into its own guide execution wave — do not ignore it.
 
 ## Advisory calibration (measured 2026-08-03; Codex route amended 2026-08-15)
 
 The mapping rules above stay model-name-free; this table is the one deliberate exception — dated
 advisory calibration for the two families this toolkit runs on today. The runtime's enumerated
-values always win: consult the table only after Step 2 has listed what the session actually
+values always win: consult the table only after Step 2 has listed what the session
 accepts, pick the strongest available match, and record any degradation in the implementation
 report (the existing rule). Revisit the table when either vendor ships a new family.
 
@@ -340,21 +344,21 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 - The active Codex collaboration API on 2026-08-15 exposed Luna through `max` and Terra/Sol through
   `ultra`. Enumerate again before launch: operator shorthand such as “ultra” means the strongest
   accepted profile, not permission to send a literal value the selected model rejects. Record the
-  actual effort token used.
-- A runtime exposing neither family follows the generic rule unchanged: strongest available option,
+  effort token used.
+- A runtime exposing neither family follows the generic rule: strongest available option,
   degradation recorded.
 - **Within a row, the first-listed combination is the default unless an ordered promoted rung is
   shown.** Pick another alternative only for a named reason and record it with the resolved
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
   rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
-  call already at the strongest accepted effort is the top and has no retry rung. The only other route to either high-row
-  alternative is a card that is genuinely architectural or structurally unusual, or that carries
-  complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle contract is the
-  worked example; being important, being depended on, or verifying someone else's work is not. A
-  reason that matches most of a guide execution wave's cards is evidence the reason is too loose,
-  not that the guide execution wave is hard: record that and re-measure the wording. No named
-  reason or profile → first-listed.
+  call already at the strongest accepted effort is the top and has no retry rung. The only other
+  route to either high-row alternative is a card genuinely architectural or structurally unusual,
+  or carrying complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle
+  contract is the worked example; being important, depended on, or verifying someone else's work
+  is not. A reason matching most of a guide execution wave's cards is evidence the reason is too
+  loose, not that the wave is hard: record it and re-measure the wording. No named reason or
+  profile → first-listed.
 - **A launch call with a model selector but no effort selector** collapses each combination to its
   model. Step 2 governs the effort half; the default/profile/failure ladder still selects the model,
   and the missing effort is reported rather than silently repaired.
@@ -378,15 +382,15 @@ the dispatch brief.
 
 A launched agent inherits none of the orchestrator's environment knowledge. Its brief carries how
 to resolve the required toolchain on `PATH`, each mandated gate's measured wall clock, and any
-explicit command bound needed above the harness default; otherwise the agent re-derives those facts
+explicit command bound needed above the harness default; otherwise the agent re-derives them
 before running a gate. A bound-kill is not a gate failure.
 
 ## Isolated workspace
 
 Each agent gets its own checkout, so agents may share file scope. That worktree is provisioned from
 a possibly stale ref — measured at 30 of 54 agents in one session — so reading its own HEAD and
-performing the clean-ancestor fast-forward is the normal first step, not an exception. The worktree
-does not exist before launch, so it has no pre-launch workspace check.
+performing the clean-ancestor fast-forward is the normal first step, not an exception. It does not
+exist before launch, so it has no pre-launch workspace check.
 
 Every agent prompt must carry the `## Mandatory HEAD precondition` block below and this isolated
 setup/commit rule:
@@ -401,7 +405,7 @@ setup/commit rule:
 > 1. `git status` — the tree must be clean; if a hook rejected the commit, fix and retry.
 > 2. `git rev-parse HEAD` — note the hash.
 > 3. `git tag impl-save/{workstream-letter} HEAD` — worktree cleanup deletes branches but not tags,
->    so this is what keeps the commit reachable.
+>    so this keeps the commit reachable.
 > 4. Report the hash under `Commit:`. Never report a hash while `git status` is dirty.
 
 On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
@@ -410,38 +414,37 @@ declare loss/reimplement.
 
 Merge with `git cherry-pick impl-save/A` (or hash); resolve conflicts in card scope before the next
 merge. After the wave run the full suite, commit `chore: merge guide-execution-wave {N} [{card IDs}]`,
-then delete tags. Before the next wave, sweep leftover tags: confirm each is merged or superseded,
-then delete it. Report loss promptly with agent, workstream, cards, recovery, and wasted duration.
+then delete tags. Before the next wave sweep leftover tags: confirm each is merged or superseded,
+then delete. Report loss with agent, workstream, cards, recovery, and wasted duration.
 
 Never wait for the merge phase. The wave commit remains mandatory before the next guide execution wave starts.
 
 ## Shared working directory
 
 The safe path for a runtime without isolation. It is **first-class, not degraded**: it front-loads
-the same file-ownership discipline that makes an isolated guide execution wave mergeable at all.
+the file-ownership discipline that makes an isolated guide execution wave mergeable at all.
 
 1. **Declare disjoint ownership before launch.** Every agent receives an explicit list of the files
    it owns. No path appears in two lists — checked by `tools/launch_preconditions.py`. Cards whose
-   scopes cannot be split go to the same agent or to different guide execution waves.
+   scopes cannot be split go to one agent or to different guide execution waves.
 2. **Ownership is a hard boundary.** Each agent prompt states its list and forbids creating or
-   modifying anything outside it, including tests and docs it would otherwise be tempted to fix.
+   modifying anything outside it, including tests and docs it is tempted to fix.
 3. **Shared files stay with the orchestrator** — `version.txt`, `CHANGELOG.md`, `CLAUDE.md`,
    `AGENTS.md`, and anything else no single card owns.
 4. **Agents do not commit, stash, checkout, branch, or reset.** They edit their own files, run only
-   the checks scoped to their own work, and report.
+   the checks scoped to their work, and report.
 5. **The orchestrator integrates serially** in a stated order, running the gates between
    integrations, and makes every commit.
 
 ## Single-agent sequential fallback
 
 A runtime with no agent API still executes the guide: one agent takes the workstreams in dependency
-order, one card at a time. The implementation report must say the guide execution wave ran sequentially, so a later
-reviewer does not read the absent parallelism as lost work.
+order, one card at a time. The implementation report must say the guide execution wave ran
+sequentially, so a reviewer does not later read the absent parallelism as lost work.
 
 It covers **implementation waves only**. It never covers `/impl-verify`, `/outcome-review`, or
-`/redo-code-review`: each of those is an independent measurement executed by a launched
-no-history agent, and where the runtime exposes no such executor the run ends `BLOCKED` rather
-than measuring inline.
+`/redo-code-review`: each is an independent measurement executed by a launched no-history agent;
+where the runtime exposes no such executor the run ends `BLOCKED` rather than measuring inline.
 
 ## Mandatory HEAD precondition
 

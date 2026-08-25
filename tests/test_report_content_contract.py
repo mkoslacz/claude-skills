@@ -754,17 +754,23 @@ def assert_finding_identified_uniquely(
     return text
 
 
-def tier_field_block(text: str) -> list[str] | None:
-    """The whole `Reasoning tier applied` field, or None when the report carries none.
+def field_bullet_block(text: str, opener_pattern: re.Pattern[str]) -> list[str] | None:
+    """The whole report-metadata field `opener_pattern` opens, or None when absent.
 
-    Read as a block because the field *is* one: both delivery templates ask for a nested
-    bullet list and one row per workstream is normal, so a line-at-a-time read sees only
-    the lead-in. The block ends at the first non-blank line indented no further than the
-    field's own bullet — the next sibling field, or the next heading.
+    Read as a block because such a field *is* one: the delivery templates ask for a
+    nested bullet list and one row per workstream is normal, so a line-at-a-time read
+    sees only the lead-in. The block ends at the first non-blank line indented no
+    further than the field's own bullet — the next sibling field, or the next heading.
+
+    Parameterized rather than copied. `IMPL-11` needed the identical block read for the
+    `Cost vector` field, and a duplicate parser is the root-cause class the worker
+    protocol's Step 1 names first: the two copies would drift, and the field-shape bug
+    fixed in one would survive in the other. `opener_pattern` must capture the bullet's
+    indent as group 1.
     """
     lines = text.splitlines()
     for start, line in enumerate(lines):
-        opener = TIER_FIELD_BULLET.match(line)
+        opener = opener_pattern.match(line)
         if opener is None:
             continue
         indent = len(opener.group(1))
@@ -778,6 +784,11 @@ def tier_field_block(text: str) -> list[str] | None:
                 break
         return lines[start:end]
     return None
+
+
+def tier_field_block(text: str) -> list[str] | None:
+    """The whole `Reasoning tier applied` field, or None when the report carries none."""
+    return field_bullet_block(text, TIER_FIELD_BULLET)
 
 
 def tier_rows(block: list[str]) -> list[str]:
@@ -9699,6 +9710,395 @@ class RoutingEvidenceContractTests(unittest.TestCase):
                 self.assertIn(
                     f"{skill} report metadata omits **Routing receipt:**", defects
                 )
+
+
+# `IMPL-11` (`…-impl-guide-20260825-0026.md#IMPL-11`, sources
+# `…-20260825-0016-cutover-and-speed.md#OP-05`,
+# `…-20260824-1901-delivery-terminal-states.md#OP-02` and `#OP-03`): the one
+# operator-facing cost field is mandatory, was checked, and was empty in every artifact
+# carrying it. `routing_evidence_contract_defects` above opens the four `SKILL.md`
+# templates that *define* the row and never a report that carries one, so it passed
+# while every real field omitted the prompt/context dimension entirely. The measured
+# consequence: the round's first implementation report named, by exact path, the fixture
+# in which a 74,513 → 104,490 B regression had been committed twenty minutes earlier,
+# and declined to read it. This is the shape CLAUDE.md already records — a rule about
+# what a *report* says needs an assertion that opens a report — and the template check
+# is deliberately kept rather than replaced: it enforces a different rule (that the
+# templates define the field), and deleting it would trade one gap for another.
+#
+# The subject set is derived, never listed:
+#
+#   inventory   `tracked_report_corpus` docs-wide, because the specification's
+#               acceptance names three roles — implementation, verification and outcome
+#               reports — and outcome reports live under `docs/audits/`.
+#               `COST_REPORT_ROLE_NAME` narrows to exactly those roles by name shape.
+#   shape       the report must carry a real `Cost vector` **field bullet**. A whole-file
+#               substring sweep is the wrong shape to inherit, and this corpus proves it:
+#               the finding report and this package's own guide each quote both strings
+#               inside `## Findings` table cells while *describing* the rule, so a
+#               substring sweep counts them as carriers and would demand they state a
+#               number they have no business stating. Reading the bullet excludes them
+#               by shape rather than by name.
+#   boundary    `COST_VECTOR_RULE_COMMIT`, the promotion commit, by ancestry derivation
+#               and never by a path list. The pre-boundary reports are immutable, so an
+#               ungated sweep would deadlock with no legal repair available.
+#   exclusion   `docs/impl-guides/d2-fixtures/` holds a file named exactly like an
+#               implementation report and pinned byte-exactly by the D2 role fixtures.
+#               It carries the field and states no number, so leaving it in would
+#               deadlock the sweep the same way. `test_the_pinned_d2_fixture_is_excluded`
+#               below keeps that exclusion honest instead of silent.
+COST_VECTOR_RULE_COMMIT = "2e5e687"  # 2026-08-25 00:16, the promotion commit
+COST_VECTOR_FIELD_BULLET = re.compile(r"^(\s*)-\s+\*\*Cost vector:?\*\*", re.IGNORECASE)
+COST_REPORT_ROLE_NAME = re.compile(
+    r"-(?:impl-report|verify-report)-\d{8}-\d{4}\.md$"
+    r"|(?:\A|/)outcome-review-.+-\d{8}-\d{4}\.md$"
+)
+D2_FIXTURE_PREFIX = "docs/impl-guides/d2-fixtures/"
+
+PROMPT_CONTEXT_DIMENSION = re.compile(r"prompt\s*/\s*context\s+bytes?", re.IGNORECASE)
+# A number carrying a byte unit, never a bare digit. A `Cost vector` also states
+# launches, retries and wall-clock seconds, so a bare-digit test would read any of those
+# as the context measurement and discharge the dimension on an unrelated number.
+CONTEXT_BYTE_VALUE = re.compile(r"\d[\d,._]*\s*(?:B\b|bytes?\b)", re.IGNORECASE)
+# The honest zero. A round touching no mandatory invocation path has no byte count to
+# state and says so; CLAUDE.md's budget one-liner derives that live, which is what makes
+# it a measurement rather than an excuse. Anchored on "no mandatory" rather than on a
+# bare "no", so "no scalar score was calculated" — the exact wording of the measured
+# defect, which declines to read a file it names — does not discharge anything.
+NO_MANDATORY_FAMILY = re.compile(r"\bno\s+mandatory\b", re.IGNORECASE)
+
+# Floors, not equalities, for the reason `POST_RULE_REPORT_FLOOR` records: the
+# post-boundary set grows every round, so an equality would redden every round. What a
+# floor still catches is the failure that matters — a parser that quietly stops matching
+# and leaves the check running on an empty subject set. Both floors below are measured
+# on the pre-boundary side precisely because that side cannot grow (a commit made today
+# can never be an ancestor of the boundary) and cannot legally shrink (its reports are
+# immutable), so each is simultaneously a floor and the measured size.
+#
+# There is deliberately no post-boundary floor. At `3c9ee36` the post-boundary subject
+# set is empty — this package's own reports are not written yet — so any positive floor
+# would be a guard asserting the future. The two floors below are what keep the
+# derivation alive until that set fills, and `CostVectorPredicateTests` is what keeps
+# the *rule* non-vacuous today: it exercises the predicate against synthetic reports
+# rather than waiting for a real one to violate it.
+COST_VECTOR_CORPUS_FLOOR = 233
+COST_VECTOR_PRE_BOUNDARY_CARRIER_FLOOR = 16
+
+# Empty by construction, and empty is the honest state: no post-boundary report exists
+# yet, so there is nothing to waive. `test_the_recorded_exception_still_names_a_live_defect`
+# makes any future entry self-invalidating — an entry whose report has become compliant,
+# been renamed, or fallen outside the post-boundary set fails there. `field` is an exact
+# whole-field equality rather than a prefix, which is the strongest of the shapes this
+# module already uses: a waiver cannot silently widen to absorb a second defect as the
+# report gains text, because any edit at all breaks the equality.
+COST_VECTOR_EXCEPTIONS: dict[str, dict[str, str]] = {}
+
+
+def cost_vector_field(text: str) -> str | None:
+    """`text`'s whole `Cost vector` field, flattened and stripped of emphasis markup.
+
+    None when the report carries no such field bullet — which is how a report that only
+    *quotes* the field inside a table cell falls out of the subject set.
+    """
+    block = field_bullet_block(text, COST_VECTOR_FIELD_BULLET)
+    if block is None:
+        return None
+    return " ".join(re.sub(r"[*_]", "", " ".join(block)).split())
+
+
+def cost_vector_defect(field: str) -> str | None:
+    """Why `field` fails to state its prompt/context number, or None when it states it.
+
+    The discharge is looked for from the dimension onward rather than anywhere in the
+    field, so a byte figure quoted for some other purpose earlier in the row cannot
+    satisfy a dimension stated later and left open.
+    """
+    dimension = PROMPT_CONTEXT_DIMENSION.search(field)
+    if dimension is None:
+        return "names no prompt/context byte dimension at all"
+    discharge = field[dimension.start() :]
+    if CONTEXT_BYTE_VALUE.search(discharge) or NO_MANDATORY_FAMILY.search(discharge):
+        return None
+    return (
+        "names the prompt/context byte dimension and states no value for it — a local "
+        "count is discharged by its number, never by naming the file that holds it"
+    )
+
+
+class CostVectorStatesItsNumberTests(unittest.TestCase):
+    """`IMPL-11`: the `Cost vector` rule, enforced against what a report says.
+
+    See the module comment above `COST_VECTOR_RULE_COMMIT` for the subject set, the
+    boundary, the exclusion, and why the floors sit where they do.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]], int]:
+        """Post- and pre-boundary carriers as `(path, field)`, plus the pre corpus size.
+
+        The third value is the size of the *unfiltered* pre-boundary role corpus, which
+        is what distinguishes "the inventory went dark" from "no report carries the
+        field any more". Two failures with two different repairs read identically
+        without it.
+        """
+        corpus = tracked_report_corpus(
+            COST_VECTOR_RULE_COMMIT,
+            prefix="docs/",
+            role=COST_REPORT_ROLE_NAME,
+            subtree="docs",
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {COST_VECTOR_RULE_COMMIT} does not resolve "
+                "here; the pre-boundary boundary cannot be derived"
+            )
+        post: list[tuple[str, str]] = []
+        pre: list[tuple[str, str]] = []
+        for source, target in zip(corpus, (post, pre), strict=True):
+            for record, text in source:
+                if record.startswith(D2_FIXTURE_PREFIX):
+                    continue
+                field = cost_vector_field(text)
+                if field is not None:
+                    target.append((record, field))
+        return post, pre, len(corpus[1])
+
+    def test_the_subject_derivation_is_still_reading_the_corpus(self) -> None:
+        _, pre, pre_corpus = self.reports()
+        self.assertGreaterEqual(
+            pre_corpus,
+            COST_VECTOR_CORPUS_FLOOR,
+            f"the role sweep found {pre_corpus} pre-boundary report(s), below the "
+            f"{COST_VECTOR_CORPUS_FLOOR} measured — the report naming convention or "
+            "the ancestry derivation has moved and this guard is reading nothing",
+        )
+        self.assertGreaterEqual(
+            len(pre),
+            COST_VECTOR_PRE_BOUNDARY_CARRIER_FLOOR,
+            f"only {len(pre)} pre-boundary report(s) carry a `Cost vector` field "
+            f"bullet, below the {COST_VECTOR_PRE_BOUNDARY_CARRIER_FLOOR} measured — "
+            "the field parser is matching less than it did and the check below would "
+            "run on air",
+        )
+
+    def test_every_post_boundary_report_states_its_prompt_context_number(self) -> None:
+        post, _, _ = self.reports()
+        for record, field in post:
+            waiver = COST_VECTOR_EXCEPTIONS.get(record)
+            with self.subTest(report=record):
+                if waiver is not None and field == waiver["field"]:
+                    continue
+                defect = cost_vector_defect(field)
+                self.assertIsNone(
+                    defect,
+                    f"{record}: the `Cost vector` field {defect} ({field[:220]})",
+                )
+
+    def test_the_recorded_exception_still_names_a_live_defect(self) -> None:
+        # Probe the constant against the corpus, not merely alongside it. Asserted as a
+        # bijection rather than iterated, because a loop over a constant runs zero times
+        # on an emptied constant and passes — CLAUDE.md's recorded way to defang this
+        # shape silently. Today both sides are empty and the bijection holds trivially;
+        # the day a post-boundary report needs a waiver, both directions bite.
+        post, _, _ = self.reports()
+        fields = dict(post)
+        justified = {
+            record for record, field in post if cost_vector_defect(field) is not None
+        }
+        self.assertEqual(
+            sorted(set(COST_VECTOR_EXCEPTIONS) - justified),
+            [],
+            "a recorded exception the corpus no longer justifies: its report is "
+            "compliant, missing, renamed, or outside the post-boundary subject set. "
+            "Remove the COST_VECTOR_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(COST_VECTOR_EXCEPTIONS)),
+            [],
+            "a committed report's `Cost vector` states no prompt/context number and no "
+            "exception records it; state the number before the report is committed, or "
+            "record it with the finding that carries it forward",
+        )
+        for record, waiver in COST_VECTOR_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertTrue(
+                    waiver["field"].strip(), f"{record}: blank waiver field"
+                )
+                self.assertEqual(
+                    fields[record],
+                    waiver["field"],
+                    f"{record}: the waiver's recorded field is not the field the "
+                    "report now carries — an exact equality, so any edit at all "
+                    "retires the waiver rather than widening it",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
+                )
+
+    def test_the_pinned_d2_fixture_is_excluded_and_does_not_deadlock_the_sweep(
+        self,
+    ) -> None:
+        # The exclusion is a real property of a real file, so it is asserted rather than
+        # trusted: the fixture is named like an implementation report, is in the role
+        # corpus, carries the field, and states no number. If it ever stops being all
+        # four the exclusion has become dead code and should go, and this says so.
+        corpus = tracked_report_corpus(
+            COST_VECTOR_RULE_COMMIT,
+            prefix="docs/",
+            role=COST_REPORT_ROLE_NAME,
+            subtree="docs",
+        )
+        if corpus is None:
+            self.skipTest(f"{COST_VECTOR_RULE_COMMIT} does not resolve here")
+        fixtures = {
+            record: text
+            for source in corpus
+            for record, text in source
+            if record.startswith(D2_FIXTURE_PREFIX)
+        }
+        self.assertTrue(
+            fixtures,
+            "no D2 fixture is in the role corpus any more; the exclusion in "
+            "`reports` is now dead code and should be removed with this test",
+        )
+        for record, text in fixtures.items():
+            with self.subTest(fixture=record):
+                field = cost_vector_field(text)
+                self.assertIsNotNone(
+                    field, f"{record}: carries no `Cost vector` field to exclude"
+                )
+                assert field is not None
+                self.assertIsNotNone(
+                    cost_vector_defect(field),
+                    f"{record}: now states its prompt/context number, so it no longer "
+                    "needs excluding — drop it from the exclusion",
+                )
+        post, pre, _ = self.reports()
+        self.assertFalse(
+            [
+                record
+                for record, _ in post + pre
+                if record.startswith(D2_FIXTURE_PREFIX)
+            ],
+            "the D2 fixture reached the subject set; the sweep will deadlock against a "
+            "byte-pinned fixture that cannot legally be edited",
+        )
+
+
+class CostVectorPredicateTests(unittest.TestCase):
+    """`IMPL-11`: the predicate, exercised on synthetic reports.
+
+    The corpus check above cannot demonstrate the rule today — the post-boundary subject
+    set is empty at this commit — so these are what make the rule non-vacuous rather
+    than a guard waiting for its first subject. Each case is a whole synthetic report,
+    not a bare string, so the field reader is exercised too.
+    """
+
+    @staticmethod
+    def field(cost_vector: str) -> str | None:
+        return cost_vector_field(
+            "# Implementation report\n"
+            "\n"
+            "- **Routing receipt:** route/authority/capability recorded.\n"
+            f"- **Cost vector:** {cost_vector}\n"
+            "- **Reasoning tier applied:** standard → Sonnet 5 at `xhigh`.\n"
+            "\n"
+            "## Card results\n"
+        )
+
+    def test_a_field_stating_a_byte_number_is_clean(self) -> None:
+        field = self.field(
+            "tokens `unavailable`; money `unavailable`; wall clock 61 s; coordination "
+            "0 launches. Prompt/context bytes: `review` 139,252 B against a 154,000 B "
+            "ceiling."
+        )
+        assert field is not None
+        self.assertIsNone(cost_vector_defect(field))
+
+    def test_a_field_naming_a_file_instead_of_a_number_is_a_defect(self) -> None:
+        # The measured defect, in the wording the round actually committed: it names the
+        # fixture holding the count and declines to read it.
+        field = self.field(
+            "tokens `unavailable`; money `unavailable`; wall clock 809.068 s. "
+            "Prompt/context bytes remain separated in "
+            "`tests/fixtures/skill-behaviour/context-budget.json`; no scalar score was "
+            "calculated."
+        )
+        assert field is not None
+        defect = cost_vector_defect(field)
+        self.assertIsNotNone(defect)
+        assert defect is not None
+        self.assertIn("never by naming the file that holds it", defect)
+
+    def test_a_field_omitting_the_dimension_entirely_is_a_defect(self) -> None:
+        field = self.field(
+            "tokens unavailable; money unavailable; wall clock not measured; "
+            "coordination 0"
+        )
+        assert field is not None
+        self.assertEqual(
+            cost_vector_defect(field), "names no prompt/context byte dimension at all"
+        )
+
+    def test_a_round_reaching_no_mandatory_family_discharges_without_a_number(
+        self,
+    ) -> None:
+        field = self.field(
+            "tokens `unavailable`; money `unavailable`. Prompt/context bytes: this "
+            "round writes only this report, which the live derivation reports as "
+            "reaching **no** mandatory invocation-path family, so no ceiling moves."
+        )
+        assert field is not None
+        self.assertIsNone(cost_vector_defect(field))
+
+    def test_a_count_that_carries_no_byte_unit_does_not_discharge(self) -> None:
+        # A `Cost vector` is full of numbers that are not byte counts. Discharging on a
+        # bare digit would let "2 retries" answer a question about context size.
+        field = self.field(
+            "tokens `unavailable`; wall clock 61 s; coordination 2 retries. "
+            "Prompt/context bytes: see the budget fixture."
+        )
+        assert field is not None
+        self.assertIsNotNone(cost_vector_defect(field))
+
+    def test_a_byte_figure_before_the_dimension_does_not_discharge_it(self) -> None:
+        # The discharge is read from the dimension onward, so a byte figure quoted for
+        # another purpose earlier in the row cannot answer a dimension left open later.
+        field = self.field(
+            "wall clock 61 s; a 74,513 B fixture was reviewed. Prompt/context bytes: "
+            "not measured."
+        )
+        assert field is not None
+        self.assertIsNotNone(cost_vector_defect(field))
+
+    def test_the_field_is_read_across_the_wrapped_lines_of_one_bullet(self) -> None:
+        # Reports wrap this field over several lines; a line-at-a-time read would see
+        # the lead-in only and call every wrapped report defective.
+        field = cost_vector_field(
+            "- **Cost vector:** tokens `unavailable`; money `unavailable`;\n"
+            "  wall clock 61 s; coordination 0 launches. Prompt/context bytes:\n"
+            "  `delivery` 149,190 B against a 165,000 B ceiling.\n"
+            "- **Reasoning tier applied:** standard.\n"
+        )
+        assert field is not None
+        self.assertIn("149,190 B", field)
+        self.assertIsNone(cost_vector_defect(field))
+
+    def test_a_report_only_quoting_the_field_in_a_table_carries_no_field(self) -> None:
+        # The finding report and this package's guide both do exactly this. A whole-file
+        # substring sweep counts them as carriers; reading the bullet does not.
+        self.assertIsNone(
+            cost_vector_field(
+                "## Findings\n"
+                "\n"
+                "| ID | What |\n"
+                "|---|---|\n"
+                "| OP-05 | The **Cost vector:** row omits `prompt/context byte`. |\n"
+            )
+        )
 
 
 if __name__ == "__main__":

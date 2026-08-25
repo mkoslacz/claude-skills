@@ -100,7 +100,7 @@ a rendered reader cannot see (`<!-- IMPL-01 -->`) or one shown crossed out (`~~I
 license reopening a `verified` card on the strength of characters no reader is shown. A cell naming
 a card outside the stripped span still licenses via that ref.
 
-A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
+A merge or open-work snapshot creates no finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
 
 ## Durable evidence and compact projection
@@ -108,7 +108,8 @@ original exact `path#ID` in the first cell exactly once; Handoff Scope contains 
 The complete immutable report or terminal ledger is authoritative. It retains every card/effect
 row, detailed evidence, routing and protected-admission envelope, gate/probe result, and the four
 independent cost dimensions. Runtime tokens and spend may be literal `unavailable`; local counts
-and timings may not. Only after that artifact is saved, staged-role checked, committed, and
+and timings may not: a local count is discharged by its number, never by naming the file that holds
+it. Only after that artifact is saved, staged-role checked, committed, and
 digest-read may chat or a non-terminal Goal turn emit exactly:
 
 ```text
@@ -146,7 +147,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 - All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
   a bare ID collides across reports.
 - `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
-  report itself — unique per round and immutable — so the cell need not restate it. A decision
+  report itself, so the cell need not restate it. A decision
   confirmed outside a report-producing session (a verbal call, a ticket) is admissible on the bar
   `## Expected effects` already sets: reproducibility, not automation. No checker reads this cell's
   content, so that rule is yours, like `Revisit when` below — it only enforces that the cell is
@@ -154,7 +155,7 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   open and is reported as open.
 - `Revisit when` is the **fact** that reopens the finding, never a date: a trigger reopens on
   reality, an expiry forces re-litigation on a schedule. No checker separates them, so that rule is
-  yours — it only enforces that the cell is filled.
+  yours too.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
