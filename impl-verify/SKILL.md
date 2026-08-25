@@ -195,16 +195,16 @@ For each point in the Definition of Done:
 assertions, retain full ordered assertion identities and integer `S = ceil(sqrt(A))`, never fewer than 1 while
 `A > 0`. In one `## Falsifiability samples` row record the **sample**, byte-exact product
 **mutation**, **reddened set** (this run's measured set difference, never a prediction), and
-byte-identical **restoration**. Only `grouping_route: candidate-grouped-v3` with valid
-`evidence_plan` groups. An absent route, or an explicit candidate with a static-invalid plan but
-valid ordinary probes, uses full-singleton before allocation; an unknown/malformed `grouping_route`
-refuses. Every identity maps once to disjoint member red sets; each `Probe` is one evidence
+byte-identical **restoration**. A valid top-level `evidence_plan` selects grouped evidence; a spec
+without one measures every `Probe` singly. There is no route key and no arm to pick, and a
+statically invalid plan is refused before allocation rather than degraded into a singleton
+batch. Every identity maps once to disjoint member red sets; each `Probe` is one evidence
 group/product mutation/command/predicted set equal to the direct member union; observation must
 discriminate all. Planned command groups, measured/inherited baselines, mutations/actions, total actions; record
 IDs/members/predicted/observed, `G`/`C`/`F`, reset/restore. One serial owner runs one or two
 compile-safe pilots; matches count. Baseline reuse needs exact command+target+verified restore;
 unsafe spec boundaries reset. First grouped mismatch/neutral/uncollected/compile/refusal/restore
-failure stops; record remaining `skipped`, recommend later full-singleton—no
+failure stops; record remaining `skipped`, recommend a later all-singleton run—no
 in-run fallback. Use
 `## MUTATION-PROBE WORKSPACE`, not a custom driver.
 
