@@ -2490,6 +2490,178 @@ class ContextCostTests(unittest.TestCase):
         self.assertEqual(mandatory_references(text), {"review-areas.md"})
 
 
+# --- IMPL-12: the reference classification a relocation could otherwise evade --------
+
+# OP-01 records its own evasion: reclassifying a mandatory reference as conditional
+# drops a family maximum without any operator turn. IMPL-04's relocation was the
+# legitimate move -- a file-content trim into a NEW conditionally-cited reference,
+# which leaves this pin green. The move it forbids is reconditioning an EXISTING
+# citation to buy the same fall, and that is the entire distinction the pin draws.
+#
+# The shape is membership, never equality. Each anchored skill must still read the
+# reference on its mandatory path; a sixth skill that starts reading one mandatorily
+# is not a regression and does not redden the pin, and moving content out of a file
+# that stays mandatory leaves it green -- classification is what is pinned, not size.
+# No count appears anywhere in it. The classification each anchor is compared against
+# is derived live from `mandatory_references`, per the repository's rule that a number
+# in an assertion over computed subjects is a regression smell.
+CLASSIFICATION_ANCHORS: dict[str, frozenset[str]] = {
+    "runtime-execution.md": frozenset(
+        {
+            "impl-guide",
+            "impl-verify",
+            "outcome-review",
+            "redo-code-review",
+            "start-impl",
+        }
+    ),
+    "review-lifecycle.md": frozenset(
+        {
+            "conversion-review",
+            "extended-code-review",
+            "impl-guide",
+            "impl-verify",
+            "ingest-learnings",
+            "latest-changes-review",
+            "legal-review",
+            "merge-reviews",
+            "open-threads",
+            "operator-brief",
+            "outcome-review",
+            "pragmatic-review",
+            "product-review",
+            "progress-status",
+            "redo-code-review",
+            "review-cycle",
+            "start-impl",
+            "toolkit-help",
+            "ux-review",
+            "vault-review",
+        }
+    ),
+}
+
+# The two references the card names, and the five readers it names for the first of
+# them. Held as subset floors so the pin cannot be defanged by quietly deleting an
+# anchor -- the failure mode that empties a guard while every remaining assertion
+# still passes -- while a third pinned reference or a sixth mandatory reader may
+# still be added without touching these.
+PINNED_REFERENCES = frozenset({"runtime-execution.md", "review-lifecycle.md"})
+RUNTIME_EXECUTION_MANDATORY_READERS = frozenset(
+    {"impl-guide", "impl-verify", "outcome-review", "redo-code-review", "start-impl"}
+)
+
+
+def reference_classification_defects(texts: dict[str, str]) -> list[str]:
+    """Anchored citations that no longer sit on their skill's mandatory path.
+
+    `texts` maps skill name to SKILL.md text, so the same predicate reads the live
+    tree and a mutated corpus. A skill that is anchored but absent from `texts` is
+    itself a defect: a rename must be carried into the anchor rather than silently
+    dropping that skill out of the pin's subject set.
+    """
+    defects: list[str] = []
+    for name in sorted(CLASSIFICATION_ANCHORS):
+        for skill in sorted(CLASSIFICATION_ANCHORS[name]):
+            if skill not in texts:
+                defects.append(
+                    f"{skill} is anchored for references/{name} but has no SKILL.md"
+                )
+                continue
+            if name not in mandatory_references(texts[skill]):
+                defects.append(
+                    f"{skill} no longer reads references/{name} on its mandatory path"
+                )
+    return defects
+
+
+def live_skill_texts() -> dict[str, str]:
+    return {skill: read(path) for skill, path in skill_files().items()}
+
+
+class ReferenceClassificationPinTests(unittest.TestCase):
+    """OP-01's structural half: the classification cannot quietly become conditional."""
+
+    def test_every_anchored_citation_is_still_mandatory(self) -> None:
+        self.assertEqual(reference_classification_defects(live_skill_texts()), [])
+
+    def test_reconditioning_any_anchored_citation_reddens_the_pin(self) -> None:
+        """Non-vacuity, one subject at a time: the pin must name the skill it lost.
+
+        The replacement text cites the reference behind a condition marker, which is
+        exactly the reclassification OP-01 records as its evasion -- not a deletion,
+        so the file still names the reference and only its classification moved.
+        """
+        for name in sorted(CLASSIFICATION_ANCHORS):
+            for skill in sorted(CLASSIFICATION_ANCHORS[name]):
+                with self.subTest(reference=name, skill=skill):
+                    texts = live_skill_texts()
+                    # Every OTHER reference this skill anchors stays imperatively
+                    # read, so the single defect below is the reconditioning and
+                    # not the stub's collateral loss of an unrelated citation.
+                    retained = "".join(
+                        f"Read `references/{other}`.\n\n"
+                        for other in sorted(CLASSIFICATION_ANCHORS)
+                        if other != name and skill in CLASSIFICATION_ANCHORS[other]
+                    )
+                    texts[skill] = (
+                        f"# {skill}\n\n## Step\n\n"
+                        f"{retained}"
+                        f"When you need it, read `references/{name}`.\n"
+                    )
+                    self.assertIn(name, set(REFERENCE.findall(texts[skill])))
+                    self.assertEqual(
+                        reference_classification_defects(texts),
+                        [
+                            f"{skill} no longer reads references/{name} on its "
+                            "mandatory path"
+                        ],
+                    )
+
+    def test_a_sixth_mandatory_reader_does_not_redden_the_pin(self) -> None:
+        """The subject set is the anchor, not the live reader set, so growth is free."""
+        for name in sorted(CLASSIFICATION_ANCHORS):
+            with self.subTest(reference=name):
+                texts = live_skill_texts()
+                texts["probe-skill"] = (
+                    f"# probe\n\n## Step\n\nRead `references/{name}`.\n"
+                )
+                self.assertIn(name, mandatory_references(texts["probe-skill"]))
+                self.assertNotIn("probe-skill", CLASSIFICATION_ANCHORS[name])
+                self.assertEqual(reference_classification_defects(texts), [])
+
+    def test_an_anchored_skill_that_vanished_reddens_the_pin(self) -> None:
+        for name in sorted(CLASSIFICATION_ANCHORS):
+            skill = sorted(CLASSIFICATION_ANCHORS[name])[0]
+            with self.subTest(reference=name, skill=skill):
+                texts = live_skill_texts()
+                del texts[skill]
+                self.assertIn(
+                    f"{skill} is anchored for references/{name} but has no SKILL.md",
+                    reference_classification_defects(texts),
+                )
+
+    def test_the_named_anchors_cannot_be_deleted_from_the_pin(self) -> None:
+        """Subset floors, so the pin survives additions and refuses subtractions."""
+        self.assertLessEqual(PINNED_REFERENCES, set(CLASSIFICATION_ANCHORS))
+        self.assertLessEqual(
+            RUNTIME_EXECUTION_MANDATORY_READERS,
+            CLASSIFICATION_ANCHORS["runtime-execution.md"],
+        )
+        for name in sorted(CLASSIFICATION_ANCHORS):
+            with self.subTest(reference=name):
+                self.assertTrue(
+                    CLASSIFICATION_ANCHORS[name],
+                    f"references/{name} is pinned with no anchored reader",
+                )
+                self.assertTrue((REFERENCES / name).is_file())
+                self.assertLessEqual(
+                    CLASSIFICATION_ANCHORS[name],
+                    set(skill_files()),
+                    f"references/{name} anchors a skill that does not exist",
+                )
+
+
 # --- CR-16: severity-mapping.md's own claims are checked against the skill they name --
 
 SEVERITY_MAPPING = "severity-mapping.md"
