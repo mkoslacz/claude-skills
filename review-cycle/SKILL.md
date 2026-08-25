@@ -265,11 +265,12 @@ dispatches, its stricter target-lineage and drained-queue rules, are.
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
-No terminator ends silently — a loop that stops without a report has lost its only artifact. A
-terminal `BLOCKED` also ends the driven turn by **producing the `guide-me` walkthrough in the
-reply**: the exact question, why it cannot be answered without the operator, and one row per option
-with what it costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path. Restating the
-block is not ending the turn — the operator is the blocker and nothing else tells him.
+No terminator ends silently — a loop that stops without a report has lost its only artifact.
+**`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
+each of the three ends the driven turn by **producing the `guide-me` walkthrough in the reply**: the
+exact question, why it cannot be answered without the operator, one row per option with what it
+costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path. Restating the block is not
+ending the turn — the operator is the blocker and nothing else tells him.
 
 ## Operator gates — the loop stops and asks; it never decides
 

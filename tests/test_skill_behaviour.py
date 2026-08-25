@@ -8581,6 +8581,92 @@ class TerminalBlockOperatorRoutingTests(unittest.TestCase):
                     "satisfies it exactly",
                 )
 
+    def test_every_blocked_terminator_is_named_as_one_beside_the_table(self) -> None:
+        """IMPL-01 (`…-cutover-and-speed-20260825-1400.md#EFF-02`) — the routing rule
+        shipped and this repository broke it inside the hour, on this cycle's own
+        ledger. `review-cycle-delivery-20260825-0023-ledger-20260825-1433.md`
+        terminated at `gate`, carried the question, the options and their costs, and
+        never named `guide-me`; the walkthrough reached the operator only because he
+        invoked it himself. The integrator read terminator `gate` as something other
+        than `BLOCKED` — an inference the table left him to draw, and implication is
+        not enough. Derive both groups from the table's own cells rather than listing
+        three names, so a fifth terminator is covered the day someone adds it.
+        """
+        text = read(skill_files()["review-cycle"])
+        termination = text.split("## Termination", 1)[1].split("## Operator gates", 1)[
+            0
+        ]
+        section = termination.split("### The four terminators", 1)[1]
+        lines = section.splitlines()
+        rows = [
+            [cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in lines
+            if line.startswith("|") and set(line) - set("|-: ")
+        ]
+        header, *body = rows
+        self.assertIn("Terminator", header[0], "the terminator table changed shape")
+        blocked = {row[0] for row in body if "BLOCKED" in row[-1]}
+        exempt = {row[0] for row in body if "BLOCKED" not in row[-1]}
+        self.assertTrue(
+            blocked and exempt,
+            "the terminator table no longer distinguishes terminators that close "
+            "`BLOCKED` from ones that do not, so this rule has no subject",
+        )
+
+        last_row = max(
+            index for index, line in enumerate(lines) if line.startswith("|")
+        )
+        prose = " ".join("\n".join(lines[last_row + 1 :]).split())
+        clauses = [clause for clause in re.split(r"[.;]", prose) if clause.strip()]
+        stating = [clause for clause in clauses if "terminal state" in clause]
+        self.assertEqual(
+            len(stating),
+            1,
+            "exactly one clause beside the terminator table should say which "
+            "terminators are `BLOCKED` terminal states; found "
+            f"{len(stating)} in {prose!r}",
+        )
+        claim = stating[0]
+        self.assertIn(
+            "`BLOCKED`",
+            claim,
+            "the clause naming terminal states must say `BLOCKED` in so many words",
+        )
+        for name in sorted(blocked):
+            with self.subTest(terminator=name):
+                self.assertIn(
+                    f"`{name}`",
+                    claim,
+                    f"terminator `{name}` closes `BLOCKED` in the table but the "
+                    "prose beside it does not say so. That is exactly the "
+                    "inference the ledger's author declined to draw",
+                )
+        for name in sorted(exempt):
+            with self.subTest(exempt=name):
+                self.assertNotIn(
+                    f"`{name}` are",
+                    claim,
+                    f"terminator `{name}` does not close `BLOCKED` and must not be "
+                    "swept into the claim that the others do",
+                )
+                self.assertTrue(
+                    any(
+                        f"`{name}`" in clause and " not" in clause for clause in clauses
+                    ),
+                    f"the text must say `{name}` is the terminator the rule does "
+                    "not cover, rather than leaving the reader to subtract",
+                )
+        obligation = prose[prose.index(claim) :]
+        for element in ("guide-me/SKILL.md", "ledger"):
+            with self.subTest(owes=element):
+                self.assertIn(
+                    element,
+                    obligation,
+                    "each `BLOCKED` terminator owes the walkthrough in the reply and "
+                    "the walkthrough skill's path in the ledger; the statement of "
+                    "which terminators are `BLOCKED` is worth nothing on its own",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
