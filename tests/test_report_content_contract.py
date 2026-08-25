@@ -663,6 +663,111 @@ def tracked_report_corpus(
     )
 
 
+# --- what a round must re-assert, and what a previous round already settled -----------
+#
+# OP-03 (`…-0957-delivery-authoring-waste.md`): the report-corpus contracts re-assert
+# over the whole immutable corpus on every staged-report gate, to validate the one
+# report a round adds. Measured at `383e13d`: `tracked_report_corpus(TIER_RULE_COMMIT)`
+# returns 176 post-rule subjects and the payload replay sweep another 23, while the
+# round that produced them added 2 reports. A committed report is immutable, so its
+# bytes cannot have changed since it passed; the target blob a probe row replays
+# against is pinned to that report's own commit and cannot have changed either.
+#
+# What *can* change is the rule and its parser, and both live in this repository. So
+# the sweep is not waste — it is priced per round and useful per rule change. The gate
+# below prices it correctly by inverting that: assert per subject over the reports
+# added since the rule last changed, and re-assert over the **whole** corpus in the
+# round that changes the rule, which is the only round in which re-reading an immutable
+# subject can find anything.
+#
+# Two properties keep this from being a cheap sweep that detects nothing.
+#
+#   floors      `POST_RULE_REPORT_FLOOR`, `POST_RULE_TIER_ROW_FLOOR` and every
+#               pre-rule floor keep reading the **ungated** corpus. They are the
+#               parser-drift alarm — the sweep's real product — and moving them onto a
+#               set that shrinks to the reports one round added would make them
+#               trivially satisfiable, which CLAUDE.md already records as a way to
+#               defang a guard. Building the ungated corpus is what the floors cost;
+#               measured at 0.03 s of parsing on top of a corpus read the module's
+#               other sweeps share, against 11 s of per-subject Git replay the gate
+#               removes.
+#   full sweep  The boundary only advances when the rule module changes, so a report
+#               that somehow escaped its own round's staged-report gate is re-read at
+#               the next rule change rather than never. Measured over this history: 68
+#               of 1051 commits touch `RULE_MODULE_PATHS`, 13 of the newest 120 — so
+#               the whole corpus is still swept regularly, just not to validate a
+#               subject that already passed under the same parser.
+#
+# Everything here fails **open into the full sweep**: an unresolvable boundary, a
+# missing work tree, a dirty rule module, or a Git call that cannot answer all return
+# `None` and every subject is asserted. A gate that cannot prove a subject is settled
+# never claims it.
+RULE_MODULE_PATHS = (
+    # The rule and its parser.
+    "tests/test_report_content_contract.py",
+    # `contains_vendor_model`, the template markers, and the tracked-record readers the
+    # predicates above are built from.
+    "tests/contract_support.py",
+    # The CommonMark entry point every identity parser in this repository consumes; a
+    # change to `_visible_lines` moves what `reader_visible_markdown` sees.
+    "references/finding_guard.py",
+)
+
+
+def rule_module_boundary(*, root: Path = ROOT) -> str | None:
+    """The commit at which the current rule module last changed, or ``None``.
+
+    ``None`` means "assert over everything" and is returned for every state in which
+    the answer is not provably a settled boundary: a rule-module path that differs from
+    `HEAD` in the index or the work tree (this round is changing the rule, which is
+    exactly the case the full sweep exists for), a Git call that cannot answer, or a
+    tree where those paths have no adding commit at all — a disposable fixture
+    repository, which therefore always gets the full sweep.
+    """
+    dirty = git_output(
+        "status", "--porcelain", "-z", "--", *RULE_MODULE_PATHS, root=root
+    )
+    if dirty is None or dirty.strip("\0").strip():
+        return None
+    latest = git_output(
+        "log", "-1", "--format=%H", "HEAD", "--", *RULE_MODULE_PATHS, root=root
+    )
+    if latest is None or not COMMIT_HASH.match(latest.strip()):
+        return None
+    return latest.strip()
+
+
+def settled_report_paths(
+    *, subtree: str = "docs/impl-guides", root: Path = ROOT
+) -> frozenset[str] | None:
+    """Reports a full sweep already validated under the current rule, or ``None``.
+
+    A report whose adding commit is the rule-module boundary or an ancestor of it was
+    in the corpus the last rule-changing round swept whole. ``None`` is the fail-open
+    answer described above and is never an empty set: "nothing is settled" and "the
+    boundary is unknown" are different states and only the first may narrow anything.
+    """
+    boundary = rule_module_boundary(root=root)
+    if boundary is None:
+        return None
+    added = paths_added_before(boundary, subtree=subtree, root=root)
+    return None if added is None else frozenset(added)
+
+
+def narrow_to_unsettled[Subject](
+    subjects: list[tuple[str, Subject]], settled: frozenset[str] | None
+) -> list[tuple[str, Subject]]:
+    """`subjects` minus the ones `settled` names, in order; ``None`` keeps them all.
+
+    The pure seam of the gate, so both directions are testable without a fixture
+    repository: membership is by exact record, never by prefix, so a report the gate
+    cannot name is kept rather than dropped.
+    """
+    if settled is None:
+        return list(subjects)
+    return [(record, value) for record, value in subjects if record not in settled]
+
+
 def waiver_finding_reference(
     test: unittest.TestCase, record: str, finding: str
 ) -> tuple[str, str]:
@@ -965,17 +1070,28 @@ class NamedModelInReportsTests(unittest.TestCase):
             f"below the {POST_RULE_REPORT_FLOOR} measured — the field shape or the "
             "report naming convention has moved and this guard is reading nothing",
         )
-        rows_read = 0
-        for record, rows in post:
+        # Both floors read the **ungated** corpus, and both are asserted before the
+        # per-subject loop below narrows to what this round has not already settled.
+        # They are the parser-drift alarm the sweep exists for, so they must keep a
+        # subject set that cannot shrink to the reports one round added — and counting
+        # them up front preserves the original ordering property: a defect in one
+        # report can never make a floor report a second, spurious failure about the
+        # parser.
+        rows_read = sum(len(rows_resolving_a_tier(rows)) for _record, rows in post)
+        self.assertGreaterEqual(
+            rows_read,
+            POST_RULE_TIER_ROW_FLOOR,
+            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
+            f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
+            "is matching less than it did and the check above is running on air",
+        )
+        for record, rows in narrow_to_unsettled(post, settled_report_paths()):
             row_waiver = TIER_ROW_EXCEPTIONS.get(record)
             field_waiver = TIER_FIELD_EXCEPTIONS.get(record)
             rendered_field = " ".join(rows)
             field_is_exactly_waived = (
                 field_waiver is not None and rendered_field == field_waiver["field"]
             )
-            # Counted before anything can fail, so a defect in one report cannot make
-            # the floor below report a second, spurious failure about the parser.
-            rows_read += len(rows_resolving_a_tier(rows))
             with self.subTest(report=record):
                 # The whole field names at least one model. This is the pre-rule shape
                 # ("standard (Workstream A); no degradation") stated as a rule: such a
@@ -1000,13 +1116,6 @@ class NamedModelInReportsTests(unittest.TestCase):
                         "and names no model — a description of a lookup is not a name "
                         f"({row[:180]})"
                     )
-        self.assertGreaterEqual(
-            rows_read,
-            POST_RULE_TIER_ROW_FLOOR,
-            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
-            f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
-            "is matching less than it did and the check above is running on air",
-        )
 
     def test_the_recorded_exception_still_names_a_live_defect(self) -> None:
         # Probe the constant, not just the files: a waiver is only legitimate while the
@@ -1435,6 +1544,223 @@ class NamedModelInReportsTests(unittest.TestCase):
             )
         finally:
             globals()["WORKSTREAM_TIER_RESOLVED"] = original
+
+
+class SettledSubjectGateTests(unittest.TestCase):
+    """IMPL-05 (`…-1006.md`, source `…-0957-delivery-authoring-waste.md#OP-03`): the
+    corpus gate narrows what a round asserts per subject, and never what the floors
+    read.
+
+    The order of the four tests below is the order the argument runs in: the pure seam,
+    the Git-derived boundary end to end in a fixture repository, the live invariant the
+    gate claims about every subject it drops, and finally the property that makes the
+    whole thing legitimate rather than merely cheap — a parser made to match nothing
+    still fails a floor even when the gate has dropped **every** per-subject subject.
+    """
+
+    def test_the_seam_keeps_what_it_cannot_name_and_drops_only_exact_records(
+        self,
+    ) -> None:
+        subjects = [("a.md", 1), ("b.md", 2), ("c.md", 3)]
+        self.assertEqual(
+            narrow_to_unsettled(subjects, frozenset({"a.md", "c.md"})), [("b.md", 2)]
+        )
+        # `None` is not an empty set: "the boundary is unknown" must keep every
+        # subject, while "nothing is settled" happens to keep every subject too. Only
+        # the first is a fail-open, and conflating them is how a gate silently stops
+        # asserting.
+        self.assertEqual(narrow_to_unsettled(subjects, None), subjects)
+        self.assertEqual(narrow_to_unsettled(subjects, frozenset()), subjects)
+        # Membership is exact, never by prefix or suffix: a settled `a.md` must not
+        # take `docs/a.md` or `a.md.bak` with it.
+        self.assertEqual(
+            narrow_to_unsettled(
+                [("docs/a.md", 1), ("a.md.bak", 2)], frozenset({"a.md"})
+            ),
+            [("docs/a.md", 1), ("a.md.bak", 2)],
+        )
+        self.assertEqual(narrow_to_unsettled([], frozenset({"a.md"})), [])
+
+    def test_a_changed_rule_module_restores_the_full_sweep(self) -> None:
+        """The boundary end to end: an older report settles, a newer one does not, and
+        touching the rule module puts both back in scope in the same run."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            early = "docs/impl-guides/early-impl-report-20260101-0000.md"
+            late = "docs/impl-guides/late-impl-report-20260102-0000.md"
+            (root / "docs" / "impl-guides").mkdir(parents=True)
+            (root / early).write_text("early\n", encoding="utf-8")
+            _test_git(root, "add", early)
+            _test_git(root, "commit", "-q", "-m", "early report")
+            for module in RULE_MODULE_PATHS:
+                path = root / module
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("rule\n", encoding="utf-8")
+            _test_git(root, "add", *RULE_MODULE_PATHS)
+            _test_git(root, "commit", "-q", "-m", "the rule")
+            boundary = _test_git(root, "rev-parse", "HEAD")
+            (root / late).write_text("late\n", encoding="utf-8")
+            _test_git(root, "add", late)
+            _test_git(root, "commit", "-q", "-m", "late report")
+
+            self.assertEqual(rule_module_boundary(root=root), boundary)
+            subjects = [(early, "early"), (late, "late")]
+            settled = settled_report_paths(root=root)
+            self.assertEqual(settled, frozenset({early}))
+            self.assertEqual(narrow_to_unsettled(subjects, settled), [(late, "late")])
+
+            # The case the full sweep exists for, in both of its shapes: the rule
+            # changed in the work tree, and the rule changed in the index.
+            changed = root / RULE_MODULE_PATHS[0]
+            changed.write_text("rule, differently\n", encoding="utf-8")
+            self.assertIsNone(rule_module_boundary(root=root))
+            self.assertIsNone(settled_report_paths(root=root))
+            self.assertEqual(narrow_to_unsettled(subjects, None), subjects)
+            _test_git(root, "add", RULE_MODULE_PATHS[0])
+            self.assertIsNone(rule_module_boundary(root=root))
+
+            # And it is the rule module's own content that moved it, not the act of
+            # committing: restoring the exact bytes restores the same boundary.
+            _test_git(root, "checkout", "HEAD", "--", RULE_MODULE_PATHS[0])
+            self.assertEqual(rule_module_boundary(root=root), boundary)
+
+    def test_every_live_subject_the_gate_drops_was_in_the_tree_the_rule_last_swept(
+        self,
+    ) -> None:
+        """The claim the gate makes about the real corpus, read per record out of the
+        boundary commit's own tree.
+
+        Deliberately a different Git derivation than the one the gate uses: the gate
+        partitions by adding commit (`git log --diff-filter=A`, then ancestry), and
+        this reads whether the record exists in the boundary commit's tree at all. A
+        record present there was in the corpus the last rule-changing round swept
+        whole; a record absent there has never been read under this parser and must
+        still be asserted. Not a count — the corpus grows every round and the boundary
+        moves whenever the rule module changes, so the only stable claim is this one.
+        """
+        boundary = rule_module_boundary()
+        if boundary is None:
+            self.skipTest(
+                "the rule module differs from HEAD here, so the full sweep is in "
+                "force and the gate drops nothing to check"
+            )
+        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
+        if corpus is None:
+            self.skipTest("the Git report corpus is unavailable")
+        post, _ = corpus
+        settled = settled_report_paths()
+        self.assertIsNotNone(settled)
+        kept = {record for record, _text in narrow_to_unsettled(post, settled)}
+        dropped = {record for record, _text in post} - kept
+        self.assertTrue(
+            dropped,
+            "the gate dropped no subject at all, so this invariant is unmeasured; a "
+            "boundary that resolves and settles nothing is not a history this "
+            "repository can produce",
+        )
+        listed = git_bytes(
+            "ls-tree", "-r", "-z", "--name-only", boundary, "--", "docs/impl-guides"
+        )
+        if listed is None:
+            self.skipTest(f"the tree of {boundary} cannot be listed")
+        at_boundary = {path.decode("utf-8") for path in listed.split(b"\0") if path}
+        self.assertEqual(
+            sorted(dropped - at_boundary),
+            [],
+            "a dropped subject is not in the tree the rule module last changed at, so "
+            "no full sweep has ever read it under this parser",
+        )
+        self.assertEqual(
+            sorted(kept & at_boundary),
+            [],
+            "a subject asserted every round was already in the tree the last full "
+            "sweep read; the gate is not narrowing what it claims to",
+        )
+
+    def test_a_parser_matching_nothing_still_fails_a_floor_with_everything_gated(
+        self,
+    ) -> None:
+        """The property that separates this from a cheap sweep that detects nothing.
+
+        The gate is forced to its extreme — every post-rule subject settled, so the
+        per-subject loop asserts over nothing at all — and then the run is measured
+        three ways. Intact, it passes: that is what proves the floors read the ungated
+        corpus, because floors moved onto the gated set would read zero here and fail.
+        With the field parser blinded the report floor fires, and with the resolution
+        predicates blinded the row floor fires — each on a subject set the gate has
+        already emptied.
+        """
+        corpus = tracked_report_corpus(TIER_RULE_COMMIT)
+        if corpus is None:
+            self.skipTest("the Git report corpus is unavailable")
+        post, _ = corpus
+        everything = frozenset(record for record, _text in post)
+        # An empty negative lookahead never matches. The field-bullet variant keeps a
+        # group 1 because `field_bullet_block` reads the bullet's indent from it: a
+        # groupless pattern raises out of the parser instead of letting it match
+        # nothing, which would prove the harness broke rather than that a floor fired.
+        blinded = re.compile(r"(?!)")
+        blinded_with_indent = re.compile(r"()(?!)")
+        original_gate = settled_report_paths
+        cases: dict[str, tuple[dict[str, object], str | None]] = {
+            "intact": ({}, None),
+            "field parser blinded": (
+                {"TIER_FIELD_BULLET": blinded_with_indent},
+                f"below the {POST_RULE_REPORT_FLOOR} measured",
+            ),
+            "resolution predicates blinded": (
+                {
+                    "TIER_NAME_RESOLVED": blinded,
+                    "WORKSTREAM_TIER_RESOLVED": blinded,
+                    "COORDINATE_BOUND_TO_VALUE": blinded,
+                    "COORDINATE_IDENTIFIED": blinded,
+                },
+                f"below the {POST_RULE_TIER_ROW_FLOOR} measured",
+            ),
+        }
+        globals()["settled_report_paths"] = lambda **_kwargs: everything
+        try:
+            for label, (mutation, expected) in cases.items():
+                with self.subTest(mutation=label):
+                    restore = {name: globals()[name] for name in mutation}
+                    globals().update(mutation)
+                    try:
+                        result = unittest.TestResult()
+                        NamedModelInReportsTests(
+                            "test_every_post_rule_report_names_the_model_"
+                            "its_tier_resolved_to"
+                        ).run(result)
+                    finally:
+                        globals().update(restore)
+                    if expected is None:
+                        self.assertTrue(
+                            result.wasSuccessful(),
+                            "gating every subject away made the sweep fail, so a "
+                            "floor is reading the gated set instead of the corpus: "
+                            f"{result.failures or result.errors}",
+                        )
+                        continue
+                    self.assertFalse(
+                        result.wasSuccessful(),
+                        f"{label}: a blinded parser left the sweep green even though "
+                        "the floors are supposed to read the whole corpus",
+                    )
+                    self.assertEqual(
+                        result.errors,
+                        [],
+                        f"{label}: the mutation raised out of the parser instead of "
+                        "making it match nothing, so no floor was measured",
+                    )
+                    self.assertIn(
+                        expected,
+                        "".join(message for _test, message in result.failures),
+                        f"{label}: the sweep failed for some reason other than the "
+                        "floor this mutation is supposed to trip",
+                    )
+        finally:
+            globals()["settled_report_paths"] = original_gate
 
 
 # --- confirmation-style measurement evidence ------------------------------------------
@@ -8436,6 +8762,13 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         post_reports: list[tuple[str, str, str]] = []
         pre_reports: list[tuple[str, str]] = []
         post_implementation_report_count = 0
+        # A committed report's bytes are immutable and the target blob each row replays
+        # against is pinned to that report's own commit, so a row that replayed clean
+        # under this parser cannot stop doing so. Only the parser can change, and the
+        # gate re-reads the whole corpus in the round that changes it. The floors below
+        # keep the ungated counts; only the replay narrows. Measured at `383e13d`: 23
+        # post-rule reports replayed in ~11 s, 2 of which this round added.
+        settled = settled_report_paths()
         for role, pattern in (
             ("implementation", IMPLEMENTATION_REPORT_ROLE),
             ("verification", VERIFICATION_REPORT_ROLE),
@@ -8446,7 +8779,10 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             post, pre = corpus
             if role == "implementation":
                 post_implementation_report_count = len(post)
-            post_reports.extend((record, text, role) for record, text in post)
+            post_reports.extend(
+                (record, text, role)
+                for record, text in narrow_to_unsettled(post, settled)
+            )
             pre_reports.extend(pre)
         head = git_output("rev-parse", "--verify", "HEAD^{commit}")
         if head is None:
