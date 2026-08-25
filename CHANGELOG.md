@@ -5,6 +5,63 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [11.0.0] - 2026-08-25
+
+### Changed
+
+- **BREAKING — the distribution is named `plumbrule`.** `pyproject.toml`'s `name` moved from
+  `claude-skills`; anything resolving the project by the old name no longer finds it. Skill
+  directory names, `install.sh` and every invocation are unchanged.
+- **BREAKING — the published Python gate no longer opens with `unittest discover`.** The
+  documented block now starts at `python3 tools/concurrent_test_run.py`, which runs one process
+  per test module, each under its own `coverage run --branch`, and combines them into the single
+  dataset the four `coverage report --fail-under` commands read. A fork that keeps the old first
+  line still runs the suite but no longer runs the gate this repository publishes. All four
+  copies — `CLAUDE.md`, `AGENTS.md`, `README.md`, `.github/workflows/tests.yml` — stay
+  byte-identical. Measured whole-block wall clock 2,162 s to 370.8 s; slowest single module
+  71.4 s to 14.97 s; git processes spawned by the suite 2,950 to 672.
+- **BREAKING — `stall`, `bound` and `gate` are each named a `BLOCKED` terminal state, and each
+  owes the operator a walkthrough.** A blocked `review-cycle` turn now ends by producing the
+  `guide-me` walkthrough in the reply and copying it into the ledger, naming `guide-me/SKILL.md`
+  by path. Only `floor met` is not blocked. A loop that previously stopped with a ledger alone
+  now stops with a decision table the operator can answer.
+- **BREAKING — the cycle-wide delivery-round bound is plan-selected and frozen in the emitted
+  plan.** `begin_implementation_attempt` reads it before agents run; the default remains 5.
+- Every lifecycle report is gated on its own **staged** bytes before commit
+  (`tools/lifecycle_gate_dispatch.py`). A content-level gate reads `git ls-files`, so an unstaged
+  report was invisible to it and a defect inside the report itself could ship uncaught.
+- Context-budget ceilings raised: `review` 79,000 to 124,000 B, `delivery` 111,000 to 137,000 B,
+  `experience` 130,000 to 144,000 B, `memory` 85,000 B. `design` is unchanged.
+- No `candidate-*` route, shadow arm or opt-in flag exists. The eight V3 optimization candidates
+  introduced during this span each ended as the executed default or were deleted with their
+  harness; the shadow apparatus that carried them (three tools and three test modules, 17,332
+  lines) was introduced and deleted inside this same span and never appeared in a release.
+
+### Added
+
+- `session-learnings` and `ingest-learnings` — an evidence-only session retrospective, and the
+  route that derives learning decisions from Markdown and promotes eligible entries through an
+  ordinary source report. Neither starts delivery. The toolkit now discovers 29 skills.
+- `tools/concurrent_test_run.py`, `tools/context_packet.py`, `tools/git_spawn_census.py`,
+  `tools/lifecycle_gate_dispatch.py` and `tools/review_route_plan.py`.
+- `tools/git_spawn_census.py` counts git spawns in-process and **refuses** rather than reporting
+  a zero it did not measure: it proves the counter is live against a canary first, then exits 2
+  with `measured: false` when the module will not load, collects no tests, or spawns nothing at
+  all. A reading that counted nothing is an error, not a result.
+- Lossless context packets for launched workers, with `full-prefix` plus complete originals as
+  the default route and digest revalidation after recovery.
+
+### Fixed
+
+- The context-ceiling fixture derived its own expected value, so the guard meant to catch an
+  unjustified re-flooring recomputed the number it was checking and could not fail. The
+  self-derivation is deleted; recorded ceilings are now compared recorded-against-recorded.
+- `tools/review_route_plan.py` passed a bare `str` where a `Sequence[str]` of refusal reasons was
+  expected, so one refusal rendered as 32 one-character "reasons".
+- `finding_guard.py open` prints `Emitted` and `Severity` columns and an oldest/newest line,
+  reading severity from each table's own header and the date from the report's own minute stamp —
+  no clock, no mtime, no git call, so the same tree prints the same table on any day.
+
 ## [10.0.0] - 2026-08-20
 
 ### Changed
