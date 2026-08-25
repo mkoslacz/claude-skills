@@ -657,7 +657,7 @@
         const anchor = validateCommentAnchor(thread && thread.anchor);
         const threadRef = dbApi.doc(threads);
         const messageRef = dbApi.doc(dbApi.collection(threadRef, 'messages'));
-        const now = new Date().toISOString();
+        const now = dbApi.serverTimestamp();
         const batch = dbApi.writeBatch(db);
         batch.set(threadRef, {
           createdAt: now,
@@ -681,7 +681,7 @@
       reply: async function reply(threadId, message) {
         const threadRef = dbApi.doc(threads, threadId);
         const messageRef = dbApi.doc(dbApi.collection(threadRef, 'messages'));
-        const now = new Date().toISOString();
+        const now = dbApi.serverTimestamp();
         const batch = dbApi.writeBatch(db);
         batch.set(messageRef, {
           createdAt: now,
@@ -693,11 +693,12 @@
         await batch.commit();
       },
       resolve: async function resolve(threadId, reviewer) {
+        const now = dbApi.serverTimestamp();
         await dbApi.updateDoc(dbApi.doc(threads, threadId), {
           status: 'resolved',
-          resolvedAt: new Date().toISOString(),
+          resolvedAt: now,
           resolvedBy: reviewer,
-          updatedAt: new Date().toISOString(),
+          updatedAt: now,
         });
       },
     };
@@ -735,7 +736,7 @@
           if (['open', 'resolved'].indexOf(snapshot.data().status) === -1) {
             throw new Error('COMMENTS_THREAD_DELETE_STATE_INVALID');
           }
-          await dbApi.updateDoc(threadRef, { status: 'deleting', updatedAt: new Date().toISOString() });
+          await dbApi.updateDoc(threadRef, { status: 'deleting', updatedAt: dbApi.serverTimestamp() });
         }
         const messages = dbApi.collection(threadRef, 'messages');
         while (true) {
@@ -759,7 +760,7 @@
       setOrphaned: (threadId, orphaned) =>
         dbApi.updateDoc(dbApi.doc(threads, threadId), {
           orphaned: Boolean(orphaned),
-          updatedAt: new Date().toISOString(),
+          updatedAt: dbApi.serverTimestamp(),
         }),
     });
 

@@ -854,6 +854,7 @@ function firebaseModules(updateDoc) {
       onSnapshot: () => () => {},
       orderBy: () => 'orderBy',
       query: () => ({ type: 'query' }),
+      serverTimestamp: () => ({ type: 'server-timestamp' }),
       startAfter: () => 'startAfter',
       updateDoc,
     },

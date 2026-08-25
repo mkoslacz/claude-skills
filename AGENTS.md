@@ -57,6 +57,7 @@ Treat local vault and MCP/network availability as separate states.
 
 ```bash
 # One process per test module, each its own coverage run --branch, combined into one dataset.
+# Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83

@@ -928,7 +928,7 @@ function createCommentsStore(config, credentialPath, dependencies = {}) {
         return { state: 'stale', threadId, detail: staleness.detail };
       }
 
-      const now = new Date().toISOString();
+      const now = admin.firestore.FieldValue.serverTimestamp();
       if (entry.reply) {
         transaction.create(messages.doc(), {
           createdAt: now,

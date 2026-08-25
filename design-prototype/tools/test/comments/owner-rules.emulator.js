@@ -12,9 +12,11 @@ const {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
   startAfter,
   updateDoc,
+  writeBatch,
 } = require('firebase/firestore');
 
 const EMULATOR = process.env.FIRESTORE_EMULATOR_HOST;
@@ -32,7 +34,7 @@ const anchor = {
   viewport: 'desktop',
 };
 
-function threadData(email, uid, status = 'open', createdAt = '2026-08-07T12:00:00.000Z') {
+function threadData(email, uid, status = 'open', createdAt = serverTimestamp()) {
   return {
     anchor,
     createdAt,
@@ -45,13 +47,21 @@ function threadData(email, uid, status = 'open', createdAt = '2026-08-07T12:00:0
   };
 }
 
-function messageData(email, uid) {
+function messageData(email, uid, overrides = {}) {
   return {
     agent: false,
     author: { email, name: email, uid },
     body: 'Message',
-    createdAt: '2026-08-07T12:00:01.000Z',
+    createdAt: serverTimestamp(),
+    ...overrides,
   };
+}
+
+function writeMessage(db, threadId, messageId, data) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'prototypes', 'p', 'threads', threadId), { updatedAt: serverTimestamp() });
+  batch.set(doc(db, 'prototypes', 'p', 'threads', threadId, 'messages', messageId), data);
+  return batch.commit();
 }
 
 function auth(environment, uid, email, verified = true) {
@@ -95,7 +105,7 @@ test('owner authorization and deletion matrix is enforced server-side', { skip: 
     const thread = doc(ownerDb, 'prototypes', 'p', 'threads', 'delete-me');
     const ownerMessage = doc(ownerDb, 'prototypes', 'p', 'threads', 'delete-me', 'messages', 'm1');
     await assertSucceeds(setDoc(thread, threadData(ownerEmail, 'owner-uid')));
-    await assertSucceeds(setDoc(ownerMessage, messageData(ownerEmail, 'owner-uid')));
+    await assertSucceeds(writeMessage(ownerDb, 'delete-me', 'm1', messageData(ownerEmail, 'owner-uid')));
 
     const alternatives = [anonymousDb, unverifiedDb, domainDb, ordinaryDb, malformedDb, authorDb, wrongCaseDb];
     for (const db of alternatives) {
@@ -112,7 +122,7 @@ test('owner authorization and deletion matrix is enforced server-side', { skip: 
       'a forged payload is not authority'
     );
 
-    await assertSucceeds(updateDoc(thread, { status: 'deleting', updatedAt: '2026-08-07T12:01:00.000Z' }));
+    await assertSucceeds(updateDoc(thread, { status: 'deleting', updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(thread, { status: 'open', updatedAt: '2026-08-07T12:02:00.000Z' }));
     await assertFails(
       setDoc(
@@ -191,7 +201,7 @@ test(
         );
       });
       const ownerRef = doc(ownerDb, beyond.ref.path);
-      await assertSucceeds(updateDoc(ownerRef, { status: 'deleting', updatedAt: '2026-08-07T12:02:00.000Z' }));
+      await assertSucceeds(updateDoc(ownerRef, { status: 'deleting', updatedAt: serverTimestamp() }));
       await assertSucceeds(deleteDoc(ownerRef));
       await nonexistence;
     } finally {
@@ -199,3 +209,121 @@ test(
     }
   }
 );
+
+test('message schema, body, and chronological boundaries are enforced server-side', { skip: !EMULATOR }, async () => {
+  const [host, rawPort] = EMULATOR.split(':');
+  const environment = await initializeTestEnvironment({
+    projectId: process.env.COMMENT_EMULATOR_PROJECT,
+    firestore: { host, port: Number(rawPort) },
+  });
+  const reviewerEmail = 'reviewer@example.test';
+  const reviewerUid = 'reviewer-uid';
+  const reviewerDb = auth(environment, reviewerUid, reviewerEmail);
+
+  async function createThread(threadId) {
+    await assertSucceeds(
+      setDoc(doc(reviewerDb, 'prototypes', 'p', 'threads', threadId), threadData(reviewerEmail, reviewerUid, 'open'))
+    );
+  }
+
+  try {
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), 'allowed', reviewerEmail), { user: 'reviewer' });
+    });
+
+    const flowThread = doc(reviewerDb, 'prototypes', 'p', 'threads', 'full-flow');
+    const create = writeBatch(reviewerDb);
+    create.set(flowThread, threadData(reviewerEmail, reviewerUid));
+    create.set(
+      doc(reviewerDb, 'prototypes', 'p', 'threads', 'full-flow', 'messages', 'initial'),
+      messageData(reviewerEmail, reviewerUid, { body: 'Initial' })
+    );
+    await assertSucceeds(create.commit());
+    await assertSucceeds(
+      writeMessage(reviewerDb, 'full-flow', 'reply', messageData(reviewerEmail, reviewerUid, { body: 'Reply' }))
+    );
+    await assertSucceeds(
+      updateDoc(flowThread, {
+        resolvedAt: serverTimestamp(),
+        resolvedBy: { email: reviewerEmail, uid: reviewerUid },
+        status: 'resolved',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await createThread('schema');
+    const schemaPayload = messageData(reviewerEmail, reviewerUid);
+    await assertFails(writeMessage(reviewerDb, 'schema', 'extra', { ...schemaPayload, extra: 1 }));
+    await assertSucceeds(writeMessage(reviewerDb, 'schema', 'exact', schemaPayload));
+    await assertFails(
+      updateDoc(doc(reviewerDb, 'prototypes', 'p', 'threads', 'schema', 'messages', 'exact'), { extra: 1 })
+    );
+
+    await createThread('body-bound');
+    await assertSucceeds(
+      writeMessage(
+        reviewerDb,
+        'body-bound',
+        'exact-bound',
+        messageData(reviewerEmail, reviewerUid, {
+          body: 'x'.repeat(4000),
+        })
+      )
+    );
+    await assertFails(
+      writeMessage(
+        reviewerDb,
+        'body-bound',
+        'over-bound',
+        messageData(reviewerEmail, reviewerUid, {
+          body: 'x'.repeat(4001),
+        })
+      )
+    );
+
+    await createThread('short-body');
+    await assertSucceeds(
+      writeMessage(reviewerDb, 'short-body', 'one-character', messageData(reviewerEmail, reviewerUid, { body: 'x' }))
+    );
+    await createThread('empty-body');
+    await assertFails(
+      writeMessage(reviewerDb, 'empty-body', 'empty', messageData(reviewerEmail, reviewerUid, { body: '' }))
+    );
+    await assertFails(
+      writeMessage(reviewerDb, 'empty-body', 'whitespace', messageData(reviewerEmail, reviewerUid, { body: '   ' }))
+    );
+
+    await createThread('chronology');
+    await assertFails(
+      writeMessage(
+        reviewerDb,
+        'chronology',
+        'forged-earlier',
+        messageData(reviewerEmail, reviewerUid, { createdAt: '2026-08-07T12:59:59.999Z' })
+      )
+    );
+    await assertFails(
+      writeMessage(
+        reviewerDb,
+        'chronology',
+        'malformed-time',
+        messageData(reviewerEmail, reviewerUid, { createdAt: '2026-08-07 13:00:01Z' })
+      )
+    );
+
+    await environment.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      await setDoc(
+        doc(db, 'prototypes', 'p', 'threads', 'chronology', 'messages', 'agent'),
+        messageData('agent@prototype.local', 'design-prototype-agent', {
+          agent: true,
+          body: 'Trusted agent reply',
+          createdAt: '2026-08-07T13:00:01.000Z',
+        })
+      );
+    });
+    await assertSucceeds(getDoc(doc(reviewerDb, 'prototypes', 'p', 'threads', 'chronology', 'messages', 'agent')));
+  } finally {
+    await environment.cleanup();
+  }
+});

@@ -230,6 +230,11 @@ def declared_dependencies() -> list[str]:
     return list(config["project"]["dependencies"])
 
 
+def declared_dev_dependencies() -> list[str]:
+    config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    return list(config["project"]["optional-dependencies"]["dev"])
+
+
 def split_requirement(requirement: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     """Split `name>=3,<5` into its distribution name and version clauses.
 
@@ -492,6 +497,38 @@ class DeclaredDependencyTests(unittest.TestCase):
             f"{violated}; the suite is being run against a version pyproject.toml "
             f"says is unsupported",
         )
+
+    def test_the_installed_dev_tools_match_the_declared_exact_pins(self) -> None:
+        """The gate must use the exact dev toolchain declared by the manifest."""
+        requirements = declared_dev_dependencies()
+        self.assertTrue(
+            requirements,
+            "the manifest-derived dev dependency subject set is empty; "
+            "there is no toolchain contract to check",
+        )
+        missing: list[str] = []
+        mismatches: list[str] = []
+        for requirement in requirements:
+            name, clauses = split_requirement(requirement)
+            self.assertEqual(
+                (("==", clauses[0][1]),) if len(clauses) == 1 else None,
+                clauses,
+                f"DEV_DEPENDENCY_NOT_EXACT: {name} must use one == pin, got {clauses}",
+            )
+            pin = clauses[0][1]
+            try:
+                installed = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                missing.append(f"{name}=={pin}")
+                continue
+            if installed != pin:
+                mismatches.append(
+                    f"{name} is pinned to {pin} but {installed} is installed"
+                )
+        if mismatches:
+            self.fail("DEV_DEPENDENCY_MISMATCH: " + "; ".join(mismatches))
+        if missing:
+            self.skipTest("DEV_DEPENDENCY_MISSING: " + ", ".join(sorted(missing)))
 
 
 class InstallInstructionTests(unittest.TestCase):

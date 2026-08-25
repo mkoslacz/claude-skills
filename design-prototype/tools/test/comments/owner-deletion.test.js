@@ -237,6 +237,7 @@ function firebaseHarness(options = {}) {
     query(collection, ...constraints) {
       return { collection, constraints, limit: constraints.find(item => item.kind === 'limit')?.value, type: 'query' };
     },
+    serverTimestamp: () => ({ type: 'server-timestamp' }),
     startAfter: () => ({ kind: 'startAfter' }),
     updateDoc: async (ref, changes) => {
       events.push(`update:${ref.id}:${changes.status || 'metadata'}`);

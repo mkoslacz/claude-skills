@@ -76,6 +76,8 @@ service cloud.firestore {
         && request.resource.data.resolvedAt == null
         && request.resource.data.resolvedBy == null
         && request.resource.data.orphaned == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
         && validAnchor(request.resource.data.anchor);
 
       // Ordinary review updates can never leave or restore a deleting state.
@@ -85,6 +87,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.anchor == resource.data.anchor
         && request.resource.data.status in ['open', 'resolved']
+        && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'resolvedAt', 'resolvedBy', 'orphaned', 'updatedAt']);
 
@@ -93,6 +96,7 @@ service cloud.firestore {
       allow update: if owner()
         && resource.data.status in ['open', 'resolved']
         && request.resource.data.status == 'deleting'
+        && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if owner() && resource.data.status == 'deleting';
 
@@ -100,14 +104,25 @@ service cloud.firestore {
         allow read: if reviewer();
         allow create: if reviewer()
           && parentAfter(prototypeId, threadId).data.status in ['open', 'resolved']
+          && request.resource.data.keys().hasOnly(['createdAt', 'author', 'body', 'agent'])
+          && request.resource.data.keys().hasAll(['createdAt', 'author', 'body', 'agent'])
           && request.resource.data.author.uid == request.auth.uid
           && request.resource.data.author.email == request.auth.token.email
-          && request.resource.data.agent == false;
+          && request.resource.data.agent == false
+          && boundedString(request.resource.data.body, 1, 4000)
+          && request.resource.data.createdAt == request.time
+          && parentAfter(prototypeId, threadId).data.updatedAt == request.time;
         allow update: if reviewer()
           && parentAfter(prototypeId, threadId).data.status in ['open', 'resolved']
           && resource.data.author.uid == request.auth.uid
           && request.resource.data.author == resource.data.author
-          && request.resource.data.agent == resource.data.agent;
+          && request.resource.data.agent == resource.data.agent
+          && request.resource.data.keys().hasOnly(['createdAt', 'author', 'body', 'agent', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['createdAt', 'author', 'body', 'agent'])
+          && boundedString(request.resource.data.body, 1, 4000)
+          && (!request.resource.data.keys().hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updatedAt']);
         allow delete: if owner()
           && get(/databases/$(database)/documents/prototypes/$(prototypeId)/threads/$(threadId)).data.status
             == 'deleting';

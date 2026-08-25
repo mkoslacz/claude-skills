@@ -307,6 +307,7 @@ test('both public add adapters reject invalid anchors before writes and accept t
           collection: () => threads,
           doc: collection => (collection === threads ? { id: 't1' } : { id: 'm1' }),
           getFirestore: () => database,
+          serverTimestamp: () => ({ type: 'server-timestamp' }),
           writeBatch: () => ({
             commit: async () => {
               browserCommits += 1;

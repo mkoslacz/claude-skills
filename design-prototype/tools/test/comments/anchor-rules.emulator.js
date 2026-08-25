@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { assertFails, assertSucceeds, initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { doc, setDoc } = require('firebase/firestore');
+const { doc, serverTimestamp, setDoc } = require('firebase/firestore');
 
 const EMULATOR = process.env.FIRESTORE_EMULATOR_HOST;
 const CASES = JSON.parse(
@@ -35,13 +35,13 @@ function anchorCase(row) {
 function threadData(anchor, email = 'reviewer@example.test', uid = 'reviewer') {
   return {
     anchor,
-    createdAt: '2026-08-07T12:00:00.000Z',
+    createdAt: serverTimestamp(),
     createdBy: { email, name: 'Reviewer', uid },
     orphaned: false,
     resolvedAt: null,
     resolvedBy: null,
     status: 'open',
-    updatedAt: '2026-08-07T12:00:00.000Z',
+    updatedAt: serverTimestamp(),
   };
 }
 

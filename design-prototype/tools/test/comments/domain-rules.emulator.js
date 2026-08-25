@@ -2,7 +2,17 @@
 
 const test = require('node:test');
 const { assertFails, assertSucceeds, initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } = require('firebase/firestore');
+const {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} = require('firebase/firestore');
 
 const EMULATOR = process.env.FIRESTORE_EMULATOR_HOST;
 
@@ -19,25 +29,25 @@ const anchor = {
   viewport: 'desktop',
 };
 
-function threadData(email, uid, status = 'open') {
+function threadData(email, uid, status = 'open', createdAt = serverTimestamp()) {
   return {
     anchor,
-    createdAt: '2026-08-08T12:00:00.000Z',
+    createdAt,
     createdBy: { email, name: email, uid },
     orphaned: false,
     resolvedAt: null,
     resolvedBy: null,
     status,
-    updatedAt: '2026-08-08T12:00:00.000Z',
+    updatedAt: createdAt,
   };
 }
 
-function messageData(email, uid) {
+function messageData(email, uid, createdAt = serverTimestamp()) {
   return {
     agent: false,
     author: { email, name: email, uid },
     body: 'Reviewer reply',
-    createdAt: '2026-08-08T12:01:00.000Z',
+    createdAt,
   };
 }
 
@@ -86,18 +96,17 @@ test(
 
       const domainThread = doc(admitted, 'prototypes', 'p', 'threads', 'domain-created');
       await assertSucceeds(setDoc(domainThread, threadData('person@acme.example', 'domain-uid')));
-      await assertSucceeds(
-        setDoc(
-          doc(admitted, 'prototypes', 'p', 'threads', 'domain-created', 'messages', 'reply'),
-          messageData('person@acme.example', 'domain-uid')
-        )
-      );
+      const reply = messageData('person@acme.example', 'domain-uid');
+      const replyBatch = writeBatch(admitted);
+      replyBatch.update(domainThread, { updatedAt: reply.createdAt });
+      replyBatch.set(doc(admitted, 'prototypes', 'p', 'threads', 'domain-created', 'messages', 'reply'), reply);
+      await assertSucceeds(replyBatch.commit());
       await assertSucceeds(
         updateDoc(domainThread, {
-          resolvedAt: '2026-08-08T12:02:00.000Z',
+          resolvedAt: serverTimestamp(),
           resolvedBy: { email: 'person@acme.example', uid: 'domain-uid' },
           status: 'resolved',
-          updatedAt: '2026-08-08T12:02:00.000Z',
+          updatedAt: serverTimestamp(),
         })
       );
 
@@ -129,7 +138,7 @@ test(
 
       const ownerThread = doc(owner, 'prototypes', 'p', 'threads', 'owner-created');
       await assertSucceeds(setDoc(ownerThread, threadData('owner@example.test', 'owner-uid')));
-      await assertSucceeds(updateDoc(ownerThread, { status: 'deleting', updatedAt: '2026-08-08T12:03:00.000Z' }));
+      await assertSucceeds(updateDoc(ownerThread, { status: 'deleting', updatedAt: serverTimestamp() }));
       await assertSucceeds(deleteDoc(ownerThread));
     } finally {
       await environment.cleanup();

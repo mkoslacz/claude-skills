@@ -230,6 +230,7 @@ Local vault availability never implies MCP/network health.
 
 ```bash
 # One process per test module, each its own coverage run --branch, combined into one dataset.
+# Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
@@ -481,9 +482,13 @@ guard.
   alike. The root is the exported `INVENTORY_ROOT`; import it rather than recomputing a root
   locally, which is how `run-node-coverage.js` silently narrowed the sweep back to `tools/`
   after IMPL-19 widened it.
-- **`docs/tech-debt.md` is stale against the deleted `lineage/` package** and its line-8 read
-  instruction names `references/lineage-v4.py`, which does not exist; `session-wrap-up` still routes
-  overflow items into it (`docs/audits/code-review-report-v15.md#CR-04`).
+- Comment message writes use Firestore server time, not client ISO strings: browser and Admin
+  writers must use `serverTimestamp()`, and emulator fixtures that create a message must update
+  the parent thread's `updatedAt` in the same batch. The rules compare both fields to
+  `request.time`; a standalone message fixture is therefore expected to fail.
+- The Python contract gate derives the exact `optional-dependencies.dev` pins and reports host
+  drift as `DEV_DEPENDENCY_MISMATCH` (or skips with `DEV_DEPENDENCY_MISSING`). Run it in the
+  project's pinned venv rather than treating a green system package set as evidence.
 - Ruff's root docs exclusion is `./docs`, not `/docs`.
 - **An expected-effect observable must never be pinned to an absolute line range in a file the fix
   will edit.** Measured as `EFF-02` of the 2146 review: three rows used `sed -n <start>,<end>p` into
