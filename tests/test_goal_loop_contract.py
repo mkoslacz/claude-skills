@@ -42,6 +42,7 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import ClassVar
 from urllib.parse import unquote
@@ -299,8 +300,16 @@ def _canonical_attempt_path(destination: str, *, report_path: str) -> str | None
     return canonical if canonical.startswith("docs/") else None
 
 
-def _markdown_link_destinations(markdown: str) -> set[str]:
-    """Destinations after CommonMark unescapes punctuation and HTML entities."""
+@cache
+def _parsed_markdown_link_destinations(markdown: str) -> frozenset[str]:
+    """The immutable parse result `_markdown_link_destinations` hands out copies of.
+
+    The parse is pure in its single hashable argument, so identical artifact
+    text always yields identical destinations and the CommonMark parse is worth
+    doing exactly once per distinct text. A `frozenset` is what gets retained:
+    a caller can never reach into the cache and corrupt a later answer.
+    """
+
     destinations = set()
     for token in MarkdownIt("commonmark").parse(markdown):
         for child in token.children or ():
@@ -308,7 +317,12 @@ def _markdown_link_destinations(markdown: str) -> set[str]:
                 continue
             if isinstance(href := child.attrGet("href"), str):
                 destinations.add(href)
-    return destinations
+    return frozenset(destinations)
+
+
+def _markdown_link_destinations(markdown: str) -> set[str]:
+    """Destinations after CommonMark unescapes punctuation and HTML entities."""
+    return set(_parsed_markdown_link_destinations(markdown))
 
 
 def _attempt_report_legacy_guide_links(
@@ -2864,6 +2878,45 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     ),
                     [],
                 )
+
+
+class MarkdownLinkDestinationCacheTests(unittest.TestCase):
+    """IMPL-07: the memoized parse answers identically and hands out no shared state."""
+
+    MARKDOWN: ClassVar[str] = (
+        "See [guide](docs/impl-guides/a.md) and [report](./docs/audits/b.md).\n"
+    )
+
+    def test_equal_text_yields_equal_destinations_across_calls(self) -> None:
+        # A separately built, equal string: the cache must key on value, so two
+        # artifacts whose text is identical share one parse regardless of path.
+        rebuilt = "".join(self.MARKDOWN)
+        self.assertIsNot(rebuilt, self.MARKDOWN)
+        first = _markdown_link_destinations(self.MARKDOWN)
+        second = _markdown_link_destinations(rebuilt)
+        self.assertEqual(first, second)
+        self.assertEqual(first, {"docs/impl-guides/a.md", "./docs/audits/b.md"})
+
+    def test_mutating_a_result_cannot_corrupt_a_later_call(self) -> None:
+        first = _markdown_link_destinations(self.MARKDOWN)
+        first.add("docs/audits/injected.md")
+        first.discard("docs/impl-guides/a.md")
+        self.assertEqual(
+            _markdown_link_destinations(self.MARKDOWN),
+            {"docs/impl-guides/a.md", "./docs/audits/b.md"},
+        )
+
+    def test_distinct_text_is_parsed_on_its_own_terms(self) -> None:
+        self.assertEqual(
+            _markdown_link_destinations("[x](docs/audits/c.md)"),
+            {"docs/audits/c.md"},
+        )
+        self.assertEqual(_markdown_link_destinations(""), set())
+
+    def test_the_retained_parse_result_is_immutable(self) -> None:
+        self.assertIsInstance(
+            _parsed_markdown_link_destinations(self.MARKDOWN), frozenset
+        )
 
 
 class MechanicalTerminalAttestationTests(unittest.TestCase):
