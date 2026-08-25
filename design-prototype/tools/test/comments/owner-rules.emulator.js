@@ -293,6 +293,14 @@ test('message schema, body, and chronological boundaries are enforced server-sid
       writeMessage(reviewerDb, 'empty-body', 'whitespace', messageData(reviewerEmail, reviewerUid, { body: '   ' }))
     );
 
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(
+        doc(context.firestore(), 'prototypes', 'p', 'threads', 'deleting'),
+        threadData(reviewerEmail, reviewerUid, 'deleting')
+      );
+    });
+    await assertFails(writeMessage(reviewerDb, 'deleting', 'refused', messageData(reviewerEmail, reviewerUid)));
+
     await createThread('chronology');
     await assertFails(
       writeMessage(
