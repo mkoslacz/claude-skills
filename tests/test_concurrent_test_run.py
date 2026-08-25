@@ -1,0 +1,304 @@
+"""What the concurrent gate runner must do to be a safe replacement for `discover`.
+
+The serial command it replaces had one property worth more than its speed: one
+process, one dataset, so the published coverage floors could not be reported
+from a partial measurement. Running one process per module gives that property
+up unless it is rebuilt, so the assertions below are weighted towards the ways a
+concurrent run reports a *green* result from an incomplete dataset — a lost
+shard, a stale shard standing in for a lost one, a combine that failed — rather
+than towards the ways it visibly falls over.
+
+Every subprocess is faked in-process. A CLI exercised only through a real
+subprocess scores as dead code while being fully tested (`CLAUDE.md`), and
+`tools/*` carries a coverage floor, so the runner is driven through `main()`
+here with `subprocess.run` patched, exactly the shape `run_guard_in_process`
+has for the guard.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import io
+import os
+import subprocess
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+from tools import concurrent_test_run as runner
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FakeSubprocess:
+    """A `subprocess.run` stand-in that records calls and writes coverage shards.
+
+    A real child writes its shard as a side effect of exiting, so the fake does
+    too — the missing-shard check is only meaningful against a fake that can
+    both write one and decline to.
+    """
+
+    def __init__(
+        self,
+        *,
+        failures: dict[str, int] | None = None,
+        silent: set[str] | None = None,
+        timeouts: set[str] | None = None,
+        combine_returncode: int = 0,
+        output: str = "Ran 3 tests in 0.1s\n\nOK\n",
+    ) -> None:
+        self.failures = failures or {}
+        self.silent = silent or set()
+        self.timeouts = timeouts or set()
+        self.combine_returncode = combine_returncode
+        self.output = output
+        self.commands: list[list[str]] = []
+
+    def __call__(
+        self,
+        command: list[str],
+        **kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        self.commands.append(list(command))
+        if "unittest" not in command:
+            returncode = self.combine_returncode if "combine" in command else 0
+            return subprocess.CompletedProcess(command, returncode, "", "")
+        module = command[-1]
+        if module in self.timeouts:
+            raise subprocess.TimeoutExpired(command, 1.0, output="partial output\n")
+        environment = kwargs.get("env")
+        assert isinstance(environment, dict)
+        if module not in self.silent:
+            Path(environment["COVERAGE_FILE"]).write_text("shard", encoding="utf-8")
+        return subprocess.CompletedProcess(
+            command, self.failures.get(module, 0), self.output, ""
+        )
+
+
+class ConcurrentRunnerHarness(unittest.TestCase):
+    """A temporary repository root plus an in-process drive of `main()`."""
+
+    def make_root(self, modules: tuple[str, ...] = ("test_a", "test_b")) -> Path:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / "tests").mkdir()
+        for name in modules:
+            (root / "tests" / f"{name}.py").write_text("# module\n", encoding="utf-8")
+        return root
+
+    def drive(
+        self, root: Path, fake: FakeSubprocess, *extra: str
+    ) -> tuple[int, str, str]:
+        """Run `main()` with subprocesses faked, returning (code, stdout, stderr)."""
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.dict(
+                os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
+            ),
+            mock.patch.object(runner.subprocess, "run", fake),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = runner.main(["--root", str(root), "--jobs", "2", *extra])
+        return code, out.getvalue(), err.getvalue()
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_it_collects_exactly_what_unittest_discover_would(self) -> None:
+        """Both directions, over the live tests directory.
+
+        Derived from the loader's own pattern rather than from a list of today's
+        modules: every `.py` file in `tests/` is asserted present-or-absent
+        according to whether `unittest discover`'s `test*.py` matches it, so a
+        helper module that starts being collected, or a test module that stops,
+        both redden here.
+        """
+
+        collected = set(runner.discover_modules(ROOT))
+        on_disk = sorted((ROOT / "tests").glob("*.py"))
+        self.assertTrue(on_disk, "no Python file under tests/ — nothing measured")
+        for path in on_disk:
+            with self.subTest(module=path.name):
+                self.assertEqual(
+                    f"tests.{path.stem}" in collected,
+                    fnmatch.fnmatch(path.name, runner.DISCOVER_PATTERN),
+                    path.name,
+                )
+
+    def test_the_largest_module_starts_first(self) -> None:
+        modules = runner.discover_modules(ROOT)
+        sizes = {
+            f"tests.{path.stem}": path.stat().st_size
+            for path in (ROOT / "tests").glob(runner.DISCOVER_PATTERN)
+        }
+        self.assertEqual(modules[0], max(sizes, key=lambda name: sizes[name]))
+
+    def test_an_empty_tests_directory_is_an_error_not_a_green_run(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            err = io.StringIO()
+            with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                code = runner.main(["--root", str(root)])
+            self.assertEqual(code, 2)
+            self.assertIn("no test module", err.getvalue())
+
+
+class ChildContractTests(unittest.TestCase):
+    def test_each_module_runs_under_branch_coverage(self) -> None:
+        command = runner.child_command("tests.test_a", python="/usr/bin/python3")
+        self.assertEqual(
+            command,
+            [
+                "/usr/bin/python3",
+                "-m",
+                "coverage",
+                "run",
+                "--branch",
+                "-m",
+                "unittest",
+                "tests.test_a",
+            ],
+        )
+
+    def test_each_module_writes_a_shard_named_after_itself(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("COVERAGE_FILE", None)
+                self.assertEqual(runner.data_file(root), root / ".coverage")
+                shard = runner.shard_file(root, "tests.test_a")
+            self.assertEqual(shard, root / ".coverage.tests_test_a")
+            self.assertNotEqual(shard, runner.shard_file(root, "tests.test_b"))
+
+    def test_coverage_file_selects_where_the_dataset_and_shards_land(self) -> None:
+        """CI points `COVERAGE_FILE` at the runner temp; shards must follow it."""
+
+        with TemporaryDirectory() as directory:
+            elsewhere = Path(directory) / "ci" / ".coverage"
+            elsewhere.parent.mkdir()
+            resolved = elsewhere.resolve()
+            with mock.patch.dict(
+                os.environ, {"COVERAGE_FILE": str(elsewhere)}, clear=False
+            ):
+                self.assertEqual(runner.data_file(Path("/nowhere")), resolved)
+                self.assertEqual(
+                    runner.shard_file(Path("/nowhere"), "tests.test_a").parent,
+                    resolved.parent,
+                )
+
+    def test_the_child_environment_selects_that_shard(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.dict(
+                os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
+            ):
+                environment = runner.child_environment(root, "tests.test_a")
+                self.assertEqual(
+                    environment["COVERAGE_FILE"],
+                    str(runner.shard_file(root, "tests.test_a")),
+                )
+            self.assertIn("PATH", environment)
+
+    def test_a_module_reports_the_tests_its_child_ran(self) -> None:
+        result = runner.ModuleResult(
+            module="tests.test_a",
+            returncode=0,
+            seconds=1.0,
+            output="Ran 12 tests in 1.0s\n\nOK\n",
+        )
+        self.assertEqual(result.tests, 12)
+        self.assertTrue(result.ok)
+
+    def test_a_module_that_printed_no_count_contributes_nothing(self) -> None:
+        result = runner.ModuleResult("tests.test_a", 1, 1.0, "boom\n")
+        self.assertEqual(result.tests, 0)
+        self.assertFalse(result.ok)
+
+    def test_jobs_default_to_one_process_per_core(self) -> None:
+        self.assertGreaterEqual(runner.default_jobs(), 1)
+
+
+class RunTests(ConcurrentRunnerHarness):
+    def test_a_green_run_combines_and_returns_zero(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess()
+        code, out, _ = self.drive(root, fake)
+        self.assertEqual(code, 0)
+        self.assertIn("Ran 6 tests", out)
+        subcommands = [command[-1] for command in fake.commands if "-m" in command]
+        self.assertIn("erase", subcommands)
+        self.assertIn("combine", subcommands)
+
+    def test_a_failing_module_fails_the_run_and_names_it(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess(failures={"tests.test_b": 1})
+        code, out, err = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn("tests.test_b", out)
+        self.assertIn("=== tests.test_b ===", err)
+        self.assertIn("1 failed", out)
+
+    def test_a_lost_shard_refuses_instead_of_reporting_a_low_floor(self) -> None:
+        """The whole reason shards are named: a green child with no data."""
+
+        root = self.make_root()
+        fake = FakeSubprocess(silent={"tests.test_b"})
+        code, _, err = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn("no coverage data from tests.test_b", err)
+        self.assertNotIn(
+            "combine", [command[-1] for command in fake.commands if "-m" in command]
+        )
+
+    def test_a_stale_shard_cannot_stand_in_for_a_lost_one(self) -> None:
+        root = self.make_root()
+        with mock.patch.dict(
+            os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
+        ):
+            stale = runner.shard_file(root, "tests.test_b")
+        stale.write_text("last week", encoding="utf-8")
+        fake = FakeSubprocess(silent={"tests.test_b"})
+        code, _, err = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn("no coverage data from tests.test_b", err)
+
+    def test_a_module_that_overruns_its_bound_is_killed_and_fails(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess(timeouts={"tests.test_a"})
+        code, out, err = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn("TIMEOUT", err)
+        self.assertIn("tests.test_a", out)
+
+    def test_a_failed_combine_fails_the_run(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess(combine_returncode=1)
+        code, _, err = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn("coverage combine failed", err)
+
+    def test_jobs_below_one_is_refused(self) -> None:
+        root = self.make_root()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = runner.main(["--root", str(root), "--jobs", "0"])
+        self.assertEqual(code, 2)
+        self.assertIn("--jobs 0", err.getvalue())
+
+    def test_a_non_positive_timeout_is_refused(self) -> None:
+        root = self.make_root()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = runner.main(["--root", str(root), "--timeout", "0"])
+        self.assertEqual(code, 2)
+        self.assertIn("--timeout 0", err.getvalue())
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

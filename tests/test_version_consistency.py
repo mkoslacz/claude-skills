@@ -39,9 +39,25 @@ CHANGELOG_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - ", re.MULTILINE)
 CLAUDE_CURRENT_VERSION = re.compile(r"^- Version: `(\d+\.\d+\.\d+)`\.$", re.MULTILINE)
 
 GATE_DOCS = ("CLAUDE.md", "AGENTS.md", "README.md")
+# The gate fence is still selected by the command that runs the suite under
+# coverage — `GATE_RUNNER` starts one child per test module and every child is its
+# own `coverage run --branch`, which is what `CONCURRENT_RUNNER_DISCLOSURE` states
+# inside the block. Selection stays content-based rather than positional, and a
+# second `coverage run` fence in any doc is still the assertion below rather than
+# a diff.
 GATE_ANCHOR = "coverage run"
+# One home for the runner path: the published block, the workflow step and the
+# regressions below all read it from here.
+GATE_RUNNER = "tools/concurrent_test_run.py"
 BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
-WORKFLOW_RUN = re.compile(r"^\s*run: (python -m coverage .*)$", re.MULTILINE)
+# Both shapes the workflow uses to run a published Python gate command: the four
+# coverage floors, and the concurrent suite runner that feeds them. Widening this
+# is what keeps the runner step bound to the docs — a command the pattern does not
+# match is a command no copy has to publish.
+WORKFLOW_RUN = re.compile(
+    rf"^\s*run: (python (?:-m coverage|{re.escape(GATE_RUNNER)})[^\n]*)$",
+    re.MULTILINE,
+)
 TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
@@ -55,6 +71,13 @@ NODE_22_COVERAGE_PRECONDITION = (
 NESTED_COVERAGE_DISCLOSURE = (
     "# On Node 22 this command spawns a nested full-suite coverage run bounded at "
     "300000 ms; every other major skips it."
+)
+# What replaced the single-process `unittest discover` run. It is the block's own
+# statement of where `coverage run` went: into one child per test module. Asserted
+# rather than left as decoration, because `GATE_ANCHOR` selects the fence by it.
+CONCURRENT_RUNNER_DISCLOSURE = (
+    "# One process per test module, each its own coverage run --branch, combined "
+    "into one dataset."
 )
 
 # Instruction files injected as binding context every session; a `test_*` name they name
@@ -306,8 +329,16 @@ class VersionConsistencyTests(unittest.TestCase):
             NODE_22_COVERAGE_PRECONDITION,
             "npm run test:coverage",
             NESTED_COVERAGE_DISCLOSURE,
+            CONCURRENT_RUNNER_DISCLOSURE,
+            f"python3 {GATE_RUNNER}",
         ):
             self.assertIn(line, block)
+
+        # The other half of the cutover. Publishing both invocations would run the
+        # whole suite twice, and publishing the serial one alone silently restores
+        # the single-process gate this replaced, so its absence is asserted rather
+        # than left to whoever notices the wall clock.
+        self.assertNotIn("-m unittest discover", block)
 
         capture = block.index(
             'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"'
@@ -573,10 +604,30 @@ class VersionConsistencyTests(unittest.TestCase):
         for command in ci_commands:
             with self.subTest(command=command):
                 self.assertIn(
-                    command.replace("python -m", "python3 -m", 1),
+                    command.replace("python ", "python3 ", 1),
                     documented,
                     f"CI runs a coverage command the docs do not publish: {command}",
                 )
+
+    def test_ci_starts_the_suite_through_the_published_concurrent_runner(self) -> None:
+        # Non-vacuity for the widened pattern above: it can only bind the runner
+        # step to the docs while a runner step exists. A workflow that went back to
+        # starting the suite some other way would match nothing, publish nothing,
+        # and pass the check above in silence.
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        runner_commands = [
+            command
+            for command in WORKFLOW_RUN.findall(workflow)
+            if GATE_RUNNER in command
+        ]
+        self.assertTrue(
+            runner_commands,
+            f"the workflow never starts the suite through {GATE_RUNNER}",
+        )
+        documented = read_gate_blocks(ROOT)["CLAUDE.md"]
+        for command in runner_commands:
+            with self.subTest(command=command):
+                self.assertIn(command.replace("python ", "python3 ", 1), documented)
 
     def test_a_drifted_gate_block_copy_is_detected(self) -> None:
         # Non-vacuity, derived from the rule rather than from today's matching copies:
@@ -623,6 +674,17 @@ class VersionConsistencyTests(unittest.TestCase):
                 "removed nested coverage disclosure",
                 f"{NESTED_COVERAGE_DISCLOSURE}\n",
                 "",
+            ),
+            ("removed concurrent suite runner", f"python3 {GATE_RUNNER}\n", ""),
+            (
+                "removed concurrent runner disclosure",
+                f"{CONCURRENT_RUNNER_DISCLOSURE}\n",
+                "",
+            ),
+            (
+                "reintroduced the serial single-process suite run",
+                f"python3 {GATE_RUNNER}\n",
+                "python3 -m coverage run --branch -m unittest discover -s tests -t .\n",
             ),
         )
         for label, old, new in mutations:

@@ -56,7 +56,8 @@ Treat local vault and MCP/network availability as separate states.
 ## Quality gates
 
 ```bash
-python3 -m coverage run --branch -m unittest discover -s tests -t .
+# One process per test module, each its own coverage run --branch, combined into one dataset.
+python3 tools/concurrent_test_run.py
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
 python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=83

@@ -226,7 +226,8 @@ Local vault availability never implies MCP/network health.
 ## Quality gates
 
 ```bash
-python3 -m coverage run --branch -m unittest discover -s tests -t .
+# One process per test module, each its own coverage run --branch, combined into one dataset.
+python3 tools/concurrent_test_run.py
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
 python3 -m coverage report --include='references/scratch_workspace.py' --fail-under=83
@@ -278,6 +279,18 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 ## Current state
 
 - Version: `10.0.0`.
+- The published Python gate starts through `tools/concurrent_test_run.py`: one process per test
+  module, each its own `coverage run --branch` writing a shard named after that module, unioned by
+  `coverage combine` before the four floors read it. A module that produces **no** shard is a
+  refusal naming it, never a lower floor — an anonymous lost worker under-reports exactly the
+  modules it covered and is indistinguishable from a real regression, which is why the shards carry
+  module names instead of `--parallel-mode`'s random suffixes. The `skipped` count `coverage
+  combine` prints is duplicate-hash elision (`DataFileClassifier.classify`), not loss. Measured
+  back to back on the delivered tree, Node 22, nothing else running: serial `unittest discover`
+  400.08 s, the runner 140.78 s (2.84x), both `Ran 1667 tests` green, all four floors exit 0 from
+  the combined dataset. The 2,162 s the plan was written against belongs to `1172a18` —
+  `IMPL-01`..`IMPL-08` of this same package had already cut the serial run to ~400 s before the
+  runner existed, so 2.84x is on top of that and not on top of 2,162 s.
 - The checkout estimator **bounds** what changes materialized size instead of refusing it, for every
   shape it currently reads — no shape is turned away by name any more. A declared checkout filter is not
   bounded but **removed**: the estimate names the drivers every materializing command neutralizes,

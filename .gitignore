@@ -9,6 +9,9 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .coverage
+# One shard per test module, written by tools/concurrent_test_run.py and removed by
+# `coverage combine`; an interrupted run leaves them on disk (IMPL-09).
+.coverage.*
 *.egg-info/
 
 # Node tools declare their deps here but are installed in the target prototype.
