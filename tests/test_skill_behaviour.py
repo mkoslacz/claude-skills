@@ -502,6 +502,77 @@ B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
 # not freeform evidence: the closed `trim_action: none` record generates it exactly.
 B5_CANONICAL_NO_TRIM_FAMILIES = frozenset({"review", "delivery", "experience"})
 
+# The cutover receipt is the first recorded *fall*, and the first with anything but
+# `trim_action: none`. B5 recorded review 111,914 -> 139,252 B and delivery
+# 123,375 -> 149,190 B while claiming no trim; the driver was one 21,451 B section of
+# `references/runtime-execution.md` on five skills' mandatory path, specifying
+# measurements that never ran. Moving it into a conditionally-cited reference is a
+# file-content trim, which is why every component below is a real per-file byte
+# difference measured against the wave base a5ea9db, not a reclassified citation.
+CUTOVER_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "cutover_remeasurement",
+)
+
+CUTOVER_CONTEXT_REMEASUREMENT_LABEL = (
+    "Cutover-and-speed remeasurement (IMPL-01..IMPL-04, measured against wave base "
+    "a5ea9db)"
+)
+
+CUTOVER_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 139_252,
+        "current_measured_max_bytes": 112_140,
+        "delta_bytes": -27_112,
+        "trim_action": "content moved to a new conditional reference",
+        "component_deltas": {
+            "redo-code-review/SKILL.md": -1_828,
+            "references/review-areas.md": -401,
+            "references/review-lifecycle.md": -3_775,
+            "references/runtime-execution.md": -21_108,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 149_190,
+        "current_measured_max_bytes": 124_307,
+        "delta_bytes": -24_883,
+        "trim_action": "content moved to a new conditional reference",
+        "component_deltas": {
+            "references/review-lifecycle.md": -3_775,
+            "references/runtime-execution.md": -21_108,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 130_046,
+        "current_measured_max_bytes": 126_271,
+        "delta_bytes": -3_775,
+        "trim_action": "content moved to a new conditional reference",
+        "component_deltas": {"references/review-lifecycle.md": -3_775},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 81_418,
+        "current_measured_max_bytes": 77_573,
+        "delta_bytes": -3_845,
+        "trim_action": "content moved to a new conditional reference",
+        "component_deltas": {
+            "vault-review/SKILL.md": -70,
+            "references/review-lifecycle.md": -3_775,
+        },
+    },
+}
+
 
 def context_remeasurement_defects(
     budget: dict[str, Any],
@@ -661,11 +732,18 @@ def b2_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
 
 
 def b5_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate B5's exact receipt, its ceiling rule, and today's live maxima."""
+    """Validate B5's exact receipt and its handoff to the live cutover receipt.
+
+    B5 stopped being the live receipt when the cutover measured a fall against it.
+    Its numbers are a dated measurement, so they are pinned here rather than moved:
+    rewriting them to today's bytes would have destroyed the only record of the rise
+    this round reversed.
+    """
     defects = context_remeasurement_defects(
         budget,
         keys=B5_CONTEXT_REMEASUREMENT_KEYS,
-        require_live_maximum=True,
+        require_live_maximum=False,
+        successor_keys=CUTOVER_CONTEXT_REMEASUREMENT_KEYS,
     )
     for family, expected in B5_CONTEXT_REMEASUREMENT_HISTORY.items():
         actual = (
@@ -675,6 +753,104 @@ def b5_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
         )
         if actual != expected:
             defects.append(f"{family}: B5 receipt does not match measured components")
+    return defects
+
+
+def canonical_cutover_rationale(family: str, record: dict[str, Any]) -> str:
+    """Render the cutover explanation from its own measured facts.
+
+    One arm, not two: B5 needed a canonical/free-text split because three of its five
+    families were breached and two were not. Every cutover row states the same four
+    things, so a single renderer covers all five and there is no family for which the
+    prose is unchecked freeform.
+    """
+    previous = record["previous_measured_max_bytes"]
+    current = record["current_measured_max_bytes"]
+    delta = record["delta_bytes"]
+    components = record["component_deltas"]
+    trim_action = record["trim_action"]
+    assert type(previous) is int
+    assert type(current) is int
+    assert type(delta) is int
+    assert isinstance(components, dict)
+    assert isinstance(trim_action, str)
+    component_text = (
+        "; ".join(
+            f"{component} {component_delta:+,} B"
+            for component, component_delta in components.items()
+        )
+        or "none"
+    )
+    # No ceiling appears in this rendering, in either direction. A ceiling is a pinned
+    # constant argued in the round that moves it; templating one here is what let a
+    # raised ceiling read as arithmetic.
+    return (
+        f"{CUTOVER_CONTEXT_REMEASUREMENT_LABEL}: {family} {previous:,} -> "
+        f"{current:,} B ({delta:+,} B); components: {component_text}; "
+        f"trim_action: {trim_action}; no unperformed trim is claimed; mandatory reads "
+        "remain measured."
+    )
+
+
+def cutover_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
+    """Validate the live cutover receipt against today's measured maxima."""
+    defects = context_remeasurement_defects(
+        budget,
+        keys=CUTOVER_CONTEXT_REMEASUREMENT_KEYS,
+        require_live_maximum=True,
+    )
+    for family, expected in CUTOVER_CONTEXT_REMEASUREMENT_HISTORY.items():
+        actual = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(CUTOVER_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        if actual != expected:
+            defects.append(
+                f"{family}: cutover receipt does not match measured components"
+            )
+    return defects
+
+
+def cutover_context_remeasurement_rationale_defects(
+    budget: dict[str, Any],
+) -> list[str]:
+    """Keep the human cutover explanation generated by its structured measurement."""
+    defects: list[str] = []
+    for family in CUTOVER_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(CUTOVER_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("cutover_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing cutover rationale")
+            continue
+        if not isinstance(record, dict):
+            defects.append(f"{family}: missing cutover receipt")
+            continue
+        canonical_values = (
+            record.get("previous_measured_max_bytes"),
+            record.get("current_measured_max_bytes"),
+            record.get("delta_bytes"),
+            record.get("previous_ceiling_bytes"),
+        )
+        components = record.get("component_deltas")
+        if (
+            not isinstance(record.get("trim_action"), str)
+            or not all(type(value) is int for value in canonical_values)
+            or not isinstance(components, dict)
+            or any(type(value) is not int for value in components.values())
+        ):
+            defects.append(f"{family}: malformed cutover receipt")
+            continue
+        if rationale != canonical_cutover_rationale(family, record):
+            defects.append(f"{family}: cutover rationale is not its canonical receipt")
     return defects
 
 
@@ -1885,7 +2061,9 @@ class ContextCostTests(unittest.TestCase):
 
         self.assertEqual(
             delivery["measured_max_bytes"],
-            B5_CONTEXT_REMEASUREMENT_HISTORY["delivery"]["current_measured_max_bytes"],
+            CUTOVER_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+                "current_measured_max_bytes"
+            ],
         )
         # B5 changes the live delivery maximum again, impl-guide -> impl-verify. The
         # retained B2 chain ends at its own historical maximum; B5's separate receipt
@@ -1971,11 +2149,78 @@ class ContextCostTests(unittest.TestCase):
     ) -> None:
         self.assertEqual(b2_context_remeasurement_defects(self.budget), [])
 
-    def test_b5_remeasurement_receipts_match_live_maxima_and_exact_arithmetic(
+    def test_b5_remeasurement_receipts_preserve_arithmetic_and_continue_into_cutover(
         self,
     ) -> None:
         self.assertEqual(b5_context_remeasurement_defects(self.budget), [])
         self.assertEqual(b5_context_remeasurement_rationale_defects(self.budget), [])
+
+    def test_cutover_receipts_match_live_maxima_and_exact_arithmetic(self) -> None:
+        self.assertEqual(cutover_context_remeasurement_defects(self.budget), [])
+        self.assertEqual(
+            cutover_context_remeasurement_rationale_defects(self.budget), []
+        )
+
+    def test_the_cutover_receipt_records_a_fall_rather_than_rewriting_b5(self) -> None:
+        """The half IMPL-01 unblocked, asserted rather than assumed.
+
+        Every family either fell or stayed level, and B5's dated numbers are still
+        the ones B5 recorded — the alternative to a successor receipt was editing
+        those numbers, which would have erased the rise this round reversed.
+
+        `previous_ceiling_bytes` is the chain's frozen baseline, carried forward
+        recorded-against-recorded, not the ceiling in force before this round — so it
+        is deliberately not read as one here. Whether a ceiling still leaves headroom
+        is `recorded_ceiling_defects`' job, and duplicating it would put a second
+        pinned copy of every ceiling in this module.
+        """
+        for family, record in CUTOVER_CONTEXT_REMEASUREMENT_HISTORY.items():
+            with self.subTest(family=family):
+                self.assertLessEqual(record["delta_bytes"], 0)
+                self.assertEqual(
+                    record["previous_measured_max_bytes"],
+                    B5_CONTEXT_REMEASUREMENT_HISTORY[family][
+                        "current_measured_max_bytes"
+                    ],
+                )
+
+    def test_the_relocated_contract_is_off_every_mandatory_path(self) -> None:
+        """The DoD's structural half: a file-content trim, not a reconditioned citation.
+
+        Reconditioning an existing citation would have dropped the same family
+        maximum with no operator turn, which is the recorded evasion this card must
+        not take. So the readers of `references/runtime-execution.md` are named
+        exactly as they stood before the relocation — the file got smaller, it was
+        not reclassified — and the file that received its content is mandatory for
+        no skill at all. The reader set is derived from the live classifier and then
+        compared, so making one of the five conditional reddens this rather than
+        silently shrinking the set.
+        """
+        relocated = "optimization-shadow-contract.md"
+        readers = {
+            skill
+            for skill in skill_files()
+            if "runtime-execution.md"
+            in mandatory_references(read(skill_files()[skill]))
+        }
+        self.assertEqual(
+            readers,
+            {
+                "impl-guide",
+                "impl-verify",
+                "outcome-review",
+                "redo-code-review",
+                "start-impl",
+            },
+        )
+        self.assertTrue((REFERENCES / relocated).is_file())
+        for skill in skill_files():
+            with self.subTest(skill=skill):
+                self.assertNotIn(
+                    REFERENCES / relocated,
+                    invocation_files(skill),
+                    f"{relocated} reached {skill}'s mandatory invocation path",
+                )
 
     def test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite(
         self,
@@ -2066,7 +2311,7 @@ class ContextCostTests(unittest.TestCase):
                     mutated = copy.deepcopy(self.budget)
                     mutated["families"][family]["ceiling_bytes"] += delta
                     self.assertEqual(
-                        b5_context_remeasurement_defects(mutated),
+                        cutover_context_remeasurement_defects(mutated),
                         [],
                         "moving a ceiling is an operator decision, not a receipt defect",
                     )
@@ -2076,21 +2321,21 @@ class ContextCostTests(unittest.TestCase):
         number, and the floor that survives is the live one — a ceiling at or below the
         family's measured maximum still fails, through the recorded-ceiling test."""
         lowered = copy.deepcopy(self.budget)
-        lowered["families"]["review"]["ceiling_bytes"] = 140_000
+        lowered["families"]["review"]["ceiling_bytes"] = 120_000
         self.assertEqual(
             [
                 defect
-                for defect in b5_context_remeasurement_defects(lowered)
+                for defect in cutover_context_remeasurement_defects(lowered)
                 if "headroom" in defect or "ceiling" in defect
             ],
             [],
-            "lowering review to 140,000 B must raise no ceiling defect",
+            "lowering review to 120,000 B must raise no ceiling defect",
         )
 
         self.assertEqual(
             recorded_ceiling_defects(lowered),
             [],
-            "140,000 B still clears review's measured maximum",
+            "120,000 B still clears review's measured maximum",
         )
 
         at_maximum = copy.deepcopy(self.budget)
@@ -2101,6 +2346,52 @@ class ContextCostTests(unittest.TestCase):
             ["review"],
             "a ceiling equal to the measured maximum must still fail",
         )
+
+    def test_cutover_receipts_are_mutation_sensitive(self) -> None:
+        mutations = (
+            lambda budget: budget["families"]["review"]["cutover_remeasurement"][
+                "component_deltas"
+            ].__setitem__("references/runtime-execution.md", 0),
+            lambda budget: budget["families"]["delivery"][
+                "cutover_remeasurement"
+            ].__setitem__("delta_bytes", 0),
+            lambda budget: budget["families"]["memory"][
+                "cutover_remeasurement"
+            ].__setitem__("previous_ceiling_bytes", 84_000),
+            lambda budget: budget["families"]["review"][
+                "cutover_remeasurement"
+            ].__setitem__("trim_action", "none"),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    cutover_context_remeasurement_defects(mutated),
+                    "changing a cutover component, delta, or ceiling baseline must "
+                    "invalidate the exact live receipt",
+                )
+
+        fictional_trim_claims = (
+            "A further 500 B trim was performed.",
+            "We also trimmed 500 B of prose.",
+        )
+        for family in CUTOVER_CONTEXT_REMEASUREMENT_HISTORY:
+            for claim in fictional_trim_claims:
+                with self.subTest(no_fake_trim_append=(family, claim)):
+                    mutated = copy.deepcopy(self.budget)
+                    rationale = mutated["families"][family][
+                        "cutover_remeasurement_rationale"
+                    ]
+                    self.assertIn("no unperformed trim is claimed", rationale)
+                    mutated["families"][family]["cutover_remeasurement_rationale"] = (
+                        f"{rationale} {claim}"
+                    )
+                    self.assertTrue(
+                        cutover_context_remeasurement_rationale_defects(mutated),
+                        "an appended fictional trim must reject even while the "
+                        "no-trim phrase remains present",
+                    )
 
     def test_b5_remeasurement_receipts_are_mutation_sensitive(self) -> None:
         mutations = (
@@ -5854,37 +6145,6 @@ NODE_POLICY_VALIDATION_UNIT = (
     "reruns both deterministic commands. This never carries Python or a report-staged "
     "reader."
 )
-NODE_CANDIDATE_TOOL_UNIT = (
-    "The default remains ordinary `full-node-execution-v2`. A prospective-only "
-    "`candidate-node-reuse-v3` observation uses `tools/node_gate_evidence.py`, never a shell "
-    "or a caller-supplied command: it permits only `npm run format:check` then `npm run lint`. "
-    "After protected admission has supplied terminal-writer evidence, one evidence-only producer "
-    "and exactly two sorted named consumers run serially in the same checkout under one distinct "
-    "`verdict_owner`. The tool binds that supplied evidence; the fresh protected verifier "
-    "independently proves workers terminal. A B0 seed request binds one exact non-empty staged path "
-    "set/index plus matching staged and worktree bytes; an absent, mismatched, or extra staged path "
-    "refuses before Node. This is the candidate's one closed exception to the preceding empty staged "
-    "comparison, never permission for general dirty state. The tool creates one outside-repository "
-    "mode-0700 batch, an O_EXCL "
-    "mode-0600 sentinel, one mode-0600 envelope, and two ordered mode-0600 consumer claims. It "
-    "recomputes the binding immediately before each fixed action, before sealing complete, and before "
-    "emitting reuse; a changed binding discards the candidate evidence and runs the ordinary fixed "
-    "pair. The protected coordinator's exclusive serialized-checkout admission is the atomicity "
-    "boundary: this ephemeral batch serializes this tool only and cannot lock arbitrary external "
-    "writers. Node setup/audit/test commands, Python, report readers, and probes remain independent "
-    "and always follow their own rules."
-)
-NODE_CANDIDATE_RAW_UNIT = (
-    "For `deterministic-node-reuse-v3`, `tools/optimization_shadow.py` accepts only the closed "
-    "`node-gate-evidence-v3` raw receipt. It derives exactly four control actions or two candidate "
-    "actions from the fixed argv records and the two ordered claims. Its canonical full action-plan "
-    "argv hash is prospective only — closed route, fixed argv, the two predeclared consumers, and "
-    "batch protocol, never HEAD/tree/index/runtime/output — while the observed binding fingerprint "
-    "separately retains and compares the actual staged set/index. It requires equal output and "
-    "binding fingerprints across arms, and refuses a caller counter or the old slim receipt shape. "
-    "The batch creates no repository artifact and cleanup refuses an unknown or partly consumed "
-    "batch."
-)
 NODE_POLICY_OWNED_UNITS = (
     NODE_POLICY_SUBJECT_UNIT,
     NODE_POLICY_INSTRUCTION,
@@ -5892,8 +6152,6 @@ NODE_POLICY_OWNED_UNITS = (
     NODE_POLICY_EVIDENCE_INTRO_UNIT,
     NODE_POLICY_SCHEMA_UNIT,
     NODE_POLICY_VALIDATION_UNIT,
-    NODE_CANDIDATE_TOOL_UNIT,
-    NODE_CANDIDATE_RAW_UNIT,
 )
 NODE_ACTOR_INSTRUCTIONS = {
     "### Final check": (

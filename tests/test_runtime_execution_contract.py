@@ -1854,61 +1854,85 @@ def execution_plan_assignments(
 
 TASK_CLASS_POLICY_HEADING = "## Task-class routing policy"
 CYCLE_ECONOMICS_HEADING = "## Cycle economics receipt and admission"
-V3_SHADOW_CONTRACT_HEADING = "### V3 prospective B0 shadow contract"
-V3_SHADOW_SCENARIOS = (
-    "`memoized-reader-v3`",
-    "`executed-role-gate-v3`",
-    "`compact-transport-v3`",
-    "`grouped-probes-v3`",
-    "`extended-review-route-v3`",
-    "`redo-review-route-v3`",
-    "`latest-review-route-v3`",
-    "`deterministic-node-reuse-v3`",
+OPTIMIZATION_SHADOW_REFERENCE = ROOT / "references" / "optimization-shadow-contract.md"
+OPTIMIZATION_SHADOW_CITATION = "`references/optimization-shadow-contract.md`"
+# The closed eight-scenario table that used to be pinned here went out with the
+# apparatus that would have filled it: every candidate arm was enabled by deleting
+# its control or deleted on measurement, and every producer, inventory reader and
+# comparator was removed. Zero observations were ever recorded against it. What is
+# still checkable is the surviving procedure, and it now lives off the mandatory
+# invocation path in its own conditionally-cited reference.
+OPTIMIZATION_SHADOW_FRAGMENTS = (
+    "Read this only when a card proposes replacing a default route with a cheaper candidate.",
+    "It creates evidence only; it does not admit a candidate, switch a selector, or change a default.",
+    "Before either arm starts, the implementation report freezes and commits one prospective B0 declaration",
+    "`schema = optimization-shadow-v3`",
+    "the exact `source_b64`/`source_sha256`",
+    "`assertion_b64`/`assertion_sha256`, and `seed_b64`/`seed_sha256`",
+    "`route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
+    "`primary_metric = {id, evidence_extractor, noise = 0, strictly_lower = true}`, a closed `semantic_projection = {schema, adapter, input}`, `comparison = shadow-cost-comparison-v2`, `tolerances`, and `one_shadow`",
+    "The declaration deliberately omits execution `head`, `head_tree`, `index_tree`, `base_clean_before_seed`, and `base_detached`",
+    "The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and `coordination`",
+    "either `{kind: unavailable}` (only genuinely unavailable tokens or money) or `{kind: delta, absolute, relative_ppm}`.",
+    "For a measured dimension the fixed allowance is `max(absolute, ceil(control * relative_ppm / 1_000_000))`",
+    "A missing field, non-zero primary noise, arbitrary metric/extractor/adapter, implicit value, or result-selected field refuses.",
+    "`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON",
+    "path-ordered safe repository-relative `replace` entries.",
+    "`expected_base_sha256` and its staged bytes as `staged_b64`/`staged_sha256`",
+    "unsafe paths, another action, an unordered entry, or a bare arbitrary seed refuses.",
+    "Once that exact implementation report is committed, its commit is objectively the B0 execution `head`.",
+    "a clean detached checkout starts at that report `head`",
+    "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
+    "There is no retry, replacement arm, or second observation.",
+    "an observation cannot add, replace, or relax its source, assertion, seed, revision, route, argv, semantic input, primary metric/noise, or tolerance.",
+    "Only a changed revision or an operator-recorded repeat decision can make a new B0 declaration.",
+    "Each arm repeats the exact `head`/`head_tree`/`index_tree`/`seed_sha256` and its frozen `argv_sha256`",
+    "a `primary_evidence` object using that scenario's closed metric/extractor.",
+    "`coordination` is absent from the caller cost map: it is derived as `processes + actions + aborted_actions + cleanup_actions`.",
+    "`overhead = {candidate_attributed: {counters, costs}}`",
+    "`candidate_total = candidate + candidate_attributed_overhead`",
+    "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
+    "the value is re-extracted from the closed producer output",
+    "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.",
+    "`finding_guard.py check --observer-json` appends one exact `optimization-observer-v3` parser-count line and `split_optimization_observer_output` strips it",
+    "`split_executed_gate_observer_output` strips that one",
+    "Each refuses a missing, duplicate, lookalike, or malformed observer line and retains every other byte",
+    "a lower count is allowed while raw output provenance remains intact",
+    "a digest of the normalized observer-stripped stdout plus normalized stderr.",
+    "`semantic_parity_b64` and `semantic_parity_sha256` are not an admission input.",
+    "`semantic_projection = {schema, adapter, binding_sha256, projection_sha256, admission_ready = false}`",
+    "`binding_sha256` is rederived from adapter, scenario, route, exact raw stdout hash, and the observed head/tree/index/seed facts",
+    "setting `admission_ready = true` by hand is `BLOCKED`",
+    "No adapter can return an admission bit: every serialized arm remains evidence-only even when its code-derived projection matches.",
+    "An adapter receives one canonical producer payload plus `route`, `head`, `head_tree`, `index_tree`, `seed_sha256`, declared `seed_entries`, and the declaration's frozen scenario input, and produces a canonical projection.",
+    "The fresh no-history protected verifier, not the declaration or economy helper, proves Git provenance:",
+    "requires observation `head` to equal that exact report commit",
+    "recomputes `head_tree` as `HEAD^{tree}`",
+    "declared seed manifest: it reads every named report-HEAD blob, checks each `expected_base_sha256`,",
+    "applies the exact staged bytes, and recomputes the distinct staged `index_tree`.",
+    "A missing path/base mismatch, unsafe action, or seed replay mismatch is `BLOCKED`.",
+    "It then requires both arms to bind those same facts.",
+    "Thus there is no parent-head loophole and no post-commit declaration reseal.",
+    "The result transport is mandatory and ephemeral for every successful observed envelope",
+    "create one external `mktemp -d` directory",
+    "mode-0600 result file atomically and fsync it",
+    "raw JSON and its SHA-256 verbatim into the immutable verification report",
+    "before deleting that exact directory.",
+    "`external_result.used` must be `true`",
+    "a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED`",
+    "external result's `declaration_sha256` must match the committed report declaration before it is accepted",
+    "an arm substitution or post-result resealing is `BLOCKED`",
+    "neither a lifecycle store, registry, sidecar, nor cache.",
+    "An economy runner may collect mechanics but cannot issue the economy verdict, an admission, or a default claim.",
+    "Only that fresh protected verifier can say a revision is eligible for a later selector-only re-plan.",
+    "A mechanical comparison returns only `preliminary` or `blocked`, never an eligibility decision:",
+    "`preliminary` means the closed primary, four-dimensional cost rule, and projection hashes mechanically match.",
+    "Raw logs retain provenance but need not be byte-identical.",
+    "The primary passes only when `candidate < control` under the frozen zero-noise rule",
+    "`candidate + candidate_attributed_overhead - control <= max(absolute, ceil(control * relative_ppm / 1_000_000))`.",
+    "A missing, malformed, neutral, retrying, mismatched, semantically-unready, or materially regressive observation is `BLOCKED` for admission",
+    "Even a passing protected observation does not cut over the current default",
 )
-V3_SHADOW_CONTROL_ROUTES = {
-    "`memoized-reader-v3`": "`full-no-cache-v2`",
-    "`executed-role-gate-v3`": "`full-staged-v2`",
-    "`compact-transport-v3`": "`full-prefix`",
-    "`grouped-probes-v3`": "`full-singleton`",
-    "`extended-review-route-v3`": "`full-extended-review-v2`",
-    "`redo-review-route-v3`": "`full-redo-review-v2`",
-    "`latest-review-route-v3`": "`full-latest-review-v2`",
-    "`deterministic-node-reuse-v3`": "`full-node-execution-v2`",
-}
-V3_SHADOW_PRIMARY_METRICS = {
-    "`memoized-reader-v3`": (
-        "`parser_calls`",
-        "`finding-guard-parser-observer-v3`",
-    ),
-    "`executed-role-gate-v3`": (
-        "`executed_gate_actions`",
-        "`lifecycle-gate-dispatch-observer-v3`",
-    ),
-    "`compact-transport-v3`": (
-        "`transport_bytes`",
-        "`context-packet-transport-bytes-v3`",
-    ),
-    "`grouped-probes-v3`": (
-        "`command_actions`",
-        "`probe-runner-command-actions-v3`",
-    ),
-    "`extended-review-route-v3`": (
-        "`review_route_bytes`",
-        "`extended-review-route-bytes-v3`",
-    ),
-    "`redo-review-route-v3`": (
-        "`review_route_bytes`",
-        "`redo-review-route-bytes-v3`",
-    ),
-    "`latest-review-route-v3`": (
-        "`review_route_bytes`",
-        "`latest-review-route-bytes-v3`",
-    ),
-    "`deterministic-node-reuse-v3`": (
-        "`node_actions`",
-        "`deterministic-node-actions-v3`",
-    ),
-}
 TASK_CLASSES = (
     "planning",
     "implementation",
@@ -1922,209 +1946,20 @@ TASK_CLASSES = (
 COST_DIMENSIONS = ("tokens", "money", "wall clock", "coordination")
 
 
-def v3_shadow_contract_body(text: str) -> str:
-    """Return exactly the V3 contract, rather than its whole economics parent section."""
+def optimization_shadow_contract_defects(text: str) -> list[str]:
+    """Read the on-demand optimization-observation procedure as a closed shape.
 
-    lines = text.splitlines()
-    try:
-        start = lines.index(V3_SHADOW_CONTRACT_HEADING)
-    except ValueError:
-        return ""
-    end = next(
-        (
-            index
-            for index in range(start + 1, len(lines))
-            if lines[index].startswith("## ") or lines[index].startswith("### ")
-        ),
-        len(lines),
-    )
-    return "\n".join(lines[start + 1 : end])
+    The whole file is the subject: it is cited conditionally from
+    `references/runtime-execution.md` and reached by no skill's mandatory
+    invocation path, so there is no parent section to carve a body out of.
+    """
 
-
-def v3_shadow_contract_defects(text: str) -> list[str]:
-    """Read the prospective V3 evidence contract as a closed, mutation-testable shape."""
-
-    body = v3_shadow_contract_body(text)
-    collapsed = " ".join(body.split())
-    header, rows = markdown_table(body, "Scenario")
-    defects: list[str] = []
-    if header != [
-        "Scenario",
-        "Retained full control/default route",
-        "Explicit candidate arm",
-        "Closed primary metric",
-        "Closed evidence extractor",
-    ]:
-        defects.append("V3 shadow scenario table header is not canonical")
-    scenarios = tuple(row[0] for row in rows if len(row) == 5)
-    if scenarios != V3_SHADOW_SCENARIOS:
-        defects.append(
-            "V3 shadow scenario table is not the closed ordered eight-scenario set"
-        )
-    for row in rows:
-        if len(row) != 5:
-            defects.append("V3 shadow scenario row is malformed")
-            continue
-        scenario, control, candidate, primary_metric, extractor = row
-        if not control or not candidate or not primary_metric or not extractor:
-            defects.append(f"V3 shadow scenario {scenario} lacks an explicit route")
-            continue
-        expected_control = V3_SHADOW_CONTROL_ROUTES.get(scenario)
-        if expected_control is not None and expected_control not in control:
-            defects.append(
-                f"V3 shadow scenario {scenario} does not retain {expected_control}"
-            )
-        expected_metric = V3_SHADOW_PRIMARY_METRICS.get(scenario)
-        if (
-            expected_metric is not None
-            and (primary_metric, extractor) != expected_metric
-        ):
-            defects.append(
-                f"V3 shadow scenario {scenario} has the wrong closed primary evidence"
-            )
-    required_fragments = (
-        "It creates evidence only; it does not admit a candidate, switch a selector, or change a default.",
-        "Before either arm starts, the implementation report freezes and commits one prospective B0 declaration",
-        "`schema = optimization-shadow-v3`",
-        "its `scenario`, `revision`, the exact `source_b64`/ `source_sha256`",
-        "`assertion_b64`/`assertion_sha256`, and `seed_b64`/`seed_sha256`",
-        "`route = {control, candidate}`, the ordered `argv_sha256 = {control, candidate}`",
-        "`primary_metric = {id, evidence_extractor, noise = 0, strictly_lower = true}`, a closed `semantic_projection = {schema, adapter, input}`, `comparison = shadow-cost-comparison-v2`, `tolerances`, and `one_shadow`",
-        "The declaration deliberately omits execution `head`, `head_tree`, `index_tree`, `base_clean_before_seed`, and `base_detached`",
-        "The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and `coordination`",
-        "every one is either `{kind: unavailable}` (only genuinely unavailable tokens or money) or `{kind: delta, absolute, relative_ppm}`.",
-        "For a measured dimension the fixed allowance is `max(absolute, ceil(control * relative_ppm / 1_000_000))`",
-        "A missing field, non-zero primary noise, arbitrary metric/extractor/adapter, implicit value, or result-selected field refuses.",
-        "`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON",
-        "path-ordered safe repository-relative `replace` entries.",
-        "`expected_base_sha256` and its staged bytes as `staged_b64`/`staged_sha256`",
-        "unsafe paths, another action, an unordered entry, or a bare arbitrary seed refuses.",
-        "`{schema: compact-transport-requests-v3, requests, sha256}`",
-        "exact ordered Markdown request tuple before either arm.",
-        "code-derived closed `compact-transport-action-plan-v3` hashes",
-        "a raw receipt cannot select a different target.",
-        "The seven non-role declarations use one separate strict inventory marker:",
-        "`<!-- optimization-shadow-generic-b0-inventory-v1:start -->`, one lowercase `json` fence, and `<!-- optimization-shadow-generic-b0-inventory-v1:end -->`.",
-        "`declarations` is exactly the ordered list memo, compact transport, grouped probes, extended review, redo review, latest review, and deterministic Node—never the role scenario",
-        "`vector_sha256` binds only that ordered `{scenario, declaration_sha256}` list.",
-        "The role-only `<!-- optimization-shadow-b0-v1:start -->` marker remains separate",
-        "`read_generic_b0_inventory(root, literal_report_head, report_path=...)` is a read-only seam",
-        "same literal-commit blob/index/worktree binding as the role marker",
-        "exposes only immutable root/Git/report facts, the vector digest, and `scenario → declaration_sha256`.",
-        "It returns no full declaration, admission flag, eligibility result, reservation, lease, runner, seed replay, observation, D2 result, or default change",
-        "Once that exact implementation report is committed, its commit is objectively the B0 execution `head`.",
-        "a clean detached checkout starts at that report `head`",
-        "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
-        "There is no retry, replacement arm, or second observation.",
-        "an observation cannot add, replace, or relax its source, assertion, seed, revision, route, argv, semantic input, primary metric/noise, or tolerance.",
-        "Only a changed revision or an operator-recorded repeat decision can make a new B0 declaration.",
-        "Each arm repeats the exact `head`/`head_tree`/`index_tree`/`seed_sha256` and its frozen `argv_sha256`",
-        "a `primary_evidence` object using that scenario's closed metric/extractor.",
-        "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
-        "the helper re-extracts the value from the closed producer output",
-        "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction.",
-        "The helper rejects a free-form command, manual coordination, different arm tree/seed/route/revision/argv",
-        "`coordination` is absent from the caller cost map: the helper derives it as `processes + actions + aborted_actions + cleanup_actions`.",
-        "`overhead = {candidate_attributed: {counters, costs}}`",
-        "`candidate_total = candidate + candidate_attributed_overhead`",
-        "For `memoized-reader-v3`, raw stdout retains its one real `optimization-observer-v3` parser-count line.",
-        "The helper calls `split_optimization_observer_output`",
-        "refuses a missing, duplicate, lookalike, or malformed observer line",
-        "normalized observer-stripped stdout plus normalized stderr.",
-        "lower parser count is allowed while raw output provenance remains intact",
-        "role gate uses `split_executed_gate_observer_output` and binds its exact GateIds/launched exit prefix",
-        "Every generic scenario—including memoization, Node reuse, compact transport, grouping, all three review routes, and the static `role-gate-fixture-v3` JSON—keeps `admission_ready = false`",
-        "hand-made `true` receipt is `BLOCKED` even when it carries the exact seeded report-reader `Start profile` transcript, stderr, hashes, and checkout facts.",
-        "`compare_role_d2_direct_captures` pair of live dispatcher-issued `capture_role_d2_fixture(root, route)` handles.",
-        "closed `full-staged-v2` or `candidate-role-aware-v3` route",
-        "invokes the exact dispatcher CLI internally with `capture_output=True` and `shell=False`",
-        "The direct-capture root is a verifier-owned disposable checkout resolved from the committed B0 report, never an envelope, serialized receipt, or caller-selected path; its same-process API assumes protected verifier authority.",
-        "`git status --porcelain=v1 -z --untracked-files=all --ignored=matching` allowlist (only the canonical staged seed)",
-        "`git ls-files -v -z` must name every tracked entry with normal `H` prefix (no `h` assume-unchanged or `S` skip-worktree)",
-        "code-owned `/usr/bin/git`, no replacement objects, and a source-owned clean allowlist environment",
-        "Every protected Git argv carries exact resolved `--git-dir` and `--work-tree` coordinates; a normal `.git` directory or an exact one-line linked-worktree `gitdir:` marker is accepted, `core.worktree` must be absent, `core.bare` false, and `rev-parse --show-toplevel`/`--absolute-git-dir` must prove those coordinates.",
-        "the dispatcher child starts with its trusted toolkit root as `cwd`, never the target or ambient caller directory.",
-        "receives only code-derived `GIT_DIR`/`GIT_WORK_TREE` coordinates for its external guard. Its `PYTHONPATH` is rebuilt only from verified absolute no-symlink parents of already-loaded `markdown_it` and `mdurl`; ambient `PYTHONPATH` and user site never pass. Those Git coordinates apply only to the fixed external lossless guard; every later fixed unittest GateId receives the same clean dependency bootstrap without `GIT_DIR` or `GIT_WORK_TREE`.",
-        "`compare_role_d2_direct_captures` requires an opaque same-process `CommittedB0DeclarationProof` issued *before either capture* by `issue_role_d2_committed_b0_proof(root, <literal full commit SHA>, report_path=<trusted lifecycle-selected safe docs/impl-guides/*-impl-report-YYYYMMDD-HHMM.md>)`.",
-        "The fresh protected verifier, never an envelope/raw JSON/comparator caller, chooses that path.",
-        "uses only `git --no-replace-objects show <literal commit>:<safe path>`/`cat-file` (no symbolic `HEAD`, worktree fallback, or replacement object)",
-        "exactly one `<!-- optimization-shadow-b0-v1:start -->` + `json` fence + `<!-- optimization-shadow-b0-v1:end -->` marker.",
-        "Its enclosed strict UTF-8, duplicate-key-refusing, canonical JSON carries the full V3 declaration and internal SHA",
-        "at claim its report commit and tree must equal both capture heads, and the proof must predate both capture intervals.",
-        "A bare digest, late reseal, duplicate/malformed marker, substituted path/root/head, or reconstructed JSON is `BLOCKED`.",
-        "raw stdout/stderr/exit, route, seed, head/tree/index, action-plan/gate prefix, primary, counters, timing/cost, and zero candidate-attributed overhead.",
-        "Handles and B0 proofs cannot serialize, pickle, copy, reconstruct, swap arms/routes/roots, or cross processes; a completed direct comparison consumes its pair and proof.",
-        "The named disposable test commits a fixture-only Markdown B0 report before its seed and captures; it is not a persistent sidecar or lifecycle artifact.",
-        "Any change to the role adapter, dispatcher direct capture, static role seed, or B0 role procedure must run `python3 -m unittest -v tests.role_d2_integration`.",
-        "This named target is deliberately non-discover because it runs the actual disposable full/candidate CLI pair",
-        "Its protected `mechanically-eligible` result is only an ephemeral same-process mechanical prerequisite, never an official D2 decision, default, or cutover.",
-        "The fresh protected verifier must still independently bind Git provenance and require an evidence-grounded model or human semantic review before it can record an official D2 result.",
-        "`semantic_parity_b64` and `semantic_parity_sha256` are not an admission input.",
-        "`semantic_projection = {schema, adapter, binding_sha256, projection_sha256, admission_ready = false}`",
-        "The helper rederives `binding_sha256` from adapter, scenario, route, exact raw stdout hash, and the observed head/tree/index/seed facts",
-        "No generic adapter can return an admission bit: every serialized arm remains evidence-only even when its code-derived projection matches.",
-        "A scenario adapter receives one canonical producer payload plus `route`, `head`, `head_tree`, `index_tree`, `seed_sha256`, declared `seed_entries`, and the declaration's frozen scenario input, and produces a canonical projection.",
-        "`{projection: <canonical object>, replay_ready: true}` after its protected replay; `replay_ready` means only that replay completed, never that a candidate is admitted.",
-        "`compact-transport-index-v3`",
-        "final `context-packet-transport-index-v3` `transport_index_receipt` evidence",
-        "the frozen ordered request tuple",
-        "declared staged index/seed with no extra changed path",
-        "rederives the semantic packet from index bytes",
-        "reopens every full-read path against the live index/worktree",
-        "fresh verifier passes its trusted detached target-worktree root directly to this adapter",
-        "never read from raw JSON, and a missing or different target checkout is `BLOCKED`.",
-        "transport primary is likewise rederived by rebuilding the exact final build-to-verify manifest",
-        "raw prefix, original, packet, or total byte fields cannot manufacture a saving.",
-        "Grouping validates canonical `probe_runner --json` selection, hash, counters, and economics",
-        "Node accepts only the closed `node-gate-evidence-v3` receipt: its parser derives exactly four fixed control actions or two candidate actions, requires the canonical full action-plan argv hash plus equal output/binding fingerprints, and refuses caller counters or the old slim shape.",
-        "Its frozen argv hash is prospective only (closed route/fixed argv/two consumer IDs/batch protocol); raw binding separately retains the actual seeded paths/index and matching worktree bytes, and the fresh verifier proves terminal workers rather than trusting the tool's supplied-writer claim.",
-        "Every review route (extended, redo, and latest) requires separate canonical full-arm and candidate-arm all-in accounting receipts",
-        "same declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs, per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound",
-        "Legacy `route_bytes`-only planner output is `BLOCKED`",
-        "it never reuses a candidate receipt as control evidence.",
-        "Every such raw review payload carries canonical `delivery_input = {full_prefix_bytes_per_brief, control_routes}` and its SHA-256",
-        "control paths are ordered and fully expanded C1–C5.",
-        "ordered `briefs` map each cluster exactly to the route-row source hashes.",
-        "The full receipt contains only `{control, control_brief_count, control_prefix, control_prompt, full_prefix_bytes_per_brief}`",
-        "the candidate receipt contains only `{candidate, candidate_brief_count, candidate_prefix, candidate_prompt, full_prefix_bytes_per_brief, planner_stdout}`.",
-        "The helper recomputes the input hash, brief fan-out, prefix and prompt arithmetic, and the candidate's fixed-point canonical stdout length",
-        "then requires the two arm inputs and source inventories to match.",
-        "A missing producer parser or malformed producer output is `BLOCKED`",
-        "The fresh no-history protected verifier, not the declaration or economy helper, proves Git provenance:",
-        "requires observation `head` to equal that exact report commit",
-        "recomputes `head_tree` as `HEAD^{tree}`",
-        "declared seed manifest: it reads every named report-HEAD blob, checks each `expected_base_sha256`,",
-        "applies the exact staged bytes, and recomputes the distinct staged `index_tree`.",
-        "A missing path/base mismatch, unsafe action, or seed replay mismatch is `BLOCKED`.",
-        "It then requires both arms to bind those same facts through `verify_report_provenance(report_head, report_head_tree, replayed_index_tree, report_head_files)`.",
-        "Thus there is no parent-head loophole and no post-commit declaration reseal.",
-        "The result transport is mandatory and ephemeral for every successful observed envelope",
-        "create one external `mktemp -d` directory",
-        "mode-0600 result file atomically and fsync it",
-        "raw JSON and its SHA-256 verbatim into the immutable verification report",
-        "before deleting that exact directory.",
-        "`external_result.used` must be `true`",
-        "a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED`",
-        "external result's `declaration_sha256` to the committed report declaration before accepting it",
-        "an arm substitution or post-result resealing is `BLOCKED`",
-        "neither a lifecycle store, registry, sidecar, nor cache.",
-        "An economy runner may collect mechanics but cannot issue the economy verdict, an admission, or a default claim.",
-        "Only that fresh protected verifier can say a revision is eligible for a later selector-only re-plan",
-        "Generic `compare_envelope` returns only `preliminary` or `blocked`, never an eligibility decision:",
-        "`preliminary` means the closed primary, four-dimensional cost rule, and projection hashes mechanically match.",
-        "the separate same-process direct-capture comparison is only an additional protected prerequisite, never a generic JSON flag or official D2.",
-        "Raw logs retain provenance but need not be byte-identical.",
-        "primary passes only when `candidate < control` under the frozen zero-noise rule",
-        "`candidate + candidate_attributed_overhead - control <= max(absolute, ceil(control * relative_ppm / 1_000_000))`.",
-        "A missing, malformed, neutral, retrying, mismatched, semantically-unready, or materially regressive observation is `BLOCKED` for admission",
-        "Even a passing protected observation does not cut over the current default",
-    )
-    defects.extend(
-        f"V3 shadow contract missing {fragment}"
-        for fragment in required_fragments
+    collapsed = " ".join(text.split())
+    return [
+        f"optimization shadow contract missing {fragment}"
+        for fragment in OPTIMIZATION_SHADOW_FRAGMENTS
         if fragment not in collapsed
-    )
-    return defects
+    ]
 
 
 def replace_one_normalized_phrase(text: str, old: str, new: str) -> str:
@@ -2291,7 +2126,10 @@ def cycle_economics_defects(text: str) -> list[str]:
         for fragment in d2_fragments
         if fragment not in collapsed
     )
-    defects.extend(v3_shadow_contract_defects(text))
+    # The V3 contract is no longer folded in here. It moved off the mandatory
+    # invocation path into `references/optimization-shadow-contract.md`, and its
+    # pins moved with it: `OptimizationShadowContractTests` reads that file
+    # directly rather than making every cycle-economics test pin it transitively.
     return defects
 
 
@@ -3165,14 +3003,86 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                 )
 
 
-class V3ShadowAdmissionContractTests(unittest.TestCase):
-    """The prospective V3 helper is evidence transport, never a hidden default switch."""
+class OptimizationShadowContractTests(unittest.TestCase):
+    """The observation procedure is evidence transport, never a hidden default switch."""
 
     def reference(self) -> str:
-        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        return OPTIMIZATION_SHADOW_REFERENCE.read_text(encoding="utf-8")
 
-    def test_the_eight_scenarios_and_b0_shape_are_closed(self) -> None:
-        self.assertEqual(v3_shadow_contract_defects(self.reference()), [])
+    def test_the_surviving_b0_procedure_is_closed(self) -> None:
+        self.assertEqual(optimization_shadow_contract_defects(self.reference()), [])
+
+    def test_the_contract_left_the_mandatory_invocation_path(self) -> None:
+        """A file-content trim, not a reconditioned citation.
+
+        The runtime adapter must no longer carry the contract's own text, and the
+        citation that replaces it must be conditional — an unconditional `Read`
+        sentence here would put 10 kB back on five skills' mandatory path through
+        the adapter the moment anything started following reference citations.
+        """
+        runtime = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        self.assertNotIn("### V3 prospective B0 shadow contract", runtime)
+        self.assertIn(OPTIMIZATION_SHADOW_CITATION, runtime)
+        citation = next(
+            paragraph
+            for paragraph in runtime.split("\n\n")
+            if OPTIMIZATION_SHADOW_CITATION in paragraph
+        )
+        collapsed = " ".join(citation.split())
+        self.assertIn("on-demand procedure", collapsed)
+        self.assertIn("when a card", collapsed)
+        self.assertIn("Skip it otherwise.", collapsed)
+        self.assertTrue(OPTIMIZATION_SHADOW_REFERENCE.is_file())
+
+    def test_no_deleted_apparatus_is_described_as_if_it_still_ran(self) -> None:
+        """Relocating dead text is the failure this card exists to avoid.
+
+        Every name below belonged to a tool, module or route literal that the
+        cutover deleted. A sentence about any of them would be a procedure with no
+        subject — indistinguishable, to a reader, from one that still works.
+        """
+        reference = self.reference()
+        for absent in (
+            "tools/optimization_shadow.py",
+            "tools/node_gate_evidence.py",
+            "tools/review_shadow_evidence.py",
+            "tests.role_d2_integration",
+            "read_generic_b0_inventory",
+            "compare_role_d2_direct_captures",
+            "capture_role_d2_fixture",
+            "issue_role_d2_committed_b0_proof",
+            "CommittedB0DeclarationProof",
+            "compare_envelope",
+            "node-gate-evidence-v3",
+            "compact-transport-index-v3",
+            "role-gate-fixture-v3",
+            "candidate-memoized-v3",
+            "candidate-role-aware-v3",
+            "candidate-node-reuse-v3",
+            "candidate-compact-transport-v3",
+            "candidate-grouped-v3",
+            "full-staged-v2",
+            "full-singleton",
+            "full-extended-review-v2",
+        ):
+            with self.subTest(deleted=absent):
+                self.assertNotIn(absent, reference)
+
+    def test_the_two_surviving_observer_splitters_are_still_named(self) -> None:
+        """The one half of the apparatus that outlived it is code, so it is checked
+        against the code rather than against the prose that describes it."""
+        reference = self.reference()
+        guard = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
+        dispatch = (ROOT / "tools" / "lifecycle_gate_dispatch.py").read_text(
+            encoding="utf-8"
+        )
+        for symbol, source in (
+            ("split_optimization_observer_output", guard),
+            ("split_executed_gate_observer_output", dispatch),
+        ):
+            with self.subTest(symbol=symbol):
+                self.assertIn(f"def {symbol}(", source)
+                self.assertIn(symbol, reference)
 
     def test_missing_b0_route_primary_metric_or_tolerance_refuses(self) -> None:
         reference = self.reference()
@@ -3189,11 +3099,15 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
                 "The four `tolerances` name exactly `tokens`, `money`, `wall clock`, and `coordination`",
                 "only a reported dimension needs a tolerance",
             ),
+            (
+                "For a measured dimension the fixed allowance is `max(absolute, ceil(control * relative_ppm / 1_000_000))`",
+                "the allowance is whatever the run turned out to need",
+            ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3203,187 +3117,63 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         reference = self.reference()
         mutations = (
             (
-                "`coordination` is absent from the caller cost map: the helper derives it as `processes + actions + aborted_actions + cleanup_actions`.",
-                "coordination may be recorded as any convenient manual number.",
-            ),
-            (
-                "`overhead = {candidate_attributed: {counters, costs}}`",
-                "overhead is optional and unassigned.",
+                "`coordination` is absent from the caller cost map: it is derived as `processes + actions + aborted_actions + cleanup_actions`.",
+                "`coordination` is whatever the caller reports.",
             ),
             (
                 "`candidate_total = candidate + candidate_attributed_overhead`",
-                "candidate total ignores measurement overhead.",
+                "`candidate_total = candidate`",
+            ),
+            (
+                "The primary passes only when `candidate < control` under the frozen zero-noise rule",
+                "The primary passes when the candidate looks lower",
             ),
             (
                 "`candidate + candidate_attributed_overhead - control <= max(absolute, ceil(control * relative_ppm / 1_000_000))`.",
-                "a reviewer chooses materiality after seeing the result.",
+                "the reviewer judges each cost dimension by eye.",
             ),
             (
-                "primary passes only when `candidate < control` under the frozen zero-noise rule",
-                "a tied primary is enough for admission.",
+                "A mechanical comparison returns only `preliminary` or `blocked`, never an eligibility decision:",
+                "A mechanical comparison returns an eligibility decision:",
             ),
             (
-                "Generic `compare_envelope` returns only `preliminary` or `blocked`, never an eligibility decision:",
-                "Generic `compare_envelope` may return mechanically-eligible.",
-            ),
-            (
-                "`preliminary` means the closed primary, four-dimensional cost rule, and projection hashes mechanically match.",
-                "preliminary means a candidate is admitted.",
+                "A missing, malformed, neutral, retrying, mismatched, semantically-unready, or materially regressive observation is `BLOCKED` for admission",
+                "A neutral or retrying observation may still be admitted",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
                 )
 
-    def test_generic_b0_inventory_cannot_be_described_as_an_admission_surface(
-        self,
-    ) -> None:
-        reference = self.reference()
-        mutations = (
-            (
-                "The seven non-role declarations use one separate strict inventory marker:",
-                "one loose Markdown JSON block carries whichever declarations exist.",
-            ),
-            (
-                "`vector_sha256` binds only that ordered `{scenario, declaration_sha256}` list.",
-                "the vector need not bind the listed declarations.",
-            ),
-            (
-                "`read_generic_b0_inventory(root, literal_report_head, report_path=...)` is a read-only seam",
-                "the generic inventory reader may launch candidate work.",
-            ),
-            (
-                "It returns no full declaration, admission flag, eligibility result, reservation, lease, runner, seed replay, observation, D2 result, or default change",
-                "the inventory returns eligibility and changes the selector.",
-            ),
-        )
-        for old, new in mutations:
-            with self.subTest(removed=old):
-                self.assertNotEqual(
-                    v3_shadow_contract_defects(
-                        replace_one_normalized_phrase(reference, old, new)
-                    ),
-                    [],
-                )
-
-    def test_semantic_adapter_and_report_provenance_are_not_caller_assertions(
-        self,
-    ) -> None:
+    def test_semantic_projection_cannot_become_a_caller_assertion(self) -> None:
         reference = self.reference()
         mutations = (
             (
                 "`semantic_parity_b64` and `semantic_parity_sha256` are not an admission input.",
-                "a caller-supplied semantic JSON is an admission input.",
+                "`semantic_parity_b64` and `semantic_parity_sha256` admit a candidate.",
             ),
             (
                 "`semantic_projection = {schema, adapter, binding_sha256, projection_sha256, admission_ready = false}`",
-                "semantic projection is an arbitrary unbound object.",
+                "`semantic_projection = {schema, adapter, admission_ready}`",
             ),
             (
-                "No generic adapter can return an admission bit: every serialized arm remains evidence-only even when its code-derived projection matches.",
-                "an adapter may return an arbitrary assertion string.",
+                "`binding_sha256` is rederived from adapter, scenario, route, exact raw stdout hash, and the observed head/tree/index/seed facts",
+                "`binding_sha256` is copied from the arm",
             ),
             (
-                "`{projection: <canonical object>, replay_ready: true}` after its protected replay; `replay_ready` means only that replay completed, never that a candidate is admitted.",
-                "a transport replay flag is an admission verdict.",
-            ),
-            (
-                "final `context-packet-transport-index-v3` `transport_index_receipt` evidence",
-                "a compact transport build receipt is enough.",
-            ),
-            (
-                "It then requires both arms to bind those same facts through `verify_report_provenance(report_head, report_head_tree, replayed_index_tree, report_head_files)`.",
-                "the verifier may trust a reported parent tree.",
+                "No adapter can return an admission bit: every serialized arm remains evidence-only even when its code-derived projection matches.",
+                "An adapter returns an admission bit when its projection matches.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
-                        replace_one_normalized_phrase(reference, old, new)
-                    ),
-                    [],
-                )
-
-    def test_role_direct_capture_and_its_named_gate_cannot_be_described_away(
-        self,
-    ) -> None:
-        reference = self.reference()
-        mutations = (
-            (
-                "Every generic scenario—including memoization, Node reuse, compact transport, grouping, all three review routes, and the static `role-gate-fixture-v3` JSON—keeps `admission_ready = false`",
-                "a complete role JSON receipt may become admission-ready.",
-            ),
-            (
-                "`compare_role_d2_direct_captures` pair of live dispatcher-issued `capture_role_d2_fixture(root, route)` handles.",
-                "a saved generic envelope is sufficient proof.",
-            ),
-            (
-                "invokes the exact dispatcher CLI internally with `capture_output=True` and `shell=False`",
-                "accepts a caller-supplied command and raw output.",
-            ),
-            (
-                "The direct-capture root is a verifier-owned disposable checkout resolved from the committed B0 report, never an envelope, serialized receipt, or caller-selected path; its same-process API assumes protected verifier authority.",
-                "an envelope may select an arbitrary root for admission.",
-            ),
-            (
-                "`git status --porcelain=v1 -z --untracked-files=all --ignored=matching` allowlist (only the canonical staged seed)",
-                "ignored target code may participate in direct capture.",
-            ),
-            (
-                "`git ls-files -v -z` must name every tracked entry with normal `H` prefix (no `h` assume-unchanged or `S` skip-worktree)",
-                "assume-unchanged or skip-worktree target code is admissible.",
-            ),
-            (
-                "code-owned `/usr/bin/git`, no replacement objects, and a source-owned clean allowlist environment",
-                "the caller PATH and Git configuration choose the proof executable.",
-            ),
-            (
-                "Every protected Git argv carries exact resolved `--git-dir` and `--work-tree` coordinates; a normal `.git` directory or an exact one-line linked-worktree `gitdir:` marker is accepted, `core.worktree` must be absent, `core.bare` false, and `rev-parse --show-toplevel`/`--absolute-git-dir` must prove those coordinates.",
-                "a target-local core.worktree may choose a clean sibling checkout.",
-            ),
-            (
-                "the dispatcher child starts with its trusted toolkit root as `cwd`, never the target or ambient caller directory.",
-                "the dispatcher may start from a target-controlled cwd.",
-            ),
-            (
-                "receives only code-derived `GIT_DIR`/`GIT_WORK_TREE` coordinates for its external guard. Its `PYTHONPATH` is rebuilt only from verified absolute no-symlink parents of already-loaded `markdown_it` and `mdurl`; ambient `PYTHONPATH` and user site never pass. Those Git coordinates apply only to the fixed external lossless guard; every later fixed unittest GateId receives the same clean dependency bootstrap without `GIT_DIR` or `GIT_WORK_TREE`.",
-                "the dispatcher may inherit Git and Python paths from its caller.",
-            ),
-            (
-                "`compare_role_d2_direct_captures` requires an opaque same-process `CommittedB0DeclarationProof` issued *before either capture* by `issue_role_d2_committed_b0_proof(root, <literal full commit SHA>, report_path=<trusted lifecycle-selected safe docs/impl-guides/*-impl-report-YYYYMMDD-HHMM.md>)`.",
-                "a caller may reseal a declaration after its captures run.",
-            ),
-            (
-                "exactly one `<!-- optimization-shadow-b0-v1:start -->` + `json` fence + `<!-- optimization-shadow-b0-v1:end -->` marker.",
-                "an arbitrary Markdown JSON block may act as B0.",
-            ),
-            (
-                "Handles and B0 proofs cannot serialize, pickle, copy, reconstruct, swap arms/routes/roots, or cross processes; a completed direct comparison consumes its pair and proof.",
-                "a saved handle may be reconstructed and reused.",
-            ),
-            (
-                "Any change to the role adapter, dispatcher direct capture, static role seed, or B0 role procedure must run `python3 -m unittest -v tests.role_d2_integration`.",
-                "the role direct-capture target is optional.",
-            ),
-            (
-                "Its protected `mechanically-eligible` result is only an ephemeral same-process mechanical prerequisite, never an official D2 decision, default, or cutover.",
-                "the direct result is an official D2 decision.",
-            ),
-            (
-                "The fresh protected verifier must still independently bind Git provenance and require an evidence-grounded model or human semantic review before it can record an official D2 result.",
-                "the direct result needs no provenance or semantic review.",
-            ),
-        )
-        for old, new in mutations:
-            with self.subTest(removed=old):
-                self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3394,21 +3184,25 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         mutations = (
             (
                 "There is no retry, replacement arm, or second observation.",
-                "A retry is allowed after a transient failure.",
+                "A failed arm may be retried once.",
             ),
             (
                 "an observation cannot add, replace, or relax its source, assertion, seed, revision, route, argv, semantic input, primary metric/noise, or tolerance.",
-                "an observation may select its route and tolerance after it runs.",
+                "an observation may relax any declared field it needs to.",
             ),
             (
-                "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
-                "a clean index equal to the head tree for both arms",
+                "Only a changed revision or an operator-recorded repeat decision can make a new B0 declaration.",
+                "A new B0 declaration may be written at any time.",
+            ),
+            (
+                "an arm substitution or post-result resealing is `BLOCKED`",
+                "an arm substitution or post-result resealing is accepted",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3416,34 +3210,28 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
 
     def test_successful_observation_requires_external_raw_result_handoff(self) -> None:
         reference = self.reference()
-        old = "`external_result.used` must be `true`"
-        self.assertNotEqual(
-            v3_shadow_contract_defects(
-                replace_one_normalized_phrase(
-                    reference,
-                    old,
-                    "`external_result.used` may be `false` for a successful observation",
-                )
-            ),
-            [],
-        )
-
-    def test_external_result_cannot_replace_a_declared_arm_or_declaration(self) -> None:
-        reference = self.reference()
         mutations = (
             (
-                "external result's `declaration_sha256` to the committed report declaration before accepting it",
-                "external result's declaration after it is received",
+                "The result transport is mandatory and ephemeral for every successful observed envelope",
+                "The result transport is optional",
             ),
             (
-                "an arm substitution or post-result resealing is `BLOCKED`",
-                "an arm substitution is accepted after result collection",
+                "`external_result.used` must be `true`",
+                "`external_result.used` may be absent",
+            ),
+            (
+                "a missing, unreadable, malformed, or SHA-mismatched handoff is `BLOCKED`",
+                "a missing handoff is tolerated",
+            ),
+            (
+                "neither a lifecycle store, registry, sidecar, nor cache.",
+                "a durable lifecycle store.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3455,22 +3243,26 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         reference = self.reference()
         mutations = (
             (
+                "The fresh no-history protected verifier, not the declaration or economy helper, proves Git provenance:",
+                "The declaration proves its own Git provenance:",
+            ),
+            (
                 "requires observation `head` to equal that exact report commit",
-                "accepts a parent commit as the observation head",
+                "accepts any ancestor of the report commit",
             ),
             (
-                "recomputes `head_tree` as `HEAD^{tree}`",
-                "accepts a reported head tree without recomputing it",
+                "A missing path/base mismatch, unsafe action, or seed replay mismatch is `BLOCKED`.",
+                "A seed replay mismatch is recorded and accepted.",
             ),
             (
-                "It then requires both arms to bind those same facts through `verify_report_provenance(report_head, report_head_tree, replayed_index_tree, report_head_files)`.",
-                "allows each arm to name its own staged index",
+                "Thus there is no parent-head loophole and no post-commit declaration reseal.",
+                "A parent head may stand in for the report commit.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3481,107 +3273,50 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
         mutations = (
             (
                 "The declaration deliberately omits execution `head`, `head_tree`, `index_tree`, `base_clean_before_seed`, and `base_detached`",
-                "The declaration freezes its future execution head and tree",
+                "The declaration carries its own execution `head`",
             ),
             (
                 "Once that exact implementation report is committed, its commit is objectively the B0 execution `head`.",
-                "The parent commit is the execution head.",
+                "The declaration names the B0 execution `head` in advance.",
             ),
             (
-                "Thus there is no parent-head loophole and no post-commit declaration reseal.",
-                "A parent-head observation and post-commit reseal are accepted.",
+                "same deliberately seeded `index_tree`, produced from the frozen `seed_b64` bytes and required to differ from `head_tree`.",
+                "an index tree of the arm's choosing.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
                 )
 
-    def test_memo_parser_observer_cannot_be_hidden_or_malformed(self) -> None:
+    def test_producer_observer_lines_cannot_be_hidden_or_malformed(self) -> None:
         reference = self.reference()
         mutations = (
             (
-                "The helper calls `split_optimization_observer_output`",
-                "The helper ignores parser observer output",
+                "Each refuses a missing, duplicate, lookalike, or malformed observer line and retains every other byte",
+                "A duplicate or lookalike observer line is stripped too",
             ),
             (
-                "refuses a missing, duplicate, lookalike, or malformed observer line",
-                "accepts malformed observer output",
+                "a lower count is allowed while raw output provenance remains intact",
+                "a lower count is reported as a parity failure",
             ),
             (
-                "while raw output provenance remains intact",
-                "after discarding the raw observer output",
+                "the value is re-extracted from the closed producer output",
+                "the caller's value is taken as given",
+            ),
+            (
+                "a self-authored evidence payload, a raw-SHA mismatch, or a caller value that differs from the extraction is refused.",
+                "a caller may author its own evidence payload.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
-                        replace_one_normalized_phrase(reference, old, new)
-                    ),
-                    [],
-                )
-
-    def test_primary_evidence_seed_and_latest_receipts_cannot_be_weakened(self) -> None:
-        reference = self.reference()
-        mutations = (
-            (
-                "`primary_evidence = {id, evidence_extractor, value, raw_sha256}` is only a pointer to that arm's raw stdout",
-                "primary evidence is an arbitrary caller JSON object",
-            ),
-            (
-                "the helper re-extracts the value from the closed producer output",
-                "the helper trusts the caller's metric value",
-            ),
-            (
-                "`seed_b64` is not an opaque patch: it is canonical `optimization-shadow-seed-v3` JSON",
-                "seed_b64 may contain arbitrary patch bytes",
-            ),
-            (
-                "path-ordered safe repository-relative `replace` entries.",
-                "unordered arbitrary paths and actions are allowed",
-            ),
-            (
-                "applies the exact staged bytes, and recomputes the distinct staged `index_tree`.",
-                "accepts a reported staged tree without replaying the seed",
-            ),
-            (
-                "A missing producer parser or malformed producer output is `BLOCKED`",
-                "a missing raw extractor may use a generic counter",
-            ),
-            (
-                "Every review route (extended, redo, and latest) requires separate canonical full-arm and candidate-arm all-in accounting receipts",
-                "review routes may use one candidate receipt for both arms",
-            ),
-            (
-                "same declared delivery input and ordered `path`/SHA-256/byte-count source inventory: grouped briefs, per-brief prefix components, prompt bytes, and the applicable planner accounting are all bound",
-                "review routes need only one route's source inventory",
-            ),
-            (
-                "Legacy `route_bytes`-only planner output is `BLOCKED`",
-                "legacy route-bytes-only output is admitted",
-            ),
-            (
-                "Every such raw review payload carries canonical `delivery_input = {full_prefix_bytes_per_brief, control_routes}` and its SHA-256",
-                "review payloads may omit a canonical delivery input",
-            ),
-            (
-                "The full receipt contains only `{control, control_brief_count, control_prefix, control_prompt, full_prefix_bytes_per_brief}`",
-                "a full receipt may carry arbitrary aggregate fields",
-            ),
-            (
-                "then requires the two arm inputs and source inventories to match.",
-                "the arm source inventories may differ",
-            ),
-        )
-        for old, new in mutations:
-            with self.subTest(removed=old):
-                self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
@@ -3595,39 +3330,38 @@ class V3ShadowAdmissionContractTests(unittest.TestCase):
                 "An economy runner may issue the economy verdict and admission.",
             ),
             (
+                "Only that fresh protected verifier can say a revision is eligible for a later selector-only re-plan.",
+                "Any reader of the result may call a revision eligible.",
+            ),
+            (
                 "Even a passing protected observation does not cut over the current default",
                 "A passing observation cuts over the current default",
+            ),
+            (
+                "It creates evidence only; it does not admit a candidate, switch a selector, or change a default.",
+                "It admits the candidate it observes.",
             ),
         )
         for old, new in mutations:
             with self.subTest(removed=old):
                 self.assertNotEqual(
-                    v3_shadow_contract_defects(
+                    optimization_shadow_contract_defects(
                         replace_one_normalized_phrase(reference, old, new)
                     ),
                     [],
                 )
 
-    def test_lifecycle_handoff_carries_evidence_without_a_second_policy(self) -> None:
+    def test_the_lifecycle_second_policy_left_with_the_contract(self) -> None:
+        """`### V3 shadow-result handoff` described a helper, a marker reader and an
+        eight-row fallback table that no longer exist. It was the second home for a
+        policy this reference owns, so it is deleted rather than relocated."""
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
         )
-        collapsed = " ".join(lifecycle.split())
-        for fragment in (
-            "`references/runtime-execution.md` → `### V3 prospective B0 shadow contract` is the sole policy",
-            "it cannot call that candidate admitted or default",
-            "but not its impossible future report `head`",
-            "binds observation `head` exactly to the report commit",
-            "canonical ordered replace-manifest",
-            "re-reads every expected report-HEAD blob",
-            "re-extracts the closed primary metric from each producer-owned raw stream",
-            "raw JSON and SHA-256",
-            "creates no repository artifact, lifecycle state, registry, sidecar, or cache",
-            "every table fallback in that contract remains the live default",
-            "an economy collector cannot own the verdict or make that default claim",
-        ):
-            with self.subTest(fragment=fragment):
-                self.assertIn(fragment, collapsed)
+        self.assertNotIn("### V3 shadow-result handoff", lifecycle)
+        self.assertNotIn("### V3 prospective B0 shadow contract", lifecycle)
+        self.assertNotIn("tools/optimization_shadow.py", lifecycle)
+        self.assertNotIn("tools/node_gate_evidence.py", lifecycle)
 
 
 class RuntimeExecutionContractTests(unittest.TestCase):
