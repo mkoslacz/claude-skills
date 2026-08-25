@@ -326,15 +326,13 @@ report the result saved without the no-loss guarantee.
 
 Stage exact paths (not `git add -A`), with no unstaged/untracked work, then run `python3
 tools/lifecycle_gate_dispatch.py --root . --path <path> --execute` (repeat `--path`). The actual
-default is `full-staged-v2`: every lifecycle-only staged plan runs the complete eight-reader
-Markdown union; executable and mixed plans retain their integration/de-duplication behavior.
-The explicit `--route candidate-role-aware-v3` arm derives role/superset plans from NUL-safe index
-blobs and records rename/delete/typechange; it is shadow-only pending prospective D2 admission and
-never cuts over by being run. `finding_guard.py` likewise defaults to `full-no-cache-v2`; only
-explicit `--reader-route candidate-memoized-v3` exercises its process-local shadow cache. Retired
-V2 candidate flags are rejected rather than aliased to a new observation revision.
+plan is the only one and there is no route flag: every lifecycle-only staged plan derives the
+complete eight-reader Markdown union from NUL-safe index blobs, recording rename/delete/typechange;
+executable and mixed plans retain their integration/de-duplication behavior. `finding_guard.py`
+likewise has one reader and no `--reader-route`. A retired route flag is rejected by name rather
+than aliased to the surviving plan.
 
-Every plan includes `finding_guard.py check`. Candidate role plans use code-owned readers;
+Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
 full/superset; foreign/unsafe/unreadable input refuses before subprocess. `gate-plan` is
 evidence-only. The dispatcher maps closed IDs to frozen argv with `shell=False`; Markdown

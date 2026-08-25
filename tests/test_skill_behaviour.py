@@ -515,43 +515,43 @@ CUTOVER_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
 )
 
 CUTOVER_CONTEXT_REMEASUREMENT_LABEL = (
-    "Cutover-and-speed remeasurement (IMPL-01..IMPL-05, measured against wave base "
-    "a5ea9db)"
+    "Cutover-and-speed remeasurement (IMPL-01..IMPL-12 and integration, measured "
+    "against wave base a5ea9db)"
 )
 
 CUTOVER_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 115_000,
         "previous_measured_max_bytes": 139_252,
-        "current_measured_max_bytes": 110_330,
-        "delta_bytes": -28_922,
+        "current_measured_max_bytes": 110_112,
+        "delta_bytes": -29_140,
         "trim_action": "content moved to a new conditional reference; retired text deleted",
         "component_deltas": {
             "redo-code-review/SKILL.md": -1_828,
             "references/review-areas.md": -401,
-            "references/review-lifecycle.md": -5_585,
-            "references/runtime-execution.md": -21_108,
+            "references/review-lifecycle.md": -5_825,
+            "references/runtime-execution.md": -21_086,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 128_000,
         "previous_measured_max_bytes": 149_190,
-        "current_measured_max_bytes": 122_386,
-        "delta_bytes": -26_804,
+        "current_measured_max_bytes": 122_168,
+        "delta_bytes": -27_022,
         "trim_action": "content moved to a new conditional reference; retired text deleted",
         "component_deltas": {
-            "references/review-lifecycle.md": -5_585,
-            "references/runtime-execution.md": -21_108,
+            "references/review-lifecycle.md": -5_825,
+            "references/runtime-execution.md": -21_086,
             "impl-verify/SKILL.md": -111,
         },
     },
     "experience": {
         "previous_ceiling_bytes": 130_000,
         "previous_measured_max_bytes": 130_046,
-        "current_measured_max_bytes": 124_461,
-        "delta_bytes": -5_585,
+        "current_measured_max_bytes": 124_221,
+        "delta_bytes": -5_825,
         "trim_action": "content moved to a new conditional reference; retired text deleted",
-        "component_deltas": {"references/review-lifecycle.md": -5_585},
+        "component_deltas": {"references/review-lifecycle.md": -5_825},
     },
     "design": {
         "previous_ceiling_bytes": 57_000,
@@ -564,12 +564,12 @@ CUTOVER_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 81_418,
-        "current_measured_max_bytes": 75_763,
-        "delta_bytes": -5_655,
+        "current_measured_max_bytes": 75_523,
+        "delta_bytes": -5_895,
         "trim_action": "content moved to a new conditional reference; retired text deleted",
         "component_deltas": {
             "vault-review/SKILL.md": -70,
-            "references/review-lifecycle.md": -5_585,
+            "references/review-lifecycle.md": -5_825,
         },
     },
 }

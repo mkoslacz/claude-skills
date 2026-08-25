@@ -219,9 +219,12 @@ Local vault availability never implies MCP/network health.
   ordering and frozen v1 attestation are owned by
   `references/prototype-delivery-phase-machine.md#frozen-v1-terminal-attestation` and its executable
   oracle. A projection never becomes lifecycle authority.
-- `references/review-lifecycle.md`'s `### Node gate carry-forward` owns the Node split. Live setup,
-  audit/policy, tests, and coverage always rerun; only fully evidenced deterministic format/lint
-  results can carry. The Python whole-tree rule is unchanged.
+- **All Node gates rerun fully.** The `### Node gate carry-forward` split and its
+  `tools/node_gate_evidence.py` harness were retired together by the cutover's decision D6; the
+  heading no longer exists and nothing carries a prior Node result forward. Node falls under
+  `references/protected-delivery-evidence.md#whole-block-evidence-reuse`, whose live-input rule
+  reruns the block, plus `start-impl`'s "Run the **full tier**". The Python whole-tree rule is
+  unchanged.
 
 ## Quality gates
 
@@ -276,9 +279,36 @@ by two phase-scoped contract-test suites, so its over-target mass cannot move to
 references. The tool fails when a recorded exemption goes stale. Multi-area checklist detail
 belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
+- **An expected-effect observable can be invalidated by a *sibling card in its own package*.**
+  The git-fan-out counting recipe says "put that directory first on `PATH`"; after the same round's
+  entry-point card made `tests/__init__.py` prepend its own shim, the recorded recipe measured
+  **0** — a non-measurement that reads like a spectacular success. `inherited_git_shim()` yields
+  only to a leading directory whose basename starts `plumbrule-suite-git-` and whose `git` is an
+  executable **symlink**, with nothing else inside it; put the counting log outside the directory.
+  Check sibling cards, not just the fix under test, before trusting a recorded reading.
+- **`"review": {` appears in several dicts in `tests/test_skill_behaviour.py`.** A regex that walks
+  from `"<family>": {` to the next `    },` will hit `B0_CONTEXT_REMEASUREMENT_HISTORY` first and
+  silently rewrite recorded history. Slice the one constant you mean by index before substituting.
+  Measured: an integrator did exactly this and
+  `test_retained_b0_b2_history_rejects_coordinated_predecessor_rewrite` plus six siblings caught it
+  within one run — the guard works, but it is cheaper to scope the edit.
+
 ## Current state
 
 - Version: `10.0.0`.
+- **The V3 optimization work is cut over: every candidate mechanic is now the executed default or
+  is deleted, and no third state remains.** The `candidate-*` census in `references/*.py` +
+  `tools/*.py` reads `0` (from 9); the three shadow tools and their three test modules are gone
+  along with `role_d2_integration.py` and the admission-fixtures module (17,332 lines); five routes
+  cut over by deleting their control, `candidate-memoized-v3` and `candidate-node-reuse-v3` were
+  deleted on measurement, and `candidate-compact-transport-v3` was repaired, measured and deleted —
+  its packet carried 9,174 B to transport 2,076 B of originals, 4.42x the material. The non-route
+  refusal reason no longer wears the prefix. Mandatory per-invocation context fell with it: `review`
+  139,252 -> 110,112 B and `delivery` 149,190 -> 122,168 B, with both ceilings **lowered** (154,000
+  -> 124,000 and 165,000 -> 137,000) — legal only because the derivation that made the ceiling an
+  equality was deleted first. `references/optimization-shadow-contract.md` holds what survived, cited
+  conditionally and on no mandatory path, pinned by membership-shape assertions so a relocation
+  cannot be replaced by a reclassification.
 - The published Python gate starts through `tools/concurrent_test_run.py`: one process per test
   module, each its own `coverage run --branch` writing a shard named after that module, unioned by
   `coverage combine` before the four floors read it. A module that produces **no** shard is a
@@ -557,9 +587,11 @@ guard.
   A Node probe cannot be validated by the runner at all, since predicted names must resolve under
   `tests/`; measure it by hand, check the baseline run first, and never hand-roll a driver — one
   reading `✖ test/refresh` as a *test name* reports a confident mismatch about its own parsing.
-- **Trimming and re-flooring are not interchangeable, and the fixture ranks them.** `on_failure`
-  puts "move detail off the mandatory path" ahead of "record a new ceiling", and one round produced
-  both answers within an hour. An integrator's 670 B explanatory paragraph on
+- **Trimming is the only failure branch left; re-flooring was deleted.** `on_failure` used to rank
+  "move detail off the mandatory path" ahead of "record a new ceiling", and one round produced both
+  answers within an hour. The second branch is gone: a ceiling is now an ordinary pinned constant,
+  the equality that derived it from the measurement it bounds is deleted, and raising one is an
+  operator gate. The history below is why the branch existed and why it went. An integrator's 670 B explanatory paragraph on
   `references/review-lifecycle.md` breached `memory` and was cut to 141 B — prose that could shrink
   without losing a rule. `IMPL-9`'s +344 B on `references/untrusted-content.md` breached the same
   family and the ceiling moved instead — that text *is* the capability the card exists to add, on

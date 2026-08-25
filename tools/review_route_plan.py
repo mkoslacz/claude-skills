@@ -617,7 +617,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         incoming = json.load(sys.stdin)
     except (json.JSONDecodeError, OSError) as error:
-        payload = _refused(f"stdin is not valid JSON: {error}")
+        payload = _refused([f"stdin is not valid JSON: {error}"])
     else:
         payload = build_route_plan(arguments.root, incoming)
     _emit(payload)

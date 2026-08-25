@@ -63,7 +63,7 @@ cutover. The former `candidate-memoized-v2` and `candidate-role-aware-v2` observ
 historical rather than becoming evidence for a successor revision. Neither a legacy candidate, its
 shadow, nor this implementation changes a default. Any later cutover is a distinct observed and
 admitted transition backed by its own prospectively written same-commit receipt; until then
-full/no-cache and full staged remain lossless defaults.
+the single lossless reader and the single staged plan remain the only routes.
 
 Running such an observation is an on-demand procedure, not part of any invocation: when a card
 proposes replacing a default route with a cheaper candidate, read

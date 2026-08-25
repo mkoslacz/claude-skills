@@ -4118,8 +4118,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "### Staged role gate",
         )
         self.assertIn("tools/lifecycle_gate_dispatch.py", detail)
-        self.assertIn("default is `full-staged-v2`", detail)
-        self.assertIn("`--route candidate-role-aware-v3`", detail)
+        self.assertIn("plan is the only one and there is no route flag", detail)
+        self.assertIn("A retired route flag is rejected by name", detail)
         self.assertIn("maps closed IDs to frozen argv", detail)
         self.assertIn("`shell=False`", detail)
 
@@ -4128,9 +4128,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         section = " ".join(section_body(lifecycle, "### Staged role gate").split())
-        self.assertIn("Candidate role plans use code-owned readers", section)
+        self.assertIn("Staged role plans use code-owned readers", section)
         self.assertIn("executable takes full integration", section)
-        self.assertIn("actual default is `full-staged-v2`", section)
+        self.assertIn("actual plan is the only one and there is no route flag", section)
         self.assertIn("Every plan includes `finding_guard.py check`", section)
         self.assertIn("mixed roles de-duplicate", section)
         self.assertIn("no unstaged/untracked work", section)
