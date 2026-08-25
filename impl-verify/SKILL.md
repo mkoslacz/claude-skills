@@ -150,9 +150,6 @@ only one half can be written, write neither and say so.
 Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; recompute fields;
 defects rerun. Economy owns no verdict; checks rerun.
 
-Node: `references/review-lifecycle.md` → `### Node gate carry-forward`; only
-`tools/node_gate_evidence.py`.
-
 **Dirty-route boundary.** A current-guide card measured `partial`, `failed`, or `blocked` remains on
 that guide. Compute the exact repair set from the phase contract and repair only that set; do not
 create a new guide merely because a card is dirty. Run

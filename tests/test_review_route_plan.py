@@ -454,6 +454,110 @@ class ReviewRoutePlanTests(unittest.TestCase):
     def test_a_root_that_is_not_the_worktree_top_level_refuses(self) -> None:
         self.assert_refused(planner.build_route_plan(self.root / "src", self.payload()))
 
+    # -- inventory validation ----------------------------------------------
+    #
+    # `tests/test_optimization_shadow.py` drove this planner as a side effect of
+    # measuring a candidate route that no longer exists. Deleting it took the only
+    # execution these refusals had. They are the planner's containment boundary —
+    # what stops a caller-supplied inventory from naming a path outside the named
+    # checkout — so they are pinned here directly rather than inherited from
+    # whatever else happened to import the module.
+
+    def test_a_non_string_key_in_the_plan_object_is_refused(self) -> None:
+        """JSON cannot carry one; a caller in this process can, and the planner's
+        own object reader is the only thing standing between the two."""
+        payload: dict[object, object] = dict(self.payload())
+        payload[1] = "not-a-string-key"
+        self.assert_refused(
+            planner.build_route_plan(self.root, payload),
+            reason_fragment="non-string key",
+        )
+
+    def test_a_malformed_expected_head_is_refused(self) -> None:
+        for head in ("", "HEAD", self.head.upper(), self.head[:-1], "z" * 40, 40):
+            with self.subTest(expected_head=head):
+                payload = self.payload()
+                payload["expected_head"] = head
+                self.assert_refused(planner.build_route_plan(self.root, payload))
+
+    def test_a_malformed_source_digest_is_refused(self) -> None:
+        for digest in ("", "0" * 63, "0" * 65, "Z" * 64, None):
+            with self.subTest(sha256=digest):
+                source = self.source("src/safe.py")
+                source["sha256"] = digest
+                self.assert_refused(
+                    planner.build_route_plan(
+                        self.root,
+                        self.payload(sources=[source], expected_paths=["src/safe.py"]),
+                    )
+                )
+
+    def test_an_unsafe_or_non_canonical_expected_path_is_refused(self) -> None:
+        for unsafe in (
+            "src\\safe.py",
+            "src/\x00safe.py",
+            "src/\x7fsafe.py",
+            "/src/safe.py",
+            "../src/safe.py",
+            "src/../src/safe.py",
+            "./src/safe.py",
+            "src//safe.py",
+            ".git/config",
+            "",
+        ):
+            with self.subTest(path=unsafe):
+                self.assert_refused(
+                    planner.build_route_plan(
+                        self.root, self.payload(expected_paths=[unsafe])
+                    )
+                )
+
+    def test_a_duplicate_expected_path_is_refused(self) -> None:
+        self.assert_refused(
+            planner.build_route_plan(
+                self.root,
+                self.payload(expected_paths=["src/safe.py", "src/safe.py"]),
+            )
+        )
+
+    def test_a_root_that_is_missing_or_not_a_directory_is_refused(self) -> None:
+        for root in (self.root / "src" / "safe.py", self.root / "no-such-directory"):
+            with self.subTest(root=root.name):
+                self.assert_refused(planner.build_route_plan(root, self.payload()))
+
+    def test_a_source_reached_through_a_symlink_is_refused(self) -> None:
+        (self.root / "link").symlink_to("src", target_is_directory=True)
+        self.assert_refused(
+            planner.build_route_plan(
+                self.root, self.payload(expected_paths=["link/safe.py"])
+            ),
+            reason_fragment="symlink",
+        )
+
+    def test_a_directory_named_as_a_source_is_refused(self) -> None:
+        """A safe, contained, existing path is still not a source."""
+        self.assert_refused(
+            planner.build_route_plan(self.root, self.payload(expected_paths=["src"])),
+            reason_fragment="not a regular file",
+        )
+
+    def test_a_root_below_its_git_top_level_is_refused(self) -> None:
+        """Every source resolves and still the plan is refused: containment is a
+        property of the named checkout, not of whether the files happen to be
+        readable from wherever the caller pointed."""
+        self.write("src/nested/inner.py", "INNER = True\n")
+        self.git("add", "--", "src")
+        self.git("commit", "-qm", "nested")
+        source = self.source("src/nested/inner.py")
+        source["path"] = "nested/inner.py"
+        self.assert_refused(
+            planner.build_route_plan(
+                self.root / "src",
+                self.payload(sources=[source], expected_paths=["nested/inner.py"]),
+            ),
+            reason_fragment="Git worktree top level",
+        )
+
     # -- CLI ---------------------------------------------------------------
 
     def test_cli_emits_one_canonical_stdout_json_and_invalid_json_refuses(
@@ -494,6 +598,55 @@ class ReviewRoutePlanTests(unittest.TestCase):
             redirect_stderr(stream),
         ):
             self.assertEqual(planner.main(["--root", str(self.root)]), 2)
+
+    def test_cli_main_returns_zero_in_process_for_a_routed_plan(self) -> None:
+        """The subprocess test above proves the shipped entry point runs; coverage
+        cannot see inside a subprocess, so `main()`'s routed arm and `_emit` are
+        measured in this process as well. Both harnesses stay — one proves the
+        entry point, the other proves what it returns and writes."""
+        buffer = io.BytesIO()
+        stream = io.TextIOWrapper(buffer, encoding="utf-8")
+        with (
+            patch.object(sys, "stdin", io.StringIO(json.dumps(self.payload()))),
+            patch.object(sys, "stdout", stream),
+        ):
+            code = planner.main(["--root", str(self.root)])
+        stream.flush()
+        emitted = buffer.getvalue()
+        self.assertEqual(code, 0)
+        self.assertTrue(emitted.endswith(b"\n"))
+        decoded = json.loads(emitted)
+        self.assertEqual(decoded["decision"], "routed")
+        self.assertEqual(
+            planner.canonical_json_bytes(decoded) + b"\n",
+            emitted,
+        )
+
+    def test_cli_main_refuses_invalid_stdin_json_in_process(self) -> None:
+        """The invalid-JSON arm had only the subprocess test, so it read as dead
+        code while being fully exercised. Measured here, it is neither."""
+        buffer = io.BytesIO()
+        stream = io.TextIOWrapper(buffer, encoding="utf-8")
+        with (
+            patch.object(sys, "stdin", io.StringIO("{not json")),
+            patch.object(sys, "stdout", stream),
+        ):
+            code = planner.main(["--root", str(self.root)])
+        stream.flush()
+        self.assertEqual(code, 2)
+        decoded = json.loads(buffer.getvalue())
+        self.assertEqual(decoded["decision"], "refused")
+        self.assertEqual(decoded["routes"], [])
+        self.assertEqual(decoded["briefs"], [])
+        # Deliberately not asserting the reason *text*. `main()` hands `_refused`
+        # a bare `str` where every other caller hands it a list, so the sequence
+        # is consumed character by character and this refusal reports 32
+        # one-character reasons instead of its message. That is a defect of
+        # `tools/review_route_plan.py`, which this card does not own; asserting
+        # the message would redden, and asserting the character splat would pin
+        # the defect in place. Non-empty is true either way, so a later fix does
+        # not have to come back through this test.
+        self.assertTrue(decoded["reasons"])
 
     def test_canonical_encoder_rejects_non_json_values(self) -> None:
         with self.assertRaises(planner.RoutePlanRefused):

@@ -348,50 +348,7 @@ with `split_optimization_observer_output` for the guard and
 `split_executed_gate_observer_output` for the dispatcher before comparing semantic output; both
 retain every other byte and refuse a duplicate, lookalike, or malformed tagged line.
 
-### Node gate carry-forward
-
-The Node repository-file subject set is `design-prototype/**` plus cited
-`references/design-prototype-*.md`. Its sole outside-tree file reader is the template contract,
-limited to those citations; audit time/data and runtime are separate live inputs.
-
-Always rerun `npm ci`, live `npm audit --json`, `node quality/check-npm-audit.js`, `npm run test`,
-and `npm run test:coverage`: audit/policy inputs can change without a repository diff, and
-tests/coverage are runtime/load-sensitive. No aggregate Node verdict carries. Only deterministic
-local `npm run format:check` and `npm run lint` are carry-forward eligible. First run successfully:
-
-```text
-git diff --name-only <verified-base> HEAD -- design-prototype/ 'references/design-prototype-*.md'
-git diff --name-only -- design-prototype/ 'references/design-prototype-*.md'
-git diff --cached --name-only -- design-prototype/ 'references/design-prototype-*.md'
-git ls-files --others --exclude-standard -- design-prototype/ 'references/design-prototype-*.md'
-```
-
-All deterministic-command evidence fields are required:
-
-```text
-verified_base
-head
-canonical_cwd
-worktree_git_dir
-node_version
-npm_version
-platform
-committed_subject_diff
-tracked_subject_diff
-staged_subject_paths
-untracked_subject_paths
-subject_comparison_statuses
-started_at
-ended_at
-commands
-log_path
-```
-
-Citation fields `directly_read`, `log_path`, and `log_sha256` bind the complete prior-log read.
-Freshly compare commits, cwd/Git-dir, Node/npm/platform, and four zero-status empty results. `commands` must be the eligible
-ordered set with unabridged stdout/stderr, zero exits, and start/end bounds. Any changed subject,
-wrong runtime/checkout, partial log, nonzero, digest failure, or missing/mismatch reruns both
-deterministic commands. This never carries Python or a report-staged reader.
+### Deriving still-open work
 
 To derive all still-open work without writing state:
 

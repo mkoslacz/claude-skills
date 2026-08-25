@@ -261,12 +261,8 @@ Status: ✅ implemented/tests pass; 🔄 in progress; ⏳ waiting; ❌ failed; �
 ### Final check
 
 Run the **full tier**: unit/integration/e2e, lint, and configured coverage/mutation on changed files.
-Compare counts, fix regressions, and record branch coverage and mutation score. For Node, apply
-`references/review-lifecycle.md` → `### Node gate carry-forward`: always rerun its live/setup,
-audit-policy, and runtime-sensitive commands; only admitted deterministic local results carry.
-The full route remains default; a prospective candidate uses only the code-owned
-`tools/node_gate_evidence.py` contract. Python remains a current whole-tree measurement, and
-report-staged readers remain per report.
+Compare counts, fix regressions, and record branch coverage and mutation score. Python remains a
+current whole-tree measurement, and report-staged readers remain per report.
 
 ### Update CLAUDE.md (mandatory)
 
