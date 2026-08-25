@@ -658,8 +658,21 @@ guard.
   the two shapes are opposite and both are checked.
 - **`$?` after a pipe is the exit code of the last pipeline element, not the command you care
   about.** `ruff format --check . | tail -1` reported a red gate as green here. Redirect to a file
-  and read the exit code from it, or use `${PIPESTATUS[0]}` — and note this is the same rule the
-  skills now state for reading test output, for the same reason.
+  and read the exit code from it — and note this is the same rule the skills now state for reading
+  test output, for the same reason. **The obvious workaround is shell-specific and fails silently
+  in this repository's shell:** `${PIPESTATUS[0]}` is bash's spelling, and zsh's array is
+  1-indexed, so in zsh index `0` expands to the empty string and `EXIT=${PIPESTATUS[0]}` records
+  no exit code at all while looking like it did. Measured here on a `git push`. Use
+  `${pipestatus[1]}` under zsh, or avoid the pipe and read `$?` directly — and when a command's
+  result matters, confirm it with an independent measurement rather than a captured variable.
+- **Run the quality-gate block as `CLAUDE.md` currently spells it, never from memory.** The
+  block's first command changed from `python3 -m coverage run --branch -m unittest discover -s
+  tests -t .` to `python3 tools/concurrent_test_run.py`, and the four `coverage report
+  --fail-under` commands below it read the dataset that runner combines. Running the old line
+  still executes the suite, so every exit code reads `0` and nothing announces that the published
+  gate was not the gate that ran. Measured at the 11.0.0 release: the block was started from
+  recall, and only a diff of the documented block against `v10.0.0` caught it. `sed -n '/^##
+  Quality gates/,/^```$/p' CLAUDE.md` is the cheap check.
 - **A defect repaired by an action that produces no commit has no closure word.** `rejected` says
   the work was declined; `landed` demands a `Delivery commit` the checker resolves; `discharged`
   demands the finding be planned by an active guide. A reclamation, a `./install.sh`, or a host
