@@ -666,8 +666,8 @@ guard.
   launch receipt. Read the runtime-specific JSONL record map for those coordinates and writer
   terminal facts, name one missing coordinate in a blocked report, and land no commit between the
   last writer terminal event and admission. The pre-boundary blocked report remains immutable by
-  ancestry-derived subject selection. The Codex `economy` row remains a tier and says Luna at its
-  strongest accepted effort, runtime-neutral; the Claude cell and `standard` row stay byte-unchanged.
+  ancestry-derived subject selection. The Codex `economy` row remains a tier and uses runtime-neutral
+  strongest-accepted-effort wording; the Claude cell and `standard` row stay byte-unchanged.
 - **A report saying no revert probe was specified still trips the probe-claim detector**, which
   matches the phrase wherever it appears — including in a sentence measuring that none exist and in
   a quoted `grep` for the heading. Write an **empty** `## Probe results` table carrying the seven

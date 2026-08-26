@@ -634,6 +634,92 @@ GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     },
 }
 
+# The admission-and-effort delivery is a successor to the green-control receipt. Keep
+# that receipt immutable for the cutover handoff, then record this round's live maxima
+# separately so the current measurement does not rewrite dated history.
+PIECE1_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "piece1_admission_effort_remeasurement",
+)
+
+PIECE1_CONTEXT_REMEASUREMENT_LABEL = (
+    "Admission-and-effort delivery remeasurement (IMPL-1..IMPL-6, measured against "
+    "code commit 55204f9)"
+)
+
+PIECE1_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 110_112,
+        "current_measured_max_bytes": 111_528,
+        "delta_bytes": 1_416,
+        "trim_action": "none",
+        "component_deltas": {"references/runtime-execution.md": 1_416},
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 122_274,
+        "current_measured_max_bytes": 123_603,
+        "delta_bytes": 1_329,
+        "trim_action": "none",
+        "component_deltas": {
+            "references/runtime-execution.md": 1_416,
+            "impl-verify/SKILL.md": -87,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 124_221,
+        "current_measured_max_bytes": 124_221,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 75_523,
+        "current_measured_max_bytes": 75_523,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+}
+
+
+def canonical_piece1_context_rationale(family: str, record: dict[str, Any]) -> str:
+    """Render the current admission-and-effort receipt from its measured facts."""
+    previous = record["previous_measured_max_bytes"]
+    current = record["current_measured_max_bytes"]
+    delta = record["delta_bytes"]
+    components = record["component_deltas"]
+    trim_action = record["trim_action"]
+    assert type(previous) is int
+    assert type(current) is int
+    assert type(delta) is int
+    assert isinstance(components, dict)
+    assert isinstance(trim_action, str)
+    component_text = (
+        "; ".join(
+            f"{component} {component_delta:+,} B"
+            for component, component_delta in components.items()
+        )
+        or "none"
+    )
+    return (
+        f"{PIECE1_CONTEXT_REMEASUREMENT_LABEL}: {family} {previous:,} -> "
+        f"{current:,} B ({delta:+,} B); components: {component_text}; "
+        f"trim_action: {trim_action}; no unperformed trim is claimed; mandatory reads "
+        "remain measured."
+    )
+
 
 def context_remeasurement_defects(
     budget: dict[str, Any],
@@ -950,11 +1036,11 @@ def cutover_context_remeasurement_rationale_defects(
 
 
 def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[str]:
-    """Validate the live green-control receipt against today's measured maxima."""
+    """Validate retained green-control history and the current live receipt."""
     defects = context_remeasurement_defects(
         budget,
         keys=GREEN_CONTROL_CONTEXT_REMEASUREMENT_KEYS,
-        require_live_maximum=True,
+        require_live_maximum=False,
     )
     defects.extend(
         retained_context_remeasurement_history_defects(
@@ -985,6 +1071,38 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
             defects.append(
                 f"{family}: green-control rationale is not its canonical receipt"
             )
+    defects.extend(
+        context_remeasurement_defects(
+            budget,
+            keys=PIECE1_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=True,
+        )
+    )
+    defects.extend(
+        retained_context_remeasurement_history_defects(
+            budget,
+            keys=PIECE1_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=PIECE1_CONTEXT_REMEASUREMENT_HISTORY,
+            label="piece1",
+        )
+    )
+    for family in PIECE1_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(PIECE1_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("piece1_admission_effort_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing piece1 rationale")
+        elif not isinstance(record, dict):
+            defects.append(f"{family}: missing piece1 receipt")
+        elif rationale != canonical_piece1_context_rationale(family, record):
+            defects.append(f"{family}: piece1 rationale is not its canonical receipt")
     return defects
 
 
@@ -2193,13 +2311,12 @@ class ContextCostTests(unittest.TestCase):
                 self.assertEqual(current - previous, delta)
                 self.assertEqual(sum(components.values()), delta)
 
-        # The live receipt is the chain's last link, not the cutover one: IMPL-03's
-        # green-control sentence moved delivery 106 B past the cutover figure, and
-        # pinning this to a receipt that is no longer live would have forced the choice
-        # the whole chain exists to avoid — rewriting a dated measurement.
+        # The live receipt is the chain's last link, not the retained green-control
+        # receipt: this round's admission-and-effort edits moved delivery past it, and
+        # pinning this to an older receipt would rewrite dated measurement history.
         self.assertEqual(
             delivery["measured_max_bytes"],
-            GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+            PIECE1_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
                 "current_measured_max_bytes"
             ],
         )
@@ -2304,15 +2421,19 @@ class ContextCostTests(unittest.TestCase):
     ) -> None:
         """IMPL-03: the successor receipt, checked against today's bytes.
 
-        The delivery row is the only one with a component, and it is the whole point:
-        documenting the `—` form put 106 B on `impl-verify/SKILL.md`, which carries the
-        delivery maximum. `start-impl/SKILL.md` gained the identical sentence and does
-        not appear, because it is not the maximum — the same shape every handover in
-        this fixture's history takes.
+        The delivery row carries both changed mandatory-path files: runtime-execution.md
+        grew 1,416 B while the jointly budgeted impl-verify trim reduced its file by 87 B.
+        The review maximum sees only the shared runtime reference; the other families do
+        not move. This is a successor receipt, not a rewrite of the retained history.
         """
         self.assertEqual(green_control_context_remeasurement_defects(self.budget), [])
-        delivery = self.budget["families"]["delivery"]["green_control_remeasurement"]
-        self.assertEqual(delivery["component_deltas"], {"impl-verify/SKILL.md": 106})
+        delivery = self.budget["families"]["delivery"][
+            "piece1_admission_effort_remeasurement"
+        ]
+        self.assertEqual(
+            delivery["component_deltas"],
+            {"references/runtime-execution.md": 1416, "impl-verify/SKILL.md": -87},
+        )
         self.assertEqual(
             delivery["current_measured_max_bytes"], invocation_bytes("impl-verify")
         )

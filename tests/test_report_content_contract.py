@@ -6454,9 +6454,7 @@ PRE_ADMISSION_BLOCKED_MARKER_LINE = (
 PRE_ADMISSION_BLOCKED_MARKER_LABEL = re.compile(
     r"^\s*-\s+\*\*Protected admission", re.IGNORECASE
 )
-PRE_ADMISSION_COORDINATE_RULE_COMMIT = (
-    "1019ec8501ab9a52b78ca3032344688532352cbc"
-)
+PRE_ADMISSION_COORDINATE_RULE_COMMIT = "1019ec8501ab9a52b78ca3032344688532352cbc"
 PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD = re.compile(
     r"^\s*-\s+\*\*Missing admission coordinate:?\*\*\s*`(?P<key>[^`]+)`\s*$",
     re.IGNORECASE,
@@ -8049,7 +8047,9 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             "without the exact marker, every report must return to the direct-record path",
         )
 
-    def test_missing_coordinate_is_required_and_bound_to_the_direct_contract(self) -> None:
+    def test_missing_coordinate_is_required_and_bound_to_the_direct_contract(
+        self,
+    ) -> None:
         missing = pre_admission_blocked_report_errors(
             self.report(missing_coordinate=None)
         )
@@ -8078,7 +8078,9 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             )
         )
 
-    def test_coordinate_boundary_is_derived_and_legacy_report_remains_valid(self) -> None:
+    def test_coordinate_boundary_is_derived_and_legacy_report_remains_valid(
+        self,
+    ) -> None:
         corpus = pre_admission_coordinate_report_corpus()
         if corpus is None:
             self.skipTest("the Git report corpus is unavailable")
@@ -8088,9 +8090,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             "code-review-report-v15-impl-guide-20260825-2251-"
             "verify-report-20260826-0814.md"
         )
-        legacy = next(
-            (text for record, text in pre if record == legacy_record), None
-        )
+        legacy = next((text for record, text in pre if record == legacy_record), None)
         self.assertIsNotNone(
             legacy,
             "the committed blocked report must remain on the pre-boundary side",

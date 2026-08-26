@@ -73,7 +73,7 @@ and `#IMPL-03` are `verified` in
 ```
 
 Both arguments are exact repository-relative Markdown paths; the implementation report is mandatory
-even for selective re-measurement. Fail closed unless:
+even for selective re-measurement. fail closed unless:
 
 - the implementation report is committed, names the exact guide in `Source:` and `## Handoff`, and
   contains only that guide's `## Card results` refs;
@@ -87,8 +87,8 @@ even for selective re-measurement. Fail closed unless:
   pass or the named chain-head commit later; names, times, and prose prove no order.
 
 Bind the verification report to both arguments, the exact previous verification-chain head, and the
-attempted-card set in metadata and `Source:`; it becomes the new head. Reusing the same implementation
-report, omitting the head, or substituting discovery is an operator gate and produces `blocked`.
+attempted-card set in metadata and `Source:`; it becomes the new head. Reusing the same implementation report,
+omitting the head, or substituting discovery is an operator gate and produces `blocked`.
 
 ## INPUT
 

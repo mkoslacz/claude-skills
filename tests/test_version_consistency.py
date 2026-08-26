@@ -62,9 +62,7 @@ TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
-NODE_22_RUNNER_PRECONDITION = (
-    "# Node 22 must be on PATH: this suite shells out to node and refuses any other major."
-)
+NODE_22_RUNNER_PRECONDITION = "# Node 22 must be on PATH: this suite shells out to node and refuses any other major."
 # IMPL-09 (`docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-03`):
 # the documented block never said `npm run test` on Node 22 spawns a second, nested
 # full-suite run through `runCoveragePackageCommand` — the exact configuration the docs

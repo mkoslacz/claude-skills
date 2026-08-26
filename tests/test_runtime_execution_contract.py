@@ -3401,7 +3401,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         body = section_body(verifier, "## FRESH SESSION REQUIREMENT")
         self.assertIn("freshly launched sub-agent", body)
         self.assertIn("explicit model and effort selectors", body)
-        self.assertIn("an inline top-level session cannot satisfy this requirement", body)
+        self.assertIn(
+            "an inline top-level session cannot satisfy this requirement", body
+        )
         self.assertNotIn(
             "**Run this skill in a fresh session**, never the implementation session.",
             body,
@@ -3537,7 +3539,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the dated runtime record map must not become a second model calibration table",
         )
 
-    def test_admission_forbids_a_commit_between_writer_barrier_and_admission(self) -> None:
+    def test_admission_forbids_a_commit_between_writer_barrier_and_admission(
+        self,
+    ) -> None:
         body = " ".join(
             section_body(self.runtime_reference(), PROTECTED_ADMISSION_HEADING).split()
         )
