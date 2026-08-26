@@ -6454,6 +6454,13 @@ PRE_ADMISSION_BLOCKED_MARKER_LINE = (
 PRE_ADMISSION_BLOCKED_MARKER_LABEL = re.compile(
     r"^\s*-\s+\*\*Protected admission", re.IGNORECASE
 )
+PRE_ADMISSION_COORDINATE_RULE_COMMIT = (
+    "1019ec8501ab9a52b78ca3032344688532352cbc"
+)
+PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD = re.compile(
+    r"^\s*-\s+\*\*Missing admission coordinate:?\*\*\s*`(?P<key>[^`]+)`\s*$",
+    re.IGNORECASE,
+)
 PRE_ADMISSION_BLOCKED_CARD_EVIDENCE = "Admission facts unavailable."
 PRE_ADMISSION_BLOCKED_SAMPLE_CELLS = (
     "not measured — pre-admission blocked",
@@ -6935,8 +6942,10 @@ def _pre_admission_table_prose_errors(
     return []
 
 
-def _pre_admission_moment_errors(document: ReaderVisibleMarkdown) -> list[str]:
-    """The blocked marker and Commit are the sole moment facts that can be claimed."""
+def _pre_admission_moment_errors(
+    document: ReaderVisibleMarkdown, *, require_missing_coordinate: bool = True
+) -> list[str]:
+    """Validate the blocked marker, Commit, and named missing coordinate."""
     bounds = exact_h2_section_bounds(document.visible, "## Verification moment")
     if bounds is None:
         return []
@@ -6945,12 +6954,36 @@ def _pre_admission_moment_errors(document: ReaderVisibleMarkdown) -> list[str]:
         line.strip()
         and VERIFICATION_MOMENT_COMMIT_FIELD.match(line) is None
         and PROTECTED_ADMISSION_ENVELOPE_FIELD.match(line) is None
+        and PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD.match(line) is None
         for line in document.visible[start + 1 : end]
     ):
-        return [
+        errors = [
             "pre-admission blocked Verification moment contains a noncanonical field"
         ]
-    return []
+    else:
+        errors = []
+    if not require_missing_coordinate:
+        return errors
+    missing_coordinates = [
+        match.group("key")
+        for line in document.visible[start + 1 : end]
+        if (match := PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD.match(line))
+        is not None
+    ]
+    if len(missing_coordinates) != 1:
+        errors.append(
+            "pre-admission blocked Verification moment requires exactly one "
+            "Missing admission coordinate field"
+        )
+    elif missing_coordinates[0] not in (
+        DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS
+        | DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS
+    ):
+        errors.append(
+            "pre-admission blocked Verification moment names an unknown "
+            "direct-admission key"
+        )
+    return errors
 
 
 def _pre_admission_preamble_errors(document: ReaderVisibleMarkdown) -> list[str]:
@@ -7042,7 +7075,9 @@ def _pre_admission_findings_errors(text: str) -> list[str]:
     return errors
 
 
-def pre_admission_blocked_report_errors(text: str) -> list[str]:
+def pre_admission_blocked_report_errors(
+    text: str, *, require_missing_coordinate: bool = True
+) -> list[str]:
     """The only truthful report form when direct admission facts are unavailable."""
     errors: list[str] = []
     document = reader_visible_markdown(text)
@@ -7087,7 +7122,11 @@ def pre_admission_blocked_report_errors(text: str) -> list[str]:
 
     if _verification_report_admitted_head(text) is None:
         errors.append("pre-admission blocked report has no exact full Commit")
-    errors.extend(_pre_admission_moment_errors(document))
+    errors.extend(
+        _pre_admission_moment_errors(
+            document, require_missing_coordinate=require_missing_coordinate
+        )
+    )
 
     card_table = report_section_table(text, "## Card verification")
     expected_card_columns = mandated_report_columns(
@@ -7163,10 +7202,14 @@ def pre_admission_blocked_report_errors(text: str) -> list[str]:
     return errors
 
 
-def verification_admission_report_errors(text: str) -> list[str]:
+def verification_admission_report_errors(
+    text: str, *, require_missing_coordinate: bool = True
+) -> list[str]:
     """Strict direct admission unless the report explicitly selects the blocked form."""
     if PRE_ADMISSION_BLOCKED_MARKER in text:
-        return pre_admission_blocked_report_errors(text)
+        return pre_admission_blocked_report_errors(
+            text, require_missing_coordinate=require_missing_coordinate
+        )
     return direct_protected_admission_report_errors(text)
 
 
@@ -7202,6 +7245,45 @@ def direct_protected_admission_report_corpus(
     )
 
 
+def pre_admission_coordinate_report_corpus(
+    *, root: Path = ROOT
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """Blocked verification reports partitioned at the missing-coordinate rule commit."""
+    corpus = tracked_report_corpus(
+        PRE_ADMISSION_COORDINATE_RULE_COMMIT,
+        role=VERIFICATION_REPORT_ROLE,
+        root=root,
+    )
+    if corpus is None:
+        return None
+    post, pre = corpus
+    return (
+        [
+            (record, text)
+            for record, text in post
+            if PRE_ADMISSION_BLOCKED_MARKER in text
+        ],
+        [
+            (record, text)
+            for record, text in pre
+            if PRE_ADMISSION_BLOCKED_MARKER in text
+        ],
+    )
+
+
+def pre_admission_coordinate_report_errors(
+    record: str, text: str, *, root: Path = ROOT
+) -> list[str]:
+    """Apply the new field only to reports added at or after its Git boundary."""
+    corpus = pre_admission_coordinate_report_corpus(root=root)
+    legacy = (
+        frozenset(item[0] for item in corpus[1]) if corpus is not None else frozenset()
+    )
+    return verification_admission_report_errors(
+        text, require_missing_coordinate=record not in legacy
+    )
+
+
 def direct_protected_admission_corpus_errors(
     record: str,
     text: str,
@@ -7209,7 +7291,7 @@ def direct_protected_admission_corpus_errors(
     root: Path = ROOT,
 ) -> list[str]:
     """Admission-form errors plus the real Git identity of its staged report HEAD."""
-    errors = verification_admission_report_errors(text)
+    errors = pre_admission_coordinate_report_errors(record, text, root=root)
     admitted_head = _verification_report_admitted_head(text)
     if admitted_head is not None and (
         commit_error := report_commit_error(record, admitted_head, root=root)
@@ -7892,6 +7974,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
         *,
         head: str | None = None,
         marker: str = PRE_ADMISSION_BLOCKED_MARKER_FIELD,
+        missing_coordinate: str | None = "`accepted_model`",
         outcomes: tuple[str, ...] = ("blocked", "blocked"),
         handoff_state: str = "`blocked`",
         probe_rows: str = "",
@@ -7916,6 +7999,11 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                 "",
                 "## Verification moment",
                 f"- **Commit:** `{admitted_head}` — fixture",
+                *(
+                    (f"- **Missing admission coordinate:** {missing_coordinate}",)
+                    if missing_coordinate is not None
+                    else ()
+                ),
                 f"- **Protected admission:** {marker}",
                 "",
                 "## Card verification",
@@ -7960,6 +8048,83 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             ),
             "without the exact marker, every report must return to the direct-record path",
         )
+
+    def test_missing_coordinate_is_required_and_bound_to_the_direct_contract(self) -> None:
+        missing = pre_admission_blocked_report_errors(
+            self.report(missing_coordinate=None)
+        )
+        self.assertTrue(
+            any(
+                "requires exactly one Missing admission coordinate field" in error
+                for error in missing
+            )
+        )
+        unknown = pre_admission_blocked_report_errors(
+            self.report(missing_coordinate="`not_a_direct_key`")
+        )
+        self.assertTrue(
+            any("names an unknown direct-admission key" in error for error in unknown)
+        )
+        duplicate = self.report().replace(
+            "- **Missing admission coordinate:** `accepted_model`",
+            "- **Missing admission coordinate:** `accepted_model`\n"
+            "- **Missing admission coordinate:** `accepted_effort`",
+            1,
+        )
+        self.assertTrue(
+            any(
+                "requires exactly one Missing admission coordinate field" in error
+                for error in pre_admission_blocked_report_errors(duplicate)
+            )
+        )
+
+    def test_coordinate_boundary_is_derived_and_legacy_report_remains_valid(self) -> None:
+        corpus = pre_admission_coordinate_report_corpus()
+        if corpus is None:
+            self.skipTest("the Git report corpus is unavailable")
+        post, pre = corpus
+        legacy_record = (
+            "docs/impl-guides/"
+            "code-review-report-v15-impl-guide-20260825-2251-"
+            "verify-report-20260826-0814.md"
+        )
+        legacy = next(
+            (text for record, text in pre if record == legacy_record), None
+        )
+        self.assertIsNotNone(
+            legacy,
+            "the committed blocked report must remain on the pre-boundary side",
+        )
+        self.assertNotIn(legacy_record, {record for record, _text in post})
+        assert legacy is not None
+        self.assertEqual(
+            pre_admission_coordinate_report_errors(legacy_record, legacy), []
+        )
+
+        original_corpus = globals()["tracked_report_corpus"]
+        synthetic_record = "docs/impl-guides/post-verify-report-20990101-0000.md"
+        synthetic = self.report(missing_coordinate=None)
+
+        def staged_corpus(boundary: str, **kwargs: object) -> object:
+            if boundary == PRE_ADMISSION_COORDINATE_RULE_COMMIT:
+                return ([(synthetic_record, synthetic)], [(legacy_record, legacy)])
+            return original_corpus(boundary, **kwargs)
+
+        try:
+            globals()["tracked_report_corpus"] = staged_corpus
+            synthetic_post, synthetic_pre = pre_admission_coordinate_report_corpus()
+            self.assertEqual(synthetic_post, [(synthetic_record, synthetic)])
+            self.assertEqual(synthetic_pre, [(legacy_record, legacy)])
+            self.assertTrue(
+                any(
+                    "requires exactly one Missing admission coordinate field" in error
+                    for error in pre_admission_coordinate_report_errors(
+                        synthetic_record, synthetic
+                    )
+                )
+            )
+        finally:
+            globals()["tracked_report_corpus"] = original_corpus
 
     def test_marker_is_mutually_exclusive_with_direct_json_and_section(self) -> None:
         text = self.report(

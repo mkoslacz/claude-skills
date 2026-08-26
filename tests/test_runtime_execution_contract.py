@@ -127,6 +127,7 @@ PRE_ADMISSION_BLOCKED_MARKER = "pre-admission-blocked-v1"
 PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS = (
     "### Pre-admission blocked disposition",
     "Before semantics, unavailable direct facts permit only:",
+    "The missing-coordinate field occurs exactly once and carries one non-blank, backticked top-level",
     "No direct section/JSON; real 40-hex `Commit`.",
     "Only nonempty `Card verification` table",
     "empty `Probe results`",
@@ -139,6 +140,7 @@ PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS = (
 )
 PRE_ADMISSION_BLOCKED_VERIFIER_FRAGMENTS = (
     "## PRE-ADMISSION BLOCKED FORM",
+    "exactly one `Missing admission coordinate` field naming a non-blank top-level direct-record or",
     "sole `pre-admission-blocked-v1` field in `## Verification moment`",
     "no direct section/JSON.",
     "Card verification, Probe results, Falsifiability samples, and Handoff follow",
@@ -3392,6 +3394,19 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         start_impl = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("references/runtime-execution.md", start_impl)
 
+    def test_impl_verify_requires_a_launched_verifier_with_explicit_selectors(
+        self,
+    ) -> None:
+        verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        body = section_body(verifier, "## FRESH SESSION REQUIREMENT")
+        self.assertIn("freshly launched sub-agent", body)
+        self.assertIn("explicit model and effort selectors", body)
+        self.assertIn("an inline top-level session cannot satisfy this requirement", body)
+        self.assertNotIn(
+            "**Run this skill in a fresh session**, never the implementation session.",
+            body,
+        )
+
     def test_every_declared_runtime_gets_a_tier_mapping(self) -> None:
         reference = self.runtime_reference()
         for directory, label in self.declared_runtimes().items():
@@ -3489,6 +3504,51 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotIn("deliberately skipped", body)
         self.assertIn("enumerated", body)
         self.assertIn("always win", body)
+
+    def test_economy_codex_row_is_runtime_neutral_and_keeps_both_tiers(self) -> None:
+        reference = self.runtime_reference()
+        heading = self.advisory_heading(reference)
+        self.assertIsNotNone(heading, "dated advisory calibration section missing")
+        body = section_body(reference, str(heading))
+        header, rows = markdown_table(body, "Tier")
+        by_tier = {row[0]: row for row in rows}
+        self.assertIn("`economy`", by_tier)
+        self.assertIn("`standard`", by_tier)
+        economy = by_tier["`economy`"]
+        claude = economy[header.index("Claude family ($/MTok in/out)")]
+        codex = economy[header.index("GPT-5.6 family ($/MTok in/out)")]
+        self.assertEqual(
+            claude,
+            "Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low`",
+        )
+        self.assertEqual(codex, "Luna at its strongest accepted effort")
+        self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")
+
+    def test_direct_admission_maps_both_runtimes_without_vendor_models(self) -> None:
+        reference = self.runtime_reference()
+        body = direct_protected_admission_body(reference)
+        self.assertIn("Runtime record map (measured 2026-08-26)", body)
+        self.assertIn("| Claude Code |", body)
+        self.assertIn("| Codex |", body)
+        self.assertIn("agent-<id>.jsonl", body)
+        self.assertIn("rollout-*-<threadId>.jsonl", body)
+        self.assertFalse(
+            contains_vendor_model(body),
+            "the dated runtime record map must not become a second model calibration table",
+        )
+
+    def test_admission_forbids_a_commit_between_writer_barrier_and_admission(self) -> None:
+        body = " ".join(
+            section_body(self.runtime_reference(), PROTECTED_ADMISSION_HEADING).split()
+        )
+        self.assertIn(
+            "No commit may land between the last writer's terminal event and admission",
+            body,
+        )
+        self.assertIn(
+            "Recover with a fresh implementation report from a writer",
+            body,
+        )
 
     def test_standard_start_profile_is_explicit_runtime_neutral_and_bounded(
         self,

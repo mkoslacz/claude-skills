@@ -164,6 +164,14 @@ The existing `Protected admission` line carries exactly one parseable, backticke
 code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`. A prior or copied receipt is
 not reusable.
 
+Runtime record map (measured 2026-08-26). The runtime's own records win; revisit this table whenever
+a harness changes.
+
+| Runtime | Launch receipt | Writer terminal record |
+|---|---|---|
+| Claude Code | `~/.claude/projects/<slug>/subagents/workflows/<runId>/agent-<id>.jsonl`: `message.model`, assistant-record `effort`, `agentId`, first-record `timestamp`. | The same `agent-<id>.jsonl` terminal result plus `~/.claude/projects/<slug>/<sessionId>.jsonl`; `agentId` carries owner identity and the first-record `timestamp` carries join time. |
+| Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: `session_meta.id`, `turn_context.model`, `turn_context.effort`. | The same rollout JSONL's terminal `event_msg`/`task_complete`; `turn_aborted` marks a writer that did not complete. |
+
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
 retain its launch receipt. A configuration default, inherited session setting, implementation rung,
 or prose assertion never proves either verifier coordinate. If the runtime cannot expose the accepted
@@ -178,10 +186,13 @@ treats it as its direct-admission record.
 Before semantics, unavailable direct facts permit only:
 
 ```markdown
+- **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`
 - **Protected admission:** `pre-admission-blocked-v1`
 ```
 
-No direct section/JSON; real 40-hex `Commit`. Only nonempty `Card verification` table, empty
+The missing-coordinate field occurs exactly once and carries one non-blank, backticked top-level
+direct-record or `direct_launch_receipt` key; free text is blocked. No direct section/JSON; real
+40-hex `Commit`. Only nonempty `Card verification` table, empty
 `Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome/Handoff State:
 `blocked`; Evidence is `Admission facts unavailable.`; samples use one canonical no-measurement
 row/card. No other heading/prose, `IV-nn`, nonempty `Findings`, expected effect, or semantic verdict.
@@ -195,6 +206,11 @@ All implementation/evidence writers join in a terminal state before protected me
 After that writer barrier, global gates that read one checkout's tree/index run serially on that
 same tree: no same-tree global gate overlaps a writer or another global gate. Their exact ordered
 logs remain evidence; an economy runner still cannot own their meaning or final verdict.
+
+No commit may land between the last writer's terminal event and admission: it becomes the admitted
+HEAD, but no admitted writer row can then satisfy the required HEAD equality. Recover with a fresh
+implementation report from a writer, restoring an implementation writer as the terminal producer
+of that HEAD; never edit a committed report.
 
 Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
 
@@ -336,7 +352,7 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 |---|---|---|
 | `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (active 2026-08-15 Codex API: `ultra`; $5/$30) |
 | `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
-| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at `xhigh`/`medium` |
+| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort |
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
   retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.

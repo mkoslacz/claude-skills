@@ -661,6 +661,13 @@ guard.
   new HEAD and **proceeds**; only a divergent or dirty tree stops. A bare "STOP" is narrower than
   the contract and burned six agents and 468,184 tokens here — the third recorded instance, after
   2026-08-02 and 2026-08-17's 547,175.
+- **Admission is a launched-agent boundary.** `impl-verify` must run through a freshly launched
+  sub-agent with explicit accepted model and effort selectors; an inline top-level session has no
+  launch receipt. Read the runtime-specific JSONL record map for those coordinates and writer
+  terminal facts, name one missing coordinate in a blocked report, and land no commit between the
+  last writer terminal event and admission. The pre-boundary blocked report remains immutable by
+  ancestry-derived subject selection. The Codex `economy` row remains a tier and says Luna at its
+  strongest accepted effort, runtime-neutral; the Claude cell and `standard` row stay byte-unchanged.
 - **A report saying no revert probe was specified still trips the probe-claim detector**, which
   matches the phrase wherever it appears — including in a sentence measuring that none exist and in
   a quoted `grep` for the heading. Write an **empty** `## Probe results` table carrying the seven

@@ -34,8 +34,10 @@ Check every guide card and the holistic audit after admission.
 
 ## FRESH SESSION REQUIREMENT
 
-**Run this skill in a fresh session**, never the implementation session. Standalone, warn about
-same-session bias; an active Review Cycle `run` refuses it because independence is required.
+**Run this skill through a freshly launched sub-agent**, never the implementation session. Its launch
+call carries explicit model and effort selectors that call accepts and retains the launch receipt;
+an inline top-level session cannot satisfy this requirement. Standalone, warn about same-session
+bias; an active Review Cycle `run` refuses it because independence is required.
 
 Before reading implementation meaning, report `references/runtime-execution.md` →
 `## Protected independent admission`; any missing fact is `BLOCKED`.
@@ -63,39 +65,30 @@ macOS-only; otherwise refuse before allocation and record that refusal.
 
 The interface gate opened on 2026-08-08: `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02`
 and `#IMPL-03` are `verified` in
-`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`; and
-`python3 -m unittest tests.test_review_cycle_phase_contract` is green. The two-argument grammar is
-the only invocation.
-
-The public grammar is:
+`docs/impl-guides/merged-review-v2-impl-guide-20260808-1514-verify-report-20260808-1916.md`, and
+`python3 -m unittest tests.test_review_cycle_phase_contract` is green. The only grammar is:
 
 ```text
 /impl-verify {guide} {latest-impl-report}
 ```
 
-Both arguments are exact repository-relative Markdown paths. The second argument is mandatory for
-every fresh verification, including a selective re-measurement. Before measuring a card, validate
-all of the following and fail closed on any missing, stale, ambiguous, unrelated, or contradictory
-evidence:
+Both arguments are exact repository-relative Markdown paths; the implementation report is mandatory
+even for selective re-measurement. Fail closed unless:
 
-- the implementation report is committed, its `Source:` and `## Handoff` name the exact guide,
-  and every `## Card results` ref belongs to that guide;
+- the implementation report is committed, names the exact guide in `Source:` and `## Handoff`, and
+  contains only that guide's `## Card results` refs;
 - guide, goal doc/parent plan, and implementation report agree byte-for-byte on the five-value Goal
   tuple; only a successor migration may replace an unattempted legacy package;
-- its attempted-card set is explicit, has no duplicates or cards outside the guide, and equals all
-  initial target cards on the first pass or the phase machine's exact repair selection on a later
-  pass;
+- its attempted-card set is explicit, duplicate-free, inside the guide, and equals the initial target
+  set or the phase machine's exact repair selection;
 - it names `Previous verification-chain head: none` for the first pass, or the exact previous
   committed verification report for a later pass, and that report verifies the same guide; and
 - Git ancestry proves the implementation-report commit is newer than the guide commit on the first
-  pass, or newer than the named chain-head commit on every later pass. Path order, modification
-  time, filename time, and prose claiming “newer” never establish order.
+  pass or the named chain-head commit later; names, times, and prose prove no order.
 
-The verification report must bind itself to the exact report under test: record both arguments,
-the exact previous verification-chain head, and the attempted-card set in metadata and `Source:`.
-The emitted report becomes the new verification-chain head. Reusing the same implementation report
-for another verify, omitting the chain head, or silently substituting a discovered report is an
-operator gate and produces `blocked`, never a best-effort verification.
+Bind the verification report to both arguments, the exact previous verification-chain head, and the
+attempted-card set in metadata and `Source:`; it becomes the new head. Reusing the same implementation
+report, omitting the head, or substituting discovery is an operator gate and produces `blocked`.
 
 ## INPUT
 
@@ -286,13 +279,15 @@ Quick check of new code specifically:
 
 ## PRE-ADMISSION BLOCKED FORM
 
-Use the sole `pre-admission-blocked-v1` field in `## Verification moment`; no direct section/JSON. Only
-Card verification, Probe results, Falsifiability samples, and Handoff follow: Card Evidence is
-`Admission facts unavailable.`, Outcomes/State are `blocked`, Probe has no rows, samples canonical.
-No other heading/prose, semantic verdict/finding, or `IV-nn`. See
-`references/runtime-execution.md`.
+Use exactly one `Missing admission coordinate` field naming a non-blank top-level direct-record or
+`direct_launch_receipt` key, followed by the sole `pre-admission-blocked-v1` field in
+`## Verification moment`; no direct section/JSON. Only Card verification, Probe results,
+Falsifiability samples, and Handoff follow: Card Evidence is `Admission facts unavailable.`,
+Outcomes/State are `blocked`, Probe has no rows, samples canonical. No other heading/prose, semantic
+verdict/finding, or `IV-nn`. See `references/runtime-execution.md`.
 
 ```text
+- **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`
 - **Protected admission:** `pre-admission-blocked-v1`
 ```
 

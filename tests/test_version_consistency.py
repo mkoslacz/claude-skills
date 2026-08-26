@@ -62,6 +62,9 @@ TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
+NODE_22_RUNNER_PRECONDITION = (
+    "# Node 22 must be on PATH: this suite shells out to node and refuses any other major."
+)
 # IMPL-09 (`docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-03`):
 # the documented block never said `npm run test` on Node 22 spawns a second, nested
 # full-suite run through `runCoveragePackageCommand` — the exact configuration the docs
@@ -326,6 +329,7 @@ class VersionConsistencyTests(unittest.TestCase):
             '  --stderr "$NPM_AUDIT_STDERR" \\\n'
             '  --exit-status "$NPM_AUDIT_STATUS" \\\n'
             '  --normalized-output "$NPM_AUDIT_NORMALIZED"',
+            NODE_22_RUNNER_PRECONDITION,
             NODE_22_COVERAGE_PRECONDITION,
             "npm run test:coverage",
             NESTED_COVERAGE_DISCLOSURE,
@@ -668,6 +672,11 @@ class VersionConsistencyTests(unittest.TestCase):
                 "reintroduced masked audit failure",
                 'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"\n',
                 'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true\n',
+            ),
+            (
+                "removed runner Node 22 precondition",
+                f"{NODE_22_RUNNER_PRECONDITION}\n",
+                "",
             ),
             ("removed Node 22 precondition", f"{NODE_22_COVERAGE_PRECONDITION}\n", ""),
             (
