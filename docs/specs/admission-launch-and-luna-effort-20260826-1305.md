@@ -36,6 +36,12 @@ workflow and `docs/impl-guides/code-review-report-v15-impl-guide-20260825-2251-v
    Acceptance: `references/runtime-execution.md` states, per runtime, where the launch receipt and
    the writer terminal record live, dated, with no vendor-model slug outside the advisory table.
 
+7. **Item 3 ships with an offsetting trim** (operator: "to niech będzie trim").
+   `impl-verify/SKILL.md` has 9 B of headroom, so the reworded paragraph is paid for by cutting prose
+   that restates a rule owned by another file. No `TARGET_EXEMPTIONS` entry.
+   Acceptance: `wc -c impl-verify/SKILL.md` ≤ 33,000 and `tools/skill_payload_budget.py` exits 0, with
+   both byte deltas named in the implementation report.
+
 6. **`IV-01` from the v15 verification is carried into the same delivery** (operator: "te dwie nowe
    pozycje z weryfikacji").
    Acceptance: the guard added for the gate block's Node-22 line makes deletion from all three copies
@@ -43,7 +49,7 @@ workflow and `docs/impl-guides/code-review-report-v15-impl-guide-20260825-2251-v
 
 ## Proposed (not asked for)
 
-1. **P1 — name the trim that pays for item 3.** `impl-verify/SKILL.md` is 32,991 B against
+1. ~~**P1 — name the trim that pays for item 3.**~~ **ACCEPTED 2026-08-26** (operator: "to niech będzie trim"). Now item 7 under `## Asked for`. `impl-verify/SKILL.md` is 32,991 B against
    `TARGET_BYTES = 33,000`: 9 B of headroom. Three candidate rewordings measure +88 B, +60 B and
    +44 B; all three breach, and `tools/skill_payload_budget.py:183` returns 1 on any over-target file
    without a reviewed exemption. Proposal: pay for it from `#### 2c. Tests` (2,450 B) or
@@ -61,11 +67,8 @@ workflow and `docs/impl-guides/code-review-report-v15-impl-guide-20260825-2251-v
 
 ## Open questions
 
-- **Does the `economy` tier survive on the Codex route after item 1?** Once `economy` and `standard`
-  both resolve to Luna at `max`, the two tiers are the same model at the same effort there, so
-  `economy` stops distinguishing anything on that route. The operator selected "raise economy",
-  not "remove economy" — this asks whether the follow-on removal is wanted, and nothing here assumes
-  it. What changes: if removal is wanted, `impl-guide` must also stop emitting `economy` for Codex.
+None. The one that was open — whether the `economy` tier survives on the Codex route — was answered
+by the operator on 2026-08-26 and is recorded under `## Out of scope`.
 
 ## Out of scope
 
@@ -77,5 +80,15 @@ workflow and `docs/impl-guides/code-review-report-v15-impl-guide-20260825-2251-v
   read its absence as an oversight.
 - **`CR-01` (CI has never run the gates).** Operator-gated on a GitHub token scope; unchanged.
 - **`CR-06`..`CR-10`** (low). Below the delivery floor; still open in the v15 report.
+- **Removing the `economy` tier, on the Codex route or anywhere else.** Answered by the operator
+  2026-08-26: the split survives, "bo w claude medium i low innymi się robi" — on the Claude route
+  `economy` and `standard` resolve to genuinely different models (Haiku 4.5 or Sonnet 5 at `low`
+  versus Sonnet 5 at `xhigh`), so the tier vocabulary carries real meaning independently of Codex.
+  A correction to this document's own earlier reasoning: the tiers do **not** fully collapse on Codex
+  either. Only their first move coincides. `references/runtime-execution.md:311-312` gives them
+  different escalation ladders — `economy` advances to `standard/default` on failure, while
+  `standard/default` advances to its promoted rung — and `:338` gives `standard` a promoted rung
+  (Terra) that `economy` has never had.
+
 - **Changing the `standard` row of the advisory calibration.** It already resolves Luna to its
   strongest accepted effort; the v15 round's `medium` was a conformance failure, not a contract one.
