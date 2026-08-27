@@ -149,6 +149,46 @@ SCOPE_MISMATCH_GUIDE = """# Guide with a stray Scope ref and one missing
 - Next: `/start-impl docs/impl-guides/guide.md`
 """
 
+CONSCIOUSLY_OPEN_SCOPE_GUIDE = """# Guide with a consciously open source finding
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+CR-02 stays open for the successor contract revision.
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: planned
+- Evidence: uncommitted
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+ZERO_CARD_CYCLE_PLAN = """# Cycle plan — delivery — fixture
+
+**Execution mode:** run
+
+## Scope
+The delivery scope is the two source findings.
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: planned
+- Evidence: uncommitted
+- Next: `/goal`
+"""
+
+ZERO_CARD_NON_PLAN = """# Cardless guide with a stray Scope ref
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: planned
+- Evidence: uncommitted
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
 IMPLEMENTATION = """# Implementation
 
 ## Card results
@@ -7719,6 +7759,70 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 "Scope names docs/audits/review.md#CR-03, which no card "
                 "**Source:** line does; card **Source:** lines name "
                 "docs/audits/review.md#CR-02 (IMPL-02), which Scope omits",
+                analysis.errors,
+            )
+
+    def test_a_scope_only_finding_marked_open_is_context_not_planned_work(self) -> None:
+        """A guide may carry an explicitly open finding for its successor.
+
+        The source-only ref is not a card source and therefore must remain in
+        the open set; the reader only relaxes the Scope mismatch when the
+        guide's own prose marks that exact finding as staying open.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/guide.md",
+                CONSCIOUSLY_OPEN_SCOPE_GUIDE,
+            )
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED_ONE_CARD)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                [ref for _state, ref, _evidence in GUARD.open_findings(analysis)],
+                ["docs/audits/review.md#CR-02"],
+            )
+
+    def test_a_zero_card_cycle_plan_may_scope_source_findings(self) -> None:
+        """A cardless cycle plan's Scope is planning context, not closure."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/review-cycle-delivery-20260827-1810.md",
+                ZERO_CARD_CYCLE_PLAN,
+            )
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.cards, {})
+            self.assertEqual(
+                [ref for _state, ref, _evidence in GUARD.open_findings(analysis)],
+                [
+                    "docs/audits/review.md#CR-01",
+                    "docs/audits/review.md#CR-02",
+                ],
+            )
+
+    def test_a_cardless_non_cycle_scope_still_reports_a_mismatch(self) -> None:
+        """The cycle-plan relaxation must not make arbitrary Scope refs legal."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", ZERO_CARD_NON_PLAN)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/impl-guides/guide.md: Handoff Scope exact refs differ: "
+                "Scope names docs/audits/review.md#CR-01, which no "
+                "## Finding decisions row does",
                 analysis.errors,
             )
 

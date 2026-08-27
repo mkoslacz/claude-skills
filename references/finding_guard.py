@@ -190,6 +190,7 @@ class Card:
 class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
+    scope_open_refs: set[str] = field(default_factory=set)
     findings: list[str] = field(default_factory=list)
     downgrade_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
@@ -1152,6 +1153,46 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"incomplete Handoff; missing: {missing}")
 
 
+SCOPE_OPEN_MARKER = re.compile(
+    r"\b(?:"
+    r"(?:consciously|deliberately|intentionally)\s+(?:left|kept|remain(?:s)?|stay(?:s)?)\s+open"
+    r"|(?:left|kept|remain(?:s)?|stay(?:s)?)\s+open"
+    r"|(?:consciously|deliberately|intentionally)\s+open"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _scope_open_refs(lines: list[str], scope: str) -> set[str]:
+    """Read explicitly open, scope-only finding refs without planning them.
+
+    A guide may carry a source finding in Handoff Scope while stating in its
+    own prose that the finding is consciously left open for a successor plan.
+    That ref is context, not a card source: permitting it must not make the
+    guide plan or close the finding. Only the marker phrases above qualify,
+    and an unqualified bare ID is accepted only when it maps to one exact
+    finding ref already present in Scope. A scope with no such statement keeps
+    the ordinary exact-role mismatch error.
+    """
+    scope_refs = set(_extract_refs(scope))
+    by_id: dict[str, set[str]] = defaultdict(set)
+    for ref in scope_refs:
+        _path, separator, finding_id = ref.rpartition("#")
+        if separator and FINDING_ID.fullmatch(finding_id):
+            by_id[finding_id].add(ref)
+
+    allowed: set[str] = set()
+    for line in lines:
+        if not SCOPE_OPEN_MARKER.search(line):
+            continue
+        candidates = set(_extract_refs(line))
+        for finding_id in _bare_ids(line):
+            if len(by_id[finding_id]) == 1:
+                candidates.update(by_id[finding_id])
+        allowed.update(candidates & scope_refs)
+    return allowed
+
+
 def _parse_findings(lines: list[str], artifact: Artifact) -> None:
     """Collect finding rows plus the cards an `IV-nn` row actually names.
 
@@ -1702,6 +1743,9 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         errors.append(f"{relative}: {swallowed}")
     lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
+    artifact.scope_open_refs = _scope_open_refs(
+        lines, artifact.handoff.get("Scope", "")
+    )
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
     _parse_projection(lines, artifact)
@@ -1775,6 +1819,7 @@ def _scope_ref_mismatch(
     role_singular: str,
     role_plural: str,
     card_ids: dict[str, list[str]],
+    allowed_extra_refs: set[str] | None = None,
 ) -> str:
     """Name the offending refs and the role that does or does not back them.
 
@@ -1791,7 +1836,8 @@ def _scope_ref_mismatch(
     bare finding ref fail to already identify what named it.
     """
     clauses: list[str] = []
-    extra = sorted(exact_refs - expected_refs)
+    allowed = allowed_extra_refs or set()
+    extra = sorted((exact_refs - expected_refs) - allowed)
     if extra:
         clauses.append(f"Scope names {', '.join(extra)}, which no {role_singular} does")
     missing = sorted(expected_refs - exact_refs)
@@ -1802,6 +1848,24 @@ def _scope_ref_mismatch(
         ]
         clauses.append(f"{role_plural} name {', '.join(named)}, which Scope omits")
     return "Handoff Scope exact refs differ: " + "; ".join(clauses)
+
+
+def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
+    """Recognise a cycle plan whose Handoff Scope is planning context only."""
+
+    return artifact.path.startswith(
+        "docs/impl-guides/review-cycle-delivery-"
+    ) and not any(
+        (
+            artifact.findings,
+            artifact.cards,
+            artifact.projections,
+            artifact.decisions,
+            artifact.effects,
+            artifact.results,
+            artifact.verifications,
+        )
+    )
 
 
 def _validate_scope(artifact: Artifact) -> list[str]:
@@ -1861,13 +1925,23 @@ def _validate_scope(artifact: Artifact) -> list[str]:
         errors.append(
             f"Handoff Scope finding IDs differ: expected {sorted(finding_ids)}, got {sorted(bare)}"
         )
-    if exact_refs != expected_refs:
+    allowed_extra_refs = set(artifact.scope_open_refs)
+    if _is_zero_card_cycle_plan(artifact):
+        allowed_extra_refs.update(exact_refs - expected_refs)
+    unallowed_extra_refs = (exact_refs - expected_refs) - allowed_extra_refs
+    missing_refs = expected_refs - exact_refs
+    if unallowed_extra_refs or missing_refs:
         card_ids = (
             _card_ids_by_source(artifact) if expected_refs is card_sources else {}
         )
         errors.append(
             _scope_ref_mismatch(
-                exact_refs, expected_refs, role_singular, role_plural, card_ids
+                exact_refs,
+                expected_refs,
+                role_singular,
+                role_plural,
+                card_ids,
+                allowed_extra_refs,
             )
         )
     return errors
