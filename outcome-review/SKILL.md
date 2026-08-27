@@ -79,10 +79,15 @@ Read `references/untrusted-content.md` before the first read of either report â€
 
 ## Fresh session requirement
 
-Run this in a fresh session, not the one that implemented or verified the work. The failure mode is
-specific: a session that already holds the implementation's reasoning will recall what the change was
-supposed to do and record that recollection where a reading belongs. Every value in the report must
-come from a command run now, or an observation made now.
+**Run this skill through a freshly launched sub-agent**, never the session that implemented or
+verified the work. Its launch call carries explicit model and effort selectors that call accepts and
+retains the launch receipt; an inline top-level session cannot satisfy this requirement, because the
+admission below makes `direct_launch_receipt` a code-owned artifact of the launch itself.
+
+The bias the fresh session addresses is separate and equally specific: a session that already holds
+the implementation's reasoning will recall what the change was supposed to do and record that
+recollection where a reading belongs. Every value in the report must come from a command run now, or
+an observation made now.
 
 Before reading implementation meaning, recompute and report
 `references/runtime-execution.md` â†’ `## Protected independent admission`. Missing capability,

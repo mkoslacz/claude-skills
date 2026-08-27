@@ -53,12 +53,18 @@ from tests.contract_support import (
     markdown_blocks,
     section_body,
     tracked_markdown_records,
+    tracked_records,
 )
 from tools import probe_runner
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
+LAUNCHED_ADMISSION_PHRASES = (
+    "freshly launched sub-agent",
+    "explicit model and effort selectors",
+    "an inline top-level session cannot satisfy this requirement",
+)
 DIRECT_PROTECTED_ADMISSION_HEADING = "### Direct protected-admission record"
 DIRECT_PROTECTED_ADMISSION_SCHEMA = (
     "schema = direct-protected-admission-v1",
@@ -3408,6 +3414,72 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "**Run this skill in a fresh session**, never the implementation session.",
             body,
         )
+
+    def test_every_admission_mandating_skill_requires_a_launched_sub_agent(
+        self,
+    ) -> None:
+        # The sibling above pins `impl-verify` by name, and is kept that way because
+        # committed implementation and verification reports name it as their probe
+        # evidence. Pinning one file was never the invariant, though: the rule binds
+        # every skill that mandates the same admission, and for as long as only that
+        # one assertion existed, two others mandated it while stating no launch
+        # requirement at all — `docs/audits/operator-findings-20260827-1404-learning-ingest.md#OP-01`.
+        # So the subject set here is derived from the tracked skill inventory crossed
+        # with the contract heading, never a literal list, and a skill that starts
+        # mandating admission tomorrow is answered the day it does.
+        records = tracked_records("*/SKILL.md")
+        if records is None:
+            self.skipTest("no Git work tree")
+        subjects: dict[str, str] = {}
+        for record in records:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            if PROTECTED_ADMISSION_HEADING not in text:
+                continue
+            heading = next(
+                (
+                    line
+                    for line in text.splitlines()
+                    if line.startswith("## ")
+                    and line[3:].strip().lower().startswith("fresh session")
+                ),
+                None,
+            )
+            if heading is None:
+                self.fail(
+                    f"{record}: mandates `{PROTECTED_ADMISSION_HEADING}` but has no "
+                    "fresh-session section to carry the launch requirement"
+                )
+            subjects[record] = section_body(text, heading)
+        # A floor, not an equality: the set grows the moment another skill starts
+        # mandating admission. What the floor still catches is the failure this whole
+        # test exists to prevent — a derivation that quietly stops matching and leaves
+        # every assertion below iterating nothing.
+        self.assertGreaterEqual(
+            len(subjects),
+            3,
+            f"only {len(subjects)} skill(s) resolved as mandating "
+            f"`{PROTECTED_ADMISSION_HEADING}` — the derivation has stopped matching "
+            "and this guard is reading nothing",
+        )
+        for record, body in subjects.items():
+            with self.subTest(skill=record):
+                for phrase in LAUNCHED_ADMISSION_PHRASES:
+                    self.assertIn(
+                        phrase,
+                        body,
+                        f"{record}: mandates admission whose `direct_launch_receipt` "
+                        f"only a launched sub-agent can produce, but its fresh-session "
+                        f"section never says {phrase!r} — a run that satisfies the "
+                        "skill's words inline still fails the contract it invokes",
+                    )
+                for span in re.findall(r"\*\*(.+?)\*\*", body, re.S):
+                    if "session" in span.lower():
+                        self.assertIn(
+                            "launch",
+                            " ".join(span.split()).lower(),
+                            f"{record}: the bolded mandate {' '.join(span.split())!r} "
+                            "states a fresh session without stating the launch",
+                        )
 
     def test_every_declared_runtime_gets_a_tier_mapping(self) -> None:
         reference = self.runtime_reference()

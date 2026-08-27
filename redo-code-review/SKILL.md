@@ -25,11 +25,9 @@ Read `references/untrusted-content.md` before the first read of content you did 
 review` / `final`; `synthesis/integration` / `final`. Resolve routes and capabilities only through
 `references/runtime-execution.md` → `## Task-class routing policy`.
 
-Perform a full re-audit of the codebase and compare results with the previous iteration.
-
 ## FRESH SESSION REQUIREMENT
 
-**This skill must be run in a fresh session** — not in the same session where code changes were made. A fresh context window is the only reliable way to ensure unbiased re-audit. If running in the same session, warn the user that results may be influenced by prior context.
+**Run this skill through a freshly launched sub-agent** — not the session where code changes were made. Its launch call carries explicit model and effort selectors that call accepts, and retains the launch receipt; an inline top-level session cannot satisfy this requirement. Standalone, warn the user that same-session results may be influenced by prior context.
 
 Before reading implementation meaning, recompute and report
 `references/runtime-execution.md` → `## Protected independent admission`. Missing protected
