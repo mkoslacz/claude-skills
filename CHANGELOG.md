@@ -5,6 +5,70 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.0.0] - 2026-08-27
+
+### Changed
+
+- **BREAKING — `impl-verify` must run through a freshly launched sub-agent.** Its fresh-session
+  paragraph now requires a launch call carrying explicit model and effort selectors that call
+  accepts, and the retained launch receipt. An inline top-level session satisfied the previous
+  wording and could never satisfy `references/runtime-execution.md`'s receipt requirement: with zero
+  launch calls there is no agent transcript, so `accepted_model`, `accepted_effort`, `issued_at` and
+  `no_history_run_id` have no source and admission blocks. Measured: one whole verification round and
+  a repair round whose code changed nothing. The offsetting trim keeps the file inside its 33,000 B
+  payload target.
+- **BREAKING — the `pre-admission-blocked-v1` form carries a mandatory missing-coordinate field.** A
+  blocked report must now name the exact admission coordinate that was unavailable. The shipped form
+  previously permitted only `Commit` and the `Protected admission` marker in `## Verification
+  moment`, pinned card Evidence and Handoff `Next` to constants, and forbade other prose — so it
+  structurally could not satisfy `docs/specs/cutover-and-speed-20260824-2105.md:140` (decision D9),
+  which requires a missing key be "recorded and blocked by name … never a whole-contract 0% block".
+  That sentence had never reached `references/runtime-execution.md`. The guard derives its subject
+  set against a boundary commit, so the one already-committed blocked report stays valid and the
+  immutability guard does not deadlock.
+- The advisory calibration's Codex `economy` row resolves Luna at its strongest accepted effort,
+  replacing `xhigh`/`medium`. On the Codex route `economy` and `standard` therefore resolve to the
+  same model at the same effort; the Claude column is unchanged, and Haiku 4.5 still takes no
+  `effort` parameter. This reverses the researched choice
+  `docs/audits/operator-findings-20260803-1055.md#OP-02` made when it created the tier, at operator
+  instruction, and the `standard` row is byte-unchanged.
+- `references/runtime-execution.md` gained a dated runtime record map inside `### Direct
+  protected-admission record`: per runtime, where the launch receipt and the writer terminal record
+  live and which fields carry the contract's values. The route previously existed only in committed
+  verification-report prose, so each verifier re-derived it or blocked. No vendor-model slug appears
+  in it; the existing sweep still confines those to the advisory table.
+- The admission section states that no commit may land between the writer barrier and admission,
+  because any such commit becomes the admitted HEAD and no writer row can then satisfy
+  `final_head == expected_base == admitted HEAD`. Measured: a verification report's own commit
+  violated it and forced an extra round.
+
+### Fixed
+
+- Firestore message documents are bounded at the rules layer: an exact key allowlist, a bounded
+  `body`, an affected-key allowlist on update, and a server-timestamp `createdAt` compared against
+  `request.time`. Threads validated their anchor exhaustively while messages validated only
+  authorship, so an authenticated reviewer writing straight to the REST API could attach arbitrary
+  fields, a body up to Firestore's document limit, and a forged `createdAt` that reorders every
+  thread. Browser and Admin writers moved to `serverTimestamp()` accordingly.
+- The published gate block states its Node 22 precondition immediately above
+  `python3 tools/concurrent_test_run.py`. The first command shells out to `node` and fails on any
+  other major, while the only Node-22 notes sat beside the npm commands far below.
+- `docs/tech-debt.md` no longer describes the deleted `lineage` package: its read instruction ran a
+  file that does not exist and its `## Skills` section documented an incident template that is not in
+  `start-impl/SKILL.md`. `session-wrap-up` routes overflow items there, so every fresh session was
+  appending to a document whose every executable instruction failed.
+
+### Added
+
+- A contract test asserts every declared `[project.optional-dependencies].dev` pin against the
+  installed version, deriving the subject set from the manifest. Nothing previously checked that the
+  toolchain running the gate was the pinned one, and CI installs the pins while a drifted local
+  toolchain formats differently.
+- The gate block's Node-22 line has the same three guards its sibling comment lines carry — a named
+  constant, a presence assertion, and a removal-mutation row. Byte-identity across the three copies
+  guards divergence, not deletion from all of them, so the line could be removed everywhere with
+  every gate still green.
+
 ## [11.0.0] - 2026-08-25
 
 ### Changed
