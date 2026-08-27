@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.0.1] - 2026-08-27
+
+### Fixed
+
+- **`outcome-review` and `redo-code-review` now state the launched-sub-agent requirement 12.0.0 gave
+  `impl-verify`.** Both mandate `references/runtime-execution.md` → `## Protected independent
+  admission`, whose `direct_launch_receipt` is a code-owned artifact of the launch itself, and
+  neither fresh-session section said the run had to be launched — so a run satisfying either skill's
+  words inline still failed the contract it invokes. Emitted as
+  `docs/audits/operator-findings-20260827-1404-learning-ingest.md#OP-01` and closed by the `landed`
+  row in `docs/audits/operator-findings-20260827-1554-op-01-landed.md`.
+- **The guard that pins that rule no longer reads one file by name.** It opened
+  `impl-verify/SKILL.md` directly, which is why the rule stayed unstated in two sibling skills for
+  the four days after it landed there. `test_every_admission_mandating_skill_requires_a_launched_sub_agent`
+  derives its subject set from the tracked skill inventory crossed with the contract heading, with a
+  floor so a derivation that stops matching cannot pass with zero subjects. The single-file
+  assertion is kept beside it: committed implementation and verification reports name it as their
+  probe evidence, so renaming it would orphan their record.
+- `redo-code-review/SKILL.md` is byte-neutral across this change (18,582 B before and after) — the
+  added rule is offset by dropping an explanatory clause `impl-verify` does not carry either, plus a
+  line that restated the frontmatter description and the H1 above it. No recorded context maximum
+  moved.
+
 ## [12.0.0] - 2026-08-27
 
 ### Changed
