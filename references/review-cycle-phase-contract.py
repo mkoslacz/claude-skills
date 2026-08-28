@@ -3448,6 +3448,12 @@ class DeliveryPhaseMachine:
         # even after a replan replaces the visible pointers.
         self._used_artifact_paths = self._active_artifact_role_paths()
         self._continuation_predecessor_artifact_paths: frozenset[str] = frozenset()
+        # A verifier may block repeatedly before semantic admission (for example
+        # when a launcher receipt is unavailable).  Those blocked reports form a
+        # feedback chain, but they are not accepted verification heads.  Keep the
+        # distinction explicit so a later exact repair can replace such a head
+        # without allowing recovery to overwrite a real verification result.
+        self._pre_admission_blocked_heads: set[str] = set()
 
     @classmethod
     def rehydrate_continuation(
@@ -4491,7 +4497,11 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "pre-admission recovery requires the current implementation VERIFY phase"
             )
-        if self.pointers.verification_chain_head is not None:
+        if (
+            self.pointers.verification_chain_head is not None
+            and self.pointers.verification_chain_head
+            not in self._pre_admission_blocked_heads
+        ):
             raise TransitionViolation(
                 "pre-admission recovery cannot replace an accepted verification head"
             )
@@ -4523,6 +4533,7 @@ class DeliveryPhaseMachine:
             verification_chain_head=evidence.report,
             repair_cards=evidence.attempted_cards,
         )
+        self._pre_admission_blocked_heads.add(evidence.report)
         self.phase = Phase.VERIFY_DIRTY
         self._remember_report_path(evidence.report)
 

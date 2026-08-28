@@ -1134,6 +1134,39 @@ class CumulativeClosureTests(unittest.TestCase):
         subject.accept_implementation(implementation(IMPL_2, 2, CARDS, blocked_report))
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
 
+    def test_repeated_pre_admission_blocks_chain_as_feedback_not_verification(
+        self,
+    ) -> None:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        first_block = "docs/impl-guides/guide-verify-report-20260808-1204.md"
+        second_block = "docs/impl-guides/guide-verify-report-20260808-1205.md"
+
+        subject.recover_pre_admission_block(
+            CONTRACT.PreAdmissionBlockedEvidence(
+                report=first_block,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                attempted_cards=CARDS,
+            )
+        )
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, first_block))
+        subject.recover_pre_admission_block(
+            CONTRACT.PreAdmissionBlockedEvidence(
+                report=second_block,
+                guide=GUIDE,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                attempted_cards=CARDS,
+            )
+        )
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.pointers.verification_chain_head, second_block)
+        self.assertEqual(subject.required_implementation_cards(), CARDS)
+
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,
     ) -> None:
