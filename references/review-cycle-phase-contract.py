@@ -2005,7 +2005,11 @@ class ContinuationRehydrationEvidence:
                 )
             prior_verification_reports.add(attempt.verification_report)
 
-        is_serial_chain = all(
+        # A singleton has no internal predecessor edge that could be replayed.
+        # Its fresh round-zero bootstrap and new resume guide are the divergent
+        # boundary; only a multi-record serial graph is the replay path this
+        # oracle must refuse.
+        is_serial_chain = len(attempts) > 1 and all(
             attempt.previous_verification_report
             == (None if index == 0 else attempts[index - 1].verification_report)
             for index, attempt in enumerate(attempts)

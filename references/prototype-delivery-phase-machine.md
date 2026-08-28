@@ -103,6 +103,11 @@ Bootstrap: `delivery_round: 0/N`, roots pending, targets in `O(0)`, no admission
 History unavailable. Cycle A `6/12` admits 19 cards as attempt 7/12. Ordinary constructor/manual
 `delivery_round = 6`, copied head, and direct `/start-impl` are refused; serial paths replay.
 
+A predecessor consisting of exactly one completed attempt is valid divergent evidence when the
+bootstrap is clean and the resume guide is new: there is no internal predecessor edge to replay,
+so the factory imports only its cost and derives `delivery_round = 1`. Multi-record serial graphs
+remain invalid for this route and must use ordinary committed-chain replay.
+
 ## Conformance phases
 
 | Current phase | Required evidence | Legal next phase |

@@ -2032,6 +2032,35 @@ class CycleAContinuationTests(unittest.TestCase):
                 predecessor_attempts=serial_attempts,
             )
 
+    def test_rehydration_accepts_singleton_predecessor_as_divergent_cost_only(
+        self,
+    ) -> None:
+        attempts = cycle_a_predecessor_attempts(CONTRACT)[:1]
+        subject = cycle_a_machine(
+            CONTRACT,
+            evidence=cycle_a_continuation_evidence(
+                CONTRACT,
+                predecessor_attempts=attempts,
+            ),
+        )
+
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertEqual(subject.pointers.round_bound, 12)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertIsNone(subject.pointers.latest_implementation_report)
+        self.assertIsNone(subject.pointers.verification_chain_head)
+        self.assertEqual(subject.pointers.current_guide, CYCLE_A_RESUME_GUIDE)
+        self.assertEqual(
+            subject._continuation_predecessor_artifact_paths,
+            frozenset(
+                {
+                    attempts[0].guide,
+                    attempts[0].implementation_report,
+                    attempts[0].verification_report,
+                }
+            ),
+        )
+
     def test_serial_constructor_and_resumed_new_verification_keep_head_rules(
         self,
     ) -> None:
