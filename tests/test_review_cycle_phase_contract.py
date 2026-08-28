@@ -1105,6 +1105,35 @@ class CumulativeClosureTests(unittest.TestCase):
         self.assertEqual(subject.pointers.delivery_round, 1)
         self.assertIsNone(subject.pointers.pending_implementation_attempt)
 
+    def test_pre_admission_block_routes_exact_feedback_to_same_guide_repair(
+        self,
+    ) -> None:
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        blocked_report = "docs/impl-guides/guide-verify-report-20260808-1204.md"
+
+        subject.recover_pre_admission_block(
+            CONTRACT.PreAdmissionBlockedEvidence(
+                report=blocked_report,
+                guide=GUIDE,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                attempted_cards=CARDS,
+            )
+        )
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(subject.pointers.verification_chain_head, blocked_report)
+        self.assertEqual(subject.required_implementation_cards(), CARDS)
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+            )
+        )
+        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, blocked_report))
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,
     ) -> None:

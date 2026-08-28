@@ -108,6 +108,14 @@ bootstrap is clean and the resume guide is new: there is no internal predecessor
 so the factory imports only its cost and derives `delivery_round = 1`. Multi-record serial graphs
 remain invalid for this route and must use ordinary committed-chain replay.
 
+A fresh verifier that is blocked before protected admission has no semantic verification to accept.
+Its immutable `pre-admission-blocked-v1` report is nevertheless the exact feedback head for the
+same-guide repair: `recover_pre_admission_block` moves the current `verify` attempt to `verify dirty`
+without importing outcomes or global checks, so `/start-impl {guide} {repair-IDs} {exact-verify-report}`
+can be admitted. The repaired writer must then be the terminal producer of the HEAD used for the next
+fresh verifier admission; no report commit may land between that writer's terminal record and the
+protected verifier admission.
+
 ## Conformance phases
 
 | Current phase | Required evidence | Legal next phase |

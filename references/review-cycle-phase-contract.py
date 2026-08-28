@@ -2108,6 +2108,61 @@ def _normalise_implementation_evidence(
 
 
 @dataclass(frozen=True)
+class PreAdmissionBlockedEvidence:
+    """A fresh verifier's blocked-before-admission report used for repair routing."""
+
+    report: str
+    guide: str
+    implementation_report: str
+    implementation_order: int
+    attempted_cards: frozenset[str] | set[str] | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _exact_markdown_path(
+            self.report, kind="pre-admission blocked evidence", marker="-verify-report-"
+        )
+        _exact_markdown_path(self.guide, kind="pre-admission blocked guide")
+        _exact_markdown_path(
+            self.implementation_report,
+            kind="pre-admission blocked implementation report",
+            marker="-impl-report-",
+        )
+        if type(self.implementation_order) is not int or self.implementation_order < 1:
+            raise EvidenceViolation(
+                "pre-admission blocked implementation order must be positive"
+            )
+        object.__setattr__(
+            self,
+            "attempted_cards",
+            _normalise_ref_set(
+                self.attempted_cards,
+                boundary="pre-admission blocked evidence",
+                label="attempted cards",
+                prefix="IMPL-",
+                nonempty=True,
+            ),
+        )
+
+
+def _normalise_pre_admission_blocked_evidence(
+    value: object, *, boundary: str
+) -> PreAdmissionBlockedEvidence:
+    """Rebuild the blocked-before-admission repair handoff at the boundary."""
+
+    if type(value) is not PreAdmissionBlockedEvidence:
+        raise EvidenceViolation(
+            f"{boundary} requires exact PreAdmissionBlockedEvidence"
+        )
+    return PreAdmissionBlockedEvidence(
+        report=value.report,
+        guide=value.guide,
+        implementation_report=value.implementation_report,
+        implementation_order=value.implementation_order,
+        attempted_cards=value.attempted_cards,
+    )
+
+
+@dataclass(frozen=True)
 class VerificationEvidence:
     report: str
     guide: str
@@ -4416,6 +4471,59 @@ class DeliveryPhaseMachine:
             ),
         )
         self.phase = Phase.VERIFY
+        self._remember_report_path(evidence.report)
+
+    def recover_pre_admission_block(
+        self, evidence: PreAdmissionBlockedEvidence
+    ) -> None:
+        """Route a verifier admission block into an exact same-guide repair.
+
+        A verifier that cannot establish protected admission has no semantic
+        verification result to accept.  Its immutable blocked report is still
+        the exact feedback head for the repair mandated by ``start-impl``.
+        """
+
+        evidence = _normalise_pre_admission_blocked_evidence(
+            evidence,
+            boundary="recover_pre_admission_block",
+        )
+        if self.phase is not Phase.VERIFY or self._latest_implementation is None:
+            raise TransitionViolation(
+                "pre-admission recovery requires the current implementation VERIFY phase"
+            )
+        if self.pointers.verification_chain_head is not None:
+            raise TransitionViolation(
+                "pre-admission recovery cannot replace an accepted verification head"
+            )
+        implementation = self._latest_implementation
+        if evidence.guide != self.pointers.current_guide:
+            raise EvidenceViolation(
+                "pre-admission blocked report belongs to another guide"
+            )
+        if (
+            evidence.implementation_report != implementation.report
+            or evidence.implementation_order != implementation.order
+        ):
+            raise EvidenceViolation(
+                "pre-admission blocked report must name the exact latest implementation report"
+            )
+        if evidence.attempted_cards != implementation.attempted_cards:
+            raise ScopeViolation(
+                "pre-admission blocked repair must retain the exact attempted-card selection"
+            )
+        self._require_fresh_artifact_path(
+            evidence.report,
+            kind="pre-admission blocked evidence",
+        )
+        self.latest_measured_outcomes = dict.fromkeys(
+            evidence.attempted_cards, CardOutcome.BLOCKED
+        )
+        self.open_target_ivs = {}
+        self._replace_pointers(
+            verification_chain_head=evidence.report,
+            repair_cards=evidence.attempted_cards,
+        )
+        self.phase = Phase.VERIFY_DIRTY
         self._remember_report_path(evidence.report)
 
     def accept_verification(
