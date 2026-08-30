@@ -9419,7 +9419,12 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
     """The implementation producer, Card results, and Handoff share one set."""
 
     @staticmethod
-    def implementation(*, attempted: str, results: str = "IMPL-01,IMPL-02", scope: str = "IMPL-01,IMPL-02") -> str:
+    def implementation(
+        *,
+        attempted: str,
+        results: str = "IMPL-01,IMPL-02",
+        scope: str = "IMPL-01,IMPL-02",
+    ) -> str:
         result_rows = "\n".join(
             f"| `docs/impl-guides/guide.md#{card.strip()}` | implemented | evidence |"
             for card in results.split(",")
@@ -9464,7 +9469,9 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             )
             self.assertEqual(GUARD.analyze(root).errors, [])
 
-    def test_each_set_mismatch_is_named_without_silently_repairing_the_others(self) -> None:
+    def test_each_set_mismatch_is_named_without_silently_repairing_the_others(
+        self,
+    ) -> None:
         cases = {
             "attempted": self.implementation(
                 attempted="`docs/impl-guides/guide.md#IMPL-01`"
@@ -9479,7 +9486,10 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             ),
         }
         for name, implementation in cases.items():
-            with self.subTest(mismatch=name), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(mismatch=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 root = Path(directory)
                 self.write(root, "docs/audits/review.md", SOURCE)
                 self.write(root, "docs/impl-guides/guide.md", GUIDE)
@@ -9490,6 +9500,30 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
                 self.assertIn("Attempted card subset", joined)
                 self.assertIn("Card results", joined)
                 self.assertIn("Handoff Scope", joined)
+
+    def test_an_empty_card_results_set_is_still_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(
+                root,
+                "docs/impl-guides/impl.md",
+                self.implementation(
+                    attempted="`docs/impl-guides/guide.md#IMPL-01`",
+                    results="",
+                    scope="IMPL-01",
+                ),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any(
+                    "implementation card-set equality failed" in error
+                    for error in errors
+                )
+            )
 
 
 if __name__ == "__main__":

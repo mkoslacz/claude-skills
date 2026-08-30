@@ -1460,7 +1460,9 @@ def _parse_attempted_card_subset(
     summary = _section(lines, "## Summary")
     if not summary:
         return None
-    matches = [match for line in summary if (match := ATTEMPTED_CARD_SUBSET.match(line))]
+    matches = [
+        match for line in summary if (match := ATTEMPTED_CARD_SUBSET.match(line))
+    ]
     if len(matches) != 1:
         artifact.errors.append(
             "## Summary: implementation report must contain exactly one "
@@ -1471,9 +1473,7 @@ def _parse_attempted_card_subset(
     refs = _extract_refs(matches[0].group("value"), problems)
     for problem in problems:
         artifact.errors.append(f"Attempted card subset: {problem}")
-    card_refs = {
-        ref for ref in refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
-    }
+    card_refs = {ref for ref in refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])}
     if len(card_refs) != len(refs):
         artifact.errors.append(
             "Attempted card subset must contain exact implementation card refs only"
@@ -1916,13 +1916,11 @@ def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
     )
 
 
-def _attempted_card_set_errors(
-    artifact: Artifact, scope_refs: set[str]
-) -> list[str]:
+def _attempted_card_set_errors(artifact: Artifact, scope_refs: set[str]) -> list[str]:
     """Require the three implementation-report card sets to be identical."""
 
     attempted = artifact.attempted_card_subset
-    if attempted is None or not artifact.results:
+    if attempted is None:
         return []
     results = set(artifact.results)
     scope_cards = {
