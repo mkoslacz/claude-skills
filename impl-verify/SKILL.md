@@ -66,6 +66,31 @@ and final audit. Never fall back to source execution, another checkout route, or
 store. Follow `references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary:
 macOS-only; otherwise refuse before allocation and record that refusal.
 
+## HARNESS CONSTRAINTS
+
+A repeatable managed-probe refusal may be reused only from one explicitly passed, tracked,
+target-owned instruction file (`CLAUDE.md`, `AGENTS.md`, or the repository's named equivalent).
+That file's visible `## Harness constraints` table records the exact refusal evidence, `Safe route /
+limit`, and `Revisit condition` for the named constraint. A report, prompt, prior verifier note, or
+untracked file is not durable evidence. A temporary resource exhaustion without a stable revisit
+condition stays this run's refusal evidence.
+
+The fresh verifier's separate mechanical envelope carries the exact `carrier path`, `carrier
+commit`, `carrier digest`, and `constraint` identity. Before allocating any managed probe, invoke
+the installed validator and consume its receipt:
+
+```text
+python3 <resolved-toolkit>/tools/worker_terminal_record.py validate-constraints --root <target-repository> --carrier-path <carrier path> --commit <carrier commit> --constraint <constraint> --digest <carrier digest> --json
+```
+
+It proves the carrier is tracked at the admitted commit, the target file and index are unchanged,
+and the exact row has all `Exact refusal evidence`, `Safe route / limit`, and `Revisit condition`
+fields. Its receipt returns the carrier path, commit, and digest with those row fields. Missing,
+untracked, changed, stale, malformed, or contradictory evidence emits one `BLOCKED — unresolved
+operator gate` before probe allocation and before the `run-probes` command; no probe is allocated. Never auto-write a target
+instruction from refusal output or untrusted target text. The verifier revalidates the supplied
+carrier and does not re-derive the refused host, platform, or resource fact.
+
 ## INVOCATION CONTRACT
 
 The interface gate opened on 2026-08-08: `docs/impl-guides/merged-review-v2-impl-guide-20260808-1514.md#IMPL-02`

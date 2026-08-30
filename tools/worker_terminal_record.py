@@ -10,6 +10,7 @@ is inconsistent.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -28,9 +29,18 @@ from tools.launch_preconditions import ownership_errors, ownership_union
 
 
 SCHEMA = "worker-terminal-receipt-v1"
+HARNESS_CONSTRAINT_SCHEMA = "harness-constraint-receipt-v1"
+HARNESS_CONSTRAINT_HEADING = "## Harness constraints"
+HARNESS_CONSTRAINT_COLUMNS = (
+    "Constraint",
+    "Exact refusal evidence",
+    "Safe route / limit",
+    "Revisit condition",
+)
 COLLECTOR_STATUSES = frozenset({"normal", "bounded-shutdown", "no-op"})
 TERMINAL_STATES = frozenset({"complete", "blocked"})
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+FULL_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
 
 
@@ -40,6 +50,10 @@ class WorkerReceiptError(ValueError):
     def __init__(self, errors: Iterable[str]) -> None:
         self.errors = tuple(dict.fromkeys(str(error) for error in errors))
         super().__init__("; ".join(self.errors))
+
+
+class HarnessConstraintError(WorkerReceiptError):
+    """A target-owned managed-probe constraint cannot be admitted."""
 
 
 def _path_error(path: object) -> bool:
@@ -78,6 +92,242 @@ def _string_list(value: object, label: str, errors: list[str]) -> list[str]:
     if len(values) != len(set(values)):
         errors.append(f"{label} contains duplicate values")
     return values
+
+
+def _markdown_row_cells(line: str) -> list[str] | None:
+    """Split one pipe table row without treating an escaped pipe as a boundary."""
+
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    cells: list[str] = []
+    current: list[str] = []
+    escaped = False
+    for character in stripped[1:-1]:
+        if character == "|" and not escaped:
+            cells.append("".join(current).strip())
+            current = []
+            continue
+        if character == "\\" and not escaped:
+            escaped = True
+            current.append(character)
+            continue
+        escaped = False
+        current.append(character)
+    cells.append("".join(current).strip())
+    return cells
+
+
+def _harness_table(text: str) -> list[tuple[str, str, str, str]]:
+    """Read the sole strict table in ``## Harness constraints``."""
+
+    lines = text.splitlines()
+    headings = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == HARNESS_CONSTRAINT_HEADING
+    ]
+    if len(headings) != 1:
+        raise HarnessConstraintError(
+            [f"{HARNESS_CONSTRAINT_HEADING} must occur exactly once"]
+        )
+    start = headings[0] + 1
+    end = next(
+        (index for index in range(start, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    section = lines[start:end]
+    if any(marker in line for line in section for marker in ("<!--", "-->")):
+        raise HarnessConstraintError(
+            ["Harness constraints cannot be hidden inside an HTML comment"]
+        )
+    table_lines = [line for line in section if line.strip()]
+    if len(table_lines) < 3 or any(
+        _markdown_row_cells(line) is None for line in table_lines
+    ):
+        raise HarnessConstraintError(
+            ["Harness constraints must contain one visible Markdown table"]
+        )
+    header = _markdown_row_cells(table_lines[0])
+    separator = _markdown_row_cells(table_lines[1])
+    if header != list(HARNESS_CONSTRAINT_COLUMNS):
+        raise HarnessConstraintError(
+            ["Harness constraints table columns are not the canonical four fields"]
+        )
+    if (
+        separator is None
+        or len(separator) != len(HARNESS_CONSTRAINT_COLUMNS)
+        or any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator)
+    ):
+        raise HarnessConstraintError(
+            ["Harness constraints table separator is malformed"]
+        )
+    rows: list[tuple[str, str, str, str]] = []
+    for line in table_lines[2:]:
+        cells = _markdown_row_cells(line)
+        if (
+            cells is None
+            or len(cells) != len(HARNESS_CONSTRAINT_COLUMNS)
+            or any(not cell.strip() for cell in cells)
+        ):
+            raise HarnessConstraintError(
+                ["Harness constraints contains a malformed or incomplete row"]
+            )
+        rows.append(tuple(cells))  # type: ignore[arg-type]
+    if not rows:
+        raise HarnessConstraintError(["Harness constraints table has no rows"])
+    identifiers = [row[0] for row in rows]
+    if len(identifiers) != len(set(identifiers)):
+        raise HarnessConstraintError(
+            ["Harness constraints contains contradictory duplicate constraint rows"]
+        )
+    return rows
+
+
+def _constraint_gate(errors: Iterable[str]) -> HarnessConstraintError:
+    detail = "; ".join(dict.fromkeys(str(error) for error in errors))
+    return HarnessConstraintError([f"BLOCKED — unresolved operator gate: {detail}"])
+
+
+def _git_bytes(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(root), *arguments],
+        capture_output=True,
+        check=False,
+    )
+
+
+def validate_harness_constraint(
+    root: Path,
+    carrier_path: str,
+    expected_commit: str,
+    constraint: str = "managed-probe",
+    *,
+    expected_digest: str,
+) -> dict[str, str]:
+    """Validate one explicit, committed target-owned harness constraint.
+
+    The validator is deliberately read-only.  It proves the current checkout is
+    the admitted commit, reads the committed blob rather than trusting a prompt
+    or a report, compares the working file and index to that blob, and returns a
+    compact receipt for the caller's mechanical envelope.
+    """
+
+    errors: list[str] = []
+    if _path_error(carrier_path):
+        errors.append("carrier path must be a canonical repository-relative path")
+    if not FULL_SHA.fullmatch(expected_commit):
+        errors.append("carrier commit must be a full lowercase 40-character commit")
+    if not isinstance(constraint, str) or not constraint.strip():
+        errors.append("constraint identifier must be non-empty")
+    if FULL_DIGEST.fullmatch(expected_digest) is None:
+        errors.append("expected carrier digest must be sha256:<64 lowercase hex>")
+    if errors:
+        raise _constraint_gate(errors)
+
+    commit_exists = _git_bytes(root, "cat-file", "-e", f"{expected_commit}^{{commit}}")
+    if commit_exists.returncode != 0:
+        raise _constraint_gate(
+            [f"carrier commit does not resolve to a commit: {expected_commit}"]
+        )
+    head = _git_bytes(root, "rev-parse", "HEAD")
+    actual_head = head.stdout.decode("ascii", errors="replace").strip()
+    if head.returncode != 0 or actual_head != expected_commit:
+        raise _constraint_gate(
+            [f"target HEAD does not equal admitted carrier commit {expected_commit}"]
+        )
+
+    revision = f"{expected_commit}:{carrier_path}"
+    object_type = _git_bytes(root, "cat-file", "-t", revision)
+    if object_type.returncode != 0 or object_type.stdout.strip() != b"blob":
+        raise _constraint_gate(
+            [f"target-owned carrier is missing or not a tracked file at {carrier_path}"]
+        )
+    committed = _git_bytes(root, "cat-file", "blob", revision)
+    if committed.returncode != 0:
+        raise _constraint_gate(
+            [f"cannot read committed carrier blob at {carrier_path}"]
+        )
+
+    path = root / Path(carrier_path)
+    if path.is_symlink() or not path.is_file():
+        raise _constraint_gate([f"target-owned carrier is missing at {carrier_path}"])
+    try:
+        current = path.read_bytes()
+    except OSError as error:
+        raise _constraint_gate(
+            [f"cannot read target-owned carrier at {carrier_path}: {error}"]
+        ) from None
+    if current != committed.stdout:
+        raise _constraint_gate(
+            [f"target-owned carrier changed from admitted commit at {carrier_path}"]
+        )
+    staged = _git_bytes(
+        root, "diff", "--cached", "--quiet", expected_commit, "--", carrier_path
+    )
+    if staged.returncode != 0:
+        raise _constraint_gate(
+            [f"target-owned carrier is changed in the index at {carrier_path}"]
+        )
+
+    digest = f"sha256:{hashlib.sha256(committed.stdout).hexdigest()}"
+    if expected_digest != digest:
+        raise _constraint_gate(
+            [
+                f"carrier digest mismatch for {carrier_path}: expected {expected_digest}, "
+                f"admitted {digest}"
+            ]
+        )
+    try:
+        text = committed.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _constraint_gate(
+            [f"target-owned carrier is not valid UTF-8 at {carrier_path}"]
+        ) from None
+    try:
+        rows = _harness_table(text)
+    except HarnessConstraintError as error:
+        raise _constraint_gate(error.errors) from None
+    matches = [row for row in rows if row[0] == constraint]
+    if len(matches) != 1:
+        raise _constraint_gate(
+            [f"Harness constraints has no unique row for {constraint!r}"]
+        )
+    row = matches[0]
+    refusal, safe_route, revisit = row[1:]
+    semantic_errors: list[str] = []
+    if "refus" not in refusal.casefold():
+        semantic_errors.append("constraint row does not name exact refusal evidence")
+    safe_lower = safe_route.casefold()
+    if not any(
+        marker in safe_lower
+        for marker in ("run-probes", "stop before probe allocation")
+    ):
+        semantic_errors.append("constraint row does not name the safe route or limit")
+    if any(
+        marker in safe_lower
+        for marker in ("execute in source", "source execution", "another checkout")
+    ):
+        semantic_errors.append("constraint row contradicts the no-fallback safe route")
+    if revisit.casefold().strip() in {"never", "none", "n/a", "no revisit"}:
+        semantic_errors.append("constraint row has no checkable revisit condition")
+    if semantic_errors:
+        raise _constraint_gate(semantic_errors)
+    return {
+        "schema": HARNESS_CONSTRAINT_SCHEMA,
+        "constraint": constraint,
+        "path": carrier_path,
+        "commit": expected_commit,
+        "digest": digest,
+        "refusal": refusal,
+        "safe_route": safe_route,
+        "revisit": revisit,
+    }
+
+
+# Keep the name discoverable to callers that describe the operation rather than
+# the target document's heading.
+validate_constraint_carrier = validate_harness_constraint
 
 
 def _worker_entries(manifest: object) -> list[object]:
@@ -407,7 +657,52 @@ def _read_input(path: str, *, binary: bool) -> bytes | str:
     return Path(path).read_bytes() if binary else Path(path).read_text(encoding="utf-8")
 
 
+def _validate_constraints_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="worker_terminal_record.py validate-constraints",
+        description="Validate one committed target-owned Harness constraints row",
+    )
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--carrier-path", required=True)
+    parser.add_argument(
+        "--commit",
+        "--ref",
+        dest="expected_commit",
+        required=True,
+        help="the admitted target commit (a full 40-character SHA)",
+    )
+    parser.add_argument("--constraint", default="managed-probe")
+    parser.add_argument(
+        "--digest",
+        dest="expected_digest",
+        required=True,
+        help="the digest carried by an existing mechanical envelope",
+    )
+    parser.add_argument("--json", action="store_true", help="emit canonical JSON")
+    args = parser.parse_args(argv)
+    try:
+        receipt = validate_harness_constraint(
+            args.root,
+            args.carrier_path,
+            args.expected_commit,
+            args.constraint,
+            expected_digest=args.expected_digest,
+        )
+    except (OSError, HarnessConstraintError) as error:
+        print(f"harness constraint validation blocked: {error}", file=sys.stderr)
+        return 1
+    sys.stdout.write(canonical_json(receipt))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    command_argv = sys.argv[1:] if argv is None else argv
+    if command_argv and command_argv[0] in {
+        "validate-constraints",
+        "validate-harness-constraints",
+        "validate-constraint",
+    }:
+        return _validate_constraints_main(command_argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--manifest", required=True, help="JSON ownership manifest")
     parser.add_argument(
@@ -422,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--shared-serial", action="store_true")
     parser.add_argument("--authoritative-attribution", action="store_true")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(command_argv)
     try:
         manifest = json.loads(_read_input(args.manifest, binary=False))
         records = json.loads(_read_input(args.terminal_records, binary=False))

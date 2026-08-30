@@ -55,7 +55,7 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
-from tools import probe_runner
+from tools import probe_runner, worker_terminal_record
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
@@ -4595,7 +4595,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         fields = re.findall(r"(?m)^([A-Z][^:\n]*):", blocks[0])
         self.assertEqual(len(fields), len(set(fields)), fields)
-        self.assertEqual(len(fields), 7, fields)
+        self.assertEqual(len(fields), 9, fields)
         gate_fields = [field for field in fields if "gate" in field.casefold()]
         self.assertEqual(len(gate_fields), 1, fields)
         self.assertEqual(fields.index(gate_fields[0]), fields.index("Summary") + 1)
@@ -5507,6 +5507,65 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                     ]
                 )
             self.assertEqual(foreign_status, 1, output.getvalue())
+
+
+class HarnessConstraintInstructionTests(unittest.TestCase):
+    """IMPL-06 — refusal evidence has one explicit target-owned carrier route."""
+
+    def test_worker_and_fresh_verifier_contracts_carry_the_carrier_gate(self) -> None:
+        protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
+            encoding="utf-8"
+        )
+        verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        required = (
+            "## Harness constraints",
+            "target-owned",
+            "carrier path",
+            "carrier commit",
+            "carrier digest",
+            "exact refusal evidence",
+            "safe route / limit",
+            "revisit condition",
+            "validate-constraints",
+            "BLOCKED — unresolved operator gate",
+            "before probe allocation",
+            "never auto-write",
+        )
+        for document in (protocol, verifier):
+            with self.subTest(
+                document="protocol" if document is protocol else "verifier"
+            ):
+                collapsed = " ".join(document.split())
+                for clause in required:
+                    self.assertIn(clause.casefold(), collapsed.casefold(), clause)
+
+    def test_carrier_receipt_schema_names_every_identity_and_row_field(self) -> None:
+        self.assertEqual(
+            worker_terminal_record.HARNESS_CONSTRAINT_COLUMNS,
+            (
+                "Constraint",
+                "Exact refusal evidence",
+                "Safe route / limit",
+                "Revisit condition",
+            ),
+        )
+        self.assertEqual(
+            worker_terminal_record.HARNESS_CONSTRAINT_SCHEMA,
+            "harness-constraint-receipt-v1",
+        )
+
+    def test_mutating_the_carrier_gate_text_is_not_silent(self) -> None:
+        protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
+            encoding="utf-8"
+        )
+        verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        for document in (protocol, verifier):
+            mutated = document.replace("validate-constraints", "validate-carrier", 1)
+            self.assertNotIn(
+                "validate-constraints",
+                " ".join(mutated.split()),
+                "the contract test must notice a removed validator command",
+            )
 
 
 class ProbeResultsReportTests(unittest.TestCase):

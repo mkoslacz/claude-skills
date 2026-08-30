@@ -20,6 +20,7 @@ and `check` printed `ok (1 findings, 1 cards, 0 open)`.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -32,11 +33,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import load_guard
+from tools import worker_terminal_record
 
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD_SOURCE = ROOT / "references" / "finding_guard.py"
 GUARD = load_guard("finding_guard_foreign_repo_gate")
+HARNESS_FIXTURE_ROOT = ROOT / "tests" / "fixtures" / "harness-constraints"
 
 REPORT = """# Code review report v1
 
@@ -223,6 +226,105 @@ class ForeignRepositoryGateTests(unittest.TestCase):
             text=True,
             check=False,
         )
+
+    def head(self) -> str:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def install_harness_carrier(
+        self, fixture: str, *, commit: bool = True
+    ) -> tuple[str, str]:
+        source = HARNESS_FIXTURE_ROOT / fixture / "AGENTS.md"
+        shutil.copyfile(source, self.repo / "AGENTS.md")
+        if commit:
+            self.commit(f"add {fixture} harness constraint carrier")
+        carrier = (self.repo / "AGENTS.md").read_bytes()
+        return self.head(), f"sha256:{hashlib.sha256(carrier).hexdigest()}"
+
+    def assert_constraint_blocked(self, fixture: str, *, commit: bool = True) -> None:
+        expected_commit, digest = self.install_harness_carrier(fixture, commit=commit)
+        with self.assertRaises(worker_terminal_record.HarnessConstraintError) as raised:
+            worker_terminal_record.validate_harness_constraint(
+                self.repo,
+                "AGENTS.md",
+                expected_commit,
+                expected_digest=digest,
+            )
+        message = str(raised.exception)
+        self.assertEqual(
+            message.count("BLOCKED — unresolved operator gate"), 1, message
+        )
+
+    def test_two_fresh_verifiers_reuse_one_committed_constraint_carrier(self) -> None:
+        expected_commit, digest = self.install_harness_carrier("valid")
+
+        first = worker_terminal_record.validate_harness_constraint(
+            self.repo,
+            "AGENTS.md",
+            expected_commit,
+            expected_digest=digest,
+        )
+        second = worker_terminal_record.validate_harness_constraint(
+            self.repo,
+            first["path"],
+            first["commit"],
+            first["constraint"],
+            expected_digest=first["digest"],
+        )
+
+        self.assertEqual(first, second)
+        self.assertEqual(first["schema"], "harness-constraint-receipt-v1")
+        self.assertEqual(
+            first["refusal"],
+            "The managed-probe runner records a refusal when the target resource limit is unavailable.",
+        )
+        self.assertIn("run-probes", first["safe_route"])
+        self.assertIn("Revisit", first["revisit"])
+
+    def test_missing_or_untracked_constraint_carrier_is_one_explicit_gate(self) -> None:
+        with self.assertRaises(worker_terminal_record.HarnessConstraintError) as raised:
+            worker_terminal_record.validate_harness_constraint(
+                self.repo,
+                "AGENTS.md",
+                self.head(),
+                expected_digest="sha256:" + "0" * 64,
+            )
+        message = str(raised.exception)
+        self.assertEqual(
+            message.count("BLOCKED — unresolved operator gate"), 1, message
+        )
+        self.assertIn("missing or not a tracked file", message)
+
+        self.assert_constraint_blocked("valid", commit=False)
+
+    def test_changed_constraint_carrier_is_rejected_before_probe_allocation(
+        self,
+    ) -> None:
+        expected_commit, digest = self.install_harness_carrier("valid")
+        with (self.repo / "AGENTS.md").open("a", encoding="utf-8") as carrier:
+            carrier.write("\nchanged after admission\n")
+
+        with self.assertRaises(worker_terminal_record.HarnessConstraintError) as raised:
+            worker_terminal_record.validate_harness_constraint(
+                self.repo,
+                "AGENTS.md",
+                expected_commit,
+                expected_digest=digest,
+            )
+        message = str(raised.exception)
+        self.assertEqual(
+            message.count("BLOCKED — unresolved operator gate"), 1, message
+        )
+        self.assertIn("changed from admitted commit", message)
+
+    def test_missing_field_and_contradictory_carriers_are_rejected(self) -> None:
+        self.assert_constraint_blocked("missing-field")
+        self.assert_constraint_blocked("contradictory")
 
     def test_a_foreign_repository_derives_its_own_open_finding(self) -> None:
         """The control: without it, a guard that refused everything would pass
