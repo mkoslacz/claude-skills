@@ -3337,6 +3337,8 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Previous verification-chain head": "measurable",
     "Newest prior implementation evidence": "measurable",
     "Attempted card subset": "measurable",
+    "Worker terminal receipts": "measurable",
+    "Ownership result": "measurable",
     "Result commit": "measurable",
     "Toolkit version": "measurable",
     "Runtime and workspace mode": "narrative",
