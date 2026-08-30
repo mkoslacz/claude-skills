@@ -429,7 +429,7 @@ Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not
 - Next: `/impl-verify {exact guide path} {this exact implementation-report path}`
 ```
 
-Stage this report by exact path, then run `python3 tools/lifecycle_gate_dispatch.py --root . --path
+Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root <target> --path
 <report> --execute`; follow `references/review-lifecycle.md` → `### Staged role gate`. It derives
 the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a

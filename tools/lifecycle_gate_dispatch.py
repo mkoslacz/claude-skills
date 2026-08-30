@@ -25,6 +25,7 @@ from typing import Any, Protocol
 
 
 ROOT = Path(__file__).resolve().parents[1]
+_TARGET_ROOT = "<target-root>"
 
 
 def _load_guard() -> ModuleType:
@@ -64,7 +65,14 @@ class GatePlan(Protocol):
 @dataclass(frozen=True)
 class GateCommand:
     argv: tuple[str, ...]
-    cwd: str = "."
+    # These are separate ownership boundaries. ``executable_root`` identifies
+    # where the frozen command itself comes from; ``cwd`` identifies the tree
+    # whose files a relative command is allowed to inspect. Toolkit-owned
+    # readers must never import a target's ``tests`` package; target
+    # integrations must never accidentally inspect the installed toolkit.
+    cwd: str
+    workdir: str = "."
+    executable_root: str = str(ROOT)
 
 
 @dataclass(frozen=True)
@@ -84,34 +92,39 @@ class ExecutedGateTranscript:
 
 
 _PYTHON = sys.executable
-_SELF = "tools/lifecycle_gate_dispatch.py"
+_SELF = str(ROOT / "tools" / "lifecycle_gate_dispatch.py")
+_GUARD = str(ROOT / "references" / "finding_guard.py")
 GATE_COMMANDS = MappingProxyType(
     {
         GateId.LOSSLESS: GateCommand(
             (
                 _PYTHON,
-                "references/finding_guard.py",
+                _GUARD,
                 "check",
                 "--root",
-                ".",
+                _TARGET_ROOT,
                 "--base",
                 "HEAD",
-            )
+            ),
+            "toolkit",
         ),
         GateId.FINDING_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_finding_guard")
+            (_PYTHON, "-m", "unittest", "tests.test_finding_guard"), "toolkit"
         ),
         GateId.FALSIFIABILITY_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_falsifiable_card_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_falsifiable_card_contract"),
+            "toolkit",
         ),
         GateId.GOAL_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract"), "toolkit"
         ),
         GateId.LIGHTWEIGHT_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract"),
+            "toolkit",
         ),
         GateId.REPORT_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_report_content_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_report_content_contract"),
+            "toolkit",
         ),
         GateId.REVIEW_CYCLE_READER: GateCommand(
             (
@@ -119,19 +132,24 @@ GATE_COMMANDS = MappingProxyType(
                 "-m",
                 "unittest",
                 "tests.test_review_cycle_change_brief_contract",
-            )
+            ),
+            "toolkit",
         ),
         GateId.RUNTIME_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract"),
+            "toolkit",
         ),
         GateId.PYTHON_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-python-integration", "--root", ".")
+            (_PYTHON, _SELF, "--internal-python-integration", "--root", _TARGET_ROOT),
+            "target",
         ),
         GateId.SHELL_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-shell-integration", "--root", ".")
+            (_PYTHON, _SELF, "--internal-shell-integration", "--root", _TARGET_ROOT),
+            "target",
         ),
         GateId.NODE_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-node-integration", "--root", ".")
+            (_PYTHON, _SELF, "--internal-node-integration", "--root", _TARGET_ROOT),
+            "target",
         ),
     }
 )
@@ -144,8 +162,16 @@ class DispatchRefused(RuntimeError):
 Run = Callable[..., Any]
 
 
-def commands_for_gate_ids(gates: Iterable[Any]) -> tuple[GateCommand, ...]:
-    """Validate the whole set before returning any command."""
+def commands_for_gate_ids(
+    gates: Iterable[Any], target_root: Path | None = None
+) -> tuple[GateCommand, ...]:
+    """Validate and bind the whole set before returning any command.
+
+    The table is closed and toolkit-owned. ``target_root`` is the only value
+    substituted into it, and only for commands that explicitly receive target
+    identity. The default keeps the in-process API useful for callers that
+    exercise the command table without a staged repository.
+    """
 
     resolved: list[Any] = []
     for gate in gates:
@@ -159,7 +185,17 @@ def commands_for_gate_ids(gates: Iterable[Any]) -> tuple[GateCommand, ...]:
     missing = [gate.value for gate in resolved if gate not in GATE_COMMANDS]
     if missing:
         raise DispatchRefused("unmapped gate ID(s): " + ", ".join(missing))
-    return tuple(GATE_COMMANDS[gate] for gate in resolved)
+    target = (target_root or Path.cwd()).resolve()
+    bound: list[GateCommand] = []
+    for gate in resolved:
+        command = GATE_COMMANDS[gate]
+        argv = tuple(
+            str(target) if part == _TARGET_ROOT else part for part in command.argv
+        )
+        bound.append(
+            GateCommand(argv, command.cwd, command.workdir, command.executable_root)
+        )
+    return tuple(bound)
 
 
 def _argv_sha256(command: GateCommand) -> str:
@@ -170,7 +206,7 @@ def _argv_sha256(command: GateCommand) -> str:
 
 
 def executed_gate_transcript(
-    plan: GatePlan, results: Sequence[Any]
+    plan: GatePlan, results: Sequence[Any], target_root: Path | None = None
 ) -> ExecutedGateTranscript:
     """Bind executed, fixed commands to their ordered IDs and exit statuses.
 
@@ -182,7 +218,7 @@ def executed_gate_transcript(
     if not plan.executable:
         detail = "; ".join(plan.reasons) or plan.disposition
         raise DispatchRefused(f"cannot transcribe refused staged gate plan: {detail}")
-    commands = commands_for_gate_ids(plan.gates)
+    commands = commands_for_gate_ids(plan.gates, target_root)
     if plan.gates[0] is not GateId.LOSSLESS:
         raise DispatchRefused(
             "executed gate transcript must start with mandatory lossless"
@@ -204,10 +240,13 @@ def executed_gate_transcript(
             "executed gate transcript stopped before a successful plan ended"
         )
     executed_gates = tuple(plan.gates[: len(results)])
-    executed_commands = commands[: len(results)]
     return ExecutedGateTranscript(
         gate_ids=executed_gates,
-        argv_sha256=tuple(_argv_sha256(command) for command in executed_commands),
+        # Hash the frozen installed-toolkit command templates. The target root
+        # is runtime identity substituted into argv at launch, but is not
+        # repeated in the observer schema; the parser can therefore verify the
+        # hashes without guessing the target path from its own cwd.
+        argv_sha256=tuple(_argv_sha256(GATE_COMMANDS[gate]) for gate in executed_gates),
         launched=len(results),
         exit_codes=exit_codes,
     )
@@ -272,8 +311,7 @@ def parse_executed_gate_observer_line(line: str) -> ExecutedGateTranscript:
         raise DispatchRefused(
             "optimization observer must start with mandatory lossless"
         )
-    commands = commands_for_gate_ids(gates)
-    expected_hashes = tuple(_argv_sha256(command) for command in commands)
+    expected_hashes = tuple(_argv_sha256(GATE_COMMANDS[gate]) for gate in gates)
     raw_hashes = payload["argv_sha256"]
     if (
         type(raw_hashes) is not list
@@ -363,7 +401,14 @@ def _run_fixed(
 ) -> tuple[Any, ...]:
     results: list[Any] = []
     for command in commands:
-        cwd = (root / command.cwd).resolve()
+        if command.executable_root != str(ROOT):
+            raise DispatchRefused(
+                "gate command executable is not owned by the installed toolkit"
+            )
+        if command.cwd not in {"toolkit", "target"}:
+            raise DispatchRefused(f"gate command has unknown cwd owner: {command.cwd}")
+        base = ROOT if command.cwd == "toolkit" else root
+        cwd = (base / command.workdir).resolve()
         result = runner(command.argv, cwd=cwd, shell=False, check=False)
         results.append(result)
         if int(result.returncode) != 0:
@@ -379,7 +424,7 @@ def dispatch_plan(
     if not plan.executable:
         detail = "; ".join(plan.reasons) or plan.disposition
         raise DispatchRefused(f"staged gate plan refused: {detail}")
-    commands = commands_for_gate_ids(plan.gates)
+    commands = commands_for_gate_ids(plan.gates, root)
     return _run_fixed(commands, root.resolve(), runner)
 
 
@@ -404,10 +449,11 @@ _PYTHON_BLOCK = (
             "unittest",
             "discover",
             "-s",
-            "tests",
+            str(ROOT / "tests"),
             "-t",
-            ".",
-        )
+            str(ROOT),
+        ),
+        "toolkit",
     ),
     GateCommand(
         (
@@ -417,10 +463,19 @@ _PYTHON_BLOCK = (
             "report",
             "--include=references/finding_guard.py",
             "--fail-under=91",
-        )
+        ),
+        "toolkit",
     ),
     GateCommand(
-        (_PYTHON, "-m", "coverage", "report", "--include=tools/*", "--fail-under=83")
+        (
+            _PYTHON,
+            "-m",
+            "coverage",
+            "report",
+            "--include=tools/*",
+            "--fail-under=83",
+        ),
+        "toolkit",
     ),
     GateCommand(
         (
@@ -430,7 +485,8 @@ _PYTHON_BLOCK = (
             "report",
             "--include=references/scratch_workspace.py",
             "--fail-under=83",
-        )
+        ),
+        "toolkit",
     ),
     GateCommand(
         (
@@ -440,12 +496,13 @@ _PYTHON_BLOCK = (
             "report",
             "--include=references/review-cycle-phase-contract.py",
             "--fail-under=85",
-        )
+        ),
+        "toolkit",
     ),
-    GateCommand((_PYTHON, "tools/skill_payload_budget.py")),
-    GateCommand((_PYTHON, "-m", "ruff", "format", "--check", ".")),
-    GateCommand((_PYTHON, "-m", "ruff", "check", ".")),
-    GateCommand((_PYTHON, "-m", "mypy")),
+    GateCommand((_PYTHON, str(ROOT / "tools" / "skill_payload_budget.py")), "toolkit"),
+    GateCommand((_PYTHON, "-m", "ruff", "format", "--check", "."), "toolkit"),
+    GateCommand((_PYTHON, "-m", "ruff", "check", "."), "toolkit"),
+    GateCommand((_PYTHON, "-m", "mypy"), "toolkit"),
 )
 
 
@@ -533,14 +590,14 @@ def _npm_audit(root: Path) -> int:
 
 def _internal_node(root: Path) -> int:
     node_root = "design-prototype/tools"
-    setup = _run_fixed((GateCommand(("npm", "ci"), node_root),), root)
+    setup = _run_fixed((GateCommand(("npm", "ci"), "target", node_root),), root)
     if not setup or setup[-1].returncode:
         return int(setup[-1].returncode) if setup else 1
     audit_status = _npm_audit(root)
     if audit_status:
         return audit_status
     commands = tuple(
-        GateCommand(("npm", "run", script), node_root)
+        GateCommand(("npm", "run", script), "target", node_root)
         for script in ("test", "test:coverage", "format:check", "lint")
     )
     results = _run_fixed(commands, root)

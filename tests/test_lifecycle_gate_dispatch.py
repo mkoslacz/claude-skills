@@ -173,10 +173,10 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         expected = {
             dispatch.GateId.LOSSLESS: (
                 sys.executable,
-                "references/finding_guard.py",
+                str(ROOT / "references/finding_guard.py"),
                 "check",
                 "--root",
-                ".",
+                "<target-root>",
                 "--base",
                 "HEAD",
             ),
@@ -224,24 +224,24 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             ),
             dispatch.GateId.PYTHON_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools/lifecycle_gate_dispatch.py"),
                 "--internal-python-integration",
                 "--root",
-                ".",
+                "<target-root>",
             ),
             dispatch.GateId.SHELL_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools/lifecycle_gate_dispatch.py"),
                 "--internal-shell-integration",
                 "--root",
-                ".",
+                "<target-root>",
             ),
             dispatch.GateId.NODE_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools/lifecycle_gate_dispatch.py"),
                 "--internal-node-integration",
                 "--root",
-                ".",
+                "<target-root>",
             ),
         }
         self.assertEqual(
@@ -303,12 +303,73 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(
             [argv for argv, _ in calls],
             [
-                dispatch.GATE_COMMANDS[dispatch.GateId.LOSSLESS].argv,
-                dispatch.GATE_COMMANDS[dispatch.GateId.REPORT_READER].argv,
+                command.argv
+                for command in dispatch.commands_for_gate_ids(plan.gates, Path.cwd())
             ],
         )
         self.assertTrue(all(kwargs["shell"] is False for _, kwargs in calls))
         self.assertTrue(all(kwargs["check"] is False for _, kwargs in calls))
+
+    def test_foreign_target_keeps_executable_and_cwd_ownership_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            commands = dispatch.commands_for_gate_ids(
+                (
+                    dispatch.GateId.LOSSLESS,
+                    dispatch.GateId.REPORT_READER,
+                    dispatch.GateId.PYTHON_INTEGRATION,
+                ),
+                target,
+            )
+
+        self.assertEqual(
+            [command.executable_root for command in commands],
+            [str(ROOT), str(ROOT), str(ROOT)],
+        )
+        self.assertEqual(
+            [command.cwd for command in commands],
+            ["toolkit", "toolkit", "target"],
+        )
+        self.assertEqual(commands[0].argv[1], str(ROOT / "references/finding_guard.py"))
+        self.assertEqual(
+            commands[2].argv[1], str(ROOT / "tools/lifecycle_gate_dispatch.py")
+        )
+        self.assertNotIn("tools/lifecycle_gate_dispatch.py", commands[0].argv[1])
+        self.assertNotIn("references/finding_guard.py", commands[2].argv[1])
+
+    def test_dispatch_refuses_a_command_owned_by_the_target_tree(self) -> None:
+        plan = finding_guard.StagedGatePlan("exact", (dispatch.GateId.LOSSLESS,), ())
+        command = dispatch.GateCommand(
+            dispatch.GATE_COMMANDS[dispatch.GateId.LOSSLESS].argv,
+            "target",
+            executable_root="/foreign/lookalike",
+        )
+        with (
+            patch.object(dispatch, "commands_for_gate_ids", return_value=(command,)),
+            self.assertRaisesRegex(dispatch.DispatchRefused, "installed toolkit"),
+        ):
+            dispatch.dispatch_plan(Path("/foreign"), plan)
+
+    def test_real_foreign_lossless_gate_reads_target_through_installed_guard(
+        self,
+    ) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        target = Path(directory.name)
+        self.git(target, "init", "-q")
+        self.git(target, "config", "user.email", "test@example.com")
+        self.git(target, "config", "user.name", "Test")
+        self.git(target, "commit", "--allow-empty", "-qm", "base")
+        report = target / "docs" / "audits" / "review.md"
+        report.parent.mkdir(parents=True)
+        report.write_text(SOURCE_WITH_MARKER, encoding="utf-8")
+        self.git(target, "add", "--", "docs/audits/review.md")
+        plan = finding_guard.StagedGatePlan("exact", (dispatch.GateId.LOSSLESS,), ())
+
+        results = dispatch.dispatch_plan(target, plan)
+
+        self.assertEqual(tuple(result.returncode for result in results), (0,))
+        self.assertFalse((target / "MARKER").exists())
 
     def test_marker_writing_read_how_is_inert_and_cannot_change_argv(self) -> None:
         directory, root = self.staged_source()
@@ -323,7 +384,11 @@ class LifecycleGateDispatchTests(unittest.TestCase):
 
         self.assertEqual(plan.evidence[0].role, finding_guard.StagedRole.SOURCE)
         self.assertEqual(
-            calls, [dispatch.GATE_COMMANDS[gate].argv for gate in plan.gates]
+            calls,
+            [
+                command.argv
+                for command in dispatch.commands_for_gate_ids(plan.gates, root)
+            ],
         )
         flattened = " ".join(part for argv in calls for part in argv)
         self.assertNotIn("MARKER", flattened)
