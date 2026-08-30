@@ -16,7 +16,6 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
 
 # The shipped CLI is invoked both as ``python -m tools.worker_terminal_record``
 # and by its file path.  In the latter form Python puts ``tools/`` (not the
@@ -59,9 +58,11 @@ def _path_list(value: object, label: str, errors: list[str]) -> list[str]:
         errors.append(f"{label} must be a list of repository-relative paths")
         return []
     paths = list(value)
-    for path in paths:
-        if _path_error(path):
-            errors.append(f"{label} contains a non-canonical path: {path!r}")
+    errors.extend(
+        f"{label} contains a non-canonical path: {path!r}"
+        for path in paths
+        if _path_error(path)
+    )
     if len(paths) != len(set(paths)):
         errors.append(f"{label} contains duplicate paths")
     return paths
