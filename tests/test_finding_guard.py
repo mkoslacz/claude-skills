@@ -9525,6 +9525,24 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
                 )
             )
 
+    def test_a_review_summary_without_card_results_is_not_an_implementation_report(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace("# Review", "# Review\n\n## Summary\nA review summary."),
+            )
+
+            artifact = GUARD.parse_artifact(root, root / "docs/audits/review.md")
+
+            self.assertIsNone(artifact.attempted_card_subset)
+            self.assertFalse(
+                any("Attempted card subset" in error for error in artifact.errors)
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

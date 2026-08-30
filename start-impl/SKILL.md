@@ -309,7 +309,7 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Verification feedback:** {exact verification-report path | `none — initial/full attempt`}
 - **Previous verification-chain head:** {exact verification-report path of this guide | `none`}
 - **Newest prior implementation evidence:** {exact implementation-report path named by the feedback | `none — initial/full attempt`}
-- **Attempted card subset:** {every exact guide path#IMPL-ID attempted by this report}
+- **Attempted card subset:** `{every exact guide path#IMPL-ID attempted in Card results}`
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
 - **Result commit:** {SHA, or `uncommitted` with reason}

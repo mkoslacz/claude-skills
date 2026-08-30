@@ -1457,12 +1457,26 @@ def _parse_attempted_card_subset(
     and finding refs are all failures rather than an inferred subset.
     """
 
+    # Review/source reports also use ``## Summary``. The attempted-card
+    # contract belongs only to an implementation artifact, identified by its
+    # live Card results section; otherwise every ordinary review summary would
+    # be misclassified. Reports written before this field was introduced are
+    # immutable history: their older Summary shape has no implementation
+    # contract marker, so it remains readable while current reports fail closed
+    # on omission.
+    if not any(line == "## Card results" for line in lines):
+        return None
     summary = _section(lines, "## Summary")
     if not summary:
         return None
     matches = [
         match for line in summary if (match := ATTEMPTED_CARD_SUBSET.match(line))
     ]
+    if (
+        not any(line.startswith("- **Invocation mode:**") for line in summary)
+        and not matches
+    ):
+        return None
     if len(matches) != 1:
         artifact.errors.append(
             "## Summary: implementation report must contain exactly one "
