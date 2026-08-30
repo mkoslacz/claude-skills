@@ -122,6 +122,19 @@ verdict owner. Missing/stale capability, freshness, independence, checkout, writ
 envelope evidence is `BLOCKED`, never abstention or degradation; unavailable observables are legal
 only after admission. This derives no store, registry, sidecar, or cache.
 
+### Code-owned capability preflight
+
+The protected route is admitted by `tools/protected_runtime_record.py::preflight_launch` before
+the verifier launch call. Its input is the normalized inventory of calls visible in the current
+runtime and one explicitly selected call. The selected call must prove, through its own accepted
+parameters and native receipt, explicit `accepted_model`, `accepted_effort`, `no_history_run_id`,
+`admitted_writer_owners`, and `writer_terminal_evidence`. A model default, inherited effort,
+generic agent API, or prose assertion is not capability evidence. `preflight_and_launch` runs this
+check once and invokes the launch only for a `ready` route; a missing coordinate returns one
+`pre-admission-blocked-v1` handoff with the exact `Receipt-producing launch call` and leaves the
+launch uncalled. Native Claude and Codex records are read by the module's adapters and are the
+only producer input for the canonical receipt; a caller-supplied receipt object is rejected.
+
 ### Direct protected-admission record
 
 A direct protected admission retains one complete **Markdown** record in the verification report's
@@ -187,15 +200,20 @@ Before semantics, unavailable direct facts permit only:
 
 ```markdown
 - **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`
+- **Receipt-producing launch call:** `{exact selected preflight launch call}`
 - **Protected admission:** `pre-admission-blocked-v1`
 ```
 
 The missing-coordinate field occurs exactly once and carries one non-blank, backticked top-level
-direct-record or `direct_launch_receipt` key; free text is blocked. No direct section/JSON; real
-40-hex `Commit`. Only nonempty `Card verification` table, empty
-`Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome/Handoff State:
-`blocked`; Evidence is `Admission facts unavailable.`; samples use one canonical no-measurement
-row/card. No other heading/prose, `IV-nn`, nonempty `Findings`, expected effect, or semantic verdict.
+direct-record or `direct_launch_receipt` key; the receipt-producing launch-call field occurs
+exactly once and carries the selected preflight route, never free text or an unselected call. No
+direct section/JSON; real 40-hex `Commit`. Only nonempty `Card verification` table, empty
+`Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome is
+`not checked`, while Handoff State is `blocked`; Evidence is `Admission facts unavailable.`;
+samples use one canonical no-measurement row/card. No other heading/prose, `IV-nn`, nonempty
+`Findings`, expected effect, or semantic verdict. This abstention does not close, reopen, or
+partially complete a card. An ordinary, malformed, post-semantic, or unmarked `blocked` Card
+outcome remains an IV-required downgrade.
 Unmarked reports use direct record above.
 
 Closing redo's pre-freeze semantic tuple contains only the current tree and review checklist; any

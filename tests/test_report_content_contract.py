@@ -55,6 +55,7 @@ from tests.test_runtime_execution_contract import (
 from tools.probe_runner import Probe as RunnerProbe
 from tools.probe_runner import validate as runner_validate
 from tools.probe_runner import validate_probe_content as runner_validate_probe_content
+from tools import protected_runtime_record
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -6459,6 +6460,10 @@ PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD = re.compile(
     r"^\s*-\s+\*\*Missing admission coordinate:?\*\*\s*`(?P<key>[^`]+)`\s*$",
     re.IGNORECASE,
 )
+PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD = re.compile(
+    r"^\s*-\s+\*\*Receipt-producing launch call:?\*\*\s*`(?P<call>[^`]+)`\s*$",
+    re.IGNORECASE,
+)
 PRE_ADMISSION_BLOCKED_CARD_EVIDENCE = "Admission facts unavailable."
 PRE_ADMISSION_BLOCKED_SAMPLE_CELLS = (
     "not measured — pre-admission blocked",
@@ -6709,7 +6714,15 @@ def direct_protected_admission_record_errors(
     admitted_head: str | None,
     full_envelope: Mapping[str, str] | None,
 ) -> list[str]:
-    """Semantic failures for one decoded `direct-protected-admission-v1` record."""
+    """Delegate direct-record semantics to the production validator."""
+    return protected_runtime_record.validate_record(
+        record,
+        admitted_head=admitted_head,
+        full_envelope=full_envelope,
+        require_envelope=True,
+    )
+
+    """Legacy implementation retained below only as a source-shape sentinel."""
     if not isinstance(record, Mapping):
         return ["direct protected-admission JSON is not an object"]
 
@@ -6941,9 +6954,12 @@ def _pre_admission_table_prose_errors(
 
 
 def _pre_admission_moment_errors(
-    document: ReaderVisibleMarkdown, *, require_missing_coordinate: bool = True
+    document: ReaderVisibleMarkdown,
+    *,
+    require_missing_coordinate: bool = True,
+    require_receipt_call: bool = True,
 ) -> list[str]:
-    """Validate the blocked marker, Commit, and named missing coordinate."""
+    """Validate the blocked marker, Commit, and code-owned route coordinates."""
     bounds = exact_h2_section_bounds(document.visible, "## Verification moment")
     if bounds is None:
         return []
@@ -6953,6 +6969,7 @@ def _pre_admission_moment_errors(
         and VERIFICATION_MOMENT_COMMIT_FIELD.match(line) is None
         and PROTECTED_ADMISSION_ENVELOPE_FIELD.match(line) is None
         and PRE_ADMISSION_BLOCKED_MISSING_COORDINATE_FIELD.match(line) is None
+        and PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD.match(line) is None
         for line in document.visible[start + 1 : end]
     ):
         errors = [
@@ -6980,6 +6997,20 @@ def _pre_admission_moment_errors(
         errors.append(
             "pre-admission blocked Verification moment names an unknown "
             "direct-admission key"
+        )
+    launch_calls = [
+        match.group("call")
+        for line in document.visible[start + 1 : end]
+        if (match := PRE_ADMISSION_BLOCKED_LAUNCH_CALL_FIELD.match(line)) is not None
+    ]
+    if require_receipt_call and len(launch_calls) != 1:
+        errors.append(
+            "pre-admission blocked Verification moment requires exactly one "
+            "Receipt-producing launch call field"
+        )
+    elif require_receipt_call and not launch_calls[0].strip():
+        errors.append(
+            "pre-admission blocked Verification moment launch call is blank"
         )
     return errors
 
@@ -7074,7 +7105,11 @@ def _pre_admission_findings_errors(text: str) -> list[str]:
 
 
 def pre_admission_blocked_report_errors(
-    text: str, *, require_missing_coordinate: bool = True
+    text: str,
+    *,
+    require_missing_coordinate: bool = True,
+    require_receipt_call: bool = True,
+    expected_card_outcome: str = "not checked",
 ) -> list[str]:
     """The only truthful report form when direct admission facts are unavailable."""
     errors: list[str] = []
@@ -7122,7 +7157,9 @@ def pre_admission_blocked_report_errors(
         errors.append("pre-admission blocked report has no exact full Commit")
     errors.extend(
         _pre_admission_moment_errors(
-            document, require_missing_coordinate=require_missing_coordinate
+            document,
+            require_missing_coordinate=require_missing_coordinate,
+            require_receipt_call=require_receipt_call,
         )
     )
 
@@ -7135,9 +7172,10 @@ def pre_admission_blocked_report_errors(
         errors.append("pre-admission blocked Card verification table is malformed")
     elif not card_table.rows:
         errors.append("pre-admission blocked Card verification table is empty")
-    elif any(row[1] != "blocked" for row in card_table.rows):
+    elif any(row[1] != expected_card_outcome for row in card_table.rows):
         errors.append(
-            "pre-admission blocked Card verification outcomes are not all blocked"
+            "pre-admission blocked Card verification outcomes are not all "
+            f"`{expected_card_outcome}`"
         )
     else:
         blocked_cards = tuple(row[0] for row in card_table.rows)
@@ -7201,12 +7239,19 @@ def pre_admission_blocked_report_errors(
 
 
 def verification_admission_report_errors(
-    text: str, *, require_missing_coordinate: bool = True
+    text: str,
+    *,
+    require_missing_coordinate: bool = True,
+    require_receipt_call: bool = True,
+    expected_card_outcome: str = "not checked",
 ) -> list[str]:
     """Strict direct admission unless the report explicitly selects the blocked form."""
     if PRE_ADMISSION_BLOCKED_MARKER in text:
         return pre_admission_blocked_report_errors(
-            text, require_missing_coordinate=require_missing_coordinate
+            text,
+            require_missing_coordinate=require_missing_coordinate,
+            require_receipt_call=require_receipt_call,
+            expected_card_outcome=expected_card_outcome,
         )
     return direct_protected_admission_report_errors(text)
 
@@ -7278,7 +7323,10 @@ def pre_admission_coordinate_report_errors(
         frozenset(item[0] for item in corpus[1]) if corpus is not None else frozenset()
     )
     return verification_admission_report_errors(
-        text, require_missing_coordinate=record not in legacy
+        text,
+        require_missing_coordinate=record not in legacy,
+        require_receipt_call=record not in legacy,
+        expected_card_outcome="blocked" if record in legacy else "not checked",
     )
 
 
@@ -7973,7 +8021,8 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
         head: str | None = None,
         marker: str = PRE_ADMISSION_BLOCKED_MARKER_FIELD,
         missing_coordinate: str | None = "`accepted_model`",
-        outcomes: tuple[str, ...] = ("blocked", "blocked"),
+        receipt_call: str | None = "`python3 tools/protected_runtime_record.py --preflight`",
+        outcomes: tuple[str, ...] = ("not checked", "not checked"),
         handoff_state: str = "`blocked`",
         probe_rows: str = "",
         sample_rows: tuple[tuple[str, ...], ...] | None = None,
@@ -8000,6 +8049,11 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                 *(
                     (f"- **Missing admission coordinate:** {missing_coordinate}",)
                     if missing_coordinate is not None
+                    else ()
+                ),
+                *(
+                    (f"- **Receipt-producing launch call:** {receipt_call}",)
+                    if receipt_call is not None
                     else ()
                 ),
                 f"- **Protected admission:** {marker}",
@@ -8047,7 +8101,7 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             "without the exact marker, every report must return to the direct-record path",
         )
 
-    def test_missing_coordinate_is_required_and_bound_to_the_direct_contract(
+    def test_missing_coordinate_and_launch_call_are_required_and_bound_to_the_direct_contract(
         self,
     ) -> None:
         missing = pre_admission_blocked_report_errors(
@@ -8058,6 +8112,12 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
                 "requires exactly one Missing admission coordinate field" in error
                 for error in missing
             )
+        )
+        missing_call = pre_admission_blocked_report_errors(
+            self.report(receipt_call=None)
+        )
+        self.assertTrue(
+            any("requires exactly one Receipt-producing launch call" in error for error in missing_call)
         )
         unknown = pre_admission_blocked_report_errors(
             self.report(missing_coordinate="`not_a_direct_key`")
@@ -8215,8 +8275,13 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             ),
             (
                 "nonblocked card",
-                self.report(outcomes=("blocked", "verified")),
-                "outcomes are not all blocked",
+                self.report(outcomes=("not checked", "verified")),
+                "outcomes are not all `not checked`",
+            ),
+            (
+                "ordinary blocked card",
+                self.report(outcomes=("blocked", "not checked")),
+                "outcomes are not all `not checked`",
             ),
             (
                 "semantic card evidence",

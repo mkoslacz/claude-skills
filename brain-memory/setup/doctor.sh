@@ -29,7 +29,7 @@ historyczne i nigdy nie są walidowane. --since zawęża okno walidacji do
 max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
 
 Aby sprawdzić inny vault (np. fixture w testach), przygotuj osobny katalog domowy
-z .config/brain-memory/config.json i wskaż go przez --target-home albo
+z .config/plumbrule/config.json i wskaż go przez --target-home albo
 BRAIN_MEMORY_TARGET_HOME. Nie modyfikuj w tym celu konfiguracji użytkownika.
 EOF
 }
@@ -54,25 +54,44 @@ fail() { printf 'FAIL %s\n' "$*"; ok=false; }
 command -v jq >/dev/null 2>&1 || { fail "brak jq"; exit 1; }
 
 CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
-CONFIG="$CONFIG_BASE/brain-memory/config.json"
+CONFIG="$CONFIG_BASE/plumbrule/config.json"
+LEGACY_CONFIG="$CONFIG_BASE/brain-memory/config.json"
+PROFILE_CONFIG=false
 if [ ! -f "$CONFIG" ]; then
-  fail "brak $CONFIG"
-  exit 1
+  if [ ! -f "$LEGACY_CONFIG" ]; then
+    fail "brak $CONFIG (wymagana namespaced konfiguracja brain_memory)"
+    exit 1
+  fi
+  if [ "$CHECK_SESSION_QUALITY" != true ]; then
+    fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
+  fi
+  CONFIG="$LEGACY_CONFIG"
 fi
 
-if ! jq -e '
-  .schema_version == 1 and
-  (.vault_root | type == "string" and length > 0) and
-  (.installed_agents | type == "array") and
-  all(.installed_agents[]; . == "codex" or . == "claude")
-' "$CONFIG" >/dev/null 2>&1; then
-  fail "niepoprawna konfiguracja $CONFIG"
-  exit 1
+if [ "$CONFIG" = "$CONFIG_BASE/plumbrule/config.json" ]; then
+  python3 "$SETUP_DIR/profile.py" resolve --config "$CONFIG" >/dev/null || {
+    fail "niepoprawny profil w $CONFIG"
+    exit 1
+  }
+  PROFILE_CONFIG=true
+  VAULT="$(jq -r '.brain_memory.vault_root' "$CONFIG")"
+else
+  if ! jq -e '
+    .schema_version == 1 and
+    (.vault_root | type == "string" and length > 0) and
+    (.installed_agents | type == "array") and
+    all(.installed_agents[]; . == "codex" or . == "claude")
+  ' "$CONFIG" >/dev/null 2>&1; then
+    fail "niepoprawna konfiguracja $CONFIG"
+    exit 1
+  fi
+  VAULT="$(jq -r '.vault_root' "$CONFIG")"
 fi
 
-VAULT="$(jq -r '.vault_root' "$CONFIG")"
-MCP_CONFIGURED="$(jq -r 'if .mcp_configured == true then "true" elif .mcp_configured == false then "false" else "unknown" end' "$CONFIG")"
-has_agent() { jq -e --arg agent "$1" '(.installed_agents | index($agent)) != null' "$CONFIG" >/dev/null; }
+MCP_CONFIGURED="$(jq -r 'if .mcp_configured == true then "true" elif .mcp_configured == false then "false" elif .brain_memory != null then "true" else "unknown" end' "$CONFIG")"
+has_agent() {
+  jq -e --arg agent "$1" '((.installed_agents // []) | index($agent)) != null' "$CONFIG" >/dev/null
+}
 
 [ -f "$VAULT/AI/__manifest.md" ] && pass "vault: $VAULT" || fail "brak AI/__manifest.md w $VAULT"
 [ -f "$VAULT/AI/Sessions/__manifest.md" ] && pass "szablon sesji" || fail "brak AI/Sessions/__manifest.md"
@@ -342,15 +361,7 @@ check_session_quality() {
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality
 
 check_codex_mcp() {
-  local bin output
-  if [ "$TARGET_HOME" != "$HOME" ]; then
-    warn "MCP Codexa: niezweryfikowany dla --target-home (CLI odczytałby prawdziwy katalog domowy)"
-    return
-  fi
-  bin="$(codex_binary)"
-  [ -n "$bin" ] || { fail "MCP Codexa: brak binarki Codexa"; return; }
-  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
-  if codex_mcp_output_is_expected "$output"; then
+  if [ "$PROFILE_CONFIG" = true ] && codex_mcp_config_is_expected "$CONFIG" "$TARGET_HOME/.codex/config.toml"; then
     pass "MCP Codexa: konfiguracja"
   else
     fail "MCP Codexa: brak albo inna konfiguracja $MCP_NAME"
@@ -363,7 +374,7 @@ check_claude_mcp() {
     fail "MCP Claude'a: brak $file"
     return
   fi
-  if claude_mcp_config_is_expected "$file"; then
+  if [ "$PROFILE_CONFIG" = true ] && claude_mcp_config_is_expected "$CONFIG" "$file"; then
     pass "MCP Claude'a: konfiguracja"
   else
     fail "MCP Claude'a: brak albo inna konfiguracja $MCP_NAME"
@@ -384,12 +395,21 @@ check_network() {
     warn "MCP: network-unverified (brak zadeklarowanej konfiguracji MCP)"
     return
   fi
-  if ! command -v ssh-keygen >/dev/null 2>&1 || ! ssh-keygen -F "$MCP_HOST" >/dev/null 2>&1; then
-    warn "MCP: host-key-unverified — najpierw porównaj odcisk klucza hosta poza tym skryptem i dodaj zaufany wpis dla $MCP_HOST"
+  if [ "$PROFILE_CONFIG" = true ] && [ "$(jq -r '.brain_memory.profile' "$CONFIG")" = local_stdio ]; then
+    warn "MCP: local stdio (sieć/SSH nie są używane)"
+    return
+  fi
+  local host="$MCP_HOST" user="$MCP_USER"
+  if [ "$PROFILE_CONFIG" = true ]; then
+    host="$(jq -r '.brain_memory.remote_ssh.host' "$CONFIG")"
+    user="$(jq -r '.brain_memory.remote_ssh.user' "$CONFIG")"
+  fi
+  if ! command -v ssh-keygen >/dev/null 2>&1 || ! ssh-keygen -F "$host" >/dev/null 2>&1; then
+    warn "MCP: host-key-unverified — najpierw porównaj odcisk klucza hosta poza tym skryptem i dodaj zaufany wpis dla $host"
     return
   fi
   if [ "$CHECK_NETWORK" = true ]; then
-    if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$MCP_USER@$MCP_HOST" true >/dev/null 2>&1; then
+    if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$user@$host" true >/dev/null 2>&1; then
       pass "MCP: Tailscale/SSH do OpenClaw"
     else
       warn "MCP: network-unverified (DNS, Tailscale, SSH lub bot nie odpowiada)"

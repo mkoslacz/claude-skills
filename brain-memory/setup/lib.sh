@@ -11,12 +11,16 @@
 # script that cannot read this file stops instead of guessing.
 
 # --- MCP endpoint identity ---------------------------------------------------
-# These constants are for a personal bootstrap on a single machine.
-# Environment-variable overrides are added only when a second deployment appears.
+# The profile resolver is the authority for transport and endpoint shape. The
+# local stdio branch is intentionally explicit; these values never infer it.
+# These
+# values remain only as defaults for an explicitly selected remote profile;
+# neither setup nor doctor infers a profile from them.
 MCP_NAME="openclaw_memory"
 MCP_HOST="macbook-bot-mateusz"
 MCP_USER="botmateusz"
-MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+PROFILE_PY="$SETUP_DIR/profile.py"
 
 # --- local configuration location --------------------------------------------
 # XDG_CONFIG_HOME describes the current user's real home only. A --target-home
@@ -49,38 +53,33 @@ codex_binary() {
   fi
 }
 
-# --- expected MCP configuration ------------------------------------------------
-# The one description of the endpoint setup installs: setup refuses to replace
-# anything that does not match it, and doctor reports exactly the same match.
-
-# $1: captured `codex mcp get` output (stdout and stderr).
-codex_mcp_output_is_expected() {
-  local output="$1"
-  printf '%s' "$output" | grep -Fq 'command: ssh' &&
-    printf '%s' "$output" | grep -Fq 'BatchMode=yes' &&
-    printf '%s' "$output" | grep -Fq 'StrictHostKeyChecking=yes' &&
-    printf '%s' "$output" | grep -Fq 'ConnectTimeout=10' &&
-    printf '%s' "$output" | grep -Fq "$MCP_USER@$MCP_HOST" &&
-    printf '%s' "$output" | grep -Fq "$MCP_REMOTE_COMMAND"
+# --- profile and entry validation -------------------------------------------
+profile_resolve() {
+  python3 "$PROFILE_PY" resolve --config "$1"
 }
 
-# $1: path to the target home's .claude.json.
+profile_render() {
+  python3 "$PROFILE_PY" render --config "$1" --client "$2"
+}
+
+codex_mcp_config_is_expected() {
+  python3 "$PROFILE_PY" validate-file --config "$1" --client codex --file "$2" >/dev/null
+}
+
 claude_mcp_config_is_expected() {
-  local file="$1"
-  [ -f "$file" ] || return 1
-  jq -e --arg host "$MCP_USER@$MCP_HOST" --arg remote "$MCP_REMOTE_COMMAND" '
-    .mcpServers.openclaw_memory? as $m |
-    ($m | type == "object") and
-    $m.type == "stdio" and
-    $m.command == "ssh" and
-    ($m.args == [
-      "-o", "BatchMode=yes",
-      "-o", "StrictHostKeyChecking=yes",
-      "-o", "ConnectTimeout=10",
-      $host,
-      $remote
-    ])
-  ' "$file" >/dev/null 2>&1
+  python3 "$PROFILE_PY" validate-file --config "$1" --client claude --file "$2" >/dev/null
+}
+
+profile_endpoint_command() {
+  profile_render "$1" "$2" | jq -r '.command'
+}
+
+profile_endpoint_args() {
+  profile_render "$1" "$2" | jq -r '.args[]'
+}
+
+profile_endpoint_env() {
+  profile_render "$1" "$2" | jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"'
 }
 
 # --- SessionStart handler files -------------------------------------------------

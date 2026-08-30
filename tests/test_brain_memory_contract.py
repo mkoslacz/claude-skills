@@ -15,6 +15,7 @@ must warn instead of failing.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCTOR = ROOT / "brain-memory" / "setup" / "doctor.sh"
+PROFILE = ROOT / "brain-memory" / "setup" / "profile.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
 CUTOVER = "2026-07-24-1720"
 
@@ -284,6 +286,234 @@ class BrainMemoryContractTests(unittest.TestCase):
         text = DOCTOR.read_text(encoding="utf-8")
         self.assertNotIn('frontmatter_block "$note" | grep', text)
         self.assertIn("block_field_value", text)
+
+
+class BrainMemoryProfileContractTests(unittest.TestCase):
+    """Executable coverage for the two explicit machine-local profiles."""
+
+    SERVER = "/Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+
+    def make_profile(self, profile: str) -> dict[str, object]:
+        common: dict[str, object] = {
+            "schema_version": 1,
+            "vault_root": str((FIXTURES / "setup-vault").resolve()),
+            "profile": profile,
+        }
+        if profile == "local_stdio":
+            common["local_stdio"] = {
+                "command": "/usr/local/bin/python3",
+                "args": [self.SERVER],
+                "env": {
+                    "OPENCLAW_MCP_REMOTE_OPENCLAW": "/usr/local/bin/openclaw",
+                    "OPENCLAW_MCP_DEFAULT_AGENT": "main",
+                    "OPENCLAW_MCP_CANONICAL_AGENT": "main",
+                    "OPENCLAW_MCP_ARTIFACT_CORPORA": "impl-guides,audits",
+                    "OPENCLAW_MCP_TIMEOUT_SEC": "150",
+                },
+                "timeout": 150,
+            }
+        else:
+            common["remote_ssh"] = {
+                "user": "botmateusz",
+                "host": "macbook-bot-mateusz",
+                "options": [
+                    "BatchMode=yes",
+                    "StrictHostKeyChecking=yes",
+                    "ConnectTimeout=10",
+                ],
+                "command": (
+                    "OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw "
+                    "OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 "
+                    + self.SERVER
+                ),
+            }
+        return common
+
+    def run_profile(
+        self, config: dict[str, object], *args: str
+    ) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"brain_memory": config}), encoding="utf-8")
+            return subprocess.run(
+                ["python3", str(PROFILE), *args, "--config", str(path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_local_profile_renders_exact_stdio_without_ssh(self) -> None:
+        result = self.run_profile(
+            self.make_profile("local_stdio"), "render", "--client", "claude"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered["command"], "/usr/local/bin/python3")
+        self.assertEqual(rendered["args"], [self.SERVER])
+        self.assertEqual(rendered["env"]["OPENCLAW_MCP_DEFAULT_AGENT"], "main")
+        self.assertEqual(rendered["env"]["OPENCLAW_MCP_TIMEOUT_SEC"], "150")
+
+    def test_remote_profile_renders_strict_ssh_for_both_clients(self) -> None:
+        for client in ("codex", "claude"):
+            with self.subTest(client=client):
+                result = self.run_profile(
+                    self.make_profile("remote_ssh"), "render", "--client", client
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rendered = json.loads(result.stdout)
+                self.assertEqual(rendered["command"], "ssh")
+                self.assertEqual(
+                    rendered["args"][:6],
+                    [
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "StrictHostKeyChecking=yes",
+                        "-o",
+                        "ConnectTimeout=10",
+                    ],
+                )
+                self.assertEqual(rendered["args"][-2], "botmateusz@macbook-bot-mateusz")
+                self.assertIn("OPENCLAW_MCP_DEFAULT_AGENT=main", rendered["args"][-1])
+
+    def test_profile_rejects_missing_mixed_and_altered_fields(self) -> None:
+        cases = []
+        missing = self.make_profile("local_stdio")
+        del missing["local_stdio"]
+        cases.append(missing)
+        mixed = self.make_profile("local_stdio")
+        mixed["remote_ssh"] = self.make_profile("remote_ssh")["remote_ssh"]
+        cases.append(mixed)
+        altered = self.make_profile("local_stdio")
+        altered["local_stdio"]["timeout"] = 60  # type: ignore[index]
+        cases.append(altered)
+        for config in cases:
+            with self.subTest(config=config):
+                result = self.run_profile(config, "resolve")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Błąd profilu:", result.stderr)
+
+    def test_local_doctor_does_not_invoke_ssh_and_legacy_changes_are_ignored(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config_dir = home / ".config" / "plumbrule"
+            config_dir.mkdir(parents=True)
+            config = {
+                "skills_root": str(ROOT),
+                "unrelated": {"keep": True},
+                "installed_agents": [],
+                "mcp_configured": True,
+                "brain_memory": self.make_profile("local_stdio"),
+            }
+            (config_dir / "config.json").write_text(
+                json.dumps(config), encoding="utf-8"
+            )
+            legacy = home / ".config" / "brain-memory"
+            legacy.mkdir()
+            (legacy / "config.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": "/tmp/changed-legacy",
+                        "installed_agents": [],
+                        "mcp_configured": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ssh_log = home / "ssh-called"
+            ssh = home / "ssh"
+            ssh.write_text(f"#!/bin/sh\ntouch '{ssh_log}'\nexit 1\n", encoding="utf-8")
+            ssh.chmod(0o700)
+            env = dict(os.environ)
+            env["PATH"] = f"{home}:{env.get('PATH', '')}"
+            result = subprocess.run(
+                ["bash", str(DOCTOR), "--target-home", str(home)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("local stdio", result.stdout)
+            self.assertFalse(ssh_log.exists(), "local_stdio must never invoke SSH")
+            resolved = json.loads(
+                (config_dir / "config.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                resolved["brain_memory"]["vault_root"],
+                str((FIXTURES / "setup-vault").resolve()),
+            )
+            self.assertEqual(resolved["skills_root"], str(ROOT))
+            self.assertEqual(resolved["unrelated"], {"keep": True})
+
+    def test_setup_merges_only_namespace_and_dry_run_isolated_home(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home = base / "home"
+            home.mkdir()
+            (home / ".config" / "plumbrule").mkdir(parents=True)
+            (home / ".config" / "plumbrule" / "config.json").write_text(
+                json.dumps({"skills_root": str(ROOT), "unrelated": {"keep": 1}}),
+                encoding="utf-8",
+            )
+            bin_dir = base / "bin"
+            bin_dir.mkdir()
+            claude = bin_dir / "claude"
+            claude.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            claude.chmod(0o700)
+            env = dict(os.environ)
+            env["HOME"] = str(base / "decoy")
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env.pop("XDG_CONFIG_HOME", None)
+            server = "/Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+            command = [
+                "bash",
+                str(ROOT / "brain-memory/setup/setup.sh"),
+                "--vault",
+                str((FIXTURES / "setup-vault").resolve()),
+                "--agents",
+                "claude",
+                "--profile",
+                "local_stdio",
+                "--local-server",
+                server,
+                "--skip-mcp",
+                "--target-home",
+                str(home),
+                "--apply",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            shared = json.loads((home / ".config/plumbrule/config.json").read_text())
+            self.assertEqual(shared["skills_root"], str(ROOT))
+            self.assertEqual(shared["unrelated"], {"keep": 1})
+            self.assertEqual(shared["brain_memory"]["profile"], "local_stdio")
+
+            legacy = home / ".config/brain-memory/config.json"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text(
+                json.dumps({"vault_root": "/tmp/legacy"}), encoding="utf-8"
+            )
+            self.assertEqual(
+                json.loads((home / ".config/plumbrule/config.json").read_text())[
+                    "brain_memory"
+                ]["vault_root"],
+                str((FIXTURES / "setup-vault").resolve()),
+            )
+
+            dry_home = base / "dry-home"
+            dry_home.mkdir()
+            dry = subprocess.run(
+                [*command[:-1], "--dry-run", "--target-home", str(dry_home)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(list(dry_home.rglob("*")), [])
 
 
 if __name__ == "__main__":

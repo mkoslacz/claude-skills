@@ -192,7 +192,11 @@ For each candidate memory, ask: **Would this be useful if the user started a bra
 
 Project memory and global memory are Claude's own. The **shared brain memory** is a vault the user also reaches from other tools (Codex, an assistant bot), so it is the only layer where a durable result becomes visible outside this client.
 
-**Detection — skip this phase silently when it does not apply.** Read `~/.config/brain-memory/config.json`. No file, no `vault_root`, or the path does not exist → this machine has no shared memory configured; say nothing and move on. Never guess a vault path and never copy one from another host.
+**Detection — skip this phase silently when it does not apply.** Read
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` and its
+`brain_memory.vault_root`. No shared namespace or no existing path → this machine has no shared
+memory configured; say nothing and move on. Never guess a vault path or profile and never copy one
+from another host.
 
 **A note is always written.** Once detection above finds a configured vault, this phase ends with exactly one new session note. There is no "nothing durable" exit, and judging a session unworthy of one is not a decision this skill offers. What varies is the note's **content**, never its existence: a session of routine edits gets a short note that says so and routes nothing, and that record earns its place, because the next session cannot otherwise distinguish *nothing happened here* from *nobody wrote it down*. The applicability judgment this replaced was the failure mode — it made the note the first thing to skip under time pressure, exactly when the context was least recoverable. The only skip remains the one above: no configured vault, no destination.
 

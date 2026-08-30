@@ -83,7 +83,7 @@ Skills should reference this section instead of repeating ad-hoc "Factor in..." 
 
 ### The shared vault — one bounded read
 
-A second store exists: the Obsidian vault `brain-memory` owns. Resolve it the way that skill does — `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json` → `vault_root` — never from a username, an old session, or another host. **No config file, no `vault_root`, or no such directory → skip silently.** Independent of step 1: a machine can have either store, both, or neither.
+A second store exists: the Obsidian vault `brain-memory` owns. Resolve it the way that skill does — `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` → `brain_memory.vault_root` — never from a username, an old session, an endpoint response, or another host. **No shared namespace, no `vault_root`, or no such directory → skip silently.** Independent of step 1: a machine can have either store, both, or neither.
 
 **The bound is one file — `<vault_root>/AI/Working-Agreement.md`, up to 40,000 B** (33,144 B measured 2026-08-19). It holds the operating rules that shape the work; apply it as `feedback` above. Over the bound, read its headings only and say so. Everything else — `AI/Owner-Profile.md`, `AI/Current-State.md`, `AI/Sessions/` (2,079,313 B in 339 notes, 2026-08-19) — stays off this path and belongs to `brain-memory` on request.
 

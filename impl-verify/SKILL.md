@@ -42,6 +42,11 @@ bias; an active Review Cycle `run` refuses it because independence is required.
 Before reading implementation meaning, report `references/runtime-execution.md` →
 `## Protected independent admission`; any missing fact is `BLOCKED`.
 
+The protected admission is an executable producer-to-consumer transition: run
+`python3 tools/protected_runtime_record.py`'s code-owned preflight against the current runtime
+inventory before launching the fresh verifier, then consume the exact canonical bytes emitted by
+the selected Claude or Codex native-record adapter. Do not reconstruct or paste a direct receipt.
+
 ## MUTATION-PROBE WORKSPACE
 
 Use the sole generic managed-probe CLI. Resolve `<resolved-toolkit>` from the real active installed
@@ -280,14 +285,18 @@ Quick check of new code specifically:
 ## PRE-ADMISSION BLOCKED FORM
 
 Use exactly one `Missing admission coordinate` field naming a non-blank top-level direct-record or
-`direct_launch_receipt` key, followed by the sole `pre-admission-blocked-v1` field in
+`direct_launch_receipt` key, then exactly one `Receipt-producing launch call` field bound to the
+selected preflight route, followed by the sole `pre-admission-blocked-v1` field in
 `## Verification moment`; no direct section/JSON. Only Card verification, Probe results,
 Falsifiability samples, and Handoff follow: Card Evidence is `Admission facts unavailable.`,
-Outcomes/State are `blocked`, Probe has no rows, samples canonical. No other heading/prose, semantic
-verdict/finding, or `IV-nn`. See `references/runtime-execution.md`.
+Card Outcome is `not checked`, Handoff State is `blocked`, Probe has no rows, samples canonical.
+No other heading/prose, semantic verdict/finding, or `IV-nn`. See
+`references/runtime-execution.md`. Ordinary `blocked` remains an IV-required downgrade; the
+pre-admission `not checked` row is the only non-closing abstention.
 
 ```text
 - **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`
+- **Receipt-producing launch call:** `{exact selected preflight launch call}`
 - **Protected admission:** `pre-admission-blocked-v1`
 ```
 

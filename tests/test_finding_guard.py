@@ -6114,10 +6114,13 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
     def test_treats_not_checked_as_an_abstention_not_a_downgrade(self) -> None:
-        """`not checked` contradicts nothing, so it needs no `IV-nn` row.
+        """Canonical pre-admission `not checked` contradicts nothing.
 
         Requiring one would force an honest partial-coverage report to invent a
-        regression it did not observe.
+        regression it did not observe.  The paired `blocked` test above remains
+        intentionally red without an IV row: only the pre-admission Card outcome
+        is `not checked`; Handoff State being `blocked` must not broaden this
+        exception to ordinary semantic failures.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

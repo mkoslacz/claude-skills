@@ -94,6 +94,12 @@ Before reading implementation meaning, recompute and report
 freshness, checkout, terminal-writer, no-history, authority, or rung evidence is `BLOCKED`; only an
 observable unavailable after admission may be `not read`.
 
+Admission is code-owned: invoke `tools/protected_runtime_record.py`'s preflight before the fresh
+session launch and consume the exact native Claude/Codex record it emits. A direct receipt copied
+from an earlier report or reconstructed in Markdown is not evidence. If preflight cannot prove a
+coordinate, stop before launch with the canonical blocked handoff; its Card outcome is `not checked`
+and does not alter prior closure, while an ordinary `blocked` outcome retains IV-required semantics.
+
 ## Procedure
 
 ### Step 1 — build the measurable set

@@ -2,9 +2,13 @@
 # brain-memory-managed: v3
 # Claude SessionStart hook. Keeps the prompt short outside the vault itself.
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule"
 CONFIG_FILE="$CONFIG_DIR/config.json"
-VAULT="$(jq -er '.vault_root | strings | select(length > 0)' "$CONFIG_FILE" 2>/dev/null)" || exit 0
+if [ -f "$CONFIG_FILE" ]; then
+  VAULT="$(jq -er '.brain_memory.vault_root | strings | select(length > 0)' "$CONFIG_FILE" 2>/dev/null)" || exit 0
+else
+  VAULT="$(jq -er '.vault_root | strings | select(length > 0)' "${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/config.json" 2>/dev/null)" || exit 0
+fi
 [ -d "$VAULT/AI" ] || exit 0
 
 INPUT=""

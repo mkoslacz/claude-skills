@@ -2,19 +2,21 @@
 
 Ten katalog podłącza lokalnie zsynchronizowany vault Obsidiana do **Codexa i Claude Code** na jednej maszynie. Jest przeznaczony dla macOS/Linux (`bash`, `jq`, katalogi `~/.codex` i `~/.claude`). Nie kopiuje vaultu, nie tworzy jego drugiej wersji i nigdy nie zakłada ścieżki z innego hosta.
 
-Jedynym parametrem zależnym od maszyny jest absolutne `--vault`. Po instalacji oba klienckie mechanizmy czytają tę wartość z lokalnego pliku konfiguracyjnego, a nie z kodu skilla.
+Położenie vaultu i transport MCP są jawne, lokalne dla maszyny i zapisane w namespaced
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json`. Nie są wyprowadzane z hosta, użytkownika ani
+tego, który endpoint odpowiada.
 
 ## Co jest instalowane
 
 1. Sam skill `brain-memory` jako symlink w `~/.codex/skills/` i `~/.claude/skills/` — robi to instalator z korzenia repozytorium.
-2. Lokalne metadane bootstrapu: `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json` (uprawnienia `0600`) z `vault_root`, zakresem klientów i stanem konfiguracji MCP. Nie ma tam sekretów ani kluczy.
+2. Namespaced metadane bootstrapu: `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` (uprawnienia `0600`) z `brain_memory.vault_root`, profilem transportu i stanem klientów. Istniejące klucze, w tym `skills_root`, są zachowane. Nie ma tam sekretów ani kluczy.
 3. Dwa globalne wskaźniki:
    - `~/.codex/AGENTS.md`;
    - `~/.claude/CLAUDE.md`.
 4. Tylko hooki startowe:
    - Codex `SessionStart`, który podaje krótki kontekst, lokalną ścieżkę i regułę „destyluj → zrutuj → zapisz";
    - Claude Code `SessionStart`, który robi to samo.
-5. Opcjonalnie per-klient MCP `openclaw_memory` przez SSH/Tailscale do indeksu OpenClaw.
+5. Opcjonalnie per-klient MCP `openclaw_memory`: local stdio na hoście OpenClaw albo strict SSH/Tailscale na drugiej maszynie.
 
 Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu w notatce.
 
@@ -53,33 +55,40 @@ cd brain-memory/setup
 Następnie uruchom wyłącznie plan konfiguracji:
 
 ```bash
-./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --dry-run
+./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --profile local_stdio --local-server "/absolutna/sciezka/do/ssh_memory_server.py" --dry-run
 ```
 
 `--dry-run` jest domyślny i niczego nie zapisuje. Sprawdź, że plan wskazuje właściwy vault, lokalny plik konfiguracji, oba hooki/wskaźniki oraz kopie zapasowe konkretnego pliku przed jego zmianą.
 
-Jeżeli MCP nie jest jeszcze gotowy (brak zweryfikowanego klucza hosta, VPN/Tailscale niedostępny albo istnieje konflikt nazwy), wykonaj najpierw lokalną część:
+Jeżeli profil lub MCP nie jest jeszcze gotowy, wykonaj najpierw lokalną część bez transportu:
 
 ```bash
 ./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --dry-run --skip-mcp
 ./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --apply --skip-mcp
 ```
 
-Gdy plan bez `--skip-mcp` jest poprawny i endpoint został niezależnie zweryfikowany, wykonaj pełny zapis:
+Na drugiej maszynie wybierz jawnie profil SSH i podaj endpoint:
 
 ```bash
-./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --apply
+./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --profile remote_ssh --remote-server "/absolutna/sciezka/do/ssh_memory_server.py" --apply
 ```
 
-Ponowne uruchomienie zachowuje cudze wpisy i aktualizuje tylko własny, oznaczony wpis. `--target-home` istnieje wyłącznie do testów/migracji plików; z innym katalogiem domowym wymaga `--skip-mcp`, ponieważ CLI obu klientów zapisują MCP tylko dla rzeczywistego użytkownika procesu.
+Ponowne uruchomienie zachowuje cudze wpisy i aktualizuje tylko `brain_memory` oraz własne hooki.
+Legacy `.config/brain-memory/config.json` nie wybiera transportu; po migracji może pozostać jako
+fakty historyczne, ale jego zmiana nie wpływa na rozwiązywanie. `--target-home` jest bezpiecznym
+trybem fixture/migracji i z innym katalogiem domowym wymaga `--skip-mcp`.
 
 ## MCP i zaufanie do SSH
 
-Bootstrap dodaje `openclaw_memory` wyłącznie przez oficjalne CLI klientów i akceptuje istniejący wpis tylko wtedy, gdy dokładnie odpowiada bezpiecznej konfiguracji (`BatchMode=yes`, `StrictHostKeyChecking=yes`, limit połączenia, właściwy host i zdalna komenda). Nie zastępuje wpisu o tej samej nazwie.
+Bootstrap dodaje `openclaw_memory` wyłącznie przez oficjalne CLI klientów i akceptuje istniejący
+wpis tylko wtedy, gdy dokładnie odpowiada wybranemu profilowi. Local stdio nigdy nie wywołuje SSH.
+Remote zachowuje `BatchMode=yes`, `StrictHostKeyChecking=yes` i `ConnectTimeout=10`. Nie zastępuje
+wpisu o tej samej nazwie.
 
 Przed użyciem MCP trzeba osobnym, zaufanym kanałem poznać i porównać odcisk klucza SSH hosta `macbook-bot-mateusz`. Dopiero zgodny, zweryfikowany wpis może trafić do `~/.ssh/known_hosts`. Sam wynik `ssh-keyscan` nie jest dowodem tożsamości — służy wyłącznie do porównania z odciskiem dostarczonym niezależnie. Bootstrap nigdy nie używa `StrictHostKeyChecking=accept-new` i nie dodaje klucza w ciemno.
 
-Brak odpowiedzi DNS/Tailscale/SSH nie unieważnia lokalnej pamięci. To osobny stan `network-unverified`; lokalny odczyt zsynchronizowanego vaultu nadal działa. Po przygotowaniu endpointu ponów ten sam `setup.sh ... --apply` **bez** `--skip-mcp`.
+Brak odpowiedzi DNS/Tailscale/SSH nie unieważnia lokalnej pamięci. To osobny stan
+`network-unverified`; profil local stdio w ogóle nie wykonuje testu SSH.
 
 ## Weryfikacja
 
@@ -96,7 +105,7 @@ Po instalacji uruchom tylko do odczytu:
 | Warstwa | Znaczenie |
 |---|---|
 | Lokalna instalacja | config, vault, wskaźniki oraz własne hooki są faktycznie obecne |
-| Konfiguracja MCP | wpis istnieje per klient i ma oczekiwane bezpieczne argumenty; `--skip-mcp` jest pokazany jawnie |
+| Konfiguracja MCP | wpis istnieje per klient i dokładnie odpowiada wybranemu profilowi; `--skip-mcp` jest pokazany jawnie |
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
 | Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
@@ -111,7 +120,7 @@ odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
   walidacji, a nie blokadą — vault może wyprzedzać repozytorium.
 
 Aby sprawdzić inny vault niż skonfigurowany (np. fixture w `tests/fixtures/brain-memory/`),
-przygotuj osobny katalog domowy z własnym `.config/brain-memory/config.json` i wskaż go
+przygotuj osobny katalog domowy z własnym `.config/plumbrule/config.json` i wskaż go
 przez `--target-home` albo `BRAIN_MEMORY_TARGET_HOME`. Nigdy nie podmieniaj w tym celu
 konfiguracji użytkownika ani nie ruszaj prawdziwego vaultu.
 

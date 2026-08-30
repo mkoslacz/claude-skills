@@ -5,7 +5,7 @@ Wklej tekst poniżej jako pierwszą wiadomość w Codexie uruchomionym w katalog
 ```text
 Skonfiguruj lokalnie wspólną pamięć AI dla Codexa i Claude Code z bieżącego repozytorium. Ta maszyna ma zsynchronizowany vault Obsidiana, ale jego lokalna ścieżka może być inna niż na pozostałych hostach.
 
-Użyj dokładnie tej wartości:
+Użyj dokładnie tej wartości jako `vault_root` w jawnie wybranym profilu `remote_ssh`:
 VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"
 
 Cel: Codex i Claude Code mają korzystać z `$VAULT/AI/` jako wspólnej pamięci operacyjnej. Nie kopiuj danych z vaultu, nie twórz drugiego vaultu, nie zakładaj dostępności MCP i nie zgaduj ścieżek.
@@ -18,7 +18,9 @@ Wykonaj kolejno:
    - sprawdź, że wybrana ścieżka vaultu jest absolutna oraz że ma `AI/__manifest.md` i `AI/Sessions/__manifest.md`;
    - przeczytaj `README.md` z bieżącego katalogu oraz `../SKILL.md`;
    - sprawdź obecność lokalnych binarek Codexa i Claude Code;
-   - sprawdź, czy w systemie jest `jq`.
+   - sprawdź, czy w systemie jest `jq`;
+   - sprawdź, czy `${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule/config.json` ma namespaced
+     `brain_memory`, albo przygotuj jawny profil `remote_ssh`.
 
 2. Zainstaluj skill dla obu klientów z korzenia repozytorium, nie zastępując cudzych symlinków:
    `cd ../.. && ./install.sh`
@@ -38,13 +40,13 @@ Wykonaj kolejno:
    `VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"; ./setup.sh --vault "$VAULT" --agents codex,claude --dry-run --skip-mcp`
 
    Gdy klucz hosta jest niezależnie zweryfikowany i nie ma konfliktu istniejącego `openclaw_memory`:
-   `VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"; ./setup.sh --vault "$VAULT" --agents codex,claude --dry-run`
+   `VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"; ./setup.sh --vault "$VAULT" --agents codex,claude --profile remote_ssh --remote-server "/ABSOLUTNA/SCIEZKA/ssh_memory_server.py" --dry-run`
 
-   Przeczytaj wynik przed zapisem. Plan musi wskazać lokalny config `${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/config.json`, własne hooki/wskaźniki obu klientów, ewentualne kopie zapasowe i stan MCP. Jeśli próbuje nadpisać cały cudzy `hooks.json`, `settings.json`, `AGENTS.md`, `CLAUDE.md` albo wpis MCP o innej konfiguracji, zatrzymaj się i zgłoś problem.
+   Przeczytaj wynik przed zapisem. Plan musi wskazać namespaced config `${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule/config.json`, własne hooki/wskaźniki obu klientów, ewentualne kopie zapasowe i stan MCP. Jeśli próbuje nadpisać cały cudzy `hooks.json`, `settings.json`, `AGENTS.md`, `CLAUDE.md` albo wpis MCP o innej konfiguracji, zatrzymaj się i zgłoś problem.
 
 5. Dopiero po pomyślnej kontroli uruchom odpowiedni wariant z `--apply`:
    - bez gotowego MCP: `VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"; ./setup.sh --vault "$VAULT" --agents codex,claude --apply --skip-mcp`;
-   - po niezależnej weryfikacji klucza hosta i endpointu: `VAULT="/TU/WSTAW/ABSOLUTNA/SCIEZKE/DO/brain"; ./setup.sh --vault "$VAULT" --agents codex,claude --apply`.
+   - po niezależnej weryfikacji klucza hosta i endpointu: powtórz plan z profilem `remote_ssh` i dodaj `--apply`.
 
    Nie używaj nieudokumentowanych flag ani obejść bezpieczeństwa. `--skip-mcp` oznacza poprawną lokalną instalację bez wyszukiwania semantycznego; po późniejszej weryfikacji endpointu uruchom setup ponownie bez tej flagi.
 
@@ -68,7 +70,7 @@ W raporcie końcowym podaj oddzielnie: zainstalowane linki do skilla, lokalnie p
 
 ## Kryterium poprawnego wyniku
 
-- `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json` wskazuje właściwy lokalny vault;
+- `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` ma `brain_memory.vault_root` właściwego lokalnego vaultu i jawny profil;
 - oba klienty mają skill i nieinwazyjnie dodane własne wskaźniki oraz hooki startowe;
 - żaden cudzy hook, plik ustawień ani obcy symlink nie został nadpisany;
 - hook Codexa jest ręcznie zaufany albo wyraźnie oczekuje na ten krok;

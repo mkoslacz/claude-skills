@@ -15,6 +15,11 @@ APPLY=false
 SKIP_MCP=false
 VAULT=""
 AGENTS="codex,claude"
+PROFILE=""
+LOCAL_SERVER="${BRAIN_MEMORY_LOCAL_SERVER:-}"
+REMOTE_SERVER="${BRAIN_MEMORY_REMOTE_SERVER:-}"
+REMOTE_PROFILE_HOST="${BRAIN_MEMORY_REMOTE_HOST:-$MCP_HOST}"
+REMOTE_PROFILE_USER="${BRAIN_MEMORY_REMOTE_USER:-$MCP_USER}"
 TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 STAMP="$(date '+%Y%m%d-%H%M%S')"
 
@@ -28,6 +33,9 @@ Opcje:
   --dry-run               Pokaż plan bez zapisu (domyślnie)
   --apply                 Wykonaj zmiany; bez tej flagi tylko plan
   --skip-mcp              Nie konfiguruj MCP openclaw_memory
+  --profile NAME          Jawnie wybierz local_stdio albo remote_ssh
+  --local-server PATH     Absolutny ssh_memory_server.py dla local_stdio
+  --remote-server PATH    Absolutny ssh_memory_server.py dla remote_ssh
   --target-home PATH      Katalog domowy celu (do testów/migracji; domyślnie bieżący $HOME)
   -h, --help              Pomoc
 
@@ -54,6 +62,11 @@ while [ "$#" -gt 0 ]; do
     --dry-run) APPLY=false; shift ;;
     --apply) APPLY=true; shift ;;
     --skip-mcp) SKIP_MCP=true; shift ;;
+    --profile) PROFILE="${2:-}"; shift 2 ;;
+    --local-server) LOCAL_SERVER="${2:-}"; shift 2 ;;
+    --remote-server) REMOTE_SERVER="${2:-}"; shift 2 ;;
+    --remote-host) REMOTE_PROFILE_HOST="${2:-}"; shift 2 ;;
+    --remote-user) REMOTE_PROFILE_USER="${2:-}"; shift 2 ;;
     --target-home) TARGET_HOME="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "Nieznana opcja: $1" ;;
@@ -93,6 +106,9 @@ MCP_CONFIGURED=true
 CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
 CONFIG_DIR="$CONFIG_BASE/brain-memory"
 CONFIG_FILE="$CONFIG_DIR/config.json"
+PLUMBRULE_DIR="$CONFIG_BASE/plumbrule"
+PLUMBRULE_CONFIG="$PLUMBRULE_DIR/config.json"
+MEMORY_CONFIG_PATH="$CONFIG_FILE"
 CODEX_DIR="$TARGET_HOME/.codex"
 CODEX_HOOK_DIR="$CODEX_DIR/hooks"
 CODEX_HOOK_SCRIPT="$CODEX_HOOK_DIR/brain-memory-codex-session-start.sh"
@@ -107,6 +123,7 @@ CLAUDE_POINTER="$CLAUDE_DIR/CLAUDE.md"
 BACKUPS=()
 TEMP_FILES=()
 TEMP_PATH=""
+PROFILE_ACTIVE=false
 cleanup() {
   local file
   for file in "${TEMP_FILES[@]:-}"; do
@@ -115,6 +132,75 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
+
+profile_namespace() {
+  local source_json="{}" endpoint server profile_tmp
+  if [ -f "$PLUMBRULE_CONFIG" ]; then
+    source_json="$(cat "$PLUMBRULE_CONFIG")" || die "Nie można odczytać $PLUMBRULE_CONFIG."
+    jq -e . "$PLUMBRULE_CONFIG" >/dev/null 2>&1 || die "Niepoprawny JSON w $PLUMBRULE_CONFIG."
+    if jq -e '.brain_memory != null' "$PLUMBRULE_CONFIG" >/dev/null 2>&1; then
+      PROFILE_ACTIVE=true
+      MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
+      python3 "$SETUP_DIR/profile.py" resolve --config "$PLUMBRULE_CONFIG" >/dev/null || die "Niepoprawny profil w $PLUMBRULE_CONFIG."
+      if [ "$(jq -r '.brain_memory.vault_root' "$PLUMBRULE_CONFIG")" != "$VAULT" ]; then
+        if [ "$APPLY" = false ]; then
+          plan "aktualizacja brain_memory.vault_root w $PLUMBRULE_CONFIG"
+        else
+          backup_once "$PLUMBRULE_CONFIG"
+          jq --arg vault "$VAULT" '.brain_memory.vault_root = $vault' "$PLUMBRULE_CONFIG" > "$PLUMBRULE_CONFIG.tmp2"
+          chmod 600 "$PLUMBRULE_CONFIG.tmp2"
+          mv "$PLUMBRULE_CONFIG.tmp2" "$PLUMBRULE_CONFIG"
+          note "Zaktualizowano vault_root w profilu brain-memory"
+        fi
+      fi
+      return
+    fi
+  fi
+  # A legacy-only install can still bootstrap the local vault with --skip-mcp,
+  # but it must never silently choose a transport. A real MCP setup requires
+  # an explicit profile and endpoint.
+  if [ "$SKIP_MCP" = true ] && [ -z "$PROFILE" ] && [ ! -f "$PLUMBRULE_CONFIG" ]; then
+    PROFILE_ACTIVE=false
+    return
+  fi
+  [ "$PROFILE" = local_stdio ] || [ "$PROFILE" = remote_ssh ] ||
+    die "Brak jawnego profilu. Użyj --profile local_stdio albo --profile remote_ssh; transport nie jest zgadywany."
+  if [ "$PROFILE" = local_stdio ]; then
+    server="$LOCAL_SERVER"
+    [ -n "$server" ] || die "Profil local_stdio wymaga --local-server PATH (absolutny ssh_memory_server.py)."
+    case "$server" in /*) ;; *) die "--local-server musi być ścieżką absolutną." ;; esac
+    profile_tmp="$(mktemp)"
+    TEMP_FILES+=("$profile_tmp")
+    jq -n --arg vault "$VAULT" --arg server "$server" \
+      '{brain_memory:{schema_version:1,vault_root:$vault,profile:"local_stdio",local_stdio:{command:"/usr/local/bin/python3",args:[$server],env:{OPENCLAW_MCP_REMOTE_OPENCLAW:"/usr/local/bin/openclaw",OPENCLAW_MCP_DEFAULT_AGENT:"main",OPENCLAW_MCP_CANONICAL_AGENT:"main",OPENCLAW_MCP_ARTIFACT_CORPORA:"impl-guides,audits",OPENCLAW_MCP_TIMEOUT_SEC:"150"},timeout:150}}}' > "$profile_tmp"
+  else
+    server="$REMOTE_SERVER"
+    [ -n "$server" ] || die "Profil remote_ssh wymaga --remote-server PATH (absolutny ssh_memory_server.py)."
+    case "$server" in /*) ;; *) die "--remote-server musi być ścieżką absolutną." ;; esac
+    profile_tmp="$(mktemp)"
+    TEMP_FILES+=("$profile_tmp")
+    jq -n --arg vault "$VAULT" --arg server "$server" --arg host "$REMOTE_PROFILE_HOST" --arg user "$REMOTE_PROFILE_USER" \
+      '{brain_memory:{schema_version:1,vault_root:$vault,profile:"remote_ssh",remote_ssh:{user:$user,host:$host,options:["BatchMode=yes","StrictHostKeyChecking=yes","ConnectTimeout=10"],command:("OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 " + $server)}}}' > "$profile_tmp"
+  fi
+  PROFILE_ACTIVE=true
+  MEMORY_CONFIG_PATH="$PLUMBRULE_CONFIG"
+  python3 "$SETUP_DIR/profile.py" resolve --config "$profile_tmp" >/dev/null || die "Niepoprawny jawnie wybrany profil."
+  source_json="$(jq --slurpfile bm "$profile_tmp" \
+    --argjson agents "$(printf '%s\n' "${REQUESTED_AGENTS[@]}" | jq -R . | jq -s .)" \
+    --argjson mcp "$MCP_CONFIGURED" \
+    '.brain_memory = $bm[0].brain_memory | .installed_agents = $agents | .mcp_configured = $mcp' <<< "$source_json")"
+  if [ "$APPLY" = false ]; then
+    plan "zapis namespaced brain_memory w $PLUMBRULE_CONFIG"
+  else
+    mkdir -p "$PLUMBRULE_DIR"
+    backup_once "$PLUMBRULE_CONFIG"
+    printf '%s\n' "$source_json" > "$PLUMBRULE_CONFIG.tmp2"
+    chmod 600 "$PLUMBRULE_CONFIG.tmp2"
+    mv "$PLUMBRULE_CONFIG.tmp2" "$PLUMBRULE_CONFIG"
+    note "Zapisano profil brain-memory: $PLUMBRULE_CONFIG"
+  fi
+  rm -f -- "$profile_tmp"
+}
 
 temp_near() {
   local directory="$1"
@@ -143,6 +229,7 @@ owned_script_or_absent() {
 }
 
 write_config() {
+  [ "$PROFILE_ACTIVE" = true ] && return
   if [ "$APPLY" = false ]; then
     plan "zapis lokalnej konfiguracji $CONFIG_FILE (600) z vault_root=$VAULT"
     return
@@ -180,7 +267,7 @@ pointer_block() {
 <!-- brain-memory:start -->
 ## Wspólna pamięć operacyjna
 
-Lokalna ścieżka vaultu jest w \`$CONFIG_FILE\` (\`vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
+Lokalna ścieżka vaultu jest w \`$MEMORY_CONFIG_PATH\` (\`brain_memory.vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
 
 Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. **Każdą sesję kończysz dokładnie jedną notatką** według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\` — routowanie bywa puste, notatka nigdy; jedyny wyjątek to brak skonfigurowanego vaultu. Notatka jest zwięzłym mostem między sesjami: nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
 
@@ -346,9 +433,7 @@ merge_claude_settings() {
 }
 
 existing_codex_mcp_is_expected() {
-  local bin="$1" output
-  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
-  codex_mcp_output_is_expected "$output"
+  codex_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$1"
 }
 
 install_codex_mcp() {
@@ -356,8 +441,8 @@ install_codex_mcp() {
   local bin
   bin="${CODEX_BIN:-$(codex_binary)}"
   [ -n "$bin" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
-  if "$bin" mcp get "$MCP_NAME" >/dev/null 2>&1; then
-    existing_codex_mcp_is_expected "$bin" || die "Codex ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
+  if [ -f "$CODEX_DIR/config.toml" ] && grep -Eq '^\[(mcp_servers|mcpServers)\.' "$CODEX_DIR/config.toml"; then
+    existing_codex_mcp_is_expected "$CODEX_DIR/config.toml" || die "Codex ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
     note "MCP Codexa '$MCP_NAME' już jest zgodny."
     return
   fi
@@ -366,10 +451,13 @@ install_codex_mcp() {
     return
   fi
   backup_once "$CODEX_DIR/config.toml"
-  "$bin" mcp add "$MCP_NAME" -- \
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-    "$MCP_USER@$MCP_HOST" "$MCP_REMOTE_COMMAND" || die "Nie udało się dodać MCP Codexa. Przywróć backup konfiguracji wskazany wyżej."
-  existing_codex_mcp_is_expected "$bin" || die "MCP Codexa nie przeszedł walidacji po dodaniu."
+  local command args=() envs=() item env_args=()
+  command="$(profile_endpoint_command "$PLUMBRULE_CONFIG" codex)"
+  mapfile -t args < <(profile_endpoint_args "$PLUMBRULE_CONFIG" codex)
+  mapfile -t envs < <(profile_endpoint_env "$PLUMBRULE_CONFIG" codex)
+  for item in "${envs[@]}"; do env_args+=(--env "$item"); done
+  "$bin" mcp add "$MCP_NAME" "${env_args[@]}" -- "$command" "${args[@]}" || die "Nie udało się dodać MCP Codexa. Przywróć backup konfiguracji wskazany wyżej."
+  existing_codex_mcp_is_expected "$CODEX_DIR/config.toml" || die "MCP Codexa nie przeszedł walidacji po dodaniu."
   note "Dodano MCP Codexa: $MCP_NAME"
 }
 
@@ -378,7 +466,7 @@ install_claude_mcp() {
   command -v claude >/dev/null 2>&1 || die "Nie znaleziono Claude Code."
   local file="$TARGET_HOME/.claude.json"
   if [ -f "$file" ] && jq -e '.mcpServers.openclaw_memory? != null' "$file" >/dev/null 2>&1; then
-    claude_mcp_config_is_expected "$file" || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
+    claude_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$file" || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
     note "MCP Claude'a '$MCP_NAME' już jest zgodny."
     return
   fi
@@ -387,10 +475,13 @@ install_claude_mcp() {
     return
   fi
   backup_once "$file"
-  claude mcp add --scope user "$MCP_NAME" -- \
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-    "$MCP_USER@$MCP_HOST" "$MCP_REMOTE_COMMAND" || die "Nie udało się dodać MCP Claude'a. Przywróć backup konfiguracji wskazany wyżej."
-  claude_mcp_config_is_expected "$file" || die "MCP Claude'a nie przeszedł walidacji po dodaniu."
+  local command args=() envs=() item env_args=()
+  command="$(profile_endpoint_command "$PLUMBRULE_CONFIG" claude)"
+  mapfile -t args < <(profile_endpoint_args "$PLUMBRULE_CONFIG" claude)
+  mapfile -t envs < <(profile_endpoint_env "$PLUMBRULE_CONFIG" claude)
+  for item in "${envs[@]}"; do env_args+=(--env "$item"); done
+  claude mcp add --scope user "${env_args[@]}" "$MCP_NAME" -- "$command" "${args[@]}" || die "Nie udało się dodać MCP Claude'a. Przywróć backup konfiguracji wskazany wyżej."
+  claude_mcp_config_is_expected "$PLUMBRULE_CONFIG" "$file" || die "MCP Claude'a nie przeszedł walidacji po dodaniu."
   note "Dodano MCP Claude'a: $MCP_NAME"
 }
 
@@ -403,6 +494,10 @@ if [ "$HAS_CODEX" = true ]; then
   CODEX_BIN="$(codex_binary)"
   [ -n "$CODEX_BIN" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
 fi
+
+# Resolve the shared profile before any client command or managed-file write.
+# A malformed or cross-profile namespace therefore fails closed.
+profile_namespace
 
 # Install MCP before hooks and pointers: a name conflict stops setup
 # before it changes local memory files.
