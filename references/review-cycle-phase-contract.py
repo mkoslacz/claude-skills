@@ -113,6 +113,10 @@ TERMINAL_GLOBAL_GATE_NAMES = (
     "quality gates",
     "holistic audit",
 )
+# A standalone Goal has no review-cycle artifact to use as a parent.  Keep the
+# same exact sentinel used by the Goal-package resolver instead of inventing a
+# synthetic Markdown path merely to satisfy terminal-ledger naming.
+STANDALONE_PARENT_CYCLE = "none — standalone goal"
 
 
 def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) -> str:
@@ -482,7 +486,11 @@ class TerminalPackageContext:
         _exact_markdown_path(self.goal_doc, kind="terminal package Goal doc")
         _exact_sha256(self.goal_sha256, label="terminal package Goal digest")
         _exact_markdown_path(self.first_guide, kind="terminal package first guide")
-        _exact_markdown_path(self.parent_cycle, kind="terminal package parent cycle")
+        if self.parent_cycle != STANDALONE_PARENT_CYCLE:
+            _exact_markdown_path(
+                self.parent_cycle,
+                kind="terminal package parent cycle",
+            )
         _exact_markdown_path(self.entry_guide, kind="terminal package entry guide")
         expected_goal = PurePosixPath(self.first_guide).with_name(
             f"{PurePosixPath(self.first_guide).stem}-goal.md"
@@ -542,6 +550,16 @@ def _normalise_terminal_package_context(value: object) -> TerminalPackageContext
         start_profile=value.start_profile,
         business_criterion_ids=tuple(value.business_criterion_ids),
     )
+
+
+def _canonical_terminal_ledger_stem(
+    package_context: TerminalPackageContext,
+) -> str:
+    """Return the immutable ledger stem for cycle and standalone packages."""
+
+    if package_context.parent_cycle == STANDALONE_PARENT_CYCLE:
+        return PurePosixPath(package_context.first_guide).stem
+    return PurePosixPath(package_context.parent_cycle).stem
 
 
 @dataclass(frozen=True)
@@ -638,7 +656,7 @@ class TerminalAttestationEvidence:
                 "terminal Goal doc must be distinct from the ledger and reports"
             )
         ledger_path = PurePosixPath(self.ledger.path)
-        parent_stem = PurePosixPath(self.package_context.parent_cycle).stem
+        parent_stem = _canonical_terminal_ledger_stem(self.package_context)
         if (
             ledger_path.parent.as_posix() != "docs/impl-guides"
             or re.fullmatch(

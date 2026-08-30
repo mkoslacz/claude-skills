@@ -9129,6 +9129,29 @@ class TerminalAttestationContractTests(unittest.TestCase):
                 ),
             )
 
+    def test_standalone_parent_cycle_uses_first_guide_for_ledger_stem(self) -> None:
+        context = terminal_package_context(
+            CONTRACT,
+            parent_cycle=CONTRACT.STANDALONE_PARENT_CYCLE,
+        )
+        subject = machine(terminal_context=context)
+        self.assertEqual(
+            subject.terminal_package_context.parent_cycle,
+            CONTRACT.STANDALONE_PARENT_CYCLE,
+        )
+
+        self.assertEqual(
+            CONTRACT._canonical_terminal_ledger_stem(context),
+            "guide",
+        )
+
+    def test_noncanonical_standalone_parent_cycle_is_still_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "repository-relative Markdown path",
+        ):
+            terminal_package_context(CONTRACT, parent_cycle="none")
+
     def protected_owner(
         self,
         subject: object | None = None,
