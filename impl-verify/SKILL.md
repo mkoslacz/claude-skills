@@ -139,33 +139,25 @@ replacement guide.
 4. Read CLAUDE.md — use project conventions, architecture patterns, and its "When Writing New Code" checklist in step 2d; a missing file is a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`; focus on `feedback` (verification preferences and known deviations).
 
-**Re-measurement uses the original guide.** Re-run its current DoD when a dirty card was repaired;
-write a new minute-stamped report, never edit an earlier one or create `## Finding decisions`. A
-still-`partial` card stays partial.
+**Re-measurement uses the original guide.** Re-run its current DoD and write a new minute-stamped
+report; never edit an earlier report or create `## Finding decisions`. Still-`partial` stays
+partial; global regression uses `partial`, `failed`, or `blocked` and emits the required target `IV-nn`.
 
-**Scope of the pass — this is what resolves Step 2's "EVERY" for this mode.** A re-measurement
-pass does not repeat Step 2's per-card walk for every card in the guide; that reading is this
-skill's own cost, not its rule (measured: ten agents and 1,377,957 subagent tokens to close a
-guide in which six of seven cards were already `verified`). Re-measure a card when it is not
-`verified` in the most recently committed verification report, or when any file in its declared
-scope changed since the commit that report names; every other card abstains, and its row records
-`not checked` — the abstention a non-re-measured card records, never a `partial`, and outside the
-downgrade rule.
+Re-measure a card when it is not `verified` in the most recently committed verification report, or
+when any file in its declared scope changed since the commit that report names; every other card
+abstains, and its row records `not checked` — the abstention a non-re-measured card records, never a
+`partial`, and outside the downgrade rule.
 
-Under the gated two-argument contract, the selective per-card walk is the union of (a) every card
-in the newer implementation report's attempted-card set and (b) a previously `verified` card only
-when at least one file in that card's declared scope actually changed since the commit evidenced by
-its previous verification. Every other guide card gets an explicit `not checked` row. Fold the
-current report over the exact prior chain: the cumulative verified set is the union of all earlier
-`verified` outcomes plus newly verified cards, so a later `not checked` abstention never erases an
-earlier closure. A genuine regression found by the global sweep still uses `partial`, `failed`, or
-`blocked` and emits the required target `IV-nn`; it is never hidden as `not checked`.
+Under the gated two-argument contract, the selective per-card walk is the union of the newer
+implementation report's attempted-card set and a previously `verified` card only when at least one
+file in its declared scope actually changed; Every other guide card gets an explicit `not checked` row.
+The cumulative verified set is the union of earlier `verified` outcomes plus newly verified
+cards, so a later `not checked` abstention never erases an earlier closure.
 
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
 block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
 needs that full look to catch a card an earlier committed report marked `verified` being regressed
-by the very repair made for a `partial` one. If only one half can be written, write neither and
-say so.
+by the very repair made for a `partial` one. If one half is missing, write neither.
 
 ### Whole-block evidence reuse
 
@@ -248,35 +240,23 @@ in-run fallback. Use
 
 ### Step 3: Holistic consistency audit
 
-After verifying individual cards — evaluate the WHOLE. **Nothing in this step is scoped by a
-re-measurement pass** (Step 1) — every subsection below runs against the whole tree regardless of
-how narrow the per-card walk was:
+After individual cards, evaluate the WHOLE; a remeasurement never narrows any subsection below.
 
 #### 3a. Consistency across cards
-- Do cards from different workstreams conflict with each other
-- Is shared code (utils, types, middleware) consistent
-- Is there duplication introduced by different cards
+- Check cross-workstream conflicts, shared code, and duplication.
 
 #### 3b. Regressions
-- Do existing tests still pass
-- Did the changes break existing features
-- Does the build compile without errors/warnings
+- Check tests, features, and warning-free build.
 - Downgrading a card an earlier committed report marked `verified` to `failed`/`partial`/`blocked`
   requires a new `IV-nn` row carrying the regression — closure is optimistic and the lossless check
   enforces it
 
 #### 3c. Missed aspects
-Check whether the implementation missed aspects from SOURCE REPORTS that may not have made it into the guide:
-- Findings from the code review with low severity that were skipped in the guide — do they still exist
-- Proposals from the product review that were not implemented — was this intentional
-- New problems introduced BY the implementation (new code, new bugs)
+Check SOURCE REPORTS for skipped low-severity findings, unexplained product proposals, and
+implementation problems.
 
 #### 3d. Implementation cleanliness
-- Were any debug/WIP commits left in
-- Is there commented-out code "for later"
-- Do TODOs in the code have context and a ticket reference
-- Was documentation (README, API docs) updated
-- Are migrations (if any) reversible
+- Check debug/WIP, commented code, ticketed TODOs, docs, and reversible migrations.
 
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
@@ -285,25 +265,18 @@ If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — s
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - **One whole-suite run, not two.** `references/quality-feedback-loop.md` > Execution Ladder for
-  Implementation Work already rules that coverage replaces an otherwise identical normal test
-  command. Identical there means code, dependencies, configuration **and environment** — so a
-  coverage form that drops an environment guard or a selector the plain form carries measures a
-  different set, and both must run with the difference named. Read `Tests passing` from whichever
-  form you ran, record its exact command, and state any substitution: an unstated one silently
-  shrinks the measured set, which is the one thing a verification may never do.
-- Run coverage scoped to those files. Report branch coverage %.
-- Run mutation testing scoped to those files (if configured). Report mutation score %.
-- Compare with metrics from the implementation report if available.
-- Flag regressions or significant gaps (e.g., new module with 30% coverage).
+  Implementation Work says coverage replaces an otherwise identical normal test command. Identical
+  means code, dependencies, configuration **and environment**; otherwise it measures a different
+  set and both must run with the difference named. record its exact command and any substitution;
+  an unstated one silently shrinks the measured set.
+- Report branch coverage on changed files.
+- Run configured mutation tests; report score.
+- Compare baseline; flag gaps.
 
-If no quality scripts exist — skip and note "Quality tooling not configured" in the dashboard.
+If no, note "Quality tooling not configured".
 
 #### 3f. Security & performance of new code
-Quick check of new code specifically:
-- Are new inputs validated
-- Do new endpoints have auth/authz
-- Are there N+1 queries, unbounded queries, missing indexes
-- Do new loops/retries have limits
+Check new inputs, endpoint auth/authz, query bounds/indexes, and loop/retry limits.
 
 ---
 
@@ -431,7 +404,7 @@ never replace or authorize omission of a compact row.
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner verifier:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IiIsImJlZm9yZSI6IiIsIm5ldyI6ImIiLCJvbGQiOiJhIiwidGFyZ2V0IjoiZmlsZS5weSJ9` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner verifier:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
@@ -556,22 +529,22 @@ originating card's Definition of Done, which `## Card verification` already cove
   stop with a complete handover.
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: ✅ cards addressing Known Issue → RESOLVED, ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
+[Use `references/suggested-updates-template.md`; Known Issues: ✅ → RESOLVED, ❌/regressions → ADD.]
 
 ### Pattern Clarifications
-[For each pattern violation — where CLAUDE.md was ambiguous enough to cause misimplementation:]
+[For each ambiguity in CLAUDE.md:]
 - {Section}: {What to clarify — reference specific IMPL-N cards}
 
 ### New Patterns to Document
-[Shared mechanisms introduced by start-impl not yet in CLAUDE.md:]
+[For patterns introduced by start-impl:]
 - {Pattern}: {Where it lives, when to use it}
 
-[Omit this section entirely if no updates are needed.]
+[Omit if none.]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on implementation preferences and anti-patterns observed.]
+[Use the template; record implementation preferences or anti-patterns only.]
 
-[Omit this section entirely if nothing personal/feedback-worthy was discovered.]
+[Omit if none.]
 
 ## Handoff
 - Source: `{exact guide, implementation-report, and Previous verification-chain head path | none}`

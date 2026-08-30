@@ -43,9 +43,9 @@ def _load_guard() -> ModuleType:
     return module
 
 
-_GUARD = _load_guard()
-GateId = _GUARD.GateId
-derive_staged_gate_plan = _GUARD.derive_staged_gate_plan
+_GUARD_MODULE = _load_guard()
+GateId = _GUARD_MODULE.GateId
+derive_staged_gate_plan = _GUARD_MODULE.derive_staged_gate_plan
 
 OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
 OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "

@@ -693,6 +693,71 @@ PIECE1_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     },
 }
 
+# This continuation is a successor to the admission-and-effort receipt. Keep every
+# prior receipt immutable; the live maximum is recorded in a new receipt below.
+CONTINUATION_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "continuation_remeasurement",
+)
+
+CONTINUATION_CONTEXT_REMEASUREMENT_LABEL = "Continuation gate remeasurement (package unblock, measured against code commit 55204f9)"
+
+CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 111_528,
+        "current_measured_max_bytes": 114_696,
+        "delta_bytes": 3_168,
+        "trim_action": "none",
+        "component_deltas": {
+            "redo-code-review/SKILL.md": 380,
+            "references/memory-schema.md": 37,
+            "references/review-lifecycle.md": 635,
+            "references/runtime-execution.md": 2_116,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 123_603,
+        "current_measured_max_bytes": 126_457,
+        "delta_bytes": 2_854,
+        "trim_action": "none",
+        "component_deltas": {
+            "impl-verify/SKILL.md": 66,
+            "references/memory-schema.md": 37,
+            "references/review-lifecycle.md": 635,
+            "references/runtime-execution.md": 2_116,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 124_221,
+        "current_measured_max_bytes": 124_856,
+        "delta_bytes": 635,
+        "trim_action": "none",
+        "component_deltas": {"references/review-lifecycle.md": 635},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 75_523,
+        "current_measured_max_bytes": 76_195,
+        "delta_bytes": 672,
+        "trim_action": "none",
+        "component_deltas": {
+            "references/memory-schema.md": 37,
+            "references/review-lifecycle.md": 635,
+        },
+    },
+}
+
 
 def canonical_piece1_context_rationale(family: str, record: dict[str, Any]) -> str:
     """Render the current admission-and-effort receipt from its measured facts."""
@@ -718,6 +783,16 @@ def canonical_piece1_context_rationale(family: str, record: dict[str, Any]) -> s
         f"{current:,} B ({delta:+,} B); components: {component_text}; "
         f"trim_action: {trim_action}; no unperformed trim is claimed; mandatory reads "
         "remain measured."
+    )
+
+
+def canonical_continuation_context_rationale(
+    family: str, record: dict[str, Any]
+) -> str:
+    return canonical_piece1_context_rationale(family, record).replace(
+        PIECE1_CONTEXT_REMEASUREMENT_LABEL,
+        CONTINUATION_CONTEXT_REMEASUREMENT_LABEL,
+        1,
     )
 
 
@@ -1075,7 +1150,7 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
         context_remeasurement_defects(
             budget,
             keys=PIECE1_CONTEXT_REMEASUREMENT_KEYS,
-            require_live_maximum=True,
+            require_live_maximum=False,
         )
     )
     defects.extend(
@@ -1103,6 +1178,32 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
             defects.append(f"{family}: missing piece1 receipt")
         elif rationale != canonical_piece1_context_rationale(family, record):
             defects.append(f"{family}: piece1 rationale is not its canonical receipt")
+    defects.extend(
+        context_remeasurement_defects(
+            budget,
+            keys=CONTINUATION_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=True,
+        )
+    )
+    for family in CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(CONTINUATION_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("continuation_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing continuation rationale")
+        elif not isinstance(record, dict):
+            defects.append(f"{family}: missing continuation receipt")
+        elif rationale != canonical_continuation_context_rationale(family, record):
+            defects.append(
+                f"{family}: continuation rationale is not its canonical receipt"
+            )
     return defects
 
 
@@ -2316,7 +2417,7 @@ class ContextCostTests(unittest.TestCase):
         # pinning this to an older receipt would rewrite dated measurement history.
         self.assertEqual(
             delivery["measured_max_bytes"],
-            PIECE1_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+            CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
                 "current_measured_max_bytes"
             ],
         )
@@ -2434,8 +2535,9 @@ class ContextCostTests(unittest.TestCase):
             delivery["component_deltas"],
             {"references/runtime-execution.md": 1416, "impl-verify/SKILL.md": -87},
         )
+        current = self.budget["families"]["delivery"]["continuation_remeasurement"]
         self.assertEqual(
-            delivery["current_measured_max_bytes"], invocation_bytes("impl-verify")
+            current["current_measured_max_bytes"], invocation_bytes("impl-verify")
         )
 
     def test_green_control_receipts_are_mutation_sensitive(self) -> None:

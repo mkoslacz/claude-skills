@@ -401,12 +401,12 @@ def parse_changed_paths(inventory: bytes | str | Sequence[str]) -> set[str]:
     """
 
     if isinstance(inventory, (list, tuple)):
-        paths = set(inventory)
-        if any(_path_error(path) for path in paths):
+        separated_paths = set(inventory)
+        if any(_path_error(path) for path in separated_paths):
             raise WorkerReceiptError(
                 ["changed-path inventory contains an invalid path"]
             )
-        return paths
+        return separated_paths
     raw = inventory.encode("utf-8") if isinstance(inventory, str) else inventory
     if not isinstance(raw, bytes):
         raise WorkerReceiptError(["changed-path inventory is not bytes or text"])

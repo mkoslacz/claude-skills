@@ -463,3 +463,13 @@ Shared AI memory currently has eight open findings in
 [`docs/audits/vault-review-report-v1.md`](docs/audits/vault-review-report-v1.md); a structurally
 valid session receipt is not implementation or verification proof until its repository-local
 provenance resolves.
+- **A mandatory-path file's binding context-budget family is live-derived.** Pass the file being
+  grown as the final argument; the command derives reached families from `invocation_files()` and
+  their current maxima from `invocation_bytes()`, with no family or skill selected in advance:
+  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_files,invocation_bytes,load_fixture;t=__import__('pathlib').Path(sys.argv[1]).resolve();f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(sorted((b[n]['ceiling_bytes']-max(invocation_bytes(s) for s in p['skills'] if t in invocation_files(s)),n) for n,p in f.items() if any(t in invocation_files(s) for s in p['skills']))[0])" references/review-lifecycle.md`
+- A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row that names the
+  downgraded card in a cell that *is* that ref or ID by itself — any column, never a sentence
+  containing it — on a row whose own ID carries the `IV-` prefix; the guard checks coverage per
+  card, so an unrelated finding row does not lift it, and prose inside `## Findings` creates no
+  identity and never counts. `not checked` is an abstention, not a contradiction, and is
+  deliberately outside the rule.
