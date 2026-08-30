@@ -325,7 +325,8 @@ report the result saved without the no-loss guarantee.
 ### Staged role gate
 
 Stage exact paths (not `git add -A`), with no unstaged/untracked work, then run `python3
-tools/lifecycle_gate_dispatch.py --root . --path <path> --execute` (repeat `--path`). The actual
+<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root <target-repository> --path <path>
+--execute` (repeat `--path`). The actual
 plan is the only one and there is no route flag: every lifecycle-only staged plan derives the
 complete eight-reader Markdown union from NUL-safe index blobs, recording rename/delete/typechange;
 executable and mixed plans retain their integration/de-duplication behavior. `finding_guard.py`

@@ -25,6 +25,9 @@ from typing import Any, Protocol
 
 
 ROOT = Path(__file__).resolve().parents[1]
+_GUARD_SCRIPT = str(ROOT / "references" / "finding_guard.py")
+_DISPATCHER_SCRIPT = str(ROOT / "tools" / "lifecycle_gate_dispatch.py")
+_READER_CWD = str(ROOT)
 
 
 def _load_guard() -> ModuleType:
@@ -84,13 +87,12 @@ class ExecutedGateTranscript:
 
 
 _PYTHON = sys.executable
-_SELF = "tools/lifecycle_gate_dispatch.py"
 GATE_COMMANDS = MappingProxyType(
     {
         GateId.LOSSLESS: GateCommand(
             (
                 _PYTHON,
-                "references/finding_guard.py",
+                _GUARD_SCRIPT,
                 "check",
                 "--root",
                 ".",
@@ -99,19 +101,22 @@ GATE_COMMANDS = MappingProxyType(
             )
         ),
         GateId.FINDING_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_finding_guard")
+            (_PYTHON, "-m", "unittest", "tests.test_finding_guard"), _READER_CWD
         ),
         GateId.FALSIFIABILITY_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_falsifiable_card_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_falsifiable_card_contract"),
+            _READER_CWD,
         ),
         GateId.GOAL_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract"), _READER_CWD
         ),
         GateId.LIGHTWEIGHT_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract"),
+            _READER_CWD,
         ),
         GateId.REPORT_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_report_content_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_report_content_contract"),
+            _READER_CWD,
         ),
         GateId.REVIEW_CYCLE_READER: GateCommand(
             (
@@ -119,19 +124,39 @@ GATE_COMMANDS = MappingProxyType(
                 "-m",
                 "unittest",
                 "tests.test_review_cycle_change_brief_contract",
-            )
+            ),
+            _READER_CWD,
         ),
         GateId.RUNTIME_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract")
+            (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract"),
+            _READER_CWD,
         ),
         GateId.PYTHON_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-python-integration", "--root", ".")
+            (
+                _PYTHON,
+                _DISPATCHER_SCRIPT,
+                "--internal-python-integration",
+                "--root",
+                ".",
+            )
         ),
         GateId.SHELL_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-shell-integration", "--root", ".")
+            (
+                _PYTHON,
+                _DISPATCHER_SCRIPT,
+                "--internal-shell-integration",
+                "--root",
+                ".",
+            )
         ),
         GateId.NODE_INTEGRATION: GateCommand(
-            (_PYTHON, _SELF, "--internal-node-integration", "--root", ".")
+            (
+                _PYTHON,
+                _DISPATCHER_SCRIPT,
+                "--internal-node-integration",
+                "--root",
+                ".",
+            )
         ),
     }
 )

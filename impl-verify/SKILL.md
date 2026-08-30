@@ -548,8 +548,9 @@ originating card's Definition of Done, which `## Card verification` already cove
   target IV — `/impl-guide {this exact report path} {floor}{PROFILE}` in-package or `... low` outside
 ```
 
-Stage this report by exact path, then run `python3 tools/lifecycle_gate_dispatch.py --root . --path
-<report> --execute`; follow `references/review-lifecycle.md` → `### Staged role gate`. It derives
+Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/lifecycle_gate_dispatch.py
+--root <target-repository> --path <report> --execute`; follow `references/review-lifecycle.md` →
+`### Staged role gate`. It derives
 the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
 shared checkout.

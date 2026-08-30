@@ -173,7 +173,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         expected = {
             dispatch.GateId.LOSSLESS: (
                 sys.executable,
-                "references/finding_guard.py",
+                str(ROOT / "references" / "finding_guard.py"),
                 "check",
                 "--root",
                 ".",
@@ -224,21 +224,21 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             ),
             dispatch.GateId.PYTHON_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
                 "--internal-python-integration",
                 "--root",
                 ".",
             ),
             dispatch.GateId.SHELL_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
                 "--internal-shell-integration",
                 "--root",
                 ".",
             ),
             dispatch.GateId.NODE_INTEGRATION: (
                 sys.executable,
-                "tools/lifecycle_gate_dispatch.py",
+                str(ROOT / "tools" / "lifecycle_gate_dispatch.py"),
                 "--internal-node-integration",
                 "--root",
                 ".",
@@ -248,6 +248,18 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             {gate: command.argv for gate, command in dispatch.GATE_COMMANDS.items()},
             expected,
         )
+        for gate in (
+            dispatch.GateId.FINDING_READER,
+            dispatch.GateId.FALSIFIABILITY_READER,
+            dispatch.GateId.GOAL_READER,
+            dispatch.GateId.LIGHTWEIGHT_READER,
+            dispatch.GateId.REPORT_READER,
+            dispatch.GateId.REVIEW_CYCLE_READER,
+            dispatch.GateId.RUNTIME_READER,
+        ):
+            with self.subTest(reader=gate.value):
+                self.assertEqual(dispatch.GATE_COMMANDS[gate].cwd, str(ROOT))
+        self.assertEqual(dispatch.GATE_COMMANDS[dispatch.GateId.LOSSLESS].cwd, ".")
         for gate, command in dispatch.GATE_COMMANDS.items():
             with self.subTest(gate=gate.value):
                 self.assertIsInstance(command.argv, tuple)

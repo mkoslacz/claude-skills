@@ -4094,7 +4094,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn(
             "Stage this report by exact path, then run `python3 "
-            "tools/lifecycle_gate_dispatch.py --root . --path <report> --execute`",
+            "<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root "
+            "<target-repository> --path <report> --execute`",
             executor,
         )
         self.assertIn(
@@ -4111,7 +4112,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn(
             "Stage this report by exact path, then run `python3 "
-            "tools/lifecycle_gate_dispatch.py --root . --path <report> --execute`",
+            "<resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root "
+            "<target-repository> --path <report> --execute`",
             verifier,
         )
         self.assertIn(
