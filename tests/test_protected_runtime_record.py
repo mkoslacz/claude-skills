@@ -65,7 +65,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
             ],
         }
 
-    def native_file(self, runtime: str, directory: Path, *, model: str = "accepted-model") -> Path:
+    def native_file(
+        self, runtime: str, directory: Path, *, model: str = "accepted-model"
+    ) -> Path:
         path = directory / f"{runtime}.jsonl"
         if runtime == "claude":
             records = [
@@ -96,7 +98,9 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "type": "task_complete",
                 },
             ]
-        path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        path.write_text(
+            "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+        )
         return path
 
     def envelope(self, run_id: str) -> dict[str, str]:
@@ -165,7 +169,10 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                         [],
                     )
                     self.assertEqual(native["accepted_model"], "accepted-model")
-                    self.assertEqual(canonical_json(record) + "\n", produce_record(runtime, native_path, self.state("run-1")))
+                    self.assertEqual(
+                        canonical_json(record) + "\n",
+                        produce_record(runtime, native_path, self.state("run-1")),
+                    )
 
     def test_native_changes_and_caller_receipts_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
