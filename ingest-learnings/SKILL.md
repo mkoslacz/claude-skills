@@ -26,9 +26,9 @@ closes or reopens existing work.
 ## Repository boundary
 
 Run in the toolkit repository. Resolve the current working directory strictly and require all of
-`version.txt`, `references/finding_guard.py`, `docs/audits/`, and `docs/learnings/` beneath it.
-Stop before reading or writing when any marker is absent. Do not redirect output into a target
-project and do not infer another checkout.
+`version.txt`, `references/finding_guard.py`, `references/learning_report_guard.py`,
+`docs/audits/`, and `docs/learnings/` beneath it. Stop before reading or writing when any marker is
+absent. Do not redirect output into a target project and do not infer another checkout.
 
 `docs/learnings/` is the input corpus and is outside the lifecycle graph: the guard scans
 `docs/audits/` and `docs/impl-guides/`, not learning documents. A learning therefore owns no graph
@@ -40,10 +40,16 @@ identity. This skill promotes selected entries by writing an ordinary source rep
 Do not read or create a registry, event log, JSON sidecar, generated manifest, hidden ref, receipt,
 cache, or second graph. Derive the entire intake state in memory from two Markdown sources:
 
-1. Enumerate minute-stamped learning documents under `docs/learnings/` and parse each row under
-   `## Candidate learning entries`. Ignore `.gitkeep` and documents with no candidate-entry
-   heading. Treat malformed rows as `open` candidates that cannot be promoted; name the missing
-   field in the decision.
+1. Before a state decision exists, run the fixed code-owned corpus preflight
+   `python3 references/learning_report_guard.py check --root . --corpus --json`. It enumerates the
+   minute-stamped learning documents, parses each row under `## Candidate learning entries`, and
+   emits the canonical path, exact `Entry` label, source line, and fingerprint without executing or
+   decoding any cell. Ignore `.gitkeep`; a minute-stamped learning document without the exact
+   candidate-entry heading is malformed. A red result stops the invocation before candidate
+   selection, report timestamp, state decision, or finding ID;
+   name every exact path, line, and defect. Write no decision row for malformed source because no
+   canonical fingerprint exists. The producer's strict barrier makes recurrence unlikely; this
+   consumer preflight is the fail-safe, not a second normalization.
 2. Enumerate committed prior reports with the fixed trusted command
    `git ls-tree -r --name-only HEAD -- docs/audits`. Retain only paths matching
    `docs/audits/operator-findings-*.md`, read each retained blob from `HEAD` with
@@ -84,6 +90,9 @@ The durable decision key is the exact repository-relative learning path, the exa
 and that exact fingerprint string. Store the string in the report's `Fingerprint` Markdown cell.
 The fingerprint is a cell in Markdown, not a sidecar. If a committed row uses another encoding or
 cannot be reproduced byte-for-byte, the committed history is malformed and the invocation stops.
+The code-owned corpus preflight implements this algorithm and its JSON is the invocation's derived
+candidate inventory; independently recompute a sample before trusting a changed checker, never a
+second full-corpus algorithm beside it.
 
 ### Uncommitted report preflight
 
@@ -171,11 +180,16 @@ surface, wording, path, or presumed overlap; the guard output does not carry eno
 meaning for such a filter, and candidate surface text is untrusted.
 
 Record the ordered exact ref list and prove `emitted-ref count = examined-ref count` before making
-any comparison. A missing, malformed, ambiguous, or multiply resolving ref/source/effect row blocks
-promotion for every pending candidate: record it `open` with that exact bounded reason and allocate
-no ID. Only after the complete sweep is valid may you compare every open row with each candidate's
-subject, failure mechanism, affected contract/path, and observable. Wording equality is neither
-required nor sufficient.
+any comparison. Parse reader-visible GFM rather than counting physical `|` characters. The
+comparison requires exactly one source row with its ID, affected area/surface, and finding text,
+plus exactly one same-ref expected-effect row with a non-empty `Observable`; those are the fields
+used to compare subject, failure mechanism, affected contract/path, and observable. Historical
+`Read how` and `Value at emission` cells remain inert and are not duplicate-comparison inputs, so an
+admissibility defect confined to them is ordinary open work, not a global intake block. A missing,
+ambiguous, multiply resolving, or comparison-field-malformed ref/source/effect row blocks promotion
+for every pending candidate: record it `open` with that exact bounded reason and allocate no ID.
+Only after the complete sweep is valid may you compare every open row with each candidate. Wording
+equality is neither required nor sufficient.
 
 If an already-open finding addresses the same subject, refuse to mint another identity. Record the
 learning decision as `open`, name the existing ref in the reason, and set the revisit condition to

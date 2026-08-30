@@ -85,6 +85,27 @@ soften it to “appears”, “likely”, or “several”; an unmeasured retros
 Encode any literal `|` produced inside a report-table cell as `&#124;` so the evidence command or
 output cannot split the table that carries it.
 
+### Validated emission barrier
+
+Resolve `references/learning_report_guard.py` under the already resolved toolkit root; this is the
+one code-owned reader shared with `ingest-learnings`. Before the first write, pass the completed
+UTF-8 document bytes on standard input to this exact checker shape, with argv authored from the
+resolved root and reserved relative path rather than interpolated through a shell:
+
+`python3 <skills-root>/references/learning_report_guard.py check --root <skills-root> --stdin-path <relative-report-path> --strict-emission --json`
+
+Only exit 0 permits creating the reserved final path. The strict producer check requires the exact
+ten-column header and separator, ten non-empty cells per physical data row, unique `Entry N`
+labels, a final LF, and exactly eleven physical delimiter pipes per data row; encode every pipe
+inside a cell as `&#124;`, including a pipe preceded by a backslash. It fingerprints the exact stored
+row bytes and never executes or decodes a cell.
+
+After the exclusive write, run the same code-owned reader with `--path <relative-report-path>` in
+place of `--stdin-path`, still with `--strict-emission --json`, and require byte-identical candidate
+labels and fingerprints from the pre-write result. A red preflight writes nothing. A red post-write
+result is a failed invocation and must never be returned as a successful report or handed to
+`ingest-learnings`.
+
 ## Verification is not duplication
 
 For every repetition you can prove, write exactly one verdict: `duplication` or `verification`.
@@ -109,10 +130,11 @@ the resolved toolkit root:
 
 `docs/learnings/session-learnings-YYYYMMDD-HHMM-{short-scope}.md`
 
-Build the whole document before the first write and create the final path exclusively. Never
-overwrite, append to, or suffix an existing same-minute path. A collision stops the invocation with
-no partial report; rerun with a later minute. A successful invocation writes exactly one final
-learning report and no manifest, index, receipt, registry, cache, or sidecar.
+Build the whole document before the first write, pass the validated emission barrier above, and
+create the final path exclusively. Never overwrite, append to, or suffix an existing same-minute
+path. A collision stops the invocation with no partial report; rerun with a later minute. A
+successful invocation writes exactly one final learning report, already checked by the barrier, and
+no manifest, index, receipt, registry, cache, or sidecar; the checker persists nothing.
 
 Use this shape. Repeat lens and entry blocks as needed, but retain all five named lens rows and the
 explicit empty-lens section:

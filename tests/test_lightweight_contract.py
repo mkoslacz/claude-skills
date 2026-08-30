@@ -1701,6 +1701,16 @@ def learning_workflow_contract_defects(session_text: str, ingest_text: str) -> s
         not in session_template
     ):
         defects.add("session-command-and-numbers")
+    validated_emission_tokens = (
+        "references/learning_report_guard.py",
+        "--stdin-path <relative-report-path>",
+        "--strict-emission --json",
+        "Only exit 0 permits creating the reserved final path",
+        "same code-owned reader with `--path <relative-report-path>`",
+        "byte-identical candidate labels and fingerprints",
+    )
+    if any(token not in session_prose for token in validated_emission_tokens):
+        defects.add("session-validated-emission")
     if (
         "## Empty lenses" not in session_template
         or "none observed in supplied evidence" not in session_template
@@ -1798,6 +1808,14 @@ def learning_workflow_contract_defects(session_text: str, ingest_text: str) -> s
     ):
         defects.add("ingest-canonical-fingerprint")
 
+    corpus_preflight_tokens = (
+        "python3 references/learning_report_guard.py check --root . --corpus --json",
+        "stops the invocation before candidate selection, report timestamp, state decision, or finding ID",
+        "Write no decision row for malformed source because no canonical fingerprint exists",
+    )
+    if any(token not in ingest_prose for token in corpus_preflight_tokens):
+        defects.add("ingest-corpus-preflight")
+
     committed_history_tokens = (
         "git ls-tree -r --name-only HEAD -- docs/audits",
         "git show HEAD:<path>",
@@ -1845,6 +1863,14 @@ def learning_workflow_contract_defects(session_text: str, ingest_text: str) -> s
     )
     if any(token not in ingest_prose for token in complete_sweep_tokens):
         defects.add("ingest-complete-open-sweep")
+    reader_visible_sweep_tokens = (
+        "Parse reader-visible GFM rather than counting physical `|` characters",
+        "non-empty `Observable`",
+        "admissibility defect confined to them is ordinary open work",
+        "comparison-field-malformed",
+    )
+    if any(token not in ingest_prose for token in reader_visible_sweep_tokens):
+        defects.add("ingest-reader-visible-open-sweep")
 
     required_report_headings = (
         "## Learning decisions",
@@ -1990,6 +2016,12 @@ class LearningWorkflowContractTests(unittest.TestCase):
                 "Keep claims without measurements",
             ),
             (
+                "session-validated-emission",
+                "session",
+                "--stdin-path <relative-report-path>",
+                "--some-input <relative-report-path>",
+            ),
+            (
                 "session-explicit-empty-lenses",
                 "session",
                 "## Empty lenses",
@@ -2044,6 +2076,12 @@ class LearningWorkflowContractTests(unittest.TestCase):
                 "normalize cells and line endings",
             ),
             (
+                "ingest-corpus-preflight",
+                "ingest",
+                "python3 references/learning_report_guard.py check --root . --corpus --json",
+                "python3 references/learning_report_guard.py check --root . --path one.md --json",
+            ),
+            (
                 "ingest-committed-history-only",
                 "ingest",
                 "git ls-tree -r --name-only HEAD -- docs/audits",
@@ -2072,6 +2110,12 @@ class LearningWorkflowContractTests(unittest.TestCase):
                 "ingest",
                 "**EVERY exact ref**",
                 "some exact refs",
+            ),
+            (
+                "ingest-reader-visible-open-sweep",
+                "ingest",
+                "Parse reader-visible GFM rather than counting physical `|` characters",
+                "Count physical `|` characters instead of parsing reader-visible GFM",
             ),
             (
                 "ingest-ordinary-source-report",
