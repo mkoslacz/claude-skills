@@ -128,6 +128,14 @@ the durable artifact, or change phase. Missing path/commit/digest or pre-save em
 the full output. Terminal output additionally requires the frozen v1 attestation from the phase
 oracle and `references/prototype-delivery-phase-machine.md`.
 
+The `cost_vector` is code-owned: after the artifact is saved, staged-role checked, committed, and
+its digest is read, invoke `python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact
+<artifact-path> --commit <artifact-commit>`. The renderer validates the embedded
+`runtime-cost-receipt-v1`, derives every cost value from its native fields and unique event
+identities, and emits the eight fields above. A manual, stale, invented, or unreconciled vector is
+refused and the full authoritative artifact is returned instead; missing runtime token or spend
+dimensions are omitted, never guessed.
+
 ## Finding decisions
 
 A decision row is the only closure outside an independent `verified` outcome: for a finding the

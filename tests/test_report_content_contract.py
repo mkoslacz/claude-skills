@@ -7011,9 +7011,7 @@ def _pre_admission_moment_errors(
             "Receipt-producing launch call field"
         )
     elif require_receipt_call and not launch_calls[0].strip():
-        errors.append(
-            "pre-admission blocked Verification moment launch call is blank"
-        )
+        errors.append("pre-admission blocked Verification moment launch call is blank")
     return errors
 
 
@@ -8023,7 +8021,8 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
         head: str | None = None,
         marker: str = PRE_ADMISSION_BLOCKED_MARKER_FIELD,
         missing_coordinate: str | None = "`accepted_model`",
-        receipt_call: str | None = "`python3 tools/protected_runtime_record.py --preflight`",
+        receipt_call: str
+        | None = "`python3 tools/protected_runtime_record.py --preflight`",
         outcomes: tuple[str, ...] = ("not checked", "not checked"),
         handoff_state: str = "`blocked`",
         probe_rows: str = "",
@@ -8119,7 +8118,10 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             self.report(receipt_call=None)
         )
         self.assertTrue(
-            any("requires exactly one Receipt-producing launch call" in error for error in missing_call)
+            any(
+                "requires exactly one Receipt-producing launch call" in error
+                for error in missing_call
+            )
         )
         unknown = pre_admission_blocked_report_errors(
             self.report(missing_coordinate="`not_a_direct_key`")
@@ -10272,6 +10274,10 @@ def projection_contract_defects(text: str) -> list[str]:
             "Missing path/commit/digest",
             "falls back to the full output",
             "frozen v1 attestation",
+            "runtime-cost-receipt-v1",
+            "tools/durable_projection.py",
+            "unique event",
+            "manual, stale, invented, or unreconciled vector",
         )
         if fragment not in collapsed
     )
@@ -10434,6 +10440,24 @@ class CycleCostAndProjectionTests(unittest.TestCase):
             with self.subTest(field=field):
                 mutated = self.lifecycle.replace(f"\n{field}\n", "\n", 1)
                 self.assertNotEqual(projection_contract_defects(mutated), [])
+
+    def test_compact_cost_projection_is_code_owned_and_refusal_preserves_full_evidence(
+        self,
+    ) -> None:
+        for fragment in (
+            "runtime-cost-receipt-v1",
+            "tools/durable_projection.py",
+            "unique event",
+            "manual, stale, invented, or unreconciled vector",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.lifecycle)
+                self.assertNotEqual(
+                    projection_contract_defects(
+                        self.lifecycle.replace(fragment, "", 1)
+                    ),
+                    [],
+                )
         for old, new in (
             (
                 "cannot mint a lifecycle/terminal outcome",

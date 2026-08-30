@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -22,6 +23,7 @@ from typing import Any, Protocol
 
 SCHEMA = "direct-protected-admission-v1"
 PRE_ADMISSION_SCHEMA = "pre-admission-blocked-v1"
+RUNTIME_COST_RECEIPT_SCHEMA = "runtime-cost-receipt-v1"
 RECORD_FIELDS = frozenset(
     {
         "admission_started_at",
@@ -81,6 +83,10 @@ class ProtectedAdmissionError(ValueError):
     """A native record, route, or canonical record failed closed."""
 
 
+class RuntimeCostReceiptError(ValueError):
+    """A code-owned runtime cost receipt failed closed."""
+
+
 class _DuplicateKey(ValueError):
     pass
 
@@ -138,7 +144,9 @@ def parse_canonical_json(payload: str) -> Mapping[str, Any]:
             "direct protected-admission JSON is not strict JSON"
         ) from error
     if not isinstance(value, Mapping):
-        raise ProtectedAdmissionError("direct protected-admission JSON is not an object")
+        raise ProtectedAdmissionError(
+            "direct protected-admission JSON is not an object"
+        )
     if payload != f"{canonical_json(value)}\n":
         raise ProtectedAdmissionError(
             "direct protected-admission JSON is not canonical compact form"
@@ -201,7 +209,9 @@ def validate_record(
         if _instant(issued_at) is None:
             errors.append("direct launch receipt issued at is not RFC 3339")
         elif issued_at != record.get("admission_started_at"):
-            errors.append("direct launch receipt issued at differs from admission start")
+            errors.append(
+                "direct launch receipt issued at differs from admission start"
+            )
         if full_envelope is None:
             if require_envelope:
                 errors.append(
@@ -217,18 +227,28 @@ def validate_record(
             if not _text(value):
                 errors.append(f"direct launch receipt {field} is missing")
             elif full_envelope is not None and value != full_envelope.get(field):
-                errors.append(f"direct launch receipt {field} differs from current envelope")
+                errors.append(
+                    f"direct launch receipt {field} differs from current envelope"
+                )
         candidate = receipt.get("expected_base")
         if not isinstance(candidate, str) or HEAD_RE.fullmatch(candidate) is None:
             errors.append("launch receipt expected base is not a full lowercase HEAD")
         else:
             expected_base = candidate
             if admitted_head is not None and candidate != admitted_head:
-                errors.append("launch receipt expected base differs from the report's admitted HEAD")
-            if full_envelope is not None and candidate != full_envelope.get("expected_base"):
-                errors.append("launch receipt expected base differs from current envelope")
+                errors.append(
+                    "launch receipt expected base differs from the report's admitted HEAD"
+                )
+            if full_envelope is not None and candidate != full_envelope.get(
+                "expected_base"
+            ):
+                errors.append(
+                    "launch receipt expected base differs from current envelope"
+                )
         raw_owners = receipt.get("admitted_writer_owners")
-        if not isinstance(raw_owners, list) or any(not _text(owner) for owner in raw_owners):
+        if not isinstance(raw_owners, list) or any(
+            not _text(owner) for owner in raw_owners
+        ):
             errors.append("launch receipt admitted writer owners are malformed")
         else:
             owners = tuple(raw_owners)
@@ -302,6 +322,243 @@ def validate_record_bytes(
         full_envelope=full_envelope,
         require_envelope=require_envelope,
     )
+
+
+# ``runtime-cost-receipt-v1`` is the narrow producer/consumer boundary for the
+# compact projection.  It deliberately lives beside the native admission
+# producer: runtime facts enter here once, and the projection never accepts a
+# caller-authored cost vector.
+RUNTIME_COST_RECEIPT_FIELDS = frozenset(
+    {
+        "artifact_commit",
+        "artifact_path",
+        "artifact_sha256",
+        "coordination",
+        "events",
+        "local",
+        "native",
+        "schema",
+    }
+)
+RUNTIME_COST_EVENT_FIELDS = frozenset({"id", "kind"})
+RUNTIME_COST_EVENT_KINDS = frozenset({"launch", "handoff", "wait", "retry", "close"})
+RUNTIME_COST_LOCAL_FIELDS = frozenset(
+    {"context_bytes", "prompt_bytes", "wall_clock_seconds"}
+)
+RUNTIME_COST_COORDINATION_FIELDS = frozenset(
+    {"handoffs", "launches", "provenance", "retries", "waits"}
+)
+RUNTIME_COST_VALUE_FIELDS = frozenset({"provenance", "value"})
+_SHA256_RE = re.compile(r"(?:sha256:)?[0-9a-f]{64}\Z")
+
+
+def _cost_value(value: object, *, label: str, integer: bool = False) -> list[str]:
+    if not isinstance(value, Mapping) or set(value) != RUNTIME_COST_VALUE_FIELDS:
+        return [f"runtime cost {label} is missing value provenance"]
+    raw = value.get("value")
+    valid_number = type(raw) is int if integer else type(raw) in {int, float}
+    if (
+        not valid_number
+        or (isinstance(raw, (int, float)) and raw < 0)
+        or (isinstance(raw, float) and not math.isfinite(raw))
+    ):
+        return [f"runtime cost {label} value is not a non-negative number"]
+    if not _text(value.get("provenance")):
+        return [f"runtime cost {label} provenance is missing"]
+    return []
+
+
+def _event_counts(events: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    return {
+        "launches": sum(event["kind"] == "launch" for event in events),
+        "handoffs": sum(event["kind"] == "handoff" for event in events),
+        "waits": sum(event["kind"] == "wait" for event in events),
+        "retries": sum(event["kind"] == "retry" for event in events),
+    }
+
+
+def validate_runtime_cost_receipt(
+    receipt: object,
+    *,
+    artifact_commit: str | None = None,
+    artifact_sha256: str | None = None,
+) -> list[str]:
+    """Return defects in a runtime-owned cost receipt.
+
+    Event IDs are the accounting identity.  A retry is a distinct event only
+    when it has a distinct ID, so retries, handoffs, waits, and extra launches
+    cannot silently disappear or be counted twice.  Local measurements and
+    native measurements are envelopes, not bare numbers, which preserves their
+    provenance into the compact output.
+    """
+
+    if not isinstance(receipt, Mapping):
+        return ["runtime cost receipt is not an object"]
+    errors: list[str] = []
+    if set(receipt) != RUNTIME_COST_RECEIPT_FIELDS:
+        errors.append("runtime cost receipt fields are not exact")
+    if receipt.get("schema") != RUNTIME_COST_RECEIPT_SCHEMA:
+        errors.append("runtime cost receipt schema is not canonical")
+    path = receipt.get("artifact_path")
+    if not _text(path) or Path(str(path)).is_absolute() or "\\" in str(path):
+        errors.append("runtime cost receipt artifact path is not repository-relative")
+    commit = receipt.get("artifact_commit")
+    if not isinstance(commit, str) or HEAD_RE.fullmatch(commit) is None:
+        errors.append(
+            "runtime cost receipt artifact commit is not a full lowercase HEAD"
+        )
+    elif artifact_commit is not None and commit != artifact_commit:
+        errors.append(
+            "runtime cost receipt artifact commit differs from admitted commit"
+        )
+    digest = receipt.get("artifact_sha256")
+    if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
+        errors.append("runtime cost receipt artifact digest is not sha256")
+    elif artifact_sha256 is not None and digest.removeprefix(
+        "sha256:"
+    ) != artifact_sha256.removeprefix("sha256:"):
+        errors.append(
+            "runtime cost receipt artifact digest differs from committed artifact"
+        )
+
+    raw_events = receipt.get("events")
+    events: list[Mapping[str, Any]] = []
+    if not isinstance(raw_events, list):
+        errors.append("runtime cost receipt events are not an array")
+    else:
+        seen: set[str] = set()
+        for event in raw_events:
+            if (
+                not isinstance(event, Mapping)
+                or set(event) != RUNTIME_COST_EVENT_FIELDS
+            ):
+                errors.append("runtime cost receipt event fields are not exact")
+                continue
+            event_id = event.get("id")
+            kind = event.get("kind")
+            if not _text(event_id):
+                errors.append("runtime cost receipt event ID is missing")
+            elif str(event_id) in seen:
+                errors.append("runtime cost receipt repeats an event ID")
+            else:
+                seen.add(str(event_id))
+            if kind not in RUNTIME_COST_EVENT_KINDS:
+                errors.append("runtime cost receipt event kind is not canonical")
+            events.append(event)
+
+    local = receipt.get("local")
+    if not isinstance(local, Mapping) or set(local) != RUNTIME_COST_LOCAL_FIELDS:
+        errors.append("runtime cost receipt local fields are not exact")
+    else:
+        errors.extend(
+            defect
+            for field in sorted(RUNTIME_COST_LOCAL_FIELDS)
+            for defect in _cost_value(
+                local.get(field), label=field, integer=field.endswith("_bytes")
+            )
+        )
+
+    native = receipt.get("native")
+    if not isinstance(native, Mapping) or any(
+        key not in {"money", "tokens"} for key in native
+    ):
+        errors.append("runtime cost receipt native dimensions are malformed")
+    else:
+        for dimension, raw_dimension in native.items():
+            if dimension == "money":
+                errors.extend(_cost_value(raw_dimension, label="money"))
+                continue
+            if not isinstance(raw_dimension, Mapping) or not raw_dimension:
+                errors.append("runtime cost receipt tokens are malformed")
+                continue
+            for name, value in raw_dimension.items():
+                errors.extend(_cost_value(value, label=f"tokens.{name}", integer=True))
+
+    coordination = receipt.get("coordination")
+    if (
+        not isinstance(coordination, Mapping)
+        or set(coordination) != RUNTIME_COST_COORDINATION_FIELDS
+    ):
+        errors.append("runtime cost receipt coordination fields are not exact")
+    else:
+        for field in sorted(RUNTIME_COST_COORDINATION_FIELDS - {"provenance"}):
+            value = coordination.get(field)
+            if type(value) is not int or value < 0:
+                errors.append(
+                    f"runtime cost receipt coordination {field} is not a count"
+                )
+        if not _text(coordination.get("provenance")):
+            errors.append("runtime cost receipt coordination provenance is missing")
+        if not errors and isinstance(raw_events, list):
+            expected = _event_counts(events)
+            for field, value in expected.items():
+                if coordination.get(field) != value:
+                    errors.append(
+                        f"runtime cost receipt coordination {field} disagrees with event identities"
+                    )
+    return errors
+
+
+def produce_runtime_cost_receipt(
+    *,
+    artifact_path: str,
+    artifact_commit: str,
+    artifact_sha256: str,
+    events: Sequence[Mapping[str, Any]],
+    local: Mapping[str, Any],
+    native: Mapping[str, Any] | None = None,
+) -> str:
+    """Produce canonical receipt bytes from runtime/event inputs.
+
+    The coordination counts are calculated here from event identities.  A
+    supplied coordination or ``cost_vector`` is rejected rather than trusted.
+    """
+
+    if native is None:
+        native = {}
+    if (
+        not isinstance(local, Mapping)
+        or "cost_vector" in local
+        or "coordination" in local
+    ):
+        raise RuntimeCostReceiptError(
+            "caller-supplied cost vector or coordination is not evidence"
+        )
+    if "cost_vector" in native or "coordination" in native:
+        raise RuntimeCostReceiptError(
+            "caller-supplied cost vector or coordination is not evidence"
+        )
+    normalized_events = [dict(event) for event in events]
+    if any(
+        not isinstance(event, Mapping)
+        or set(event) != RUNTIME_COST_EVENT_FIELDS
+        or not _text(event.get("id"))
+        or event.get("kind") not in RUNTIME_COST_EVENT_KINDS
+        for event in normalized_events
+    ):
+        raise RuntimeCostReceiptError("runtime cost receipt events are malformed")
+    event_ids = [str(event["id"]) for event in normalized_events]
+    if len(event_ids) != len(set(event_ids)):
+        raise RuntimeCostReceiptError("runtime cost receipt repeats an event ID")
+    receipt: dict[str, Any] = {
+        "artifact_commit": artifact_commit,
+        "artifact_path": artifact_path,
+        "artifact_sha256": artifact_sha256,
+        "coordination": {
+            **_event_counts(
+                [event for event in normalized_events if isinstance(event, Mapping)]
+            ),
+            "provenance": "event-identities",
+        },
+        "events": normalized_events,
+        "local": dict(local),
+        "native": dict(native),
+        "schema": RUNTIME_COST_RECEIPT_SCHEMA,
+    }
+    errors = validate_runtime_cost_receipt(receipt)
+    if errors:
+        raise RuntimeCostReceiptError("; ".join(errors))
+    return f"{canonical_json(receipt)}\n"
 
 
 @dataclass(frozen=True)
@@ -405,7 +662,9 @@ def preflight_launch(
             "accepted_model", "preflight: selected call must expose its launch command"
         )
     for coordinate in REQUIRED_COORDINATES:
-        if not _explicit_selector(chosen, coordinate) or not _proves(chosen, coordinate):
+        if not _explicit_selector(chosen, coordinate) or not _proves(
+            chosen, coordinate
+        ):
             return blocked_handoff(coordinate, call_text)
     route = PreflightRoute(str(call_id), call_text)
     return {
@@ -474,7 +733,9 @@ def _records(path: Path) -> list[Mapping[str, Any]]:
         try:
             value = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ProtectedAdmissionError("native evidence contains malformed JSON") from error
+            raise ProtectedAdmissionError(
+                "native evidence contains malformed JSON"
+            ) from error
         if not isinstance(value, Mapping):
             raise ProtectedAdmissionError("native evidence record is not an object")
         result.append(value)
@@ -505,7 +766,9 @@ def _native_writers(records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]
         timestamp = record.get("timestamp", record.get("joined_at"))
         if not _text(timestamp):
             continue
-        entry = writers.setdefault(str(owner), {"owner": str(owner), "joined_at": str(timestamp)})
+        entry = writers.setdefault(
+            str(owner), {"owner": str(owner), "joined_at": str(timestamp)}
+        )
         terminal = record.get("terminal_state")
         if terminal in {"complete", "blocked"}:
             entry["terminal_state"] = str(terminal)
@@ -579,7 +842,9 @@ class CodexNativeRecordAdapter:
             if not value
         ]
         if missing:
-            raise ProtectedAdmissionError(f"Codex native record is missing {missing[0]}")
+            raise ProtectedAdmissionError(
+                f"Codex native record is missing {missing[0]}"
+            )
         return {
             "accepted_model": model,
             "accepted_effort": effort,
@@ -628,15 +893,21 @@ def produce_record(
     )
     missing = [key for key in required if key not in admitted_state]
     if missing:
-        raise ProtectedAdmissionError(f"admitted repository state is missing {missing[0]}")
+        raise ProtectedAdmissionError(
+            f"admitted repository state is missing {missing[0]}"
+        )
     if native["issued_at"] != admitted_state["admission_started_at"]:
         raise ProtectedAdmissionError("native issue time differs from admission start")
     if native["no_history_run_id"] != admitted_state.get("no_history_run_id"):
         raise ProtectedAdmissionError("native run ID differs from admitted run ID")
     if native["accepted_model"] != admitted_state["verifier_resolved_model"]:
-        raise ProtectedAdmissionError("native model differs from admitted verifier model")
+        raise ProtectedAdmissionError(
+            "native model differs from admitted verifier model"
+        )
     if native["accepted_effort"] != admitted_state["verifier_resolved_effort"]:
-        raise ProtectedAdmissionError("native effort differs from admitted verifier effort")
+        raise ProtectedAdmissionError(
+            "native effort differs from admitted verifier effort"
+        )
     native_writers = {row["owner"]: row for row in native["writers"]}
     rows: list[dict[str, Any]] = []
     for state_row in admitted_state["writers"]:
@@ -644,7 +915,9 @@ def produce_record(
             raise ProtectedAdmissionError("admitted writer state is malformed")
         owner = state_row.get("owner")
         if not _text(owner) or owner not in native_writers:
-            raise ProtectedAdmissionError("admitted writer is absent from native terminal record")
+            raise ProtectedAdmissionError(
+                "admitted writer is absent from native terminal record"
+            )
         native_row = native_writers[owner]
         rows.append(
             {
@@ -696,7 +969,9 @@ def preflight(inventory: object, *, selected_call: str | None = None) -> dict[st
     return preflight_launch(inventory, selected_call=selected_call)
 
 
-def emit_record(runtime: str, native_path: Path, admitted_state: Mapping[str, Any]) -> str:
+def emit_record(
+    runtime: str, native_path: Path, admitted_state: Mapping[str, Any]
+) -> str:
     """Compatibility name for the native producer entry point."""
 
     return produce_record(runtime, native_path, admitted_state)
@@ -736,7 +1011,11 @@ def _cli(argv: list[str] | None = None) -> int:
         if args.preflight is not None:
             inventory = json.loads(args.preflight.read_text(encoding="utf-8"))
             result = preflight_launch(inventory, selected_call=args.selected_call)
-            print(json.dumps(result, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+            print(
+                json.dumps(
+                    result, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+                )
+            )
             return 0
         if args.validate is not None:
             errors = validate_record_bytes(args.validate.read_text(encoding="utf-8"))

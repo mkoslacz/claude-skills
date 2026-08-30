@@ -48,6 +48,15 @@ workspace, expected/started HEAD, execution/verdict owners, fallback/escalation:
 Always count installs/builds/suites/baselines/mutations/retries/readers/aborted actions,
 prompt/context bytes, timings/exits. Missing telemetry erases none. Never score, omit retry, or route by price.
 
+After the authoritative artifact is saved, staged-role checked, committed, and digest-read, invoke
+`python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact <artifact-path> --commit
+<artifact-commit>` for chat or a non-terminal Goal reply. It validates the embedded
+`runtime-cost-receipt-v1` and derives the compact cost vector from native values and unique event
+identities, including launches, retries, handoffs, and waits. Local wall-clock, coordination, and
+prompt/context-byte values remain numeric and provenance-bearing; absent runtime token/spend
+dimensions are omitted. A manual, stale, invented, undercounted, or overcounted vector refuses and
+falls back to the full authoritative evidence.
+
 Before optimization, B0 (no production-edit claim) fixes revision, same commit/defect, one closed
 primary metric with **zero** primary noise as its primary noise rule, one code-owned semantic adapter,
 and a written materiality tolerance for **every** reported cost dimension. A candidate must recover
