@@ -72,6 +72,26 @@ gate bounds, overlays, workspace/commit rule, and requested return format. The t
 this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
 same protocol and packet admission rather than maintaining another worker procedure.
 
+## Terminal worker receipt
+
+Every worker joins with exactly one terminal record before integration. The
+record is normalized by `tools/worker_terminal_record.py` into one canonical
+`worker-terminal-receipt-v1` receipt containing the owner, its exact cards and
+owned changed paths, terminal state, final HEAD, clean workspace closeout, and
+one collector status: `normal`, `bounded-shutdown`, or `no-op`. A no-op is an
+explicit receipt with an empty path set. Missing, duplicate, malformed, or
+still-live records block integration.
+
+The producer reads a NUL-safe Git changed-path inventory. It retains modified,
+deleted, untracked, and both endpoints of a rename, rejects paths outside the
+declared owner boundary, and requires the global changed-path set to equal the
+union of validated per-worker sets. In isolated workspaces this is the exact
+worker diff. Shared directories require serialized before/after snapshots or
+an authoritative runtime attribution; parallel shared execution without one
+is refused before launch. The canonical receipts and the ownership result are
+required evidence in the implementation report; prose cannot substitute for
+them.
+
 ## HOW TO IMPLEMENT A CARD
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.

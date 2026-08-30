@@ -274,9 +274,10 @@ Severity uses the native `❌ crit.` / `⚠️ med.` / `💡 low` vocabulary tha
 directly, so this skill introduces no new severity mapping.
 
 `## Measurements` is narrative and mints no identity. A row there with no matching `EFF-nn` row in
-`## Findings` is lost work unless its class is exactly `B — settled historical baseline` and its
-reading names the exact prospective card plus the independent verification ref required by the
-shared lifecycle contract.
+`## Findings` is lost work unless its class is exactly `achieved` or `B — settled historical baseline`.
+An achieved row is a measured no-finding outcome because the observable moved as
+expected; a settled historical-baseline row is legal only when its reading names the exact
+prospective card plus the independent verification ref required by the shared lifecycle contract.
 
 ```markdown
 # Outcome Review — {source report name}
@@ -306,9 +307,10 @@ shared lifecycle contract.
 | `docs/audits/code-review-report-v10.md#CR-39` | C | none stated | inadmissible | inadmissible | this skill's admissibility check |
 
 This table is **not** parsed by the lossless checker and mints no identity: a row here with no
-matching `EFF-nn` row below is lost work, except for a row explicitly marked `B — settled historical
-baseline` and carrying its exact prospective card and independent verification refs. One `EFF-nn`
-row may cover several rows when the defect is shared — it then names every finding ref it covers.
+matching `EFF-nn` row below is lost work, except for a row explicitly marked `achieved`, or a row
+explicitly marked `B — settled historical baseline` and carrying its exact prospective card and
+independent verification refs. One `EFF-nn` row may cover several rows when the defect is shared —
+it then names every finding ref it covers.
 
 The three rows above are the round's real measured cases, kept verbatim so the shape is checkable.
 `OP-03` belongs to a second source report and appears here only so each class is shown once; a real

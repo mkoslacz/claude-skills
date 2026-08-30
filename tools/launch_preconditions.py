@@ -23,10 +23,47 @@ compute the offending set, report it sorted, and let its size speak for itself.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+
+_OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
+
+
+def ownership_union(ownership: dict[str, list[str]]) -> set[str]:
+    """Return the exact set of paths claimed by a launch manifest."""
+
+    return {path for paths in ownership.values() for path in paths}
+
+
+def ownership_errors(ownership: dict[str, list[str]]) -> list[str]:
+    """Validate owner/path identities before a worker can be dispatched.
+
+    This is intentionally a small mechanical boundary.  Worker completion owns
+    the later comparison with Git's changed-path inventory; this function only
+    rejects malformed identities and duplicate claims that would make that
+    comparison ambiguous.
+    """
+
+    errors: list[str] = []
+    for owner, paths in ownership.items():
+        if not _OWNER.fullmatch(owner):
+            errors.append(f"invalid owner identity: {owner!r}")
+        seen: set[str] = set()
+        for path in paths:
+            if not path or "\\" in path or "\x00" in path:
+                errors.append(f"invalid owned path for {owner!r}: {path!r}")
+            if Path(path).is_absolute() or any(
+                part in {"", ".", ".."} for part in path.split("/")
+            ):
+                errors.append(f"owned path is not repository-relative: {path!r}")
+            if path in seen:
+                errors.append(f"duplicate owned path for {owner!r}: {path!r}")
+            seen.add(path)
+    return sorted(set(errors))
 
 
 def overlapping_paths(ownership: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -133,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     breaches = 0
 
     ownership = parse_ownership(args.owner)
+    for error in ownership_errors(ownership):
+        print(error, file=sys.stderr)
+        breaches += 1
     overlaps = overlapping_paths(ownership)
     for path in sorted(overlaps):
         print(

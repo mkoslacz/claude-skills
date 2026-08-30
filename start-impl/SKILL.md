@@ -208,6 +208,11 @@ For each guide execution wave in the execution plan:
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
    integration (`references/runtime-execution.md`).
+   Before cherry-pick/merge/report integration, collect one canonical
+   `worker-terminal-receipt-v1` per worker with `tools/worker_terminal_record.py`.
+   The ownership result must prove exact per-worker ownership and that the global
+   changed-path set equals its validated union; missing, duplicate, live, malformed,
+   or out-of-bound records stop the wave.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
@@ -228,6 +233,8 @@ Commit: {hash, or `not committed — orchestrator integrates` in a shared direct
 
 Summary: {N}✅ {N}❌ | Tests: +{N} new | Coverage: {X%} | Mutation: {X%} (or N/A)
 Gates: {run by me} / {left to integration}
+Worker terminal receipts: {canonical receipts or blocked reason}
+Ownership result: {exact per-worker paths and global-union validation}
 Deviations: {list or none}
 Blocked: {list or none}
 ```
@@ -303,6 +310,8 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Previous verification-chain head:** {exact verification-report path of this guide | `none`}
 - **Newest prior implementation evidence:** {exact implementation-report path named by the feedback | `none — initial/full attempt`}
 - **Attempted card subset:** {every exact guide path#IMPL-ID attempted by this report}
+- **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
+- **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
 - **Result commit:** {SHA, or `uncommitted` with reason}
 - **Toolkit version:** {version from version.txt}
 - **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
@@ -344,6 +353,8 @@ For a repair, `Verification feedback` must equal the admitted verification-chain
 `none`,
 `Newest prior implementation evidence` must equal the implementation report that feedback names,
 and `Attempted card subset`, Card results, and Handoff Scope must be the same exact admitted set.
+The implementation report must also carry the canonical worker terminal receipts and
+ownership result; a prose-only worker completion or path list is not evidence.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a
 report never reconstructs identity.
 

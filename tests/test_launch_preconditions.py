@@ -15,6 +15,8 @@ from tools.launch_preconditions import (
     is_clean,
     main,
     overlapping_paths,
+    ownership_errors,
+    ownership_union,
     parse_ownership,
     resolve_head,
     resolves_to_commit,
@@ -107,6 +109,20 @@ class ParseOwnershipTests(unittest.TestCase):
         group inside the list must not raise on the `agent, *paths = group`
         unpack."""
         self.assertEqual(parse_ownership([[], ["A", "x"]]), {"A": ["x"]})
+
+    def test_ownership_union_is_global_and_exact(self) -> None:
+        self.assertEqual(
+            ownership_union({"A": ["a.py", "deleted.py"], "B": ["b.py"]}),
+            {"a.py", "deleted.py", "b.py"},
+        )
+
+    def test_malformed_or_duplicate_owned_paths_are_rejected(self) -> None:
+        errors = ownership_errors(
+            {"bad owner": ["a.py", "a.py"], "A": ["../escape.py"]}
+        )
+        self.assertTrue(any("invalid owner" in error for error in errors))
+        self.assertTrue(any("duplicate owned path" in error for error in errors))
+        self.assertTrue(any("repository-relative" in error for error in errors))
 
 
 class HeadResolutionTests(unittest.TestCase):
