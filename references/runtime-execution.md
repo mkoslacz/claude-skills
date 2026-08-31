@@ -186,13 +186,15 @@ The existing `Protected admission` line carries exactly one parseable, backticke
 code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`. A prior or copied receipt is
 not reusable.
 
-Runtime record map (measured 2026-08-26). The runtime's own records win; revisit this table whenever
-a harness changes.
+Runtime record map (measured 2026-08-26), re-measured 2026-08-31 against one live record of each
+kind. The runtime's own records win; revisit this table whenever a harness changes. The verifier's launch receipt and a
+writer's terminal record need not be the same file: a handover whose writers ran in an earlier
+session, or in the other runtime, reads each side with that runtime's own adapter.
 
 | Runtime | Launch receipt | Writer terminal record |
 |---|---|---|
-| Claude Code | `~/.claude/projects/<slug>/subagents/workflows/<runId>/agent-<id>.jsonl`: `message.model`, assistant-record `effort`, `agentId`, first-record `timestamp`. | The same `agent-<id>.jsonl` terminal result plus `~/.claude/projects/<slug>/<sessionId>.jsonl`; `agentId` carries owner identity and the first-record `timestamp` carries join time. |
-| Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: `session_meta.id`, `turn_context.model`, `turn_context.effort`. | The same rollout JSONL's terminal `event_msg`/`task_complete`; `turn_aborted` marks a writer that did not complete. |
+| Claude Code | `~/.claude/projects/<slug>/<sessionId>/subagents/workflows/<runId>/agent-<id>.jsonl`: `message.model` and top-level `effort`, both only on an `assistant` record, whose own `timestamp` is the issue instant. `agentId` is the fresh per-launch run id; the `sessionId` beside it names the parent history a no-history run exists to exclude and is never that run id. | The same `agent-<id>.jsonl`. It carries no `result` record — its record types are `user`, `assistant` and `attachment` — so terminal evidence is its last record: an `assistant` record holding a `text` block with a `stop_reason` other than `tool_use` returned; anything else did not. `agentId` carries owner identity and that owner's first-record `timestamp` carries join time. |
+| Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level — the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
 retain its launch receipt. A configuration default, inherited session setting, implementation rung,

@@ -3,6 +3,11 @@
   "node": {
   "minimum_tests": 305,
     "required_files": {
+      "browser-executable.js": {
+        "lines": 100,
+        "branches": 90.91,
+        "functions": 100
+      },
       "build-changelog.js": {
         "lines": 79.31,
         "branches": 79.41,
@@ -117,6 +122,11 @@
         "lines": 87.5,
         "branches": 71.43,
         "functions": 100
+      },
+      "run-node-tests.js": {
+        "lines": 98.64,
+        "branches": 92.45,
+        "functions": 95.65
       },
       "validate-implementation-package.js": {
         "lines": 94.66,

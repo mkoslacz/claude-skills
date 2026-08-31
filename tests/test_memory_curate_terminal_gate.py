@@ -228,17 +228,64 @@ class MemoryCurateTerminalGateTests(unittest.TestCase):
                 self.assertEqual(contract_defects(SKILL, fixture), set())
 
     def test_blocked_payload_names_every_proposal_path_and_guide_me_input(self) -> None:
+        """Bind the blocked payload to the shipped contract, not the test's own build.
+
+        The row shape (column names, order, and count) is read from ``SKILL``'s own
+        template row rather than assumed, and every fixture must also satisfy
+        ``contract_defects`` — which is what makes deleting the shipped ``BLOCKED``
+        marker redden this test instead of only its sibling.
+        """
+        section = terminal_section(SKILL)
+        proposal_branch = section.split("### One or more actionable proposals", 1)[1]
+        header_line = next(
+            line
+            for line in proposal_branch.splitlines()
+            if line.strip().startswith("| Proposal ID")
+        )
+        header_columns = [
+            cell.strip() for cell in header_line.strip().strip("|").split("|")
+        ]
+        self.assertEqual(
+            header_columns,
+            [
+                "Proposal ID",
+                "Exact proposal and choice",
+                "Decision reason and evidence",
+                "Affected paths (exact, enumerated)",
+                "Next `guide-me` input",
+            ],
+        )
         for fixture in (ONE, SEVERAL):
+            self.assertEqual(contract_defects(SKILL, fixture), set())
             output = materialize_terminal_output(fixture)
             for proposal in fixture.proposals:
                 with self.subTest(fixture=fixture.name, proposal=proposal.identifier):
-                    self.assertIn(proposal.identifier, output)
-                    self.assertIn(proposal.kind, output)
-                    self.assertIn(proposal.action, output)
-                    self.assertIn(proposal.question, output)
+                    row = next(
+                        line
+                        for line in output.splitlines()
+                        if line.startswith(f"{proposal.identifier} | ")
+                    )
+                    columns = [cell.strip() for cell in row.split(" | ")]
+                    self.assertEqual(len(columns), len(header_columns))
+                    by_column = dict(zip(header_columns, columns, strict=True))
+                    self.assertEqual(by_column["Proposal ID"], proposal.identifier)
+                    self.assertEqual(
+                        by_column["Exact proposal and choice"],
+                        f"{proposal.kind}: {proposal.action}",
+                    )
+                    self.assertEqual(
+                        by_column["Decision reason and evidence"],
+                        proposal.question,
+                    )
                     for path in proposal.paths:
-                        self.assertIn(path, output)
-                    self.assertIn(guide_me_payload(proposal), output)
+                        self.assertIn(
+                            path,
+                            by_column["Affected paths (exact, enumerated)"],
+                        )
+                    self.assertEqual(
+                        by_column["Next `guide-me` input"],
+                        guide_me_payload(proposal),
+                    )
             self.assertEqual(output.count(BLOCKED), 1)
             self.assertNotIn(COMPLETE, output)
 

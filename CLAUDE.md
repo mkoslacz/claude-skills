@@ -369,6 +369,29 @@ guard.
 - The nested `npm run test:coverage` that `npm run test` spawns on Node 22 now carries a named
   `COVERAGE_PACKAGE_BUDGET_MS` (300000 ms) bound; on expiry its whole process group is killed and
   the failure names the budget and the kill rather than a bare `spawnSync npm ETIMEDOUT`.
+- **The outer `npm run test` now carries its own bound too**, and the published block above needed
+  no edit to get it: the command it always named is now
+  `node design-prototype/tools/quality/run-node-tests.js`, which spawns `node --test` detached and,
+  on `NODE_TEST_BUDGET_MS` (1,200,000 ms, sized beside the constant from a measurement on this
+  host), escalates SIGTERM → grace → SIGKILL across the process group and fails as
+  `NODE_TEST_BUDGET_EXCEEDED`. That budget is deliberately above twice the nested 300000 ms one, so
+  it can never shadow the inner diagnostic; the two failures never read alike. The bound is
+  code-owned because the wrapper the old comment in `executable-quality.test.js` relied on — a
+  `timeout 900` around the outer command — is one no published block has ever carried, and an
+  unbounded published gate ends in silence: three `node --experimental-test-coverage --test`
+  processes were found on this host reparented to PID 1 and idle for 9–10 hours. Nothing is
+  remembered between runs; every Node gate still reruns whole.
+- **The Node gate's browser-backed tests were pointed at the wrong Chrome, and that — not slowness
+  — is what stopped the block.** `test/comments/panel-controls.test.js` selects with
+  `PUPPETEER_EXECUTABLE_PATH` and then falls back to `/Applications/Google Chrome.app`, while every
+  other Chrome consumer here (`dump-dom.js`, `build-usecases.js`, `templates/prototype-refresh.yml`,
+  and `design-prototype/tools/README.md`) selects with `CHROME_PATH`. Nothing bridged the two names.
+  Measured 2026-08-31: against the operator's daily-driver Chrome one `browser.close()` had still
+  not returned at the probe's 120 s bound and that one test file was killed at 420 s having reported
+  1 of 6 tests; against the pinned Chrome for Testing the same file is green in 34 s.
+  `quality/browser-executable.js` now resolves `CHROME_PATH` into the variable those tests read, for
+  both `npm run test` and `npm run test:coverage`. An explicit `PUPPETEER_EXECUTABLE_PATH` still
+  wins, and with `CHROME_PATH` unset the old fallback order is exactly what runs.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather

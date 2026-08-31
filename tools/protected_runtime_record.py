@@ -14,7 +14,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +76,24 @@ REQUIRED_COORDINATES = (
     "no_history_run_id",
     "admitted_writer_owners",
     "writer_terminal_evidence",
+)
+
+# The adapter reports the first coordinate its native record does not carry, in
+# this order.  It is the CLI contract an operator repairs against and is not the
+# preflight order above: a native record proves no owner set of its own.
+WRITER_COORDINATE = "writer_terminal_evidence"
+VERIFIER_COORDINATES = (
+    "accepted_model",
+    "accepted_effort",
+    "no_history_run_id",
+    "issued_at",
+)
+ADAPTER_COORDINATES = (
+    "accepted_model",
+    "accepted_effort",
+    "no_history_run_id",
+    WRITER_COORDINATE,
+    "issued_at",
 )
 
 
@@ -718,6 +736,10 @@ class NativeAdapter(Protocol):
 
     def read(self, path: Path) -> Mapping[str, Any]: ...
 
+    def read_verifier(self, path: Path) -> Mapping[str, Any]: ...
+
+    def read_writers(self, path: Path) -> Mapping[str, Any]: ...
+
 
 def _records(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(path, Path):
@@ -744,17 +766,73 @@ def _records(path: Path) -> list[Mapping[str, Any]]:
     return result
 
 
+def _record_value(record: Mapping[str, Any], *keys: str) -> object:
+    """Return one record's value for the first of ``keys`` it carries.
+
+    A top-level key wins over the envelopes a runtime may wrap it in, so
+    widening the nested set can never shadow a coordinate a record states
+    outright.
+    """
+
+    for key in keys:
+        if _text(record.get(key)):
+            return record[key]
+    for nested_key in ("message", "session_meta", "turn_context"):
+        nested = record.get(nested_key)
+        if isinstance(nested, Mapping):
+            for key in keys:
+                if _text(nested.get(key)):
+                    return nested[key]
+    return None
+
+
 def _first_text(records: Sequence[Mapping[str, Any]], *keys: str) -> str | None:
     for record in records:
-        candidates: list[object] = [record.get(key) for key in keys]
-        for nested_key in ("message", "session_meta", "turn_context"):
-            nested = record.get(nested_key)
-            if isinstance(nested, Mapping):
-                candidates.extend(nested.get(key) for key in keys)
-        for value in candidates:
-            if _text(value):
-                return str(value)
+        value = _record_value(record, *keys)
+        if _text(value):
+            return str(value)
     return None
+
+
+def _nested(value: object, *path: str) -> object:
+    """Descend an exact key path, stopping at the first non-object."""
+
+    for key in path:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _issued(
+    records: Sequence[Mapping[str, Any]],
+    resolve: Callable[[Mapping[str, Any]], object],
+) -> tuple[str | None, str | None]:
+    """Return the first accepted coordinate and the instant it was issued.
+
+    The issue instant is the timestamp of the record that actually carried the
+    coordinate, never the transcript's first line.  A runtime states its
+    accepted model only once it has answered, which is strictly after any writer
+    it launched joined -- so a single-file read stays admissible against the
+    ``joined_at`` < ``admission_started_at`` rule.
+    """
+
+    for record in records:
+        value = resolve(record)
+        if _text(value):
+            timestamp = _record_value(record, "timestamp", "issued_at")
+            return str(value), (str(timestamp) if _text(timestamp) else None)
+    return None, None
+
+
+def _merge_writers(
+    explicit: Sequence[Mapping[str, str]], derived: Sequence[Mapping[str, str]]
+) -> list[dict[str, str]]:
+    """Union two writer readings; an explicit terminal marker wins."""
+
+    rows: dict[str, dict[str, str]] = {row["owner"]: dict(row) for row in derived}
+    rows.update({row["owner"]: dict(row) for row in explicit})
+    return sorted(rows.values(), key=lambda item: item["owner"])
 
 
 def _native_writers(records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
@@ -786,72 +864,229 @@ def _native_writers(records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]
     )
 
 
-class ClaudeNativeRecordAdapter:
+def _claude_returned(record: Mapping[str, Any]) -> bool:
+    """Report whether one record is a sub-agent's returned final message."""
+
+    if record.get("type") != "assistant":
+        return False
+    message = record.get("message")
+    if not isinstance(message, Mapping) or message.get("stop_reason") == "tool_use":
+        return False
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(block, Mapping) and block.get("type") == "text" for block in content
+    )
+
+
+def _claude_transcript_writers(
+    records: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    """Derive writer terminal evidence from a live sub-agent transcript.
+
+    Such a transcript carries no ``result`` record: it holds only ``user``,
+    ``assistant`` and ``attachment`` lines, and its terminal form is its own last
+    line.  A sub-agent that returned ends the file with an assistant record
+    holding a ``text`` block and a ``stop_reason`` other than ``tool_use``; a
+    transcript that stops anywhere else never returned, which reads ``blocked``.
+    A still-running transcript is indistinguishable from an interrupted one, so
+    ``blocked`` is the conservative reading of both.
+    """
+
+    last = records[-1]
+    owner = last.get("agentId")
+    if not _text(owner):
+        return []
+    joined_at = next(
+        (
+            str(record["timestamp"])
+            for record in records
+            if record.get("agentId") == owner and _text(record.get("timestamp"))
+        ),
+        None,
+    )
+    if joined_at is None:
+        return []
+    return [
+        {
+            "joined_at": joined_at,
+            "owner": str(owner),
+            "terminal_state": "complete" if _claude_returned(last) else "blocked",
+        }
+    ]
+
+
+def _codex_model(record: Mapping[str, Any]) -> object:
+    """Read the accepted model from a rollout record, then from legacy shapes."""
+
+    payload = record.get("payload")
+    settings = _nested(payload, "collaboration_mode", "settings", "model")
+    if _text(settings):
+        return settings
+    if isinstance(payload, Mapping) and _text(payload.get("model")):
+        return payload["model"]
+    return _record_value(record, "model")
+
+
+def _codex_effort(record: Mapping[str, Any]) -> object:
+    """Read the accepted effort from a rollout record, then from legacy shapes."""
+
+    payload = record.get("payload")
+    if isinstance(payload, Mapping):
+        if _text(payload.get("effort")):
+            return payload["effort"]
+        settings = _nested(
+            payload, "collaboration_mode", "settings", "reasoning_effort"
+        )
+        if _text(settings):
+            return settings
+    return _record_value(record, "effort")
+
+
+def _codex_session(
+    records: Sequence[Mapping[str, Any]],
+) -> tuple[str | None, str | None]:
+    """Return a rollout's session identity and the instant its file opened."""
+
+    for record in records:
+        if record.get("type") != "session_meta":
+            continue
+        payload = record.get("payload")
+        owner: str | None = None
+        if isinstance(payload, Mapping):
+            for key in ("session_id", "id"):
+                if _text(payload.get(key)):
+                    owner = str(payload[key])
+                    break
+        opened = record.get("timestamp")
+        return owner, (str(opened) if _text(opened) else None)
+    return None, None
+
+
+def _codex_rollout_writers(
+    records: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    """Derive a rollout's own writer row from its terminal ``event_msg``.
+
+    A rollout is one session, so its session identity is the writer identity and
+    its terminal event is whichever ``task_complete`` or ``turn_aborted`` came
+    last -- the terminal type sits under ``payload``, not at the top level.
+    """
+
+    owner, joined_at = _codex_session(records)
+    if owner is None or joined_at is None:
+        return []
+    terminal: str | None = None
+    for record in records:
+        kind = _nested(record.get("payload"), "type")
+        if kind == "task_complete":
+            terminal = "complete"
+        elif kind == "turn_aborted":
+            terminal = "blocked"
+    if terminal is None:
+        return []
+    return [{"joined_at": joined_at, "owner": owner, "terminal_state": terminal}]
+
+
+class _NativeRecordAdapter:
+    """Shared strictness for one runtime's native record reader.
+
+    ``read`` is the single-file route and demands every coordinate, in the CLI's
+    documented order.  ``read_verifier`` and ``read_writers`` are the two halves
+    a cross-session, cross-runtime handover needs, and each computes and returns
+    only its own half: in writer mode the launch coordinates are never resolved
+    at all, so a writer's model or effort cannot reach ``verifier_resolved_*``.
+    """
+
+    runtime = ""
+    label = ""
+
+    def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
+        raise NotImplementedError
+
+    def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+        raise NotImplementedError
+
+    def _read(
+        self, path: Path, coordinates: frozenset[str]
+    ) -> tuple[dict[str, str | None], list[dict[str, str]]]:
+        records = _records(path)
+        launch = (
+            self._launch(records)
+            if coordinates & frozenset(VERIFIER_COORDINATES)
+            else dict.fromkeys(VERIFIER_COORDINATES)
+        )
+        writers = self._writers(records) if WRITER_COORDINATE in coordinates else []
+        available: dict[str, object] = {**launch, WRITER_COORDINATE: writers}
+        missing = [
+            name
+            for name in ADAPTER_COORDINATES
+            if name in coordinates and not available.get(name)
+        ]
+        if missing:
+            raise ProtectedAdmissionError(
+                f"{self.label} native record is missing {missing[0]}"
+            )
+        return launch, writers
+
+    def read(self, path: Path) -> Mapping[str, Any]:
+        launch, writers = self._read(path, frozenset(ADAPTER_COORDINATES))
+        return {**launch, "writers": writers}
+
+    def read_verifier(self, path: Path) -> Mapping[str, Any]:
+        launch, _ = self._read(path, frozenset(VERIFIER_COORDINATES))
+        return dict(launch)
+
+    def read_writers(self, path: Path) -> Mapping[str, Any]:
+        _, writers = self._read(path, frozenset({WRITER_COORDINATE}))
+        return {"writers": writers}
+
+
+class ClaudeNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "claude"
+    label = "Claude"
 
-    def read(self, path: Path) -> Mapping[str, Any]:
-        records = _records(path)
-        model = _first_text(records, "model")
-        effort = _first_text(records, "effort")
-        run_id = _first_text(records, "runId", "run_id", "sessionId", "session_id")
-        issued_at = _first_text(records, "timestamp", "issued_at")
-        writers = _native_writers(records)
-        missing = [
-            key
-            for key, value in (
-                ("accepted_model", model),
-                ("accepted_effort", effort),
-                ("no_history_run_id", run_id),
-                ("writer_terminal_evidence", writers),
-                ("issued_at", issued_at),
-            )
-            if not value
-        ]
-        if missing:
-            raise ProtectedAdmissionError(
-                f"Claude native record is missing {missing[0]}"
-            )
+    def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
+        model, issued_at = _issued(
+            records, lambda record: _record_value(record, "model")
+        )
         return {
             "accepted_model": model,
-            "accepted_effort": effort,
-            "no_history_run_id": run_id,
-            "issued_at": issued_at,
-            "writers": writers,
+            "accepted_effort": _first_text(records, "effort"),
+            # ``agentId`` is the fresh per-launch identity.  ``sessionId`` names
+            # the parent conversation a no-history run exists to exclude, so it
+            # can only ever be the last resort.
+            "no_history_run_id": (
+                _first_text(records, "runId", "run_id")
+                or _first_text(records, "agentId")
+                or _first_text(records, "sessionId", "session_id")
+            ),
+            "issued_at": issued_at or _first_text(records, "timestamp", "issued_at"),
         }
 
+    def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+        return _merge_writers(
+            _native_writers(records), _claude_transcript_writers(records)
+        )
 
-class CodexNativeRecordAdapter:
+
+class CodexNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "codex"
+    label = "Codex"
 
-    def read(self, path: Path) -> Mapping[str, Any]:
-        records = _records(path)
-        model = _first_text(records, "model")
-        effort = _first_text(records, "effort")
-        run_id = _first_text(records, "id", "run_id", "session_id")
-        issued_at = _first_text(records, "timestamp", "issued_at")
-        writers = _native_writers(records)
-        missing = [
-            key
-            for key, value in (
-                ("accepted_model", model),
-                ("accepted_effort", effort),
-                ("no_history_run_id", run_id),
-                ("writer_terminal_evidence", writers),
-                ("issued_at", issued_at),
-            )
-            if not value
-        ]
-        if missing:
-            raise ProtectedAdmissionError(
-                f"Codex native record is missing {missing[0]}"
-            )
+    def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
+        model, issued_at = _issued(records, _codex_model)
+        effort, _ = _issued(records, _codex_effort)
+        session_id, _ = _codex_session(records)
         return {
             "accepted_model": model,
             "accepted_effort": effort,
-            "no_history_run_id": run_id,
-            "issued_at": issued_at,
-            "writers": writers,
+            "no_history_run_id": session_id
+            or _first_text(records, "id", "run_id", "session_id"),
+            "issued_at": issued_at or _first_text(records, "timestamp", "issued_at"),
         }
+
+    def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+        return _merge_writers(_native_writers(records), _codex_rollout_writers(records))
 
 
 ADAPTERS: Mapping[str, NativeAdapter] = {
@@ -861,26 +1096,49 @@ ADAPTERS: Mapping[str, NativeAdapter] = {
 }
 
 
+def _adapter(runtime: str) -> NativeAdapter:
+    adapter = ADAPTERS.get(runtime)
+    if adapter is None:
+        raise ProtectedAdmissionError(f"unsupported native runtime: {runtime}")
+    return adapter
+
+
 def produce_record(
     runtime: str,
     native_path: Path,
     admitted_state: Mapping[str, Any],
+    *,
+    writer_runtime: str | None = None,
+    writer_native_path: Path | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
     ``admitted_state`` supplies only current checkout facts and the verifier's
     envelope.  It may not contain ``direct_launch_receipt``; accepting one would
     turn a pasted lookalike into evidence.
+
+    ``native_path`` is the verifier's own launch receipt.  A handover whose
+    writers ran in an earlier session -- or in another runtime entirely -- passes
+    their terminal evidence as ``writer_native_path``, read by its own adapter.
+    Without it the verifier's record supplies both halves, exactly as before.
     """
 
     if "direct_launch_receipt" in admitted_state or "record" in admitted_state:
         raise ProtectedAdmissionError(
             "caller-supplied direct receipt objects are not launch evidence"
         )
-    adapter = ADAPTERS.get(runtime)
-    if adapter is None:
-        raise ProtectedAdmissionError(f"unsupported native runtime: {runtime}")
-    native = adapter.read(native_path)
+    adapter = _adapter(runtime)
+    if writer_native_path is None:
+        if writer_runtime is not None:
+            raise ProtectedAdmissionError(
+                "writer runtime needs its own writer native record"
+            )
+        native = adapter.read(native_path)
+        writer_rows = native["writers"]
+    else:
+        native = adapter.read_verifier(native_path)
+        writer_adapter = _adapter(runtime if writer_runtime is None else writer_runtime)
+        writer_rows = writer_adapter.read_writers(writer_native_path)["writers"]
     required = (
         "admission_started_at",
         "expected_base",
@@ -908,7 +1166,7 @@ def produce_record(
         raise ProtectedAdmissionError(
             "native effort differs from admitted verifier effort"
         )
-    native_writers = {row["owner"]: row for row in native["writers"]}
+    native_writers = {row["owner"]: row for row in writer_rows}
     rows: list[dict[str, Any]] = []
     for state_row in admitted_state["writers"]:
         if not isinstance(state_row, Mapping):
@@ -970,11 +1228,22 @@ def preflight(inventory: object, *, selected_call: str | None = None) -> dict[st
 
 
 def emit_record(
-    runtime: str, native_path: Path, admitted_state: Mapping[str, Any]
+    runtime: str,
+    native_path: Path,
+    admitted_state: Mapping[str, Any],
+    *,
+    writer_runtime: str | None = None,
+    writer_native_path: Path | None = None,
 ) -> str:
     """Compatibility name for the native producer entry point."""
 
-    return produce_record(runtime, native_path, admitted_state)
+    return produce_record(
+        runtime,
+        native_path,
+        admitted_state,
+        writer_runtime=writer_runtime,
+        writer_native_path=writer_native_path,
+    )
 
 
 def validate_direct_record(
@@ -1004,7 +1273,19 @@ def _cli(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--validate", type=Path, help="canonical JSON payload file")
     parser.add_argument("--runtime", choices=sorted(ADAPTERS), help="native runtime")
-    parser.add_argument("--native", type=Path, help="native JSONL evidence")
+    parser.add_argument(
+        "--native", type=Path, help="the verifier's own native JSONL launch receipt"
+    )
+    parser.add_argument(
+        "--writer-runtime",
+        choices=sorted(ADAPTERS),
+        help="runtime of --writer-native; defaults to --runtime",
+    )
+    parser.add_argument(
+        "--writer-native",
+        type=Path,
+        help="separate native JSONL carrying writer terminal evidence",
+    )
     parser.add_argument("--state", type=Path, help="current admitted-state JSON")
     args = parser.parse_args(argv)
     try:
@@ -1028,7 +1309,16 @@ def _cli(argv: list[str] | None = None) -> int:
         state = json.loads(args.state.read_text(encoding="utf-8"))
         if not isinstance(state, Mapping):
             raise ProtectedAdmissionError("admitted state is not an object")
-        print(produce_record(args.runtime, args.native, state), end="")
+        print(
+            produce_record(
+                args.runtime,
+                args.native,
+                state,
+                writer_runtime=args.writer_runtime,
+                writer_native_path=args.writer_native,
+            ),
+            end="",
+        )
         return 0
     except (OSError, ProtectedAdmissionError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)

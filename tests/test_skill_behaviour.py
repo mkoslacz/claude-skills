@@ -758,6 +758,59 @@ CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     },
 }
 
+# The continuation receipt stopped being live when the learning-ingest IV round
+# grew references/runtime-execution.md.  Its dated numbers are retained above and
+# pinned below; this round records its own successor rather than rewriting them.
+IV_ROUND2_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "iv_round_2_remeasurement",
+)
+
+IV_ROUND2_CONTEXT_REMEASUREMENT_LABEL = "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8)"
+
+IV_ROUND2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 114_696,
+        "current_measured_max_bytes": 115_828,
+        "delta_bytes": 1_132,
+        "trim_action": "none",
+        "component_deltas": {"references/runtime-execution.md": 1_132},
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 126_457,
+        "current_measured_max_bytes": 127_589,
+        "delta_bytes": 1_132,
+        "trim_action": "none",
+        "component_deltas": {"references/runtime-execution.md": 1_132},
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 124_856,
+        "current_measured_max_bytes": 124_856,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 76_195,
+        "current_measured_max_bytes": 76_195,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+}
+
 
 def canonical_piece1_context_rationale(family: str, record: dict[str, Any]) -> str:
     """Render the current admission-and-effort receipt from its measured facts."""
@@ -792,6 +845,14 @@ def canonical_continuation_context_rationale(
     return canonical_piece1_context_rationale(family, record).replace(
         PIECE1_CONTEXT_REMEASUREMENT_LABEL,
         CONTINUATION_CONTEXT_REMEASUREMENT_LABEL,
+        1,
+    )
+
+
+def canonical_iv_round_2_context_rationale(family: str, record: dict[str, Any]) -> str:
+    return canonical_piece1_context_rationale(family, record).replace(
+        PIECE1_CONTEXT_REMEASUREMENT_LABEL,
+        IV_ROUND2_CONTEXT_REMEASUREMENT_LABEL,
         1,
     )
 
@@ -1182,7 +1243,16 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
         context_remeasurement_defects(
             budget,
             keys=CONTINUATION_CONTEXT_REMEASUREMENT_KEYS,
-            require_live_maximum=True,
+            require_live_maximum=False,
+            successor_keys=IV_ROUND2_CONTEXT_REMEASUREMENT_KEYS,
+        )
+    )
+    defects.extend(
+        retained_context_remeasurement_history_defects(
+            budget,
+            keys=CONTINUATION_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY,
+            label="continuation",
         )
     )
     for family in CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY:
@@ -1203,6 +1273,32 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
         elif rationale != canonical_continuation_context_rationale(family, record):
             defects.append(
                 f"{family}: continuation rationale is not its canonical receipt"
+            )
+    defects.extend(
+        context_remeasurement_defects(
+            budget,
+            keys=IV_ROUND2_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=True,
+        )
+    )
+    for family in IV_ROUND2_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(IV_ROUND2_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("iv_round_2_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing IV round-2 rationale")
+        elif not isinstance(record, dict):
+            defects.append(f"{family}: missing IV round-2 receipt")
+        elif rationale != canonical_iv_round_2_context_rationale(family, record):
+            defects.append(
+                f"{family}: IV round-2 rationale is not its canonical receipt"
             )
     return defects
 
@@ -2417,7 +2513,7 @@ class ContextCostTests(unittest.TestCase):
         # pinning this to an older receipt would rewrite dated measurement history.
         self.assertEqual(
             delivery["measured_max_bytes"],
-            CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+            IV_ROUND2_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
                 "current_measured_max_bytes"
             ],
         )
@@ -2535,7 +2631,7 @@ class ContextCostTests(unittest.TestCase):
             delivery["component_deltas"],
             {"references/runtime-execution.md": 1416, "impl-verify/SKILL.md": -87},
         )
-        current = self.budget["families"]["delivery"]["continuation_remeasurement"]
+        current = self.budget["families"]["delivery"]["iv_round_2_remeasurement"]
         self.assertEqual(
             current["current_measured_max_bytes"], invocation_bytes("impl-verify")
         )

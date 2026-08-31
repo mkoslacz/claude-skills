@@ -19,7 +19,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node quality/run-node-tests.js",
     "test:comments-anchor": "node quality/run-comments-emulator-tests.js anchor",
     "test:comments-domain": "node quality/run-comments-emulator-tests.js domain",
     "test:comments-owner": "node quality/run-comments-emulator-tests.js owner",
