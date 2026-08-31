@@ -318,7 +318,7 @@ On every repeat, that head is the previous attempt's exact path, never discovere
 ## Verification moment
 - **Date:** YYYY-MM-DD HH:MM:SS
 - **Branch:** {branch}
-- **Commit:** {SHA} — {message}
+- **Commit:** `{SHA}` — {message}
 - **Impl guide:** {path to guide}
 - **Implementation report:** {exact path; missing evidence blocks the verification}
 - **Goal doc:** {exact Goal doc | none}

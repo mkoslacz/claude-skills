@@ -6379,13 +6379,38 @@ REPORT_COMMIT_LABEL = {
 
 
 def report_result_commit(text: str, role: str) -> str:
-    """The exact full commit the report role declares as its result under test."""
+    """The exact full commit the report role declares as its result under test.
+
+    The value is admitted **backticked or bare**. A backtick-only grammar
+    refused reports the toolkit's own templates told their authors to write —
+    both published templates printed the SHA unbackticked, and two committed,
+    therefore immutable, lifecycle reports followed them
+    (`docs/audits/operator-findings-20260831-1050-report-commit-grammar.md#OP-02`).
+    `references/committed-artifact-repair.md` step 1 calls exactly that a reader
+    gap: teach the checker, never the artifact.
+
+    The optional delimiter is captured once and matched again by backreference,
+    so the two admitted forms cannot drift apart and a half-backticked value —
+    an opening delimiter with no closer — is still refused rather than silently
+    read as the bare form. `(?![0-9a-f])` is what stops a longer hex run from
+    donating its first 40 characters, which is the only ambiguity dropping the
+    delimiters could introduce; a 39-character run never reaches it.
+
+    Nothing else widens: still exactly one declared commit per report, still
+    exactly 40 lowercase hex characters, still only at the start of a
+    reader-visible line carrying this role's own label — so a short SHA, a
+    second declared line, an uppercase value, and a SHA in prose, in a table
+    cell, in a quoted block or in code are each still refused. Trailing prose
+    after the value — the ` — {message}` the verification template prints — is
+    not captured, exactly as it already was not for the backticked form.
+    """
     label = REPORT_COMMIT_LABEL[role]
     pattern = re.compile(
-        rf"^\s*(?:[-*]\s+)?\*\*{re.escape(label)}:?\*\*\s*`([0-9a-f]{{40}})`"
+        rf"^\s*(?:[-*]\s+)?\*\*{re.escape(label)}:?\*\*\s*"
+        rf"(?P<tick>`?)(?P<commit>[0-9a-f]{{40}})(?![0-9a-f])(?P=tick)"
     )
     matches = [
-        match.group(1)
+        match.group("commit")
         for line in GUARD._visible_lines(text)
         if (match := pattern.match(line))
     ]
@@ -8710,6 +8735,155 @@ def _init_test_git_repository(root: Path) -> str:
     _test_git(root, "add", "README.md")
     _test_git(root, "commit", "-q", "-m", "fixture")
     return _test_git(root, "rev-parse", "HEAD")
+
+
+# --- the declared result commit's grammar -------------------------------------
+#
+# Both published report templates printed the declared SHA unbackticked, so an
+# author following either produced a report the backtick-only reader refused.
+# The two reports below did exactly that, and they are committed lifecycle
+# artifacts and therefore immutable — which is what makes this a reader gap
+# rather than an authoring defect, and what fixes each expected value to the
+# exact SHA the artifact already carries. They are named by exact path on
+# purpose: a scan of the corpus for "some report with a bare commit" would pass
+# vacuously the day none is left, and this pair is the only committed place
+# where each role's own label appears bare.
+COMMITTED_BARE_COMMIT_REPORTS = (
+    (
+        "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide"
+        "-20260830-1406-verify-report-20260830-2318.md",
+        "verification",
+        "488a85c9e39c9ce11eb9f50bd532970129139294",
+    ),
+    (
+        "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide"
+        "-20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-impl-report"
+        "-20260831-1016.md",
+        "implementation",
+        "7f50b11102b268798b1f6641ef1e2c22c01c9a01",
+    ),
+)
+
+
+class DeclaredResultCommitGrammarTests(unittest.TestCase):
+    """IMPL-02: the declared commit reads backticked or bare, and nothing wider.
+
+    Every widening owes a refusal case, so each admitted shape below has a
+    neighbour that must still raise. The refusals are the half that keeps the
+    next gap from shipping: a grammar that admitted a short SHA, a second
+    declared line, or a value out of prose would read a commit no author
+    declared, which is worse than refusing one they did.
+    """
+
+    commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+
+    def declared(self, role: str, value: str) -> str:
+        return f"- **{REPORT_COMMIT_LABEL[role]}:** {value}\n"
+
+    def test_both_delimiter_forms_are_admitted_for_every_role(self) -> None:
+        for role in REPORT_COMMIT_LABEL:
+            for shape, value in (
+                ("backticked", f"`{self.commit}`"),
+                ("bare", self.commit),
+            ):
+                with self.subTest(role=role, shape=shape):
+                    self.assertEqual(
+                        report_result_commit(self.declared(role, value), role),
+                        self.commit,
+                    )
+
+    def test_trailing_prose_after_the_value_is_never_captured(self) -> None:
+        """`{SHA} — {message}` is the exact shape the committed reports carry."""
+        for role in REPORT_COMMIT_LABEL:
+            for value in (
+                f"{self.commit} — wip: continue learning ingest delivery [handover]",
+                f"`{self.commit}` — wip: continue learning ingest delivery [handover]",
+                f"{self.commit}, or `uncommitted` with reason",
+                f"{self.commit}`",
+            ):
+                with self.subTest(role=role, value=value):
+                    self.assertEqual(
+                        report_result_commit(self.declared(role, value), role),
+                        self.commit,
+                    )
+
+    def test_the_committed_bare_commit_reports_read_under_their_own_role(self) -> None:
+        for record, role, commit in COMMITTED_BARE_COMMIT_REPORTS:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            with self.subTest(report=record):
+                self.assertEqual(report_result_commit(text, role), commit)
+
+    def test_neither_form_admits_a_wrong_length_or_uppercase_value(self) -> None:
+        for role in REPORT_COMMIT_LABEL:
+            for name, value in (
+                ("short", self.commit[:7]),
+                ("thirty-nine", self.commit[:39]),
+                ("forty-one", f"{self.commit}0"),
+                ("uppercase", self.commit.upper()),
+                ("non-hex tail", f"{self.commit[:39]}g"),
+            ):
+                for shape in (value, f"`{value}`"):
+                    with (
+                        self.subTest(role=role, case=name, shape=shape),
+                        self.assertRaisesRegex(ValueError, "got 0"),
+                    ):
+                        report_result_commit(self.declared(role, shape), role)
+
+    def test_a_second_declared_line_is_refused_whichever_forms_are_mixed(self) -> None:
+        other = "b" * 40
+        for role in REPORT_COMMIT_LABEL:
+            for first, second in (
+                (f"`{self.commit}`", f"`{other}`"),
+                (self.commit, other),
+                (f"`{self.commit}`", other),
+                (self.commit, f"`{other}`"),
+                (self.commit, self.commit),
+            ):
+                report = self.declared(role, first) + self.declared(role, second)
+                with (
+                    self.subTest(role=role, first=first, second=second),
+                    self.assertRaisesRegex(ValueError, "got 2"),
+                ):
+                    report_result_commit(report, role)
+
+    def test_a_value_the_reader_does_not_see_as_the_declared_line_is_refused(
+        self,
+    ) -> None:
+        for role, label in REPORT_COMMIT_LABEL.items():
+            other = next(name for name in REPORT_COMMIT_LABEL if name != role)
+            hidden = {
+                "prose": f"The result commit was {self.commit}.\n",
+                "label mid-line": f"Prose, then **{label}:** {self.commit}\n",
+                "table cell": f"| **{label}:** | {self.commit} |\n",
+                "fenced block": f"```text\n- **{label}:** {self.commit}\n```\n",
+                "indented code": f"    - **{label}:** {self.commit}\n",
+                "block quote": f"> - **{label}:** {self.commit}\n",
+                "html comment": f"<!-- - **{label}:** {self.commit} -->\n",
+                "struck through": f"~~- **{label}:** {self.commit}~~\n",
+                "unterminated delimiter": f"- **{label}:** `{self.commit}\n",
+                "the other role's label": self.declared(other, self.commit),
+            }
+            for case, text in hidden.items():
+                with (
+                    self.subTest(role=role, case=case),
+                    self.assertRaisesRegex(ValueError, "got 0"),
+                ):
+                    report_result_commit(text, role)
+
+    def test_bullet_colon_and_indent_variations_survive_the_widening(self) -> None:
+        for role, label in REPORT_COMMIT_LABEL.items():
+            for value in (f"`{self.commit}`", self.commit):
+                for line in (
+                    f"- **{label}:** {value}",
+                    f"* **{label}:** {value}",
+                    f"**{label}:** {value}",
+                    f"- **{label}** {value}",
+                    f"   - **{label}:**{value}",
+                ):
+                    with self.subTest(role=role, line=line):
+                        self.assertEqual(
+                            report_result_commit(f"{line}\n", role), self.commit
+                        )
 
 
 class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
