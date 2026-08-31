@@ -3744,5 +3744,372 @@ class DefaultOptimizationAdmissionTests(_GroupedProbeFixture, unittest.TestCase)
         self.assertFalse(hasattr(probe_runner, "select_grouping_route"))
 
 
+NODE_SUITE = (
+    ROOT
+    / "design-prototype"
+    / "tools"
+    / "test"
+    / "quality"
+    / "executable-quality.test.js"
+)
+NODE_BUDGET_FILE = ROOT / "design-prototype" / "tools" / "quality" / "run-node-tests.js"
+
+# The identity `IV-03`'s own spec should have named. It is asserted to still be
+# declared before it is used, so a rename fails here saying so rather than
+# silently turning every assertion below into a test of nothing.
+REAL_NODE_IDENTITY = (
+    "the outer Node test bound fails by name and escalates to a process-group SIGKILL"
+)
+
+# The identity that spec actually named. It was never declared anywhere in this
+# repository, in either language — which is why closing `IV-03`'s reading was
+# impossible without weakening the very refusal `IV-03` asked to keep.
+ROUND_THREE_PREDICTED_IDENTITY = (
+    "the outer bound stops a run that outlives its budget and names the budget"
+)
+
+# `test(` at a statement start, counted without reading a title, so the title
+# reader is measured against something that does not share its parsing.
+NODE_DECLARATION_LINE = re.compile(
+    r"^[ \t]*(?:await[ \t]+)?(?:test|it)(?:\.(?:only|skip|todo))?[ \t]*\(", re.MULTILINE
+)
+
+
+class NodeTestInventoryTests(unittest.TestCase):
+    """`IV-03`: a probe spec may name a `node:test` identity.
+
+    Before this arm the inventory enumerated Python `test_*` methods only, so
+    every one of this repository's Node titles was refused
+    `predicted-test-unknown` and no Node assertion could carry a falsifiability
+    sample at all.
+    """
+
+    def test_a_real_node_identity_is_enumerable_and_a_fabricated_one_is_not(
+        self,
+    ) -> None:
+        """The card's whole point, and the refusal it must not cost."""
+        self.assertIn(
+            REAL_NODE_IDENTITY,
+            NODE_SUITE.read_text(encoding="utf-8"),
+            "the anchor identity is no longer declared; update REAL_NODE_IDENTITY",
+        )
+        inventory = probe_runner.test_inventory(ROOT)
+
+        self.assertIn(REAL_NODE_IDENTITY, inventory)
+        self.assertNotIn(ROUND_THREE_PREDICTED_IDENTITY, inventory)
+        self.assertTrue(probe_runner._resolves(REAL_NODE_IDENTITY, inventory))
+        self.assertFalse(
+            probe_runner._resolves(ROUND_THREE_PREDICTED_IDENTITY, inventory)
+        )
+
+    def test_the_node_arm_is_what_admits_a_node_identity(self) -> None:
+        """The mutation control: drop the Node arm and the assertion above dies.
+
+        Stated structurally rather than by editing the module, so it keeps
+        holding after this round: the Python inventory alone must not contain
+        the identity, and the union must.
+        """
+        self.assertNotIn(REAL_NODE_IDENTITY, probe_runner.python_test_inventory(ROOT))
+        self.assertIn(REAL_NODE_IDENTITY, probe_runner.node_test_inventory(ROOT))
+        self.assertEqual(
+            probe_runner.test_inventory(ROOT),
+            probe_runner.python_test_inventory(ROOT)
+            | probe_runner.node_test_inventory(ROOT),
+        )
+
+    def test_the_python_inventory_is_byte_identical_to_the_pre_node_algorithm(
+        self,
+    ) -> None:
+        """`IV-03` is additive, so the Python half must be reproducible exactly."""
+        expected: set[str] = set()
+        for path in sorted((ROOT / "tests").rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            expected.update(
+                match.group(1)
+                for line in text.splitlines()
+                if (match := probe_runner.TEST_DEFINITION.match(line))
+            )
+
+        self.assertEqual(probe_runner.python_test_inventory(ROOT), expected)
+        self.assertTrue(expected)
+        self.assertTrue(expected <= probe_runner.test_inventory(ROOT))
+
+    def test_every_enumerated_title_occurs_verbatim_in_its_own_source(self) -> None:
+        """Extraction integrity: the reader may not invent or garble a name.
+
+        Also cross-checks the count against a regular expression that finds
+        declarations without reading their titles, so a title reader that
+        silently dropped half the file could not pass.
+        """
+        files = probe_runner.node_test_files(ROOT)
+        self.assertTrue(files)
+
+        declarations = 0
+        titles = 0
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            found = probe_runner._node_test_names(text)
+            for name in found:
+                self.assertIn(name, text, f"{path} does not contain {name!r}")
+            declarations += len(NODE_DECLARATION_LINE.findall(text))
+            titles += len(found)
+
+        # Every declaration yields a title except the one whose title is an
+        # interpolated template literal, which cannot be read without running
+        # the suite.
+        self.assertEqual(declarations - titles, 1, (declarations, titles))
+
+    def test_a_node_title_carrying_a_dot_resolves_whole_rather_than_truncated(
+        self,
+    ) -> None:
+        """`method_name` alone would refuse a real test whose title has a `.`."""
+        inventory = probe_runner.test_inventory(ROOT)
+        dotted = sorted(
+            name for name in probe_runner.node_test_inventory(ROOT) if "." in name
+        )
+
+        self.assertTrue(dotted, "no dotted title left to measure the regression on")
+        for name in dotted:
+            self.assertTrue(probe_runner._resolves(name, inventory))
+            self.assertNotIn(probe_runner.method_name(name), inventory)
+
+    def test_a_dotted_python_identity_still_resolves_through_method_name(self) -> None:
+        """The comparison `_resolves` adds must not displace the one it had."""
+        inventory = probe_runner.test_inventory(ROOT)
+        canonical = (
+            "tests.test_probe_runner.NodeTestInventoryTests."
+            "test_a_dotted_python_identity_still_resolves_through_method_name"
+        )
+
+        self.assertNotIn(canonical, inventory)
+        self.assertTrue(probe_runner._resolves(canonical, inventory))
+
+    def test_discovery_follows_the_runner_patterns_and_prunes_vendored_trees(
+        self,
+    ) -> None:
+        """The collected set is `node --test`'s own, not a path this repo hard-codes."""
+        collected = {
+            "a.test.js": True,
+            "a.test.mjs": True,
+            "a.test.cjs": True,
+            "a-test.js": True,
+            "a_test.js": True,
+            "test-a.js": True,
+            "test.js": True,
+            "test/anything.js": True,
+            "deep/test/nested/anything.js": True,
+            "a.js": False,
+            "testing.js": False,
+            "a.test.ts": False,
+            "a.test.txt": False,
+            "node_modules/x/a.test.js": False,
+            "deep/node_modules/a.test.js": False,
+            ".hidden/a.test.js": False,
+            "test/../a.js": False,
+        }
+        for raw, expected in collected.items():
+            with self.subTest(path=raw):
+                self.assertEqual(
+                    probe_runner.is_node_test_path(Path(raw)), expected, raw
+                )
+
+    def test_a_vendored_or_hidden_tree_is_never_walked(self) -> None:
+        """Walking `node_modules` would enumerate titles this project never declared."""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for relative in (
+                "node_modules/dep/vendored.test.js",
+                ".cache/hidden.test.js",
+                "suite/own.test.js",
+            ):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"test('{relative}', () => {{}});\n", encoding="utf-8")
+
+            self.assertEqual(
+                probe_runner.node_test_inventory(root), {"suite/own.test.js"}
+            )
+            self.assertEqual(
+                [path.name for path in probe_runner.node_test_files(root)],
+                ["own.test.js"],
+            )
+
+    def test_an_unreadable_node_source_is_skipped_rather_than_fatal(self) -> None:
+        """One undecodable file must not cost the inventory every other title.
+
+        The Python arm has always degraded this way; the Node arm has to match,
+        or a stray binary named `*.test.js` would refuse every probe in the
+        repository instead of being ignored.
+        """
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "good.test.js").write_text(
+                "test('a readable title', () => {});\n", encoding="utf-8"
+            )
+            (root / "binary.test.js").write_bytes(b"test('\xff\xfe not utf-8');\n")
+
+            self.assertEqual(
+                [path.name for path in probe_runner.node_test_files(root)],
+                ["binary.test.js", "good.test.js"],
+            )
+            self.assertEqual(
+                probe_runner.node_test_inventory(root), {"a readable title"}
+            )
+
+    def test_a_declaration_shaped_line_that_is_not_one_is_not_enumerated(self) -> None:
+        """The loose predicate this arm rejected finds all of these."""
+        source = (
+            "const parts = value.split(',');\n"
+            "PATTERN.test('not a declaration');\n"
+            "// test('a commented-out declaration', () => {});\n"
+            "if (test('guarded', () => {})) {}\n"
+            "harness.emit('click', {});\n"
+            "test('a real declaration', () => {});\n"
+            "  it.skip('an indented skipped declaration', () => {});\n"
+            "await test(\n  'a multi-line awaited declaration',\n  { timeout: 1 },\n"
+            "  () => {},\n);\n"
+        )
+
+        self.assertEqual(
+            probe_runner._node_test_names(source),
+            {
+                "a real declaration",
+                "an indented skipped declaration",
+                "a multi-line awaited declaration",
+            },
+        )
+
+    def test_an_interpolated_title_is_skipped_and_escapes_are_expanded(self) -> None:
+        """A title only the running suite knows must not be enumerated as static."""
+        source = (
+            "test(`plain backtick title`, () => {});\n"
+            "test(`interpolated ${name} title`, () => {});\n"
+            "test('an author\\'s escaped quote', () => {});\n"
+            "test('a literal \\\\ backslash', () => {});\n"
+        )
+
+        self.assertEqual(
+            probe_runner._node_test_names(source),
+            {
+                "plain backtick title",
+                "an author's escaped quote",
+                "a literal \\ backslash",
+            },
+        )
+        self.assertEqual(probe_runner._unescape_js_title(r"a\nb"), "a\nb")
+        self.assertEqual(probe_runner._unescape_js_title(r"a\qb"), "aqb")
+        self.assertEqual(probe_runner._unescape_js_title("plain"), "plain")
+
+    def test_a_repository_with_no_node_tests_still_refuses_an_unknown_name(
+        self,
+    ) -> None:
+        """The emptiness guard stays global: a missing Node corpus is not amnesty."""
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_only.py").write_text(
+                "def test_declared(self):\n    pass\n", encoding="utf-8"
+            )
+            (root / "target.txt").write_text("GUARD\n", encoding="utf-8")
+
+            self.assertEqual(probe_runner.node_test_inventory(root), set())
+            self.assertEqual(probe_runner.test_inventory(root), {"test_declared"})
+
+            def probe(predicted: tuple[str, ...]) -> probe_runner.Probe:
+                return probe_runner.Probe(
+                    probe_id="P",
+                    target_path="target.txt",
+                    payload_old="GUARD\n",
+                    payload_new="",
+                    command="python3 suite.py",
+                    predicted=predicted,
+                )
+
+            self.assertEqual(probe_runner.validate(probe(("test_declared",)), root), [])
+            refused = probe_runner.validate(probe(("test_absent",)), root)
+            self.assertEqual(len(refused), 1, refused)
+            self.assertIn("predicted-test-unknown", refused[0])
+
+    def test_the_preflight_inventory_learns_a_node_source_it_is_handed(self) -> None:
+        """The virtual arm, isolated from whichever caller selects the corpus.
+
+        `validate_preflight_spec_bytes` reads whatever tree it is given, so this
+        measures the reader without depending on which blobs
+        `references/scratch_workspace.py` chooses to materialise.
+        """
+        spec = json.dumps(
+            {
+                "probes": [
+                    {
+                        "probe_id": "PROBE-NODE",
+                        "target_path": "app/bound.js",
+                        "payload_old": "const BUDGET = 1;",
+                        "payload_new": "const BUDGET = 2;",
+                        "command": "node --test suite/app.test.js",
+                        "predicted_reddened_tests": ["a title only the node arm knows"],
+                    }
+                ]
+            }
+        ).encode()
+        files: dict[str, tuple[str, bytes]] = {
+            "app": ("directory", b""),
+            "app/bound.js": ("regular", b"const BUDGET = 1;\n"),
+            "tests": ("directory", b""),
+            "tests/test_python.py": ("regular", b"    def test_python(self):\n"),
+        }
+
+        starved = probe_runner.validate_preflight_spec_bytes(spec, "s.json", files)
+        self.assertEqual(len(starved), 1, starved)
+        self.assertIn("predicted-test-unknown", starved[0])
+
+        files["suite"] = ("directory", b"")
+        files["suite/app.test.js"] = (
+            "regular",
+            b"test('a title only the node arm knows', () => {});\n",
+        )
+        self.assertEqual(
+            probe_runner.validate_preflight_spec_bytes(spec, "s.json", files), ()
+        )
+
+    def test_the_round_three_spec_is_refused_only_for_the_name_it_invented(
+        self,
+    ) -> None:
+        """The acceptance case, and the exact reason it cannot be the DoD's.
+
+        `IV-03`'s reading names a predicted test that this repository has never
+        declared in either language, so the Node arm admits its target, its
+        payload and its command and still refuses its prediction — correctly.
+        The same spec with an identity the suite really declares is admitted,
+        which is the gap the card set out to close.
+        """
+        budget = re.search(
+            r"^const NODE_TEST_BUDGET_MS = .+;$",
+            NODE_BUDGET_FILE.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        assert budget is not None
+        payload_old = budget.group(0)
+
+        def probe(identity: str) -> probe_runner.Probe:
+            return probe_runner.Probe(
+                probe_id="PROBE-NODE",
+                target_path="design-prototype/tools/quality/run-node-tests.js",
+                payload_old=payload_old,
+                payload_new="const NODE_TEST_BUDGET_MS = 3_000;",
+                command=(
+                    "node --test design-prototype/tools/test/quality/"
+                    "executable-quality.test.js"
+                ),
+                predicted=(identity,),
+            )
+
+        refused = probe_runner.validate(probe(ROUND_THREE_PREDICTED_IDENTITY), ROOT)
+        self.assertEqual(len(refused), 1, refused)
+        self.assertIn("predicted-test-unknown", refused[0])
+        self.assertIn(ROUND_THREE_PREDICTED_IDENTITY, refused[0])
+
+        self.assertEqual(probe_runner.validate(probe(REAL_NODE_IDENTITY), ROOT), [])
+
+
 if __name__ == "__main__":
     unittest.main()

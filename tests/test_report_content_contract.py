@@ -2729,6 +2729,93 @@ CHAIN_HEAD_MEASURED_REPORT = (
     "impl-report-20260817-1627.md"
 )
 
+# --- discharging a committed, unrepairable post-rule violation ------------------------
+#
+# IMPL-01 (`…-2118.md#IMPL-01`, sources `…-2049.md#IV-01` and `…-2049.md#IV-02`): a
+# committed lifecycle artifact is immutable, so a post-rule report that violates the
+# rule above can never be brought into conformance, and its failure stands in the
+# repository's first published gate for every future round.
+# `references/committed-artifact-repair.md` step 1 routes exactly that shape to the
+# reader — a gap a still-safe, more permissive grammar could legitimately learn is
+# taught to the checker, never repaired in the artifact — and the checker this module
+# already ships for it is a reviewed, self-invalidating exception map, never a widened
+# predicate. `TIER_ROW_EXCEPTIONS`, `TIER_FIELD_EXCEPTIONS` and
+# `COST_VECTOR_EXCEPTIONS` are the three that precede this one, and
+# `DIRECT_ADMISSION_EXCEPTIONS` further down is its sibling for the same round's other
+# unrepairable subject.
+#
+# Four properties keep this from becoming the "ignore anything old" the guide names as
+# the failure mode to avoid:
+#
+#   enumerated  The key is one exact repository-relative report path. There is no
+#               cutoff date, no age comparison and no path glob, so an artifact absent
+#               from this map gets no exemption whatever its date —
+#               `test_a_synthesised_post_rule_violator_is_still_caught` measures that
+#               on a report dated 2099.
+#   exact       `head` and `guide` are whole-field byte equalities against the values
+#               the named report actually carries — the strongest of the shapes this
+#               module uses, for the reason `COST_VECTOR_EXCEPTIONS` records: an entry
+#               cannot silently widen to absorb a second defect, because any edit at
+#               all breaks the equality and retires it.
+#   bijective   `test_the_recorded_chain_head_exception_still_names_a_live_defect`
+#               fails in both directions — an entry the corpus no longer justifies, and
+#               a post-rule violator with no entry. Asserted as a bijection rather than
+#               iterated, because a loop over an emptied constant runs zero times and
+#               passes, which CLAUDE.md already records as a way to defang this shape.
+#   pre-rule    Nothing here touches the pre-rule side. `PRE_RULE_CHAIN_HEAD_*` and the
+#               `CHAIN_HEAD_MEASURED_REPORT` pin keep reading the raw predicate over the
+#               frozen pre-rule corpus, which is what keeps
+#               `test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing` load-
+#               bearing rather than a split widened until it proves nothing.
+CHAIN_HEAD_EXCEPTIONS: dict[str, dict[str, str]] = {
+    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
+    "20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-impl-report-"
+    "20260831-1016.md": {
+        "head": (
+            "`docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318.md`"
+        ),
+        "guide": (
+            "`docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
+            "20260831-0002.md`"
+        ),
+        "reason": (
+            "the author could not satisfy both rules that bind this field. "
+            "`start-impl/SKILL.md`'s repair rule requires `Previous "
+            "verification-chain head` to equal that same report's `Verification "
+            "feedback`, and this repair round's admitted feedback is the parent "
+            "guide's verification report — measured: both fields carry "
+            "`…-verify-report-20260830-2318.md` byte-for-byte. That report is the "
+            "four-of-five parent shape `test_the_predicate_reads_none_and_the_two_"
+            "measured_shapes` already pins: its name is a strict prefix of this "
+            "report's own guide rather than a verification report of it, so it can "
+            "never match the guide's own stem. No verification report of "
+            "`…-iv-guide-20260831-0002.md` existed when this report was written, so "
+            "no value satisfied both rules. The report is committed and immutable, "
+            "which leaves the reader as the only legal repair"
+        ),
+        "finding": (
+            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
+            "20260831-0002-verify-report-20260831-2049.md#IV-01"
+        ),
+    },
+}
+
+
+def chain_head_discharged(record: str, head: str, guide: str) -> bool:
+    """Whether `record`'s chain-head violation is the exact one a reviewed entry
+    discharges.
+
+    Both recorded halves must equal the report's current values byte-for-byte: an
+    entry naming a report is never an exemption for whatever that report says next.
+    A record absent from `CHAIN_HEAD_EXCEPTIONS` is never discharged, whatever its
+    date or path.
+    """
+    waiver = CHAIN_HEAD_EXCEPTIONS.get(record)
+    return waiver is not None and (waiver["head"], waiver["guide"]) == (head, guide)
+
 
 def _bare_path(value: str) -> str:
     """Strip one layer of Markdown code-span wrapping from a field value.
@@ -2816,14 +2903,17 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         return post, pre
 
     def test_no_post_rule_report_violates_the_chain_head_rule(self) -> None:
-        # Vacuous on the tree committed today — the post-rule set is empty, so all
-        # non-vacuity comes from the frozen pre-rule corpus below plus the mutation
-        # probe. The first real post-rule subject is this round's own
-        # implementation report, the moment it is staged: `paths_added_before` sees
-        # only committed adds while `tracked_markdown_records()` reads
-        # `git ls-files`. That is the intended first bite, not an accident.
+        # No longer vacuous, and the prediction the previous version of this comment
+        # made came true exactly as written: the first real post-rule subject was the
+        # round's own implementation report, and it bit the moment it was staged.
+        # What that bite exposed is that the rule had no discharge for a subject it
+        # can never stop rejecting — see `CHAIN_HEAD_EXCEPTIONS` above for the route
+        # and for what stops it becoming a blanket exemption. Non-vacuity still comes
+        # from the frozen pre-rule corpus below and from the mutation probes.
         post, _ = self.reports()
         for record, head, guide in post:
+            if chain_head_discharged(record, head, guide):
+                continue  # enumerated, reviewed, unrepairable; see the map above
             with self.subTest(report=record):
                 self.assertFalse(
                     chain_head_violates(guide, head),
@@ -2874,16 +2964,197 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         # post-rule set itself: that set grows by every report a later round
         # writes, so asserting it empty forbids the artifacts this contract exists
         # to keep honest.
+        # A discharged subject is excluded here for the same reason it is excluded
+        # from the prospective guard above, and only here: the pre-rule reads that
+        # make this test load-bearing — both floors and the `CHAIN_HEAD_MEASURED_
+        # REPORT` pin — never consult `CHAIN_HEAD_EXCEPTIONS` at all.
         leaked = {
             record: (head, guide)
             for record, head, guide in post
             if chain_head_violates(guide, head)
+            and not chain_head_discharged(record, head, guide)
         }
         self.assertEqual(
             leaked,
             {},
             "a post-rule report breaks the same-guide chain-head rule",
         )
+
+    def test_the_recorded_chain_head_exception_still_names_a_live_defect(self) -> None:
+        # Probe the constant against the corpus, not merely alongside it, and as a
+        # bijection rather than a loop — the shape `COST_VECTOR_EXCEPTIONS`'s own
+        # paired test records, for the same reason: a loop over an emptied constant
+        # runs zero times and passes.
+        post, _ = self.reports()
+        values = {record: (head, guide) for record, head, guide in post}
+        justified = {
+            record for record, head, guide in post if chain_head_violates(guide, head)
+        }
+        self.assertEqual(
+            sorted(set(CHAIN_HEAD_EXCEPTIONS) - justified),
+            [],
+            "a recorded exception the corpus no longer justifies: its report is "
+            "compliant, missing, renamed, or outside the post-rule subject set. "
+            "Remove the CHAIN_HEAD_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(CHAIN_HEAD_EXCEPTIONS)),
+            [],
+            "a post-rule implementation report names a chain head that is neither "
+            "`none` nor a verification report of its own guide, and no exception "
+            "records it; fix the report before it is committed, or record it with "
+            "the finding that carries it forward",
+        )
+        for record, waiver in CHAIN_HEAD_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertEqual(
+                    set(waiver),
+                    {"head", "guide", "reason", "finding"},
+                    f"{record}: exception fields are not exact",
+                )
+                self.assertEqual(
+                    values[record],
+                    (waiver["head"], waiver["guide"]),
+                    f"{record}: the exception's recorded `head`/`guide` are not the "
+                    "values the report now carries — exact equalities, so any edit "
+                    "at all retires the entry rather than widening it",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
+                )
+
+    SYNTHESISED_VIOLATOR = (
+        "docs/impl-guides/synthesised-impl-guide-20990101-0000-impl-report-"
+        "20990101-0000.md",
+        "# Implementation Report — synthesised post-cutoff subject\n"
+        "\n"
+        "## Summary\n"
+        "\n"
+        "- **Source guide:** `docs/impl-guides/synthesised-impl-guide-"
+        "20990101-0000.md`\n"
+        "- **Previous verification-chain head:** `docs/impl-guides/other-impl-guide-"
+        "20990101-0000-verify-report-20990101-0000.md`\n",
+    )
+
+    @staticmethod
+    def _post_rule_gate_is_green(record: str, report: str) -> bool:
+        """Run the prospective guard against one synthetic post-rule subject.
+
+        Patches `tracked_report_corpus` the way this module's sibling suites already
+        do, so the constructed report is the whole post-rule set and nothing depends
+        on which real reports currently exist.
+        """
+        original = globals()["tracked_report_corpus"]
+        try:
+            globals()["tracked_report_corpus"] = lambda boundary, **kwargs: (
+                [(record, report)],
+                [],
+            )
+            result = unittest.TestResult()
+            ChainHeadInImplementationReportsTests(
+                "test_no_post_rule_report_violates_the_chain_head_rule"
+            ).run(result)
+            return result.wasSuccessful()
+        finally:
+            globals()["tracked_report_corpus"] = original
+
+    def test_a_synthesised_post_rule_violator_is_still_caught(self) -> None:
+        # The discharge is an enumeration of exact paths, so a report authored after
+        # the cutoff — dated 2099 here, precisely so no age comparison could ever
+        # excuse it — gets no exemption from it.
+        record, report = self.SYNTHESISED_VIOLATOR
+        self.assertNotIn(record, CHAIN_HEAD_EXCEPTIONS)
+        self.assertFalse(
+            self._post_rule_gate_is_green(record, report),
+            "a post-cutoff report naming a foreign guide's verification report as "
+            "its chain head left the prospective guard green",
+        )
+
+    def test_widening_the_discharge_to_that_violator_is_what_would_pass_it(
+        self,
+    ) -> None:
+        # The mutation that proves the test above measures the *enumeration* rather
+        # than a predicate that merely happens to be red: name the synthesised report
+        # in the map, with its own exact field values, and the guard turns green. If
+        # it did not, the discharge route would be doing nothing here and deleting it
+        # would be free.
+        record, report = self.SYNTHESISED_VIOLATOR
+        widened = dict(CHAIN_HEAD_EXCEPTIONS)
+        widened[record] = {
+            "head": _first_field_value(report, CHAIN_HEAD_FIELD) or "",
+            "guide": _first_field_value(report, SOURCE_GUIDE_FIELD) or "",
+            "reason": "mutation probe, never a committed entry",
+            "finding": "docs/audits/probe.md#OP-01",
+        }
+        original = dict(CHAIN_HEAD_EXCEPTIONS)
+        CHAIN_HEAD_EXCEPTIONS.clear()
+        CHAIN_HEAD_EXCEPTIONS.update(widened)
+        try:
+            self.assertTrue(
+                self._post_rule_gate_is_green(record, report),
+                "an exact entry naming the violating report and its exact fields "
+                "did not discharge it; the discharge route is not the thing "
+                "carrying the two committed subjects",
+            )
+        finally:
+            CHAIN_HEAD_EXCEPTIONS.clear()
+            CHAIN_HEAD_EXCEPTIONS.update(original)
+
+    def test_a_changed_chain_head_field_retires_the_discharge(self) -> None:
+        # The equality is the whole point of recording both halves: an entry naming a
+        # report is not an exemption for whatever that report says next.
+        record, report = self.SYNTHESISED_VIOLATOR
+        original = dict(CHAIN_HEAD_EXCEPTIONS)
+        CHAIN_HEAD_EXCEPTIONS[record] = {
+            "head": (_first_field_value(report, CHAIN_HEAD_FIELD) or "") + " (edited)",
+            "guide": _first_field_value(report, SOURCE_GUIDE_FIELD) or "",
+            "reason": "mutation probe, never a committed entry",
+            "finding": "docs/audits/probe.md#OP-01",
+        }
+        try:
+            self.assertFalse(
+                self._post_rule_gate_is_green(record, report),
+                "an entry whose recorded `head` is not the report's own value still "
+                "discharged it; the equality is not being read",
+            )
+        finally:
+            CHAIN_HEAD_EXCEPTIONS.clear()
+            CHAIN_HEAD_EXCEPTIONS.update(original)
+
+    def test_emptying_the_discharge_reddens_both_rules_it_carries(self) -> None:
+        # The DoD's own falsifiability check: removing an entry must redden the
+        # corresponding rule again. Both consumers are probed, because the discharge
+        # is read in two places — the prospective guard and the `leaked` half of the
+        # load-bearing pre-rule proof — and a fix applied to only one of them would
+        # leave the gate red for the same reason it is red today.
+        original = dict(CHAIN_HEAD_EXCEPTIONS)
+        self.assertTrue(
+            original,
+            "CHAIN_HEAD_EXCEPTIONS is empty, so this mutation probes nothing; if the "
+            "corpus no longer holds a discharged subject the whole route is dead "
+            "code and should be removed together with this test",
+        )
+        CHAIN_HEAD_EXCEPTIONS.clear()
+        try:
+            for name in (
+                "test_no_post_rule_report_violates_the_chain_head_rule",
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing",
+            ):
+                with self.subTest(rule=name):
+                    result = unittest.TestResult()
+                    ChainHeadInImplementationReportsTests(name).run(result)
+                    self.assertFalse(
+                        result.wasSuccessful(),
+                        f"{name} stayed green with the discharge emptied, so the "
+                        "enumeration is not what is carrying the committed subject",
+                    )
+        finally:
+            CHAIN_HEAD_EXCEPTIONS.clear()
+            CHAIN_HEAD_EXCEPTIONS.update(original)
 
     def test_the_predicate_reads_none_and_the_two_measured_shapes(self) -> None:
         # Both directions, constructed rather than read from the live corpus, so
@@ -7263,6 +7534,40 @@ def pre_admission_blocked_report_errors(
     return errors
 
 
+def selects_pre_admission_blocked_form(text: str) -> bool:
+    """Whether a report structurally declares the canonical pre-admission blocked form.
+
+    IMPL-02 (`…-2118.md#IMPL-02`, source `…-2049.md#IV-04`): this selection used to be
+    `PRE_ADMISSION_BLOCKED_MARKER in text` — a substring test over the whole file. A
+    report that merely *discusses* the blocked disposition in prose, which any report
+    explaining why it did **not** block naturally does, was therefore reclassified into
+    the blocked branch, failed twenty-odd assertions for the wrong reason, and had its
+    perfectly valid direct record never read at all. Measured on the report that
+    emitted `IV-04`: one prose word changed and the same bytes went from 0 errors to
+    21. Measured on the committed report the sibling `IV-02` names: two innocent prose
+    mentions produced 20 blocked-form errors in place of the 3 real ones.
+
+    The canonical form is defined by its own field line, not by a literal appearing in
+    a sentence. `references/runtime-execution.md`'s `### Pre-admission blocked
+    disposition` places `- **Protected admission:** `pre-admission-blocked-v1`` inside
+    the report's `## Verification moment`, and `pre_admission_blocked_report_errors`
+    below already validates exactly that field. Read through `_section_field_values`,
+    the module's own section-scoped reader, so a mention inside a fenced block, an HTML
+    comment, a quoted region, or any other section declares nothing — the same
+    reader-visible representation every identity parser here consumes, never a second
+    stripper invented at this call site.
+
+    Membership rather than equality of the whole list, so every existing rejection
+    survives: a duplicated marker field, or a miscased `- **protected admission:**`
+    label, still selects the blocked branch and still fails there on the exact-line
+    check, instead of escaping into the direct branch and failing for some other
+    reason. The change narrows *where* the marker counts, never *whether* it does.
+    """
+    return PRE_ADMISSION_BLOCKED_MARKER_FIELD in _section_field_values(
+        text, "## Verification moment", PROTECTED_ADMISSION_ENVELOPE_FIELD
+    )
+
+
 def verification_admission_report_errors(
     text: str,
     *,
@@ -7271,7 +7576,7 @@ def verification_admission_report_errors(
     expected_card_outcome: str = "not checked",
 ) -> list[str]:
     """Strict direct admission unless the report explicitly selects the blocked form."""
-    if PRE_ADMISSION_BLOCKED_MARKER in text:
+    if selects_pre_admission_blocked_form(text):
         return pre_admission_blocked_report_errors(
             text,
             require_missing_coordinate=require_missing_coordinate,
@@ -7325,16 +7630,23 @@ def pre_admission_coordinate_report_corpus(
     if corpus is None:
         return None
     post, pre = corpus
+    # The same structural selector the branch above uses. Membership in this corpus and
+    # selection of the blocked branch are one question asked twice, so they read one
+    # predicate: a corpus built on the retired whole-text substring would have put a
+    # report into the legacy set that the validator then judged as a direct record.
+    # Measured over the committed corpus at `314f6a2`: the legacy set is unchanged at
+    # one report either way, and the only post-boundary member the narrowing drops is
+    # the report `IV-02` names, which is a direct-record report and never was blocked.
     return (
         [
             (record, text)
             for record, text in post
-            if PRE_ADMISSION_BLOCKED_MARKER in text
+            if selects_pre_admission_blocked_form(text)
         ],
         [
             (record, text)
             for record, text in pre
-            if PRE_ADMISSION_BLOCKED_MARKER in text
+            if selects_pre_admission_blocked_form(text)
         ],
     )
 
@@ -7369,6 +7681,66 @@ def direct_protected_admission_corpus_errors(
     ):
         errors.append(f"direct-admission Commit is not legitimate: {commit_error}")
     return errors
+
+
+# The sibling of `CHAIN_HEAD_EXCEPTIONS` for this rule's own committed, unrepairable
+# subject; that block carries the full reasoning, the four properties, and the reference
+# route (`references/committed-artifact-repair.md` step 1) all of which apply here
+# unchanged. `admission` is the exact, complete reader-visible `Protected admission`
+# field the named report carries — the whole-field byte equality
+# `TIER_FIELD_EXCEPTIONS` and `COST_VECTOR_EXCEPTIONS` both use, so any edit at all
+# retires the entry rather than widening it. The subject discharged is the report, not
+# a field, because this rule's subject *is* the whole report.
+DIRECT_ADMISSION_EXCEPTIONS: dict[str, dict[str, str]] = {
+    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
+    "20260830-1406-verify-report-20260830-2318.md": {
+        "admission": (
+            "`accepted_model` = `claude-opus-5`, `accepted_effort` = `xhigh`, "
+            "`no_history_run_id` = `a1c2d5c4157169a86`, `expected_base` = "
+            "`488a85c9e39c9ce11eb9f50bd532970129139294`, `execution_owner` = "
+            "`execution:a1c2d5c4157169a86`, `verdict_owner` = "
+            "`verdict:a1c2d5c4157169a86`"
+        ),
+        "reason": (
+            "a valid record was unobtainable from the producer when this report was "
+            "written: its own text records that the code-owned producer path was "
+            "attempted first and refused twice, and those two refusals are the "
+            "report's own `IV-01` — the producer defect the following round's "
+            "`IMPL-01` fixed. The envelope was therefore hand-composed, and the "
+            "three residual defects measured here are all shape rather than "
+            "substance: the `Protected admission` field states its coordinates as "
+            "`` `key` = `value` `` prose instead of the `key=value` assignments "
+            "`PROTECTED_ADMISSION_ENVELOPE_ASSIGNMENT` parses; the `Commit` field "
+            "carries a bare 40-hex value with a trailing prose clause instead of the "
+            "backticked form `VERIFICATION_MOMENT_COMMIT_VALUE` requires; and the "
+            "direct-admission section carries prose after its JSON fence. The record "
+            "inside that fence is itself valid and the report states it was accepted "
+            "by `python3 tools/protected_runtime_record.py --validate`. The report is "
+            "committed and immutable, which leaves the reader as the only legal "
+            "repair"
+        ),
+        "finding": (
+            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
+            "20260831-0002-verify-report-20260831-2049.md#IV-02"
+        ),
+    },
+}
+
+
+def direct_admission_discharged(record: str, text: str) -> bool:
+    """Whether `record`'s admission defect is the exact one a reviewed entry discharges.
+
+    The recorded `admission` must be the report's complete reader-visible `Protected
+    admission` field, and its only one: a report carrying a second such field is a
+    different artifact from the one reviewed, and gets no exemption. A record absent
+    from `DIRECT_ADMISSION_EXCEPTIONS` is never discharged, whatever its date or path.
+    """
+    waiver = DIRECT_ADMISSION_EXCEPTIONS.get(record)
+    if waiver is None:
+        return False
+    values = _reader_visible_field_values(text, PROTECTED_ADMISSION_ENVELOPE_FIELD)
+    return values == [waiver["admission"]]
 
 
 class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
@@ -7488,6 +7860,8 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
     ) -> None:
         post, _ = self.reports()
         for report, text in post:
+            if direct_admission_discharged(report, text):
+                continue  # enumerated, reviewed, unrepairable; see the map above
             with self.subTest(report=report):
                 self.assertEqual(
                     direct_protected_admission_corpus_errors(report, text),
@@ -7496,8 +7870,168 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                     "nor the narrow pre-admission blocked form",
                 )
 
+    def test_the_recorded_admission_exception_still_names_a_live_defect(self) -> None:
+        # The same bijection `CHAIN_HEAD_EXCEPTIONS` is held to, for the same reason:
+        # a loop over an emptied constant runs zero times and passes.
+        post, _ = self.reports()
+        texts = dict(post)
+        justified = {
+            record
+            for record, text in post
+            if direct_protected_admission_corpus_errors(record, text)
+        }
+        self.assertEqual(
+            sorted(set(DIRECT_ADMISSION_EXCEPTIONS) - justified),
+            [],
+            "a recorded exception the corpus no longer justifies: its report is "
+            "compliant, missing, renamed, or outside the post-rule subject set. "
+            "Remove the DIRECT_ADMISSION_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(DIRECT_ADMISSION_EXCEPTIONS)),
+            [],
+            "a post-rule verification report publishes neither a valid direct "
+            "receipt nor the narrow pre-admission blocked form, and no exception "
+            "records it; fix the report before it is committed, or record it with "
+            "the finding that carries it forward",
+        )
+        for record, waiver in DIRECT_ADMISSION_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertEqual(
+                    set(waiver),
+                    {"admission", "reason", "finding"},
+                    f"{record}: exception fields are not exact",
+                )
+                self.assertTrue(
+                    direct_admission_discharged(record, texts[record]),
+                    f"{record}: the exception's recorded `Protected admission` is "
+                    "not the field the report now carries — an exact equality, so "
+                    "any edit at all retires the entry rather than widening it",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, finding_id = waiver_finding_reference(
+                    self, record, waiver["finding"]
+                )
+                assert_finding_identified_uniquely(
+                    self, record, finding_path, finding_id
+                )
+
+    def test_emptying_the_admission_discharge_reddens_the_rule_it_carries(self) -> None:
+        # The DoD's own falsifiability check, the sibling of
+        # `test_emptying_the_discharge_reddens_both_rules_it_carries`.
+        original = dict(DIRECT_ADMISSION_EXCEPTIONS)
+        self.assertTrue(
+            original,
+            "DIRECT_ADMISSION_EXCEPTIONS is empty, so this mutation probes nothing; "
+            "if the corpus no longer holds a discharged subject the whole route is "
+            "dead code and should be removed together with this test",
+        )
+        DIRECT_ADMISSION_EXCEPTIONS.clear()
+        try:
+            result = unittest.TestResult()
+            DirectProtectedAdmissionInVerificationReportsTests(
+                "test_every_post_rule_verification_report_has_one_valid_direct_record"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "the corpus assertion stayed green with the discharge emptied, so "
+                "the enumeration is not what is carrying the committed subject",
+            )
+        finally:
+            DIRECT_ADMISSION_EXCEPTIONS.clear()
+            DIRECT_ADMISSION_EXCEPTIONS.update(original)
+
     def test_valid_canonical_record_binds_the_parseable_existing_envelope(self) -> None:
         self.assertEqual(direct_protected_admission_report_errors(self.report()), [])
+
+    PROSE_MENTION = (
+        f"\nThe control launch returned `{PRE_ADMISSION_BLOCKED_MARKER}`, so this "
+        "run\ntook the direct route instead and did not block.\n"
+    )
+
+    def test_a_prose_mention_of_the_marker_stays_on_the_direct_branch(self) -> None:
+        # IMPL-02 (`…-2118.md#IMPL-02`, source `…-2049.md#IV-04`): the exact tax the
+        # previous whole-text selector charged. A report with a valid direct record
+        # that merely explains why it did *not* block must read under the direct
+        # branch and pass — the author of the report that emitted `IV-04` had to
+        # reword three innocent sentences to get a green, and should not have had to.
+        text = self.report() + self.PROSE_MENTION
+        self.assertIn(PRE_ADMISSION_BLOCKED_MARKER, text)
+        self.assertFalse(selects_pre_admission_blocked_form(text))
+        self.assertEqual(verification_admission_report_errors(text), [])
+
+    def test_reverting_to_whole_text_matching_reddens_the_prose_test(self) -> None:
+        # Mutation visibility for the test above, in the module's own idiom: put the
+        # retired substring predicate back and the prose case must fail again. Without
+        # this, a later refactor could restore whole-text matching and nothing would
+        # say so.
+        original = globals()["selects_pre_admission_blocked_form"]
+        globals()["selects_pre_admission_blocked_form"] = lambda text: (
+            PRE_ADMISSION_BLOCKED_MARKER in text
+        )
+        try:
+            result = unittest.TestResult()
+            DirectProtectedAdmissionInVerificationReportsTests(
+                "test_a_prose_mention_of_the_marker_stays_on_the_direct_branch"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "whole-text matching left the prose case green, so that case is not "
+                "measuring where the marker counts",
+            )
+        finally:
+            globals()["selects_pre_admission_blocked_form"] = original
+
+    def test_the_report_that_emitted_the_finding_reads_under_the_direct_branch(
+        self,
+    ) -> None:
+        # The integration half, read from the committed artifact `IV-04` was measured
+        # on rather than from a fixture: injecting the marker into one word of its
+        # ordinary prose must not change how it is read. `IV-04`'s own recorded value
+        # at emission for this pair was `clean 0 probed 21`.
+        record = (
+            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
+            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
+            "20260831-0002-verify-report-20260831-2049.md"
+        )
+        source = ROOT / record
+        if not source.is_file():
+            self.skipTest(f"{record} is not present in this checkout")
+        clean = source.read_text(encoding="utf-8")
+        probed = clean.replace(
+            "narrow pre-admission blocked form",
+            f"narrow {PRE_ADMISSION_BLOCKED_MARKER} form",
+            1,
+        )
+        self.assertNotEqual(probed, clean, "the probed prose is no longer present")
+        self.assertFalse(selects_pre_admission_blocked_form(probed))
+        self.assertEqual(
+            verification_admission_report_errors(probed),
+            verification_admission_report_errors(clean),
+            "one prose word changed the branch a committed report is read under",
+        )
+
+    def test_a_canonical_blocked_field_beside_a_direct_record_stays_an_error(
+        self,
+    ) -> None:
+        # The two forms are exclusive and must remain so: narrowing *where* the marker
+        # counts must not let a report claim both. A canonical marker field in
+        # `## Verification moment` selects the blocked branch, which then rejects the
+        # direct section and its JSON.
+        text = self.report().replace(
+            "## Protected independent admission",
+            f"{PRE_ADMISSION_BLOCKED_MARKER_LINE}\n\n"
+            "## Protected independent admission",
+            1,
+        )
+        self.assertTrue(selects_pre_admission_blocked_form(text))
+        errors = verification_admission_report_errors(text)
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission section", errors
+        )
+        self.assertIn(
+            "pre-admission blocked report contains direct-admission JSON", errors
+        )
 
     def test_exact_json_shape_rejects_extra_missing_and_duplicate_fields(self) -> None:
         top_extra = self.record()
@@ -7991,8 +8525,11 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
         finally:
             globals()["tracked_report_corpus"] = original_corpus
 
-    def test_staged_corpus_assertion_rejects_a_missing_direct_record(self) -> None:
-        invalid = (
+    STAGED_INVALID_RECORD = "docs/impl-guides/staged-verify-report-20990101-0000.md"
+
+    def staged_invalid_report(self) -> str:
+        """A post-cutoff verification report carrying no direct-admission record."""
+        return (
             self.report()
             .replace(
                 "## Protected independent admission",
@@ -8007,28 +8544,81 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 1,
             )
         )
+
+    def staged_corpus_gate_is_green(self, invalid: str) -> bool:
+        """Run the corpus assertion against one synthetic post-rule subject."""
         original_corpus = globals()["tracked_report_corpus"]
         try:
             globals()["tracked_report_corpus"] = lambda boundary, **kwargs: (
-                [
-                    (
-                        "docs/impl-guides/staged-verify-report-20990101-0000.md",
-                        invalid,
-                    )
-                ],
+                [(self.STAGED_INVALID_RECORD, invalid)],
                 [],
             )
             result = unittest.TestResult()
             DirectProtectedAdmissionInVerificationReportsTests(
                 "test_every_post_rule_verification_report_has_one_valid_direct_record"
             ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "a staged post-rule verification report without the direct record "
-                "left the corpus assertion green",
-            )
+            return result.wasSuccessful()
         finally:
             globals()["tracked_report_corpus"] = original_corpus
+
+    def test_staged_corpus_assertion_rejects_a_missing_direct_record(self) -> None:
+        # Dated 2099, so no age comparison could ever excuse it: the discharge above
+        # is an enumeration of exact paths and this report is not on it.
+        self.assertNotIn(self.STAGED_INVALID_RECORD, DIRECT_ADMISSION_EXCEPTIONS)
+        self.assertFalse(
+            self.staged_corpus_gate_is_green(self.staged_invalid_report()),
+            "a staged post-rule verification report without the direct record "
+            "left the corpus assertion green",
+        )
+
+    def test_widening_the_discharge_to_that_report_is_what_would_pass_it(self) -> None:
+        # The mutation that proves the test above measures the *enumeration* rather
+        # than a predicate that merely happens to be red: name the staged report in
+        # the map, with the exact field it carries, and the corpus assertion turns
+        # green. If it did not, the discharge route would be doing nothing here.
+        invalid = self.staged_invalid_report()
+        (admission,) = _reader_visible_field_values(
+            invalid, PROTECTED_ADMISSION_ENVELOPE_FIELD
+        )
+        original = dict(DIRECT_ADMISSION_EXCEPTIONS)
+        DIRECT_ADMISSION_EXCEPTIONS[self.STAGED_INVALID_RECORD] = {
+            "admission": admission,
+            "reason": "mutation probe, never a committed entry",
+            "finding": "docs/audits/probe.md#OP-01",
+        }
+        try:
+            self.assertTrue(
+                self.staged_corpus_gate_is_green(invalid),
+                "an exact entry naming the staged report and its exact admission "
+                "field did not discharge it; the discharge route is not the thing "
+                "carrying the committed subject",
+            )
+        finally:
+            DIRECT_ADMISSION_EXCEPTIONS.clear()
+            DIRECT_ADMISSION_EXCEPTIONS.update(original)
+
+    def test_a_changed_admission_field_retires_the_discharge(self) -> None:
+        # The equality is the whole point of recording the field: an entry naming a
+        # report is not an exemption for whatever that report says next.
+        invalid = self.staged_invalid_report()
+        (admission,) = _reader_visible_field_values(
+            invalid, PROTECTED_ADMISSION_ENVELOPE_FIELD
+        )
+        original = dict(DIRECT_ADMISSION_EXCEPTIONS)
+        DIRECT_ADMISSION_EXCEPTIONS[self.STAGED_INVALID_RECORD] = {
+            "admission": f"{admission} — one byte more",
+            "reason": "mutation probe, never a committed entry",
+            "finding": "docs/audits/probe.md#OP-01",
+        }
+        try:
+            self.assertFalse(
+                self.staged_corpus_gate_is_green(invalid),
+                "an entry whose recorded field is not the report's own field still "
+                "discharged it; the equality is not being read",
+            )
+        finally:
+            DIRECT_ADMISSION_EXCEPTIONS.clear()
+            DIRECT_ADMISSION_EXCEPTIONS.update(original)
 
 
 class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
@@ -8126,6 +8716,63 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             ),
             "without the exact marker, every report must return to the direct-record path",
         )
+
+    def test_only_the_verification_moment_field_line_selects_the_blocked_branch(
+        self,
+    ) -> None:
+        # IMPL-02 (`…-2118.md#IMPL-02`, source `…-2049.md#IV-04`): the four shapes that
+        # separate a declaration from a mention. The canonical field line selects; the
+        # same line inside a fence or a quoted region declares nothing, because
+        # `_section_field_values` reads the reader-visible representation; and the same
+        # field placed outside `## Verification moment` is not the canonical form the
+        # runtime reference defines, so it does not select either.
+        canonical = self.report()
+        line = PRE_ADMISSION_BLOCKED_MARKER_LINE
+        self.assertTrue(selects_pre_admission_blocked_form(canonical))
+        self.assertEqual(verification_admission_report_errors(canonical), [])
+
+        fenced = canonical.replace(line, f"```markdown\n{line}\n```", 1)
+        quoted = canonical.replace(line, f"> {line}", 1)
+        elsewhere = canonical.replace(f"{line}\n", "", 1).replace(
+            "## Handoff", f"## Handoff\n{line}", 1
+        )
+        for name, mutated in (
+            ("fenced", fenced),
+            ("quoted", quoted),
+            ("outside the Verification moment", elsewhere),
+        ):
+            with self.subTest(shape=name):
+                self.assertIn(PRE_ADMISSION_BLOCKED_MARKER, mutated)
+                self.assertFalse(selects_pre_admission_blocked_form(mutated))
+                # Narrowing where the marker counts must not turn a rejection into a
+                # pass: each of these is still an error, now in the direct branch's
+                # vocabulary rather than the blocked branch's.
+                self.assertTrue(verification_admission_report_errors(mutated))
+
+    def test_a_duplicated_or_miscased_marker_field_still_selects_and_still_fails(
+        self,
+    ) -> None:
+        # The membership test, rather than an equality over the whole field list, is
+        # what keeps these two on the blocked branch: both are attempts at the
+        # canonical form, and both must be rejected as malformed blocked reports —
+        # not escape into the direct branch and be rejected for something else.
+        line = PRE_ADMISSION_BLOCKED_MARKER_LINE
+        duplicated = self.report().replace(line, f"{line}\n{line}", 1)
+        miscased = self.report().replace(
+            "- **Protected admission:**", "- **protected admission:**", 1
+        )
+        for name, mutated in (
+            ("duplicated field", duplicated),
+            ("miscased label", miscased),
+        ):
+            with self.subTest(shape=name):
+                self.assertTrue(selects_pre_admission_blocked_form(mutated))
+                self.assertTrue(
+                    any(
+                        "one exact Protected admission marker" in error
+                        for error in verification_admission_report_errors(mutated)
+                    )
+                )
 
     def test_missing_coordinate_and_launch_call_are_required_and_bound_to_the_direct_contract(
         self,
