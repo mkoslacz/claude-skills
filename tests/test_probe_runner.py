@@ -1090,6 +1090,14 @@ class BaselineReuseTests(unittest.TestCase):
     runner actually does with a process, not what a mock returns.
     """
 
+    def run_runner(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(RUNNER), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
     def tree(self, root: Path, target: str = TARGET) -> None:
         (root / "target.txt").write_text(target, encoding="utf-8")
         (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
@@ -1098,6 +1106,94 @@ class BaselineReuseTests(unittest.TestCase):
         path = root / "probes.json"
         path.write_text(json.dumps({"probes": probes}), encoding="utf-8")
         return path
+
+    def counter_suite(self, root: Path, name: str = "counter_suite.py") -> Path:
+        path = root / name
+        path.write_text(
+            "import os\n"
+            "from pathlib import Path\n"
+            "\n"
+            'counter = Path(os.environ["PROBE_COUNTER"])\n'
+            'with counter.open("a", encoding="utf-8") as stream:\n'
+            '    stream.write("run\\n")\n'
+            'text = Path("target.txt").read_text(encoding="utf-8")\n'
+            'if "GUARD" not in text:\n'
+            '    print("FAIL: test_guard_present (counter.Suite.test_guard_present)")\n'
+            'print("Ran 1 test")\n',
+            encoding="utf-8",
+        )
+        return path
+
+    def counter_runs(self, counter: Path) -> int:
+        return len(counter.read_text(encoding="utf-8").splitlines())
+
+    def cli_counter_spec(
+        self,
+        root: Path,
+        command: str,
+        second_command: str | None = None,
+    ) -> Path:
+        second = second_command or command
+        probes = [
+            {
+                "probe_id": "P1",
+                "target_path": "target.txt",
+                "payload_old": "RED\n",
+                "payload_new": "",
+                "command": command,
+                "predicted_reddened_tests": [],
+                "green_control": "removing RED leaves the guard assertion green",
+            },
+            {
+                "probe_id": "P2",
+                "target_path": "target.txt",
+                "payload_old": "GUARD\n",
+                "payload_new": "",
+                "command": second,
+                "predicted_reddened_tests": ["test_guard_present"],
+            },
+        ]
+        return self.spec_path(root, probes)
+
+    def test_cli_counter_file_measures_three_runs_and_inherited_baseline(self) -> None:
+        """The command itself records the reuse result in a disposable root."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            counter = root / "counter.log"
+            suite = self.counter_suite(root)
+            spec = self.cli_counter_spec(root, f"{sys.executable} {suite.name}")
+
+            with mock.patch.dict(os.environ, {"PROBE_COUNTER": str(counter)}):
+                result = self.run_runner("--spec", str(spec), "--root", str(root))
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.counter_runs(counter), 3)
+            self.assertIn("| `P2` | match |", result.stdout)
+            self.assertIn("baseline inherited", result.stdout)
+
+    def test_cli_counter_file_measures_four_runs_for_different_commands(self) -> None:
+        """A command change forces a fresh baseline even for the same target."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            counter = root / "counter.log"
+            first = self.counter_suite(root, "counter_suite_one.py")
+            second = self.counter_suite(root, "counter_suite_two.py")
+            spec = self.cli_counter_spec(
+                root,
+                f"{sys.executable} {first.name}",
+                f"{sys.executable} {second.name}",
+            )
+
+            with mock.patch.dict(os.environ, {"PROBE_COUNTER": str(counter)}):
+                result = self.run_runner("--spec", str(spec), "--root", str(root))
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.counter_runs(counter), 4)
+            self.assertIn("| `P1` | green-control |", result.stdout)
+            self.assertIn("| `P2` | match |", result.stdout)
+            self.assertEqual(result.stdout.count("baseline measured"), 2)
 
     def test_two_probes_sharing_a_command_and_target_cost_three_runs(self) -> None:
         """The card's own headline number: 2 probes, 3 runs, not 4."""
