@@ -4666,6 +4666,63 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one implementation-card template, no more")
         return blocks[0]
 
+    def test_card_template_records_an_optional_test_baseline(self) -> None:
+        template = self.implementation_card_template()
+        fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
+        self.assertEqual(len(fields), 9, fields)
+        baseline_fields = [
+            field for field in fields if field.casefold() == "test baseline"
+        ]
+        self.assertEqual(baseline_fields, ["Test baseline"], fields)
+        self.assertIn(
+            "recorded whole-tree suite count, exact command, and commit measured at",
+            template,
+        )
+
+    def test_start_impl_reads_baselines_and_falls_back_for_legacy_guides(self) -> None:
+        executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        before_start = executor[
+            executor.index("## BEFORE YOU START") : executor.index(
+                "## PARALLEL EXECUTION"
+            )
+        ]
+        collapsed = " ".join(before_start.split())
+        self.assertIn(
+            "Read each selected card's recorded **Test baseline**", before_start
+        )
+        self.assertIn(
+            "If a selected card carries no baseline, run the existing whole-tree test command once",
+            collapsed,
+        )
+        self.assertNotIn("Run the existing tests; record count", before_start)
+
+    def test_execution_plan_template_records_all_target_test_lanes(self) -> None:
+        template = self.execution_plan_template()
+        for cell in ("Target repository", "Fast lane", "Wave lane", "Full lane"):
+            with self.subTest(cell=cell):
+                self.assertIn(cell, template)
+        planner = " ".join(self.planner().split())
+        self.assertIn(
+            "missing, unreadable, or malformed declaration is fail-closed", planner
+        )
+        self.assertIn("records `full` plus the reason", planner)
+
+    def test_fast_lane_requires_opt_in_and_falls_back_without_it(self) -> None:
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "recorded `Fast lane` cell only when this invocation carries the explicit project-execution opt-in",
+            executor,
+        )
+        self.assertIn(
+            "Without that opt-in, treat the recorded command as inert data", executor
+        )
+        self.assertIn("fast lane falls back to `full`", executor)
+        self.assertIn("do not place the recorded string in launched argv", executor)
+        self.assertIn("`--allow-package-scripts`", executor)
+        self.assertIn("`REFRESH_ALLOW_PACKAGE_SCRIPTS`", executor)
+
     def test_a_bare_tier_range_in_an_agent_line_is_a_plan_defect(self) -> None:
         defects = bare_tier_ranges(PLAN_WITH_TIER_RANGE)
         self.assertEqual(len(defects), 1, defects)

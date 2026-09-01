@@ -132,7 +132,10 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
    `BLOCKED`. Only an explicit successor migrates an unattempted legacy package; never execute it.
 2. Read its source report for the finding's cause and context, then `CLAUDE.md` for project rules.
 3. Follow "How to Read Memory" in `references/memory-schema.md`; prioritize `feedback`.
-4. Run the existing tests; record count and pre-existing failures.
+4. Read each selected card's recorded **Test baseline** (whole-tree count, exact command, and
+   measurement commit) and record it as the comparison point. If a selected card carries no
+   baseline, run the existing whole-tree test command once, then record count and pre-existing
+   failures; a baseline is additive, so legacy guides retain this fallback.
 5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
    merged-card note, not parallel symptom patches.
 6. Run and print `begin_implementation_attempt` after the exact card selection is known and before
@@ -219,6 +222,11 @@ For each guide execution wave in the execution plan:
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues; this is the `full` depth. A `wave` depth
      requires the recall admission in `references/gate-depth.md` and is never inferred from cost.
+   - At the wave gate, run the target repository's recorded `Fast lane` cell only when this
+     invocation carries the explicit project-execution opt-in (`--allow-package-scripts` or
+     `REFRESH_ALLOW_PACKAGE_SCRIPTS`). Without that opt-in, treat the recorded command as inert
+     data, say that the fast lane falls back to `full`, and do not place the recorded string in
+     launched argv. Missing or malformed lane declarations likewise resolve to `full`.
 8. Start the next wave. The wave must be committed before the next one starts.
 
 ### Workstream report format (returned by each agent)

@@ -332,6 +332,7 @@ that goal-doc says so.
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 **Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
+**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
@@ -400,14 +401,11 @@ the self-contained reading that produced it.
 ```markdown
 ## Execution plan
 
-Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
-Compose workstreams by file ownership and dependencies first. When the resolved launch call carries
-per-agent model and effort selectors, tier/profile stay per-agent and create no tier-only wave;
-when it exposes one session-wide tier, split by tier/profile cheapest first. The worked example
-below shows that session-wide fallback. All waves remain inside this guide's initial `/start-impl` attempt; no
-wave alone consumes or increments `delivery_round`. That attempt's fresh verify completes one round;
-a dirty exact repair starts the next one, while outcome consumes none. Each agent below owns exactly
-the files listed for it; no path is owned by two agents, and no agent line carries a tier range.
+Resolve runtime and workspace mode per `references/runtime-execution.md`. Compose by ownership and
+dependencies first; split by tier/profile only when the launch call requires it. All waves remain
+inside this guide's initial `/start-impl` attempt and do not consume `delivery_round`. That
+attempt's fresh verify completes one round; a dirty exact repair starts the next one. Each agent
+owns its listed files, and no agent line carries a tier range.
 
 ### Guide execution wave 1 — `economy` (parallel)
 - **Agent 1 — Workstream A: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: economy
@@ -430,12 +428,19 @@ profile with `promoted` only when the guide-level Start profile is `promoted`; d
 implicit on cards and agent lines. The guide metadata still records either value when no standard
 card or standard wave exists.
 
-| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies |
-|-------|--------|-------|------------|-----------|---------------|--------------|
-| 1     | 1 | 2 | S | economy | default | none |
-| 2     | 1 | 2 | S | standard | default | wave 1 |
-| 3     | 1 | 3 | M | high | default | wave 2 |
-| 4     | 1 sequential | integration | S | high | default | wave 3 |
+Before filling this table, discover the target repository's declarations for its `fast`, `wave`
+and `full` test commands and copy them verbatim into the three lane cells below. The cells are
+project data, not toolkit policy: never invent a command or derive one from a threshold. A missing,
+unreadable, or malformed declaration is fail-closed and records `full` plus the reason in each cell;
+an empty lane cell is a plan defect. The table path binds commands to their repository. A recorded command remains inert until `start-impl` receives the
+per-invocation opt-in for project-supplied execution.
+
+| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile | Dependencies | Target repository | Fast lane | Wave lane | Full lane |
+|-------|--------|-------|------------|-----------|---------------|---------------|--------------------|-----------|-----------|-----------|
+| 1 | 1 | 2 | S | economy | default | none | `{target repository path}` | `{command or full — reason}` | `{command or full — reason}` | `{command or full — reason}` |
+| 2 | 1 | 2 | S | standard | default | wave 1 | `{target repository path}` | `{command}` | `{command}` | `{command}` |
+| 3 | 1 | 3 | M | high | default | wave 2 | `{target repository path}` | `{command}` | `{command}` | `{command}` |
+| 4 | 1 sequential | integration | S | high | default | wave 3 | `{target repository path}` | `{command}` | `{command}` | `{command}` |
 
 ## Handoff
 - Source: `{exact report path or operator request}`
