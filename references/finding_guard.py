@@ -305,6 +305,7 @@ class StagedRole(StrEnum):
     IMPLEMENTATION = "implementation"
     VERIFICATION = "verification"
     OUTCOME_DECISION_MERGE = "outcome-decision-merge"
+    DOCUMENTATION = "documentation"
     EXECUTABLE = "executable"
     UNKNOWN = "unknown"
     AMBIGUOUS = "ambiguous"
@@ -383,6 +384,7 @@ _ROLE_GATES: Mapping[StagedRole, tuple[GateId, ...]] = {
         GateId.REPORT_READER,
         GateId.REVIEW_CYCLE_READER,
     ),
+    StagedRole.DOCUMENTATION: _MARKDOWN_FULL,
     StagedRole.EXECUTABLE: _EXECUTABLE_FULL,
     StagedRole.UNKNOWN: _MARKDOWN_FULL + _EXECUTABLE_FULL[1:],
     StagedRole.AMBIGUOUS: _MARKDOWN_FULL,
@@ -2806,6 +2808,8 @@ def _fallback_role(path: str) -> StagedRole:
     if _lifecycle_path(path):
         return StagedRole.UNKNOWN
     suffix = PurePosixPath(path).suffix.casefold()
+    if suffix == ".md":
+        return StagedRole.DOCUMENTATION
     executable_suffixes = {
         ".cjs",
         ".js",
@@ -2960,10 +2964,16 @@ def derive_staged_gate_plan(
             reason = (
                 "recognized executable path selects the full integration block"
                 if role == StagedRole.EXECUTABLE
+                else "documentation path selects the full Markdown-reader safe superset"
+                if role == StagedRole.DOCUMENTATION
                 else "unknown path selects the generic full safe superset"
             )
         selected_gates.extend(_gates_for_path_role(entry.path, role))
-        if role in (StagedRole.UNKNOWN, StagedRole.AMBIGUOUS):
+        if role in (
+            StagedRole.UNKNOWN,
+            StagedRole.AMBIGUOUS,
+            StagedRole.DOCUMENTATION,
+        ):
             safe_superset = True
 
         if entry.source_path is not None:

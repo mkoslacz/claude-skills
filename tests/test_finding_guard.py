@@ -9299,6 +9299,43 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.UNKNOWN)
         self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
 
+    def test_documentation_paths_use_the_markdown_superset_without_integration(
+        self,
+    ) -> None:
+        paths = (
+            "docs/learnings/session.md",
+            "docs/specs/cutover.md",
+            "README.md",
+            "CLAUDE.md",
+            "CHANGELOG.md",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                plan = self.staged_plan({path: "documentation\n"})
+                self.assertEqual(plan.disposition, "safe-superset")
+                self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.DOCUMENTATION)
+                self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
+                self.assertFalse(
+                    any(gate.value.endswith("-integration") for gate in plan.gates)
+                )
+
+    def test_documentation_plus_executable_uses_the_integration_block(self) -> None:
+        plan = self.staged_plan(
+            {"README.md": "documentation\n", "tools/new_gate.py": "VALUE = 1\n"}
+        )
+
+        self.assertEqual(plan.disposition, "safe-superset")
+        self.assertEqual(
+            plan.gates,
+            (
+                GUARD.GateId.LOSSLESS,
+                GUARD.GateId.PYTHON_INTEGRATION,
+                GUARD.GateId.SHELL_INTEGRATION,
+                GUARD.GateId.NODE_INTEGRATION,
+            ),
+        )
+        self.assertEqual(len(plan.gates), len(set(plan.gates)))
+
     def test_nul_safe_status_preserves_space_and_unicode_paths(self) -> None:
         path = "docs/audits/raport żółty.md"
         plan = self.staged_plan({path: SOURCE})
@@ -9380,6 +9417,22 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             self.assertEqual(renamed.disposition, "safe-superset")
             self.assertEqual(renamed.evidence[0].change, "R")
             self.assertIn("from docs/audits/review.md", renamed.evidence[0].reason)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/learnings/a.md", "documentation\n")
+            self.git(root, "add", "--", "docs/learnings/a.md")
+            self.git(root, "commit", "-qm", "baseline")
+            self.git(root, "mv", "docs/learnings/a.md", "docs/learnings/b.md")
+
+            renamed = GUARD.derive_staged_gate_plan(root)
+
+            self.assertEqual(renamed.disposition, "safe-superset")
+            self.assertEqual(renamed.evidence[0].role, GUARD.StagedRole.DOCUMENTATION)
+            self.assertEqual(renamed.evidence[0].change, "R")
+            self.assertIn("from docs/learnings/a.md", renamed.evidence[0].reason)
+            self.assertEqual(renamed.gates, GUARD._MARKDOWN_FULL)
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

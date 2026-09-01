@@ -337,7 +337,9 @@ Stage exact paths (not `git add -A`), with no unstaged/untracked work, then run 
 --execute` (repeat `--path`). The actual
 plan is the only one and there is no route flag: every lifecycle-only staged plan derives the
 complete eight-reader Markdown union from NUL-safe index blobs, recording rename/delete/typechange;
-executable and mixed plans retain their integration/de-duplication behavior. `finding_guard.py`
+documentation-only plans classify non-lifecycle `.md` paths as `DOCUMENTATION`, take the full
+Markdown-reader safe superset, and report `safe-superset`; executable and mixed plans retain their
+integration/de-duplication behavior. `finding_guard.py`
 likewise has one reader and no `--reader-route`. A retired route flag is rejected by name rather
 than aliased to the surviving plan.
 
