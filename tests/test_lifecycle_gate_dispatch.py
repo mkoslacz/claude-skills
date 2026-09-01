@@ -248,6 +248,30 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             {gate: command.argv for gate, command in dispatch.GATE_COMMANDS.items()},
             expected,
         )
+
+    def test_python_block_starts_with_published_runner_and_all_five_floors(
+        self,
+    ) -> None:
+        self.assertEqual(
+            dispatch._PYTHON_BLOCK[0].argv,
+            (sys.executable, str(ROOT / "tools" / "concurrent_test_run.py")),
+        )
+        floors = {
+            argument.split("=", 1)[1]
+            for command in dispatch._PYTHON_BLOCK
+            for argument in command.argv
+            if argument.startswith("--include=")
+        }
+        self.assertEqual(
+            floors,
+            {
+                "references/finding_guard.py",
+                "tools/*",
+                "references/scratch_workspace.py",
+                "references/review-cycle-phase-contract.py",
+                "references/learning_report_guard.py",
+            },
+        )
         for gate in (
             dispatch.GateId.FINDING_READER,
             dispatch.GateId.FALSIFIABILITY_READER,

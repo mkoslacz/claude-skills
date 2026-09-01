@@ -23,6 +23,7 @@ of a wrong instruction.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -49,8 +50,9 @@ GATE_ANCHOR = "coverage run"
 # One home for the runner path: the published block, the workflow step and the
 # regressions below all read it from here.
 GATE_RUNNER = "tools/concurrent_test_run.py"
+DISPATCHER = ROOT / "tools" / "lifecycle_gate_dispatch.py"
 BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
-# Both shapes the workflow uses to run a published Python gate command: the four
+# Both shapes the workflow uses to run a published Python gate command: the
 # coverage floors, and the concurrent suite runner that feeds them. Widening this
 # is what keeps the runner step bound to the docs — a command the pattern does not
 # match is a command no copy has to publish.
@@ -269,6 +271,45 @@ def read_gate_blocks(root: Path) -> dict[str, str]:
     return blocks
 
 
+def dispatcher_gate_contract(source: str) -> tuple[frozenset[str], str]:
+    """Read the dispatcher block's floor set and suite-entry class structurally."""
+    tree = ast.parse(source)
+    block = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_PYTHON_BLOCK"
+            for target in node.targets
+        )
+    )
+    assert isinstance(block, ast.Tuple)
+    commands = [element for element in block.elts if isinstance(element, ast.Call)]
+    assert commands
+    strings = [
+        node.value
+        for node in ast.walk(commands[0].args[0])
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    entry = (
+        "concurrent-runner"
+        if any(GATE_RUNNER.rsplit("/", 1)[-1] in value for value in strings)
+        else "serial-unittest-discover"
+        if "discover" in strings
+        else "other"
+    )
+    floors = frozenset(
+        value
+        for command in commands
+        for node in ast.walk(command.args[0])
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("--include=")
+        for value in (node.value.split("=", 1)[1],)
+    )
+    return floors, entry
+
+
 def read_version_sources(root: Path) -> dict[str, str]:
     """Return {source label: version} for every copy this repo keeps in sync.
 
@@ -423,6 +464,36 @@ class VersionConsistencyTests(unittest.TestCase):
             + ", ".join(sorted(blocks))
             + " are not byte-identical",
         )
+
+    def test_dispatcher_gate_contract_reddens_floor_and_runner_drift(self) -> None:
+        published = read_gate_blocks(ROOT)["CLAUDE.md"]
+        published_floors = frozenset(re.findall(r"--include='([^']+)'", published))
+        published_contract = (published_floors, "concurrent-runner")
+        dispatcher_source = DISPATCHER.read_text(encoding="utf-8")
+
+        def assert_bound(source: str) -> None:
+            self.assertEqual(dispatcher_gate_contract(source), published_contract)
+
+        assert_bound(dispatcher_source)
+
+        mutations = (
+            (
+                "dropped dispatcher floor",
+                '"--include=references/learning_report_guard.py",\n',
+                "",
+            ),
+            (
+                "restored serial dispatcher entry",
+                'str(ROOT / "tools" / "concurrent_test_run.py")',
+                '"unittest", "discover"',
+            ),
+        )
+        for label, old, new in mutations:
+            with self.subTest(regression=label):
+                self.assertEqual(dispatcher_source.count(old), 1)
+                mutated = dispatcher_source.replace(old, new, 1)
+                with self.assertRaises(AssertionError):
+                    assert_bound(mutated)
 
     def test_every_documented_gate_is_fail_closed_and_names_node_22(self) -> None:
         for name, block in read_gate_blocks(ROOT).items():
