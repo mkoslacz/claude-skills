@@ -25,10 +25,13 @@ Shared operational memory for every AI assistant working with Mateusz — Claude
 The vault has the same synced content on several hosts, but its filesystem path is **machine-specific**. Resolve it from:
 
 ```text
-${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json → vault_root
+`${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` → `brain_memory.vault_root`
 ```
 
-Read `vault_root` before accessing any memory path. Never infer it from a username, an old session, the bot host, or an example in documentation. If the file is missing or invalid, do not pretend memory is connected: use [`setup/README.md`](setup/README.md) or the ready-to-paste [`setup/PROMPT-OTHER-MACHINE.md`](setup/PROMPT-OTHER-MACHINE.md) to bootstrap that machine.
+Read the namespaced `brain_memory.vault_root` before accessing any memory path. Never infer the
+profile or vault from a username, hostname, old session, endpoint response, or example in
+documentation. If the shared file is missing or invalid, do not pretend memory is connected: use
+[`setup/README.md`](setup/README.md) or [`setup/PROMPT-OTHER-MACHINE.md`](setup/PROMPT-OTHER-MACHINE.md).
 
 The local root contains the following shared `AI/` area:
 
@@ -65,7 +68,10 @@ When a historical session conflicts with a current core file, follow the core fi
 
 ### Using the MCP
 
-`openclaw_memory` is a per-client, SSH-over-Tailscale MCP connection to the OpenClaw memory index. Its configuration is expected after the portable bootstrap, but its live availability is independent from the local vault: DNS, Tailscale, SSH, the bot host, or the index can be temporarily unavailable.
+`openclaw_memory` is selected by the explicit machine-local `brain_memory.profile`: `local_stdio`
+uses the same-host subprocess, while `remote_ssh` uses strict SSH over Tailscale. Its live
+availability is independent from the local vault. The profile is never inferred from a hostname,
+vault path, executable path, or whichever endpoint responds.
 
 Before saying semantic search is available, check whether the current client exposes the server and, if necessary, use the non-mutating `setup/doctor.sh --network` diagnostic. If it is unavailable, report `network-unverified` (or the concrete error) and continue with the local synced vault; do not replace the host or relax SSH host-key verification blindly.
 
@@ -269,4 +275,7 @@ cd brain-memory/setup
 ./doctor.sh
 ```
 
-If the SSH host key or Tailscale endpoint has not been independently verified, add `--skip-mcp` to both setup commands. The local read/write memory still works; configure MCP later by rerunning the same setup without that flag. Full operator guidance and the paste-ready second-machine prompt live in `setup/README.md` and `setup/PROMPT-OTHER-MACHINE.md`.
+Choose the explicit profile in the setup plan. Use `local_stdio` on the OpenClaw host and
+`remote_ssh` on the other machine; `--skip-mcp` may bootstrap vault/hooks while that choice is
+being prepared. Full operator guidance and the paste-ready second-machine prompt live in
+`setup/README.md` and `setup/PROMPT-OTHER-MACHINE.md`.

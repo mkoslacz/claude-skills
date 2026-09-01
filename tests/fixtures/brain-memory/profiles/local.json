@@ -1,0 +1,21 @@
+{
+  "brain_memory": {
+    "schema_version": 1,
+    "vault_root": "/fixtures/brain-memory",
+    "profile": "local_stdio",
+    "local_stdio": {
+      "command": "/usr/local/bin/python3",
+      "args": [
+        "/Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+      ],
+      "env": {
+        "OPENCLAW_MCP_REMOTE_OPENCLAW": "/usr/local/bin/openclaw",
+        "OPENCLAW_MCP_DEFAULT_AGENT": "main",
+        "OPENCLAW_MCP_CANONICAL_AGENT": "main",
+        "OPENCLAW_MCP_ARTIFACT_CORPORA": "impl-guides,audits",
+        "OPENCLAW_MCP_TIMEOUT_SEC": "150"
+      },
+      "timeout": 150
+    }
+  }
+}

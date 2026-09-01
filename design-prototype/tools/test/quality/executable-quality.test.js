@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -23,6 +24,13 @@ const {
   NodeCoverageEvidenceError,
   run: runNodeCoverage,
 } = require('../../quality/run-node-coverage.js');
+const {
+  NODE_TEST_BUDGET_MS,
+  NodeTestBudgetError,
+  TERMINATION_GRACE_MS,
+  run: runNodeTests,
+} = require('../../quality/run-node-tests.js');
+const { pinnedBrowserEnvironment } = require('../../quality/browser-executable.js');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
@@ -45,8 +53,17 @@ const NODE_COVERAGE_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[
 // observed still going at 3 m 36 s. Five minutes per spawn therefore sits well clear of the loaded
 // worst case, so ordinary contention never trips it. Its only job is to turn an unbounded wait
 // (measured once at 57 minutes, with no output and no diagnostic) into a named failure. The
-// coverage-package test makes two bounded calls, so its own worst case is twice this value, which
-// still lands inside the `timeout 900 npm run test` wrapper the documented gate block publishes.
+// coverage-package test makes two bounded calls, so its own worst case is twice this value.
+//
+// IMPL-03 (…-verify-report-20260830-2318.md#IV-03) corrected what that worst case used to be
+// measured against. This comment used to close by saying twice this value still landed inside a
+// `timeout 900` wrapper it claimed "the documented gate block publishes" — a wrapper no published
+// block has ever carried, which is exactly why the outer command ran unbounded. The outer bound is
+// now code-owned and lives at the point where the package command is defined
+// (NODE_TEST_BUDGET_MS in quality/run-node-tests.js), so this budget's worst case is contained by
+// a bound the gate actually has instead of one its comment assumed. Both budgets remain separate
+// and both failures name themselves: COVERAGE_CHILD_TIMEOUT and this assertion say "nested
+// coverage command", NODE_TEST_BUDGET_EXCEEDED says "Node package test".
 const COVERAGE_PACKAGE_BUDGET_MS = 300000;
 
 // `detached: true` puts the spawned child in its own process group so the whole tree can be
@@ -836,6 +853,386 @@ test(
       () => process.kill(grandchild, 0),
       error => error.code === 'ESRCH',
       `grandchild ${grandchild} outlived the bound: spawnSync's timeout kills only the direct child`
+    );
+  }
+);
+
+// ---------------------------------------------------------------------------
+// IMPL-03 (…-verify-report-20260830-2318.md#IV-03): the OUTER package command's own bound, and the
+// browser selection that made the unbounded run visible in the first place.
+// ---------------------------------------------------------------------------
+
+// A stand-in for the real `node --test` child, so the outer bound is testable without paying for
+// the four-minute suite it wraps. It exposes exactly what quality/run-node-tests.js reads: a pid
+// and the 'exit'/'error' events. `exit(null, 'SIGTERM')` is the real shape of a signalled child —
+// a null status — which is why the runner tracks exit by event rather than by exitCode.
+function fakeTestChild(pid) {
+  const child = new EventEmitter();
+  child.pid = pid;
+  child.exitCode = null;
+  child.exit = (status, signal = null) => {
+    child.exitCode = status;
+    child.emit('exit', status, signal);
+  };
+  return child;
+}
+
+function signalTarget(pid) {
+  return GROUP_SIGNALS_SUPPORTED ? -pid : pid;
+}
+
+function boundedRunOverrides(child, kills, extra = {}) {
+  return {
+    budget: 40,
+    env: {},
+    forwardSignals: false,
+    processKill: (pid, signal) => kills.push([pid, signal]),
+    reapMs: 40,
+    spawn: () => child,
+    stdio: 'ignore',
+    terminationGraceMs: 40,
+    ...extra,
+  };
+}
+
+// A node:test test-level timeout genuinely fires here — unlike the coverage-package test above,
+// nothing in this body blocks the event loop its timer runs on. It is what makes "delete the
+// budget" a red test rather than a hang: with no bound the runner never settles.
+test(
+  'the outer Node test bound fails by name and escalates to a process-group SIGKILL',
+  { timeout: 30000 },
+  async () => {
+    const child = fakeTestChild(424242);
+    const kills = [];
+    const spawned = [];
+    await assert.rejects(
+      () => runNodeTests([], boundedRunOverrides(child, kills, { spawn: (...call) => (spawned.push(call), child) })),
+      error =>
+        error instanceof NodeTestBudgetError &&
+        error.code === 'NODE_TEST_BUDGET_EXCEEDED' &&
+        error.message.includes('40 ms budget') &&
+        error.message.includes('process group') &&
+        error.message.includes('Node package test'),
+      'expiry must fail with a named budget and a named process-group kill, never a silent hang'
+    );
+    assert.deepEqual(
+      kills,
+      [
+        [signalTarget(child.pid), 'SIGTERM'],
+        [signalTarget(child.pid), 'SIGKILL'],
+      ],
+      'a child that ignores SIGTERM must still be reaped by an escalation to SIGKILL'
+    );
+    const [, args, options] = spawned[0];
+    assert.deepEqual(args, ['--test']);
+    assert.equal(options.detached, true, 'the child needs its own process group for the escalation to reach the tree');
+  }
+);
+
+test('a child that dies on the first signal is never escalated to SIGKILL', { timeout: 30000 }, async () => {
+  const child = fakeTestChild(515151);
+  const kills = [];
+  await assert.rejects(
+    () =>
+      runNodeTests(
+        [],
+        boundedRunOverrides(child, kills, {
+          processKill: (pid, signal) => {
+            kills.push([pid, signal]);
+            child.exit(null, 'SIGTERM');
+          },
+          terminationGraceMs: 5000,
+        })
+      ),
+    error => error.code === 'NODE_TEST_BUDGET_EXCEEDED' && error.message.includes('ended by SIGTERM')
+  );
+  assert.deepEqual(kills, [[signalTarget(child.pid), 'SIGTERM']]);
+});
+
+test('the outer bound refuses to signal an invalid pid or the gate runner itself', { timeout: 30000 }, async () => {
+  for (const pid of [0, -1, process.pid]) {
+    const kills = [];
+    await assert.rejects(
+      () => runNodeTests([], boundedRunOverrides(fakeTestChild(pid), kills)),
+      error => error.code === 'NODE_TEST_BUDGET_EXCEEDED' && error.message.includes('already gone'),
+      `pid ${pid} must never be signalled`
+    );
+    assert.deepEqual(kills, [], `pid ${pid} must never be signalled`);
+  }
+});
+
+test(
+  'a run inside its budget resolves with the child status, reaps the group, and stays quiet',
+  { timeout: 30000 },
+  async () => {
+    const child = fakeTestChild(616161);
+    const kills = [];
+    const pinned = path.join(TOOLS_ROOT, 'quality', 'run-node-tests.js');
+    let options = null;
+    const outcome = await runNodeTests(['--test-name-pattern=nothing'], {
+      budget: 30000,
+      env: { CHROME_PATH: pinned, PATH: '/usr/bin' },
+      exists: candidate => candidate === pinned,
+      forwardSignals: false,
+      processKill: (pid, signal) => kills.push([pid, signal]),
+      spawn: (command, args, spawnOptions) => {
+        options = spawnOptions;
+        setTimeout(() => child.exit(0), 5);
+        return child;
+      },
+      stdio: 'ignore',
+    });
+    assert.deepEqual(outcome, { signal: null, status: 0 }, 'the bound is a failure path, not a reporting path');
+    assert.deepEqual(
+      kills,
+      [[signalTarget(child.pid), 'SIGKILL']],
+      'a clean exit still reaps any surviving grandchild'
+    );
+    assert.equal(options.env.PUPPETEER_EXECUTABLE_PATH, pinned, 'the pinned browser must reach the child environment');
+    assert.equal(options.env.PATH, '/usr/bin', 'the rest of the environment is passed through untouched');
+  }
+);
+
+test('the gate resolves the pinned browser from CHROME_PATH without overriding an explicit choice', () => {
+  const warnings = [];
+  const stderr = { write: value => warnings.push(String(value)) };
+  assert.deepEqual(pinnedBrowserEnvironment({ env: {}, exists: () => true, stderr }), {}, 'no pin, no change');
+  assert.deepEqual(
+    pinnedBrowserEnvironment({
+      env: { CHROME_PATH: '/pinned/chrome', PUPPETEER_EXECUTABLE_PATH: '/explicit/chrome' },
+      exists: () => true,
+      stderr,
+    }),
+    {},
+    'an explicit PUPPETEER_EXECUTABLE_PATH outranks the bridge'
+  );
+  assert.deepEqual(
+    pinnedBrowserEnvironment({
+      env: { CHROME_PATH: '/pinned/chrome' },
+      exists: candidate => candidate === '/pinned/chrome',
+      stderr,
+    }),
+    { PUPPETEER_EXECUTABLE_PATH: '/pinned/chrome' }
+  );
+  assert.deepEqual(warnings, [], 'a resolvable pin is silent');
+  assert.deepEqual(
+    pinnedBrowserEnvironment({ env: { CHROME_PATH: '/gone/chrome' }, exists: () => false, stderr }),
+    {},
+    'a stale pin falls back rather than pinning a file that is not there'
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /CHROME_PATH=\/gone\/chrome does not exist/);
+});
+
+// The gate block CLAUDE.md publishes, selected exactly as tests/test_version_consistency.py selects
+// it: every ```bash fence, filtered to the one that runs the Python suite under coverage.
+function documentedGateBlock(text) {
+  const fences = [...text.matchAll(/^```bash\n([\s\S]*?)^```/gm)].map(match => match[1]);
+  const gates = fences.filter(fence => fence.includes('coverage run'));
+  assert.equal(gates.length, 1, 'CLAUDE.md must publish exactly one quality-gate bash block');
+  return gates[0];
+}
+
+test('the published gate block IS the bounded package command, with no wrapper this file assumes', t => {
+  const published = path.join(REPOSITORY_ROOT, 'CLAUDE.md');
+  // The tools package is copied into target prototypes, which carry no toolkit CLAUDE.md; this
+  // contract belongs to the repository that publishes the block.
+  if (!fs.existsSync(published)) return t.skip('CLAUDE.md is only present in the toolkit repository.');
+  const block = documentedGateBlock(fs.readFileSync(published, 'utf8'));
+  const outerCommands = block
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => /^(?:\S+\s+)*npm run test$/.test(line));
+  assert.deepEqual(outerCommands, ['npm run test'], 'the block must publish the outer Node command bare and once');
+
+  const scripts = JSON.parse(fs.readFileSync(path.join(TOOLS_ROOT, 'package.json'), 'utf8')).scripts;
+  assert.equal(scripts.test, 'node quality/run-node-tests.js', 'the published command must BE the bounded entry point');
+  const runner = fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'run-node-tests.js'), 'utf8');
+  assert.match(runner, /^const NODE_TEST_BUDGET_MS = [\d_]+;$/m, 'the entry point must own a named budget constant');
+  assert.match(
+    runner,
+    /^const BUDGET_MEASUREMENT_SECONDS = \d+;$/m,
+    'the budget must record the measurement that sized it'
+  );
+  assert.ok(
+    NODE_TEST_BUDGET_MS >= 2 * COVERAGE_PACKAGE_BUDGET_MS,
+    `NODE_TEST_BUDGET_MS ${NODE_TEST_BUDGET_MS} would shadow the two nested ${COVERAGE_PACKAGE_BUDGET_MS} ms bounds it contains`
+  );
+  assert.ok(TERMINATION_GRACE_MS > 0, 'SIGKILL must follow a grace rather than race the child’s own teardown');
+
+  // The reconciliation IV-03 asked for, asserted in both directions: the block carries no wrapper,
+  // and this file no longer claims one.
+  const wrapper = /timeout\s+\d+\s+npm run test/;
+  assert.ok(!wrapper.test(block), 'the published block carries no timeout wrapper');
+  assert.ok(!wrapper.test(fs.readFileSync(__filename, 'utf8')), 'this file must not assert a wrapper the block lacks');
+});
+
+test('an already-gone group is swallowed and any other kill failure propagates', { timeout: 30000 }, async () => {
+  const esrch = Object.assign(new Error('No such process'), { code: 'ESRCH' });
+  const denied = Object.assign(new Error('Operation not permitted'), { code: 'EPERM' });
+  await assert.rejects(
+    () =>
+      runNodeTests(
+        [],
+        boundedRunOverrides(fakeTestChild(717171), [], {
+          processKill: () => {
+            throw esrch;
+          },
+        })
+      ),
+    error => error.code === 'NODE_TEST_BUDGET_EXCEEDED' && error.message.includes('already gone'),
+    'an ESRCH group is the ordinary clean-exit case, not a second failure'
+  );
+  await assert.rejects(
+    () =>
+      runNodeTests(
+        [],
+        boundedRunOverrides(fakeTestChild(818181), [], {
+          processKill: () => {
+            throw denied;
+          },
+        })
+      ),
+    error => error === denied,
+    'a kill this runner is not allowed to make must never be reported as a clean bound'
+  );
+});
+
+test('a child that exits during the SIGTERM grace is reported as ended by SIGTERM', { timeout: 30000 }, async () => {
+  const child = fakeTestChild(919191);
+  const kills = [];
+  await assert.rejects(
+    () =>
+      runNodeTests(
+        [],
+        boundedRunOverrides(child, kills, {
+          processKill: (pid, signal) => {
+            kills.push([pid, signal]);
+            setTimeout(() => child.exit(null, 'SIGTERM'), 5);
+          },
+          terminationGraceMs: 5000,
+        })
+      ),
+    error => error.code === 'NODE_TEST_BUDGET_EXCEEDED' && error.message.includes('ended by SIGTERM')
+  );
+  assert.deepEqual(kills, [[signalTarget(child.pid), 'SIGTERM']], 'a child that dies in the grace needs no SIGKILL');
+});
+
+test('a spawn error is reported as itself, not as a budget expiry', { timeout: 30000 }, async () => {
+  const child = fakeTestChild(212121);
+  const failure = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
+  await assert.rejects(
+    () =>
+      runNodeTests(
+        [],
+        boundedRunOverrides(child, [], {
+          budget: 30000,
+          spawn: () => {
+            setTimeout(() => child.emit('error', failure), 5);
+            return child;
+          },
+        })
+      ),
+    error => error === failure
+  );
+});
+
+test('the bound reaches a Ctrl-C the detached child would otherwise outlive', { timeout: 30000 }, async () => {
+  const child = fakeTestChild(313131);
+  const kills = [];
+  const before = process.listenerCount('SIGINT');
+  const outcome = await runNodeTests([], {
+    budget: 30000,
+    env: {},
+    processKill: (pid, signal) => kills.push([pid, signal]),
+    spawn: () => {
+      // run() registers its handler just after this returns, so the interrupt is delivered on a
+      // later tick — the newest SIGINT listener at that point is its own.
+      setTimeout(() => {
+        const handlers = process.listeners('SIGINT');
+        assert.equal(handlers.length, before + 1, 'run() must register a SIGINT handler while the child is detached');
+        handlers[handlers.length - 1]();
+        child.exit(0);
+      }, 5);
+      return child;
+    },
+    stdio: 'ignore',
+  });
+  assert.equal(outcome.status, 0);
+  assert.deepEqual(
+    kills,
+    [
+      [signalTarget(child.pid), 'SIGKILL'],
+      [signalTarget(child.pid), 'SIGKILL'],
+    ],
+    'the interrupt takes the tree down, and the ordinary exit path still reaps'
+  );
+  assert.equal(process.listenerCount('SIGINT'), before, 'the handler must not outlive the run that installed it');
+});
+
+// The one end-to-end proof that `npm run test` — the command CLAUDE.md publishes — actually
+// executes through the bounded entry point. Given an explicit file the inner `node --test` run is
+// a second or two, so this costs nothing like the nested coverage spawns above.
+test('the published entry point runs node --test as a real child and exits 0', { timeout: 120000 }, () => {
+  const result = spawnSync(process.execPath, ['quality/run-node-tests.js', 'test/quality/lint-scope.test.js'], {
+    cwd: TOOLS_ROOT,
+    encoding: 'utf8',
+    timeout: 90000,
+  });
+  assert.equal(result.error, undefined, result.error && result.error.message);
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  assert.match(result.stdout, /# fail 0/, 'the child transcript must reach the operator unchanged');
+});
+
+// The outer bound is only worth having if it reaches the whole tree, so drive it through its
+// injection seam with a cheap sleeping command and a sub-second budget rather than the real
+// four-minute suite. Same shell details as the nested-bound test above and for the same reason:
+// `exec` makes `$!` name the long-lived process itself, and `wait` is a builtin so the outer shell
+// adds no foreground child of its own. With only spawnSync's direct-child kill the sleeper
+// survives; the group signal is what reaps it.
+test(
+  'the outer Node test bound takes a real process group with it, not just the direct child',
+  { skip: !GROUP_SIGNALS_SUPPORTED, timeout: 60000 },
+  async t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-test-budget-'));
+    t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+    const pidFile = path.join(directory, 'grandchild.pid');
+    const startedFile = path.join(directory, 'grandchild.started');
+    const script = `( echo up > ${startedFile}; exec sleep 30 ) & echo $! > ${pidFile}; wait`;
+
+    await assert.rejects(
+      () =>
+        runNodeTests([], {
+          args: ['-c', script],
+          budget: 500,
+          env: {},
+          execPath: 'sh',
+          forwardSignals: false,
+          stdio: 'ignore',
+        }),
+      error =>
+        error instanceof NodeTestBudgetError &&
+        error.code === 'NODE_TEST_BUDGET_EXCEEDED' &&
+        error.message.includes('500 ms budget') &&
+        error.message.includes('process group'),
+      'expiry must fail with a named budget and a named group kill, never a bare hang'
+    );
+
+    const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    assert.ok(Number.isInteger(grandchild) && grandchild > 0, `no grandchild pid was recorded: ${grandchild}`);
+    assert.equal(fs.existsSync(startedFile), true, 'the grandchild must actually have run');
+    t.after(() => {
+      if (processIsAlive(grandchild)) process.kill(grandchild, 'SIGKILL');
+    });
+
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && processIsAlive(grandchild)) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.throws(
+      () => process.kill(grandchild, 0),
+      error => error.code === 'ESRCH',
+      `grandchild ${grandchild} outlived the outer bound: a direct-child kill is not enough`
     );
   }
 );

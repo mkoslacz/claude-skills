@@ -138,6 +138,21 @@ def _exact_markdown_path(value: str, *, kind: str, marker: str | None = None) ->
     return value
 
 
+def _exact_parent_cycle(value: str, *, kind: str) -> None:
+    """Admit one exact parent-cycle Markdown path or the standalone sentinel.
+
+    A standalone Goal package has no parent artifact to name, so every reader
+    of ``parent_cycle`` shares this single predicate rather than keeping a
+    private copy that can drift out of agreement with its siblings.  It is the
+    exact Markdown-path rule with the one exact sentinel exempted, and it
+    stores nothing.
+    """
+
+    if value == STANDALONE_PARENT_CYCLE:
+        return
+    _exact_markdown_path(value, kind=kind)
+
+
 def _exact_ref(value: str, *, prefix: str | None = None) -> str:
     if type(value) is not str:
         raise EvidenceViolation("Markdown identity must be an exact string")
@@ -486,11 +501,10 @@ class TerminalPackageContext:
         _exact_markdown_path(self.goal_doc, kind="terminal package Goal doc")
         _exact_sha256(self.goal_sha256, label="terminal package Goal digest")
         _exact_markdown_path(self.first_guide, kind="terminal package first guide")
-        if self.parent_cycle != STANDALONE_PARENT_CYCLE:
-            _exact_markdown_path(
-                self.parent_cycle,
-                kind="terminal package parent cycle",
-            )
+        _exact_parent_cycle(
+            self.parent_cycle,
+            kind="terminal package parent cycle",
+        )
         _exact_markdown_path(self.entry_guide, kind="terminal package entry guide")
         expected_goal = PurePosixPath(self.first_guide).with_name(
             f"{PurePosixPath(self.first_guide).stem}-goal.md"
@@ -1703,7 +1717,7 @@ class ContinuationPackageIdentity:
         _exact_markdown_path(self.goal_doc, kind="continuation Goal doc")
         _exact_sha256(self.goal_sha256, label="continuation Goal digest")
         _exact_markdown_path(self.first_guide, kind="continuation first guide")
-        _exact_markdown_path(self.parent_cycle, kind="continuation parent cycle")
+        _exact_parent_cycle(self.parent_cycle, kind="continuation parent cycle")
         if type(self.severity_floor) is not SeverityFloor:
             raise EvidenceViolation(
                 "continuation package severity floor must be an exact SeverityFloor"

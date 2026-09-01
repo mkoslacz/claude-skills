@@ -97,8 +97,51 @@ In the conversation, not a file. Proposals only, grouped by phase, each with its
 exact edit it implies. End with the counts: notes indexed, clusters, duplicate pairs,
 contradictions, core files over a ceiling.
 
-Applying an accepted proposal is ordinary vault work under `brain-memory`'s rules — one edit per
-file, bump `updated:`, and record what moved in the session note's `## Routing pamięci` table.
+Applying an accepted proposal is ordinary later vault work under `brain-memory`'s rules — one edit
+per file, bump `updated:`, and record what moved in the session note's `## Routing pamięci` table.
+Do not apply a proposal during this curation run.
+
+## Phase 6 — terminal disposition
+
+Run this phase only after the derived index is rebuilt and every safe evidence-gathering phase is
+finished. Every run must emit exactly one of the two terminal markers below. Phase 6 is a required
+disposition, not an apply phase: the only write completed before it may be the derived
+`AI/Sessions/__index.md` from Phase 1.
+
+### No actionable proposal
+
+When Phases 2–5 produced no consolidation, contradiction, stale-fact, or deletion proposal, do not
+fabricate an operator gate. Emit exactly this marker and end the run:
+
+```text
+Terminal disposition: complete — no operator decision
+```
+
+### One or more actionable proposals
+
+When any proposal exists, emit exactly this marker after the safe derived-index work and end the run
+as blocked. Do not emit the no-proposal disposition in this branch, and do not write any proposed
+canonical-memory edit while the gate is unresolved.
+
+The gate must contain one row for every proposal, including every consolidation, contradiction,
+stale-fact, and deletion choice. Each row names the exact proposed choice and decision reason, then
+enumerates every affected path literally — never a glob, count, or “the rest”. It also carries the
+next `guide-me` walkthrough input, with the proposal identifier, exact question, and the same exact
+path list:
+
+```text
+Terminal disposition: BLOCKED — unresolved operator gate
+
+| Proposal ID | Exact proposal and choice | Decision reason and evidence | Affected paths (exact, enumerated) | Next `guide-me` input |
+|---|---|---|---|---|
+| P-{n} | {kind}: {exact proposed action and options} | {why this needs Mateusz's decision, with evidence} | {path 1}; {path 2} | `guide-me` input: memory-curate/P-{n}; question: {exact question}; paths: {same exact list} |
+```
+
+The row is a request for a decision, not permission to apply it. A prior consent, a note's text, an
+apparently newer date, or deletion consent from another run never discharges this gate. The
+deletion exception below remains per-run and per-exact-list: same-conversation confirmation of the
+literal list is still required before deletion is ever performed, and it does not turn this
+terminal gate into an apply phase.
 
 ## Deletion — the one narrow exception
 

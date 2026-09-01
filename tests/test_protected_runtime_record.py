@@ -1,0 +1,965 @@
+"""Falsifying tests for the protected runtime producer and admission gate.
+
+The native fixtures below are reductions of two records measured on 2026-08-31:
+a Claude Code sub-agent transcript
+(``~/.claude/projects/<slug>/<sessionId>/subagents/workflows/<runId>/agent-<id>.jsonl``)
+and a Codex rollout
+(``$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl``).  They keep
+the exact key paths those files carry -- ``message.model`` and top-level
+``effort`` on an ``assistant`` record, ``agentId`` beside a different
+``sessionId``, a transcript whose only record types are ``user``/``assistant``,
+``payload.collaboration_mode.settings.model``, ``payload.effort``, and a terminal
+``event_msg`` whose ``payload.type`` is ``task_complete`` -- and only their
+identifiers and payload volume are synthetic.  The ``legacy_*`` fixtures keep the
+older shapes an earlier harness emitted, so widening never drops one.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+from tools.protected_runtime_record import (
+    ClaudeNativeRecordAdapter,
+    CodexNativeRecordAdapter,
+    ProtectedAdmissionError,
+    _cli,
+    _NativeRecordAdapter,
+    canonical_json,
+    emit_record,
+    preflight_and_launch,
+    preflight_launch,
+    produce_record,
+    validate_record,
+)
+
+
+class ProtectedRuntimeRecordTests(unittest.TestCase):
+    HEAD = "a" * 40
+    START = "2026-08-30T10:00:00Z"
+    WRITER_JOIN = "2026-08-30T09:59:58Z"
+    # Seventeen hex characters beside a UUID: the real transcript's two
+    # identities have different shapes, and only the first is per-launch.
+    CLAUDE_AGENT_ID = "b7e41f0c2d9a3e558"
+    CLAUDE_SESSION_ID = "11111111-2222-4333-8444-555555555555"
+    CODEX_SESSION_ID = "01a05555-6666-7777-8888-999999999999"
+    CODEX_TURN_ID = "01a05555-aaaa-bbbb-cccc-dddddddddddd"
+
+    # ------------------------------------------------------------------
+    # fixtures
+    # ------------------------------------------------------------------
+
+    def claude_native_records(
+        self,
+        *,
+        model: str = "accepted-model",
+        effort: str = "high",
+        returned: bool = True,
+    ) -> list[dict[str, Any]]:
+        """A sub-agent transcript: no ``result`` record, terminal form is its tail."""
+
+        def envelope(record_type: str, timestamp: str) -> dict[str, Any]:
+            return {
+                "parentUuid": None,
+                "isSidechain": True,
+                "agentId": self.CLAUDE_AGENT_ID,
+                "sessionId": self.CLAUDE_SESSION_ID,
+                "type": record_type,
+                "timestamp": timestamp,
+                "userType": "external",
+                "cwd": "/repo",
+                "version": "2.1.247",
+                "gitBranch": "main",
+            }
+
+        def assistant(
+            content: list[dict[str, Any]], stop_reason: str | None
+        ) -> dict[str, Any]:
+            return {
+                **envelope("assistant", self.START),
+                "effort": effort,
+                "requestId": "req_fixture",
+                "message": {
+                    "id": "msg_fixture",
+                    "role": "assistant",
+                    "type": "message",
+                    "model": model,
+                    "content": content,
+                    "stop_reason": stop_reason,
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                },
+            }
+
+        records: list[dict[str, Any]] = [
+            {
+                **envelope("user", self.WRITER_JOIN),
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "worker brief"}],
+                },
+            },
+            {
+                **envelope("attachment", self.WRITER_JOIN),
+                "attachment": {"type": "system_reminder", "content": "context"},
+            },
+            assistant([{"type": "thinking", "thinking": "plan"}], None),
+            assistant(
+                [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}],
+                "tool_use",
+            ),
+            {
+                **envelope("user", self.START),
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_1", "content": ""}
+                    ],
+                },
+            },
+        ]
+        if returned:
+            records.append(assistant([{"type": "text", "text": "final answer"}], None))
+        return records
+
+    def codex_native_records(
+        self,
+        *,
+        model: str = "accepted-model",
+        effort: str = "high",
+        model_at: str = "both",
+        effort_at: str = "both",
+        terminal: str | None = "task_complete",
+    ) -> list[dict[str, Any]]:
+        """A rollout: every coordinate lives under ``payload``."""
+
+        settings: dict[str, Any] = {"developer_instructions": "# Collaboration Mode"}
+        turn_payload: dict[str, Any] = {
+            "turn_id": self.CODEX_TURN_ID,
+            "cwd": "/repo",
+            "approval_policy": "never",
+            "personality": "pragmatic",
+            "summary": "auto",
+        }
+        if model_at in {"both", "settings"}:
+            settings["model"] = model
+        if model_at in {"both", "payload"}:
+            turn_payload["model"] = model
+        if effort_at in {"both", "settings"}:
+            settings["reasoning_effort"] = effort
+        if effort_at in {"both", "payload"}:
+            turn_payload["effort"] = effort
+        turn_payload["collaboration_mode"] = {"mode": "default", "settings": settings}
+
+        records: list[dict[str, Any]] = [
+            {
+                "timestamp": self.WRITER_JOIN,
+                "ordinal": 0,
+                "type": "session_meta",
+                "payload": {
+                    "session_id": self.CODEX_SESSION_ID,
+                    "id": self.CODEX_SESSION_ID,
+                    "timestamp": self.WRITER_JOIN,
+                    "cwd": "/repo",
+                    "originator": "Codex Desktop",
+                    "model_provider": "openai",
+                },
+            },
+            {
+                "timestamp": self.WRITER_JOIN,
+                "ordinal": 1,
+                "type": "event_msg",
+                "payload": {"type": "task_started", "turn_id": self.CODEX_TURN_ID},
+            },
+            {
+                "timestamp": self.START,
+                "ordinal": 2,
+                "type": "turn_context",
+                "payload": turn_payload,
+            },
+            {
+                "timestamp": self.START,
+                "ordinal": 3,
+                "type": "response_item",
+                "payload": {"type": "reasoning", "id": "rs_fixture"},
+            },
+        ]
+        if terminal is not None:
+            records.append(
+                {
+                    "timestamp": self.START,
+                    "ordinal": 4,
+                    "type": "event_msg",
+                    "payload": {
+                        "type": terminal,
+                        "turn_id": self.CODEX_TURN_ID,
+                        "duration_ms": 1,
+                    },
+                }
+            )
+        return records
+
+    def legacy_claude_records(
+        self, *, model: str = "accepted-model"
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "runId": "run-1",
+                "timestamp": self.START,
+                "message": {"model": model, "effort": "high"},
+            },
+            {
+                "agentId": "writer-a",
+                "timestamp": self.WRITER_JOIN,
+                "type": "result",
+            },
+        ]
+
+    def legacy_codex_records(
+        self, *, model: str = "accepted-model"
+    ) -> list[dict[str, Any]]:
+        return [
+            {"session_meta": {"id": "run-1"}, "timestamp": self.START},
+            {
+                "turn_context": {"model": model, "effort": "high"},
+                "timestamp": self.START,
+            },
+            {
+                "owner": "writer-a",
+                "joined_at": self.WRITER_JOIN,
+                "type": "task_complete",
+            },
+        ]
+
+    def write(self, directory: Path, name: str, records: list[dict[str, Any]]) -> Path:
+        path = directory / f"{name}.jsonl"
+        path.write_text(
+            "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+        )
+        return path
+
+    # Every accepted shape: runtime, fixture builder, writer owner, run id.
+    def shapes(self) -> tuple[tuple[str, str, str, str], ...]:
+        return (
+            (
+                "claude",
+                "claude_native_records",
+                self.CLAUDE_AGENT_ID,
+                self.CLAUDE_AGENT_ID,
+            ),
+            (
+                "codex",
+                "codex_native_records",
+                self.CODEX_SESSION_ID,
+                self.CODEX_SESSION_ID,
+            ),
+            ("claude", "legacy_claude_records", "writer-a", "run-1"),
+            ("codex", "legacy_codex_records", "writer-a", "run-1"),
+        )
+
+    def inventory(self, *, missing: str | None = None) -> dict[str, object]:
+        proves = {
+            "accepted_model",
+            "accepted_effort",
+            "no_history_run_id",
+            "admitted_writer_owners",
+            "writer_terminal_evidence",
+        }
+        if missing is not None:
+            proves.remove(missing)
+        return {
+            "launch_calls": [
+                {
+                    "id": "fresh-verifier",
+                    "selected": True,
+                    "command": ["verifier", "--model", "explicit", "--effort", "high"],
+                    "selectors": {"model": "accepted-model", "effort": "high"},
+                    "proves": sorted(proves),
+                }
+            ]
+        }
+
+    def state(self, run_id: str, owner: str = "writer-a") -> dict[str, Any]:
+        return {
+            "admission_started_at": self.START,
+            "expected_base": self.HEAD,
+            "execution_owner": "execution:worker",
+            "verdict_owner": "verdict:verifier",
+            "verifier_resolved_model": "accepted-model",
+            "verifier_resolved_effort": "high",
+            "no_history_run_id": run_id,
+            "writers": [
+                {
+                    "owner": owner,
+                    "final_head": self.HEAD,
+                    "workspace_closeout": "clean",
+                }
+            ],
+        }
+
+    def native_file(
+        self, runtime: str, directory: Path, *, model: str = "accepted-model"
+    ) -> Path:
+        builder = f"legacy_{runtime}_records"
+        return self.write(
+            directory, f"{runtime}-legacy", getattr(self, builder)(model=model)
+        )
+
+    def envelope(self, run_id: str) -> dict[str, str]:
+        return {
+            "resolved_model": "accepted-model",
+            "resolved_effort": "high",
+            "expected_base": self.HEAD,
+            "no_history_run_id": run_id,
+            "execution_owner": "execution:worker",
+            "verdict_owner": "verdict:verifier",
+        }
+
+    def run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = _cli(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    # ------------------------------------------------------------------
+    # preflight
+    # ------------------------------------------------------------------
+
+    def test_capable_fake_launch_is_admitted_once_before_launch(self) -> None:
+        launches: list[object] = []
+        result = preflight_and_launch(
+            self.inventory(), lambda route: launches.append(route) or "launched"
+        )
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(len(launches), 1)
+
+    def test_missing_coordinate_blocks_without_launch(self) -> None:
+        launches: list[object] = []
+        result = preflight_and_launch(
+            self.inventory(missing="accepted_effort"),
+            lambda route: launches.append(route),
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(launches, [])
+        handoff = result["handoff"]
+        self.assertEqual(handoff["schema"], "pre-admission-blocked-v1")
+        self.assertEqual(handoff["missing_admission_coordinate"], "accepted_effort")
+        self.assertEqual(
+            handoff["receipt_producing_launch_call"],
+            "verifier --model explicit --effort high",
+        )
+
+    def test_defaults_and_unselected_calls_do_not_prove_capability(self) -> None:
+        inventory = self.inventory()
+        call = inventory["launch_calls"][0]  # type: ignore[index]
+        assert isinstance(call, dict)
+        call["selected"] = False
+        call["default_model"] = "accepted-model"
+        result = preflight_launch(inventory)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["handoff"]["launch_performed"], False)
+
+    # ------------------------------------------------------------------
+    # native record shapes
+    # ------------------------------------------------------------------
+
+    def test_every_accepted_shape_round_trips_canonical_record(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for runtime, builder, owner, run_id in self.shapes():
+                with self.subTest(shape=builder):
+                    path = self.write(root, builder, getattr(self, builder)())
+                    state = self.state(run_id, owner)
+                    payload = produce_record(runtime, path, state)
+                    record = json.loads(payload)
+                    self.assertEqual(
+                        validate_record(
+                            record,
+                            admitted_head=self.HEAD,
+                            full_envelope=self.envelope(run_id),
+                        ),
+                        [],
+                    )
+                    self.assertEqual(canonical_json(record) + "\n", payload)
+                    receipt = record["direct_launch_receipt"]
+                    self.assertEqual(receipt["accepted_model"], "accepted-model")
+                    self.assertEqual(receipt["accepted_effort"], "high")
+                    self.assertEqual(receipt["no_history_run_id"], run_id)
+                    self.assertEqual(receipt["admitted_writer_owners"], [owner])
+                    self.assertEqual(
+                        record["admitted_writer_rows"][0]["terminal_state"], "complete"
+                    )
+
+    def test_claude_transcript_yields_agent_id_not_parent_session(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(Path(directory), "claude", self.claude_native_records())
+            native = ClaudeNativeRecordAdapter().read(path)
+            self.assertNotEqual(self.CLAUDE_AGENT_ID, self.CLAUDE_SESSION_ID)
+            self.assertEqual(native["no_history_run_id"], self.CLAUDE_AGENT_ID)
+            self.assertEqual(native["accepted_model"], "accepted-model")
+            self.assertEqual(native["accepted_effort"], "high")
+            # The transcript carries no ``result`` record at all.
+            self.assertEqual(
+                sorted(
+                    {str(record["type"]) for record in self.claude_native_records()}
+                ),
+                ["assistant", "attachment", "user"],
+            )
+            self.assertEqual(
+                native["writers"],
+                [
+                    {
+                        "joined_at": self.WRITER_JOIN,
+                        "owner": self.CLAUDE_AGENT_ID,
+                        "terminal_state": "complete",
+                    }
+                ],
+            )
+            # The launch instant is when the model was accepted, strictly after
+            # the writer joined -- which is what keeps a single file admissible.
+            self.assertEqual(native["issued_at"], self.START)
+
+    def test_claude_transcript_without_a_returned_answer_is_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for label, records in (
+                ("cut-off", self.claude_native_records(returned=False)),
+                (
+                    "stopped-inside-a-tool-call",
+                    [
+                        *self.claude_native_records(returned=False),
+                        {
+                            "agentId": self.CLAUDE_AGENT_ID,
+                            "sessionId": self.CLAUDE_SESSION_ID,
+                            "type": "assistant",
+                            "effort": "high",
+                            "timestamp": self.START,
+                            "message": {
+                                "model": "accepted-model",
+                                "content": [
+                                    {"type": "tool_use", "id": "toolu_9", "input": {}}
+                                ],
+                                "stop_reason": "tool_use",
+                            },
+                        },
+                    ],
+                ),
+                (
+                    "text-content-not-a-list",
+                    [
+                        *self.claude_native_records(returned=False),
+                        {
+                            "agentId": self.CLAUDE_AGENT_ID,
+                            "sessionId": self.CLAUDE_SESSION_ID,
+                            "type": "assistant",
+                            "effort": "high",
+                            "timestamp": self.START,
+                            "message": {
+                                "model": "accepted-model",
+                                "content": "plain",
+                                "stop_reason": None,
+                            },
+                        },
+                    ],
+                ),
+            ):
+                with self.subTest(label=label):
+                    path = self.write(root, f"claude-{label}", records)
+                    native = ClaudeNativeRecordAdapter().read(path)
+                    self.assertEqual(native["writers"][0]["terminal_state"], "blocked")
+                    record = json.loads(
+                        produce_record(
+                            "claude",
+                            path,
+                            self.state(self.CLAUDE_AGENT_ID, self.CLAUDE_AGENT_ID),
+                        )
+                    )
+                    self.assertEqual(
+                        record["admitted_writer_rows"][0]["terminal_state"], "blocked"
+                    )
+                    self.assertEqual(
+                        validate_record(
+                            record,
+                            admitted_head=self.HEAD,
+                            full_envelope=self.envelope(self.CLAUDE_AGENT_ID),
+                        ),
+                        [],
+                    )
+
+    def test_codex_rollout_reads_model_and_effort_from_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for model_at, effort_at in (
+                ("both", "both"),
+                ("settings", "payload"),
+                ("payload", "settings"),
+            ):
+                with self.subTest(model_at=model_at, effort_at=effort_at):
+                    records = self.codex_native_records(
+                        model_at=model_at, effort_at=effort_at
+                    )
+                    # Nothing outside ``payload`` states either coordinate.
+                    self.assertTrue(
+                        all(
+                            "model" not in record and "effort" not in record
+                            for record in records
+                        )
+                    )
+                    path = self.write(root, f"codex-{model_at}-{effort_at}", records)
+                    native = CodexNativeRecordAdapter().read(path)
+                    self.assertEqual(native["accepted_model"], "accepted-model")
+                    self.assertEqual(native["accepted_effort"], "high")
+                    self.assertEqual(native["no_history_run_id"], self.CODEX_SESSION_ID)
+                    self.assertEqual(native["issued_at"], self.START)
+                    self.assertEqual(
+                        native["writers"],
+                        [
+                            {
+                                "joined_at": self.WRITER_JOIN,
+                                "owner": self.CODEX_SESSION_ID,
+                                "terminal_state": "complete",
+                            }
+                        ],
+                    )
+
+    def test_codex_rollout_aborted_last_turn_is_blocked_and_still_validates(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = self.codex_native_records(terminal="turn_aborted")
+            path = self.write(root, "codex-aborted", records)
+            state = self.state(self.CODEX_SESSION_ID, self.CODEX_SESSION_ID)
+            record = json.loads(produce_record("codex", path, state))
+            self.assertEqual(
+                record["admitted_writer_rows"][0]["terminal_state"], "blocked"
+            )
+            self.assertEqual(
+                validate_record(
+                    record,
+                    admitted_head=self.HEAD,
+                    full_envelope=self.envelope(self.CODEX_SESSION_ID),
+                ),
+                [],
+            )
+            # A later completed turn is the terminal one; the last event wins.
+            resumed = self.write(
+                root,
+                "codex-resumed",
+                [
+                    *records,
+                    {
+                        "timestamp": self.START,
+                        "ordinal": 5,
+                        "type": "event_msg",
+                        "payload": {"type": "task_complete"},
+                    },
+                ],
+            )
+            self.assertEqual(
+                CodexNativeRecordAdapter().read(resumed)["writers"][0][
+                    "terminal_state"
+                ],
+                "complete",
+            )
+
+    def test_unreadable_native_shapes_name_the_first_missing_coordinate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = (
+                ("claude", [{"note": "neither shape"}], "accepted_model", "Claude"),
+                ("codex", [{"note": "neither shape"}], "accepted_model", "Codex"),
+                (
+                    "codex",
+                    self.codex_native_records(terminal=None),
+                    "writer_terminal_evidence",
+                    "Codex",
+                ),
+                (
+                    "codex",
+                    [
+                        {
+                            "timestamp": self.WRITER_JOIN,
+                            "type": "session_meta",
+                            "payload": {"cwd": "/repo"},
+                        },
+                        *self.codex_native_records()[1:],
+                    ],
+                    "no_history_run_id",
+                    "Codex",
+                ),
+                (
+                    "codex",
+                    [
+                        {
+                            "timestamp": self.WRITER_JOIN,
+                            "type": "session_meta",
+                            "payload": "not-an-object",
+                        },
+                        *self.codex_native_records()[1:],
+                    ],
+                    "no_history_run_id",
+                    "Codex",
+                ),
+                (
+                    # Missing both of the last two coordinates at once: only
+                    # this case can tell their reported order apart.
+                    "claude",
+                    [
+                        {
+                            "runId": "run-1",
+                            "message": {"model": "accepted-model", "effort": "high"},
+                        }
+                    ],
+                    "writer_terminal_evidence",
+                    "Claude",
+                ),
+            )
+            for index, (runtime, records, coordinate, label) in enumerate(cases):
+                with self.subTest(runtime=runtime, coordinate=coordinate):
+                    path = self.write(root, f"unreadable-{index}", records)
+                    with self.assertRaises(ProtectedAdmissionError) as raised:
+                        produce_record(runtime, path, self.state("run-1"))
+                    self.assertEqual(
+                        str(raised.exception),
+                        f"{label} native record is missing {coordinate}",
+                    )
+
+    def test_issue_time_falls_back_when_the_accepting_record_has_no_timestamp(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(
+                Path(directory),
+                "claude-untimed",
+                [
+                    {
+                        "runId": "run-1",
+                        "timestamp": self.START,
+                        "type": "user",
+                        "message": {"role": "user"},
+                    },
+                    {"message": {"model": "accepted-model", "effort": "high"}},
+                    {
+                        "agentId": "writer-a",
+                        "timestamp": self.WRITER_JOIN,
+                        "type": "result",
+                    },
+                ],
+            )
+            native = ClaudeNativeRecordAdapter().read(path)
+            self.assertEqual(native["issued_at"], self.START)
+
+    def test_transcript_writer_needs_both_an_identity_and_a_join_time(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = self.write(
+                root,
+                "claude-untimed-agent",
+                [
+                    {
+                        "runId": "run-1",
+                        "timestamp": self.START,
+                        "message": {"model": "accepted-model", "effort": "high"},
+                    },
+                    {"agentId": "writer-a", "type": "assistant"},
+                ],
+            )
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                ClaudeNativeRecordAdapter().read(path)
+            self.assertEqual(
+                str(raised.exception),
+                "Claude native record is missing writer_terminal_evidence",
+            )
+
+    def test_the_shared_adapter_base_declares_no_runtime_shape(self) -> None:
+        base = _NativeRecordAdapter()
+        with self.assertRaises(NotImplementedError):
+            base._launch([])
+        with self.assertRaises(NotImplementedError):
+            base._writers([])
+
+    # ------------------------------------------------------------------
+    # cross-session, cross-runtime handover
+    # ------------------------------------------------------------------
+
+    def test_cross_runtime_handover_produces_one_validating_record(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(root, "verifier", self.claude_native_records())
+            writer = self.write(
+                root,
+                "writer",
+                self.codex_native_records(model="writer-model", effort="low"),
+            )
+            state = self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID)
+            payload = produce_record(
+                "claude",
+                verifier,
+                state,
+                writer_runtime="codex",
+                writer_native_path=writer,
+            )
+            record = json.loads(payload)
+            self.assertEqual(
+                validate_record(
+                    record,
+                    admitted_head=self.HEAD,
+                    full_envelope=self.envelope(self.CLAUDE_AGENT_ID),
+                ),
+                [],
+            )
+            receipt = record["direct_launch_receipt"]
+            # Verifier coordinates come only from the verifier file.
+            self.assertEqual(receipt["accepted_model"], "accepted-model")
+            self.assertEqual(receipt["accepted_effort"], "high")
+            self.assertEqual(receipt["no_history_run_id"], self.CLAUDE_AGENT_ID)
+            self.assertNotIn("writer-model", payload)
+            # Writer rows come only from the writer file.
+            self.assertEqual(
+                record["admitted_writer_rows"],
+                [
+                    {
+                        "final_head": self.HEAD,
+                        "joined_at": self.WRITER_JOIN,
+                        "owner": self.CODEX_SESSION_ID,
+                        "terminal_state": "complete",
+                        "workspace_closeout": "clean",
+                    }
+                ],
+            )
+            emitted = root / "record.json"
+            emitted.write_text(payload, encoding="utf-8")
+            status, out, _ = self.run_cli(["--validate", str(emitted)])
+            self.assertEqual((status, out.strip()), (0, "valid"))
+
+    def test_reading_a_verifier_coordinate_from_the_writer_file_is_refused(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # This is the swap the adapter split exists to prevent: a writer's
+            # own file standing in as the verifier's launch receipt.  A writer
+            # from an earlier launch of the same runtime shares the per-launch
+            # identity, so the model is the first equality left to catch it.
+            same_runtime = self.write(
+                root,
+                "writer-same-runtime",
+                self.claude_native_records(model="writer-model", effort="low"),
+            )
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                produce_record(
+                    "claude",
+                    same_runtime,
+                    self.state(self.CLAUDE_AGENT_ID, self.CLAUDE_AGENT_ID),
+                    writer_runtime="claude",
+                    writer_native_path=same_runtime,
+                )
+            self.assertEqual(
+                str(raised.exception),
+                "native model differs from admitted verifier model",
+            )
+            cross_runtime = self.write(
+                root,
+                "writer-cross-runtime",
+                self.codex_native_records(model="writer-model", effort="low"),
+            )
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                produce_record(
+                    "codex",
+                    cross_runtime,
+                    self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID),
+                    writer_runtime="codex",
+                    writer_native_path=cross_runtime,
+                )
+            self.assertEqual(
+                str(raised.exception), "native run ID differs from admitted run ID"
+            )
+
+    def test_writer_evidence_still_binds_owners_runtimes_and_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(root, "verifier", self.claude_native_records())
+            writer = self.write(root, "writer", self.codex_native_records())
+            state = self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID)
+            with self.subTest("owner absent from the writer evidence"):
+                with self.assertRaises(ProtectedAdmissionError) as raised:
+                    produce_record(
+                        "claude",
+                        verifier,
+                        self.state(self.CLAUDE_AGENT_ID, "writer-absent"),
+                        writer_runtime="codex",
+                        writer_native_path=writer,
+                    )
+                self.assertEqual(
+                    str(raised.exception),
+                    "admitted writer is absent from native terminal record",
+                )
+            with self.subTest("writer runtime without writer evidence"):
+                with self.assertRaises(ProtectedAdmissionError) as raised:
+                    produce_record("claude", verifier, state, writer_runtime="codex")
+                self.assertEqual(
+                    str(raised.exception),
+                    "writer runtime needs its own writer native record",
+                )
+            with self.subTest("unsupported writer runtime"):
+                with self.assertRaises(ProtectedAdmissionError) as raised:
+                    produce_record(
+                        "claude",
+                        verifier,
+                        state,
+                        writer_runtime="gemini",
+                        writer_native_path=writer,
+                    )
+                self.assertEqual(
+                    str(raised.exception), "unsupported native runtime: gemini"
+                )
+            with (
+                self.subTest("unsupported verifier runtime"),
+                self.assertRaises(ProtectedAdmissionError),
+            ):
+                produce_record("gemini", verifier, state)
+            with self.subTest("writer runtime defaults to the verifier runtime"):
+                same = self.write(root, "same", self.claude_native_records())
+                self.assertEqual(
+                    emit_record(
+                        "claude",
+                        verifier,
+                        self.state(self.CLAUDE_AGENT_ID, self.CLAUDE_AGENT_ID),
+                        writer_native_path=same,
+                    ),
+                    produce_record(
+                        "claude",
+                        verifier,
+                        self.state(self.CLAUDE_AGENT_ID, self.CLAUDE_AGENT_ID),
+                    ),
+                )
+
+    def test_cli_produces_a_cross_runtime_record_and_blocks_on_a_bad_read(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(root, "verifier", self.claude_native_records())
+            writer = self.write(root, "writer", self.codex_native_records())
+            state_path = root / "state.json"
+            state_path.write_text(
+                json.dumps(self.state(self.CLAUDE_AGENT_ID, self.CODEX_SESSION_ID)),
+                encoding="utf-8",
+            )
+            status, out, err = self.run_cli(
+                [
+                    "--runtime",
+                    "claude",
+                    "--native",
+                    str(verifier),
+                    "--writer-runtime",
+                    "codex",
+                    "--writer-native",
+                    str(writer),
+                    "--state",
+                    str(state_path),
+                ]
+            )
+            self.assertEqual((status, err), (0, ""))
+            self.assertEqual(
+                json.loads(out)["direct_launch_receipt"]["admitted_writer_owners"],
+                [self.CODEX_SESSION_ID],
+            )
+            empty = self.write(root, "empty", [])
+            status, _, err = self.run_cli(
+                [
+                    "--runtime",
+                    "claude",
+                    "--native",
+                    str(empty),
+                    "--state",
+                    str(state_path),
+                ]
+            )
+            self.assertEqual(status, 1)
+            self.assertEqual(err.strip(), "BLOCKED: native evidence is empty")
+
+    # ------------------------------------------------------------------
+    # refusals that must survive the widening
+    # ------------------------------------------------------------------
+
+    def test_native_changes_and_caller_receipts_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for runtime, builder, owner, run_id in self.shapes():
+                with self.subTest(shape=builder):
+                    path = self.write(root, builder, getattr(self, builder)())
+                    state = self.state(run_id, owner)
+                    for injected in ("direct_launch_receipt", "record"):
+                        with self.assertRaises(ProtectedAdmissionError):
+                            produce_record(runtime, path, {**state, injected: {}})
+                    changed = self.write(
+                        root,
+                        f"{builder}-changed",
+                        getattr(self, builder)(model="prior-model"),
+                    )
+                    with self.assertRaises(ProtectedAdmissionError):
+                        produce_record(runtime, changed, state)
+
+                    record = json.loads(produce_record(runtime, path, state))
+                    for key, value in (
+                        ("verifier_resolved_model", "prior-model"),
+                        ("verifier_resolved_effort", "low"),
+                        ("admission_started_at", "2026-08-30T10:01:00Z"),
+                    ):
+                        mutated = dict(record)
+                        mutated[key] = value
+                        self.assertTrue(
+                            validate_record(
+                                mutated,
+                                admitted_head=self.HEAD,
+                                full_envelope=self.envelope(run_id),
+                            ),
+                            key,
+                        )
+
+                    nested = json.loads(produce_record(runtime, path, state))
+                    receipt = nested["direct_launch_receipt"]
+                    assert isinstance(receipt, dict)
+                    receipt["no_history_run_id"] = "old-run"
+                    self.assertTrue(
+                        validate_record(
+                            nested,
+                            admitted_head=self.HEAD,
+                            full_envelope=self.envelope(run_id),
+                        )
+                    )
+                    for key, value in (
+                        ("owner", "writer-other"),
+                        ("terminal_state", "live"),
+                        ("final_head", "b" * 40),
+                        ("joined_at", self.START),
+                    ):
+                        mutated = json.loads(produce_record(runtime, path, state))
+                        assert isinstance(mutated["admitted_writer_rows"], list)
+                        mutated["admitted_writer_rows"][0][key] = value
+                        self.assertTrue(
+                            validate_record(
+                                mutated,
+                                admitted_head=self.HEAD,
+                                full_envelope=self.envelope(run_id),
+                            ),
+                            key,
+                        )
+                    extra = json.loads(produce_record(runtime, path, state))
+                    extra["unexpected"] = True
+                    self.assertTrue(
+                        validate_record(
+                            extra,
+                            admitted_head=self.HEAD,
+                            full_envelope=self.envelope(run_id),
+                        )
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main()

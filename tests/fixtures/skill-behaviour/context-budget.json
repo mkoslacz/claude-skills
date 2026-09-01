@@ -9,7 +9,7 @@
   "families": {
     "review": {
       "ceiling_bytes": 124000,
-      "measured_max_bytes": 111528,
+      "measured_max_bytes": 115828,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 79000,
@@ -95,11 +95,45 @@
         "component_deltas": {
           "references/runtime-execution.md": 1416
         }
-      }
+      },
+      "continuation_remeasurement_rationale": "Continuation gate remeasurement (package unblock, measured against code commit 55204f9): review 111,528 -> 114,696 B (+3,168 B); components: redo-code-review/SKILL.md +380 B; references/memory-schema.md +37 B; references/review-lifecycle.md +635 B; references/runtime-execution.md +2,116 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "continuation_remeasurement": {
+        "previous_ceiling_bytes": 115000,
+        "previous_measured_max_bytes": 111528,
+        "current_measured_max_bytes": 114696,
+        "delta_bytes": 3168,
+        "trim_action": "none",
+        "component_deltas": {
+          "redo-code-review/SKILL.md": 380,
+          "references/memory-schema.md": 37,
+          "references/review-lifecycle.md": 635,
+          "references/runtime-execution.md": 2116
+        }
+      },
+      "iv_round_2_remeasurement": {
+        "previous_ceiling_bytes": 115000,
+        "previous_measured_max_bytes": 114696,
+        "current_measured_max_bytes": 115828,
+        "delta_bytes": 1132,
+        "trim_action": "none",
+        "component_deltas": {
+          "references/runtime-execution.md": 1132
+        }
+      },
+      "iv_round_2_remeasurement_rationale": "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8): review 114,696 -> 115,828 B (+1,132 B); components: references/runtime-execution.md +1,132 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "v4_contracts_remeasurement": {
+        "previous_ceiling_bytes": 115000,
+        "previous_measured_max_bytes": 115828,
+        "current_measured_max_bytes": 115828,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): review 115,828 -> 115,828 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "delivery": {
       "ceiling_bytes": 137000,
-      "measured_max_bytes": 123603,
+      "measured_max_bytes": 127591,
       "measured_max_skill": "impl-verify",
       "latest_remeasurement_rationale": "IMPL-29 (operator-experience round, 27 installed skills): **BREACH, and the ceiling moves.** The delivery maximum is 95,966 -> 100,252 B, +4,286 B, and it changes hands: impl-guide (100,252 B) overtakes review-cycle (99,976 B). Component arithmetic, measured against the round's base commit 9a7cef1: references/review-lifecycle.md +2,540 B (IMPL-08's finding-class glossary and IMPL-25's aged-finding re-measurement step), references/memory-schema.md +1,502 B (IMPL-20's bounded vault read on the shared memory path), references/runtime-execution.md +302 B (IMPL-02's no-history dispatch and IMPL-18's wave field), references/operator-intake-research.md +10 B (IMPL-06's pointer to the one source-report owner), impl-guide/SKILL.md -18 B (its own text got slightly shorter), and the delivery maximum changing hands from review-cycle to impl-guide -50 B, because impl-guide sat 50 B below review-cycle at the base measurement. 96,000 -> 111,000 B by the headroom_rule (100,252 x 1.10 = 110,277.2, rounded up to the next 1,000), leaving 10,748 B. `on_failure` ranks trimming ahead of re-flooring and the ranking was applied, not skipped: every byte of the +4,286 is the capability its own card exists to add, on four shared reference files this card does not own and three of which sit on four families' mandatory paths, so there is no explanatory prose here to cut — this is the IMPL-9 case (the text is the rule), not the 670 B paragraph case. The family's three new members are nowhere near the maximum: operator-brief 45,566 B, progress-status 34,756 B, guide-me 12,306 B. Retained delivery history, each transition carried in full so neither rationale borrows the other's arithmetic: LCR-11 is 93,709 -> 94,758 B, +1,049 B = references/runtime-execution.md +983 B plus impl-verify/SKILL.md +66 B; the post-LCR runtime/resume record is 94,758 -> 95,258 B, +500 B = post-LCR runtime/resume remediation +500 B; the CR-33/CR-16 record is 95,258 -> 95,966 B, +708 B = final autonomous-cycle contract consolidation +633 B, references/review-lifecycle.md +82 B, CR-16 conditional citations of references/severity-mapping.md +154 B, offset by review-cycle/SKILL.md's own non-normative-prose trim -161 B. IMPL-06 (falsifiable card contract): 100,252 -> 100,627 B, +375 B, entirely references/review-lifecycle.md +375 B — the batched-mutation disjointness rule and its isolated-re-run resolution. The file is on four families' mandatory paths, so all four move by exactly that figure while design moves by 0, which is the standing evidence that design-prototype never reads it. No ceiling moved; every family kept positive headroom, so this is a re-measurement rather than a re-floor. IMPL-01/IMPL-02/IMPL-03 (falsifiable card contract, wave 2): 100,627 -> 102,358 B, +1,731 B, and the delivery maximum changes hands a second time — impl-verify/SKILL.md +2,422 B for the falsifiability sampling and the read-from-a-file rule, and the delivery maximum changing hands from impl-guide to impl-verify -691 B, the gap impl-verify sat below the old maximum at the wave's base, which a maximum-to-maximum delta has to carry or the two recorded figures would not differ by the component sum. impl-guide's own +779 B and start-impl's +2,000 B do not appear: neither is the maximum any more, which is the same shape the IMPL-29 record took when review-cycle stopped being it. No ceiling moved; headroom 8,642 B. Cycle A integration (IMPL-01..IMPL-19, 29 installed skills): review 71,578 -> 74,513 B (+2,935 B), delivery 102,358 -> 108,283 B (+5,925 B), experience 120,993 -> 123,928 B (+2,935 B), design 51,221 -> 51,416 B (+195 B), memory 72,053 -> 74,988 B (+2,935 B). Delivery remains impl-verify; component arithmetic: references/review-lifecycle.md +2,740 B, references/runtime-execution.md +2,478 B, impl-verify/SKILL.md +512 B, references/untrusted-content.md +195 B. No ceiling moved; delivery headroom is 2,717 B and memory retains 12 B. Review Cycle economics B6 changes the maximum from impl-verify to impl-guide: 108,283 -> 115,952 B, +7,669 B = impl-guide/SKILL.md +1,049 B, references/review-lifecycle.md +1,398 B, references/runtime-execution.md +6,170 B, and the delivery maximum changing hands from impl-verify to impl-guide -948 B. Trim-first moved whole-block detail into conditional references/protected-delivery-evidence.md and reduced impl-verify/SKILL.md to 32,989 B; it stays off the mandatory path. The remaining growth is protected admission and lifecycle evidence each invocation reads. BREACH: 115,952 x 1.10 = 127,547.2, rounded up to 128,000 B, leaving 12,048 B. B0 V3 shadow envelope: 115,952 -> 122,184 B, +6,232 B = references/review-lifecycle.md +786 B plus references/runtime-execution.md +5,446 B. The existing 128,000 B ceiling stays because 122,184 B does not breach it; the 1.10 then next-1,000-B rule re-floors only after a breach. B1/B2 candidate-route, compact-transport, and grouping integration: 122,184 -> 123,375 B, +1,191 B = references/review-lifecycle.md +945 B plus impl-guide/SKILL.md +246 B. The existing 128,000 B ceiling stays; 4,625 B headroom remains. IMPL-03 (green-control documentation): 122,168 -> 122,274 B, +106 B, entirely impl-verify/SKILL.md's one-sentence statement of the `—` form for a declared green control, kept terse because that file sits 9 B under the 33,000 B payload target; start-impl/SKILL.md states the same rule at greater length (+241 B) and at 113,485 B is not the maximum. The 137,000 B ceiling stays, leaving 14,726 B.",
       "post_lcr_runtime_resume_remeasurement": {
@@ -256,11 +290,47 @@
           "references/runtime-execution.md": 1416,
           "impl-verify/SKILL.md": -87
         }
-      }
+      },
+      "continuation_remeasurement_rationale": "Continuation gate remeasurement (package unblock, measured against code commit 55204f9): delivery 123,603 -> 126,457 B (+2,854 B); components: impl-verify/SKILL.md +66 B; references/memory-schema.md +37 B; references/review-lifecycle.md +635 B; references/runtime-execution.md +2,116 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "continuation_remeasurement": {
+        "previous_ceiling_bytes": 128000,
+        "previous_measured_max_bytes": 123603,
+        "current_measured_max_bytes": 126457,
+        "delta_bytes": 2854,
+        "trim_action": "none",
+        "component_deltas": {
+          "impl-verify/SKILL.md": 66,
+          "references/memory-schema.md": 37,
+          "references/review-lifecycle.md": 635,
+          "references/runtime-execution.md": 2116
+        }
+      },
+      "iv_round_2_remeasurement": {
+        "previous_ceiling_bytes": 128000,
+        "previous_measured_max_bytes": 126457,
+        "current_measured_max_bytes": 127589,
+        "delta_bytes": 1132,
+        "trim_action": "none",
+        "component_deltas": {
+          "references/runtime-execution.md": 1132
+        }
+      },
+      "iv_round_2_remeasurement_rationale": "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8): delivery 126,457 -> 127,589 B (+1,132 B); components: references/runtime-execution.md +1,132 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "v4_contracts_remeasurement": {
+        "previous_ceiling_bytes": 128000,
+        "previous_measured_max_bytes": 127589,
+        "current_measured_max_bytes": 127591,
+        "delta_bytes": 2,
+        "trim_action": "none",
+        "component_deltas": {
+          "impl-verify/SKILL.md": 2
+        }
+      },
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): delivery 127,589 -> 127,591 B (+2 B); components: impl-verify/SKILL.md +2 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "experience": {
       "ceiling_bytes": 144000,
-      "measured_max_bytes": 124221,
+      "measured_max_bytes": 124856,
       "measured_max_skill": "conversion-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 130000,
@@ -330,7 +400,36 @@
         "delta_bytes": 0,
         "trim_action": "none",
         "component_deltas": {}
-      }
+      },
+      "continuation_remeasurement_rationale": "Continuation gate remeasurement (package unblock, measured against code commit 55204f9): experience 124,221 -> 124,856 B (+635 B); components: references/review-lifecycle.md +635 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "continuation_remeasurement": {
+        "previous_ceiling_bytes": 130000,
+        "previous_measured_max_bytes": 124221,
+        "current_measured_max_bytes": 124856,
+        "delta_bytes": 635,
+        "trim_action": "none",
+        "component_deltas": {
+          "references/review-lifecycle.md": 635
+        }
+      },
+      "iv_round_2_remeasurement": {
+        "previous_ceiling_bytes": 130000,
+        "previous_measured_max_bytes": 124856,
+        "current_measured_max_bytes": 124856,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "iv_round_2_remeasurement_rationale": "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8): experience 124,856 -> 124,856 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "v4_contracts_remeasurement": {
+        "previous_ceiling_bytes": 130000,
+        "previous_measured_max_bytes": 124856,
+        "current_measured_max_bytes": 124856,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): experience 124,856 -> 124,856 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "design": {
       "ceiling_bytes": 57000,
@@ -394,11 +493,38 @@
         "delta_bytes": 0,
         "trim_action": "none",
         "component_deltas": {}
-      }
+      },
+      "continuation_remeasurement_rationale": "Continuation gate remeasurement (package unblock, measured against code commit 55204f9): design 51,416 -> 51,416 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "continuation_remeasurement": {
+        "previous_ceiling_bytes": 57000,
+        "previous_measured_max_bytes": 51416,
+        "current_measured_max_bytes": 51416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "iv_round_2_remeasurement": {
+        "previous_ceiling_bytes": 57000,
+        "previous_measured_max_bytes": 51416,
+        "current_measured_max_bytes": 51416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "iv_round_2_remeasurement_rationale": "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8): design 51,416 -> 51,416 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "v4_contracts_remeasurement": {
+        "previous_ceiling_bytes": 57000,
+        "previous_measured_max_bytes": 51416,
+        "current_measured_max_bytes": 51416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): design 51,416 -> 51,416 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "memory": {
       "ceiling_bytes": 85000,
-      "measured_max_bytes": 75523,
+      "measured_max_bytes": 76195,
       "measured_max_skill": "vault-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 75000,
@@ -471,7 +597,37 @@
         "delta_bytes": 0,
         "trim_action": "none",
         "component_deltas": {}
-      }
+      },
+      "continuation_remeasurement_rationale": "Continuation gate remeasurement (package unblock, measured against code commit 55204f9): memory 75,523 -> 76,195 B (+672 B); components: references/memory-schema.md +37 B; references/review-lifecycle.md +635 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "continuation_remeasurement": {
+        "previous_ceiling_bytes": 85000,
+        "previous_measured_max_bytes": 75523,
+        "current_measured_max_bytes": 76195,
+        "delta_bytes": 672,
+        "trim_action": "none",
+        "component_deltas": {
+          "references/memory-schema.md": 37,
+          "references/review-lifecycle.md": 635
+        }
+      },
+      "iv_round_2_remeasurement": {
+        "previous_ceiling_bytes": 85000,
+        "previous_measured_max_bytes": 76195,
+        "current_measured_max_bytes": 76195,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "iv_round_2_remeasurement_rationale": "Learning-ingest IV round-2 remeasurement (IMPL-01..IMPL-03, measured against wave base add888b8): memory 76,195 -> 76,195 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "v4_contracts_remeasurement": {
+        "previous_ceiling_bytes": 85000,
+        "previous_measured_max_bytes": 76195,
+        "current_measured_max_bytes": 76195,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): memory 76,195 -> 76,195 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     }
   }
 }

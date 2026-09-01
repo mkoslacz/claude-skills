@@ -271,6 +271,62 @@ NON_EMPTY_FIELDS = ("probe_id", "target_path", "payload_old", "command")
 FAILING_TEST = re.compile(r"^(?:FAIL|ERROR):\s+(\S+)(?:\s+\(([\w.]+)\))?")
 CANONICAL_TEST_ID = re.compile(r"^(?:[A-Za-z_]\w*\.){2,}test_\w+$")
 TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
+
+# A `node:test` identity is the *title string* of a `test(...)`/`it(...)` call,
+# never an identifier, so it is read out of the source rather than derived from
+# a naming convention the way `TEST_DEFINITION` derives a Python method name.
+#
+# Anchored to a statement start — leading whitespace only, optionally `await`
+# and one of the runner's own modifiers — because the loose form matches far too
+# much: `[^\s](test|it)\s*\(` finds the `it(` inside `split('…')` and the
+# `.test(` of a bare `RegExp.prototype.test` call, both of which would plant a
+# name in the inventory that no runner will ever report. A subtest receiver
+# (`await t.test(label, …)`) is deliberately *not* matched: the one in this
+# repository titles itself from a variable, so no static reader can name it and
+# pretending otherwise would admit a prediction nothing can satisfy.
+#
+# `\s*` after the paren spans a newline, which is what makes the multi-line form
+# the repository actually uses enumerable:
+#
+#     test(
+#       'the outer Node test bound fails by name and escalates to a …',
+#       { timeout: 30000 },
+#       async () => { … },
+#     );
+#
+# Measured over the committed tree: 40 files, 365 statement-start declarations,
+# 364 static titles — the one gap is a template literal carrying `${…}`, which
+# `_node_test_names` drops because its title is not knowable without executing
+# the suite, and executing it is exactly what this enumeration may not cost.
+NODE_TEST_DEFINITION = re.compile(
+    r"^[ \t]*(?:await[ \t]+)?(?:test|it)(?:\.(?:only|skip|todo))?[ \t]*\(\s*"
+    r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)",
+    re.MULTILINE,
+)
+
+NODE_TEST_SUFFIXES = frozenset({".js", ".cjs", ".mjs"})
+"""The extensions `node --test` itself collects, and no others."""
+
+UNWALKED_DIRECTORIES = frozenset({".git", "node_modules"})
+"""Never descended when enumerating Node tests.
+
+`node_modules` is not a scruple about speed: this repository vendors 43
+test-shaped files under it, so walking in would enumerate third-party titles as
+though this project declared them and hand a typo'd prediction somewhere to
+land. A dot-directory is skipped for the same reason plus the obvious one.
+"""
+
+JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
+"""The escapes a title may carry whose expansion is not the escaped character.
+
+Every other `\\x` expands to `x`, which is JavaScript's own rule for an
+unrecognised escape and covers the `\\'` and `\\\\` that a title realistically
+carries. A `\\u`/`\\x` numeric escape is *not* decoded: no committed title uses
+one, and a wrong expansion would refuse a real test, so it is left alone and
+simply fails to resolve — a refusal a reader can act on rather than a silent
+mismatch.
+"""
+
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 # The loader's stand-in for a module it could not import. Anchored to the report
 # line rather than searched loose, so a test whose own output mentions the class
@@ -1036,13 +1092,87 @@ def method_name(test: str) -> str:
     return test.rsplit(".", 1)[-1].strip()
 
 
-def test_inventory(root: Path) -> set[str]:
-    """Every `test_*` method defined under `root/tests`, or an empty set.
+def _python_test_names(text: str) -> set[str]:
+    """Every `test_*` method one Python source declares."""
+    return {
+        match.group(1)
+        for line in text.splitlines()
+        if (match := TEST_DEFINITION.match(line))
+    }
 
-    An empty inventory disables the predicted-name check rather than failing
-    every probe: a repository laying its tests out differently must still be
-    able to run one.
+
+def _unescape_js_title(raw: str) -> str:
+    """One `node:test` title as the runner will print it, from its source form."""
+    if "\\" not in raw:
+        return raw
+    out: list[str] = []
+    index = 0
+    while index < len(raw):
+        char = raw[index]
+        if char == "\\" and index + 1 < len(raw):
+            following = raw[index + 1]
+            out.append(JS_SIMPLE_ESCAPES.get(following, following))
+            index += 2
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _node_test_names(text: str) -> set[str]:
+    """Every statically knowable `node:test` title one JavaScript source declares."""
+    names: set[str] = set()
+    for match in NODE_TEST_DEFINITION.finditer(text):
+        raw = match.group("title")
+        # An interpolated template literal has no title until the suite runs, and
+        # running it is the one cost this enumeration exists to avoid.
+        if match.group("quote") == "`" and "${" in raw:
+            continue
+        names.add(_unescape_js_title(raw))
+    return names
+
+
+def is_node_test_path(relative: Path) -> bool:
+    """Whether `node --test` would collect this source-relative path.
+
+    The patterns are the runner's own documented defaults, not a list of this
+    repository's directories: a hard-coded location would enumerate nothing in
+    the next project, which is the failure the card names.
     """
+    if relative.suffix not in NODE_TEST_SUFFIXES:
+        return False
+    parents = relative.parts[:-1]
+    if any(part in UNWALKED_DIRECTORIES or part.startswith(".") for part in parents):
+        return False
+    if "test" in parents:
+        return True
+    stem = relative.name[: -len(relative.suffix)]
+    return (
+        stem == "test"
+        or stem.startswith("test-")
+        or stem.endswith((".test", "-test", "_test"))
+    )
+
+
+def node_test_files(root: Path) -> list[Path]:
+    """Every Node test source under `root`, pruning what must never be read."""
+    found: list[Path] = []
+    for current, directories, files in os.walk(root):
+        directories[:] = sorted(
+            name
+            for name in directories
+            if name not in UNWALKED_DIRECTORIES and not name.startswith(".")
+        )
+        base = Path(current)
+        for name in sorted(files):
+            candidate = base / name
+            if is_node_test_path(candidate.relative_to(root)):
+                found.append(candidate)
+    return found
+
+
+def python_test_inventory(root: Path) -> set[str]:
+    """Every `test_*` method defined under `root/tests`, or an empty set."""
     directory = root / "tests"
     if not directory.is_dir():
         return set()
@@ -1052,12 +1182,50 @@ def test_inventory(root: Path) -> set[str]:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        names.update(
-            match.group(1)
-            for line in text.splitlines()
-            if (match := TEST_DEFINITION.match(line))
-        )
+        names.update(_python_test_names(text))
     return names
+
+
+def node_test_inventory(root: Path) -> set[str]:
+    """Every `node:test` title declared under `root`, or an empty set.
+
+    Read from the sources, never from `node --test`: a repository whose Node
+    suite takes minutes must not pay that on every probe *admission*, and a
+    suite that cannot even start would otherwise refuse every probe rather than
+    report its own breakage.
+    """
+    names: set[str] = set()
+    for path in node_test_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        names.update(_node_test_names(text))
+    return names
+
+
+def test_inventory(root: Path) -> set[str]:
+    """Every test identity `root` declares, in either language, or an empty set.
+
+    An empty inventory disables the predicted-name check rather than failing
+    every probe: a repository laying its tests out differently must still be
+    able to run one.
+
+    The union is deliberate rather than two separately guarded halves. A
+    language-scoped emptiness guard would read "no Node tests found" as
+    permission to admit any prose-shaped prediction, and the one caller that
+    cannot see Node sources — the pre-allocation preflight, whose virtual tree
+    carries only `tests/*.py` and the probe targets — would then stop refusing
+    typos instead of starting to admit real Node names. Widening what resolves
+    is additive; disabling a refusal is not.
+
+    Cost, measured on the committed tree: the Python half already walks in
+    118.6 ms and the Node half adds 132.1 ms for 40 files and 364 titles. That
+    doubles an existing per-probe cost rather than introducing a new class of
+    one, so it is paid rather than cached — a cache would have to stay correct
+    across the payload mutations a probe run makes to the very tree it reads.
+    """
+    return python_test_inventory(root) | node_test_inventory(root)
 
 
 def failing_test_identities(output: str) -> set[str]:
@@ -1073,6 +1241,22 @@ def failing_test_identities(output: str) -> set[str]:
 def failing_tests(output: str) -> set[str]:
     """Legacy bare method names reported as FAIL or ERROR in ``output``."""
     return {method_name(name) for name in failing_test_identities(output)}
+
+
+def _resolves(name: str, inventory: set[str]) -> bool:
+    """Whether one predicted identity names something the inventory declares.
+
+    The complete string is compared *first* and the bare method name only after.
+    A Python identity may legitimately be recorded as `module.Class.test_x`,
+    which is why `method_name` exists at all — but a `node:test` title is free
+    prose, and 20 of this repository's 364 carry a `.`: `method_name` truncates
+    `proto-tools.js applies a URL-overridden switch …` to `js applies a
+    URL-overridden switch …` and refuses a test the repository really declares.
+    Asking for the whole name first costs the Python arm nothing, because a
+    dotted Python identity still falls through to the same comparison it always
+    made.
+    """
+    return name in inventory or method_name(name) in inventory
 
 
 def _probe_failures(probe: Probe, output: str) -> set[str]:
@@ -1303,14 +1487,14 @@ def validate_probe_content(
             "the old rule nor the new one"
         )
     unknown = sorted(
-        name
-        for name in probe.predicted
-        if inventory and method_name(name) not in inventory
+        name for name in probe.predicted if inventory and not _resolves(name, inventory)
     )
     if unknown:
         reasons.append(
-            f"predicted-test-unknown: {', '.join(unknown)} names no test defined "
-            "under tests/; the prediction describes code that has since been revised"
+            f"predicted-test-unknown: {', '.join(unknown)} names no test this "
+            "repository declares — no Python `test_*` method under tests/ and no "
+            "`node:test` title in a file `node --test` collects; the prediction "
+            "describes code that has since been revised"
         )
     if not probe.predicted and not probe.green_control:
         reasons.append(
@@ -1322,25 +1506,26 @@ def validate_probe_content(
 
 
 def _virtual_inventory(files: Mapping[str, tuple[str, bytes]]) -> set[str]:
+    """The same inventory as `test_inventory`, over an admitted virtual tree.
+
+    Whether a Node source ever reaches this mapping is the *caller's* choice —
+    `references/scratch_workspace.py` decides which pinned blobs to materialise
+    — so this reads whatever it is handed and never assumes the corpus is
+    complete.
+    """
     names: set[str] = set()
     for path, (kind, data) in files.items():
         relative = Path(path)
-        if (
-            kind != "regular"
-            or not relative.parts
-            or relative.parts[0] != "tests"
-            or relative.suffix != ".py"
-        ):
+        if kind != "regular" or not relative.parts:
+            continue
+        python = relative.parts[0] == "tests" and relative.suffix == ".py"
+        if not python and not is_node_test_path(relative):
             continue
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        names.update(
-            match.group(1)
-            for line in text.splitlines()
-            if (match := TEST_DEFINITION.match(line))
-        )
+        names.update(_python_test_names(text) if python else _node_test_names(text))
     return names
 
 

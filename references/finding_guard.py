@@ -115,6 +115,10 @@ UNKNOWN_CELL = "—"
 # left `Artifact.active` False and dropped the whole artifact — findings
 # included — out of the graph (CR-02).
 HANDOFF_ITEM = re.compile(r"^[-*+]\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
+ATTEMPTED_CARD_SUBSET = re.compile(
+    r"^\s*-\s+\*\*Attempted card subset:?\*\*\s*(?P<value>.*?)\s*$",
+    re.IGNORECASE,
+)
 BACKTICK_REF = re.compile(
     rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
 )
@@ -202,6 +206,10 @@ class Artifact:
     effects: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
+    # ``None`` means this is a legacy/minimal artifact without the full
+    # implementation Summary contract.  A present Summary is prospective and
+    # must carry the exact attempted-card set, including an explicit empty set.
+    attempted_card_subset: set[str] | None = None
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -1438,6 +1446,59 @@ def _parse_outcomes(
     return outcomes
 
 
+def _parse_attempted_card_subset(
+    lines: list[str], artifact: Artifact
+) -> set[str] | None:
+    """Read the implementation report's exact attempted-card declaration.
+
+    A small legacy fixture often contains only ``## Card results`` and is still
+    useful to parser tests, so the new contract is activated by a real Summary
+    section.  Once that section exists, omission, duplication, malformed refs,
+    and finding refs are all failures rather than an inferred subset.
+    """
+
+    # Review/source reports also use ``## Summary``. The attempted-card
+    # contract belongs only to an implementation artifact, identified by its
+    # live Card results section; otherwise every ordinary review summary would
+    # be misclassified. Reports written before this field was introduced are
+    # immutable history: their older Summary shape has no implementation
+    # contract marker, so it remains readable while current reports fail closed
+    # on omission.
+    if not any(line == "## Card results" for line in lines):
+        return None
+    summary = _section(lines, "## Summary")
+    if not summary:
+        return None
+    matches = [
+        match for line in summary if (match := ATTEMPTED_CARD_SUBSET.match(line))
+    ]
+    if (
+        not any(line.startswith("- **Invocation mode:**") for line in summary)
+        and not matches
+    ):
+        return None
+    if len(matches) != 1:
+        artifact.errors.append(
+            "## Summary: implementation report must contain exactly one "
+            "Attempted card subset field"
+        )
+        return set()
+    problems: list[str] = []
+    refs = _extract_refs(matches[0].group("value"), problems)
+    for problem in problems:
+        artifact.errors.append(f"Attempted card subset: {problem}")
+    card_refs = {ref for ref in refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])}
+    if len(card_refs) != len(refs):
+        artifact.errors.append(
+            "Attempted card subset must contain exact implementation card refs only"
+        )
+    if len(card_refs) != len(refs):
+        return card_refs
+    if len(card_refs) != len(set(refs)):
+        artifact.errors.append("Attempted card subset contains duplicate refs")
+    return card_refs
+
+
 def _parse_projection(lines: list[str], artifact: Artifact) -> None:
     for line in _section(lines, "## Finding projection"):
         cells = _cells(line)
@@ -1757,6 +1818,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
         "## Card results",
         {"implemented", "failed", "skipped", "blocked"},
     )
+    artifact.attempted_card_subset = _parse_attempted_card_subset(lines, artifact)
     artifact.verifications = _parse_outcomes(
         lines,
         artifact,
@@ -1868,6 +1930,43 @@ def _is_zero_card_cycle_plan(artifact: Artifact) -> bool:
     )
 
 
+def _attempted_card_set_errors(artifact: Artifact, scope_refs: set[str]) -> list[str]:
+    """Require the three implementation-report card sets to be identical."""
+
+    attempted = artifact.attempted_card_subset
+    if attempted is None:
+        return []
+    results = set(artifact.results)
+    scope_cards = {
+        ref for ref in scope_refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
+    }
+    sets = {
+        "Attempted card subset": attempted,
+        "Card results": results,
+        "Handoff Scope": scope_cards,
+    }
+    if sets["Attempted card subset"] == sets["Card results"] == sets["Handoff Scope"]:
+        return []
+    attempted = sets["Attempted card subset"]
+    results = sets["Card results"]
+    scope = sets["Handoff Scope"]
+    parts = [
+        "Attempted card subset vs Card results: "
+        f"attempted-only={sorted(attempted - results)!r}, "
+        f"results-only={sorted(results - attempted)!r}",
+        "Attempted card subset vs Handoff Scope: "
+        f"attempted-only={sorted(attempted - scope)!r}, "
+        f"scope-only={sorted(scope - attempted)!r}",
+        "Card results vs Handoff Scope: "
+        f"results-only={sorted(results - scope)!r}, "
+        f"scope-only={sorted(scope - results)!r}",
+    ]
+    return [
+        f"implementation card-set equality failed: {'; '.join(parts)}; "
+        "Attempted card subset, Card results, and Handoff Scope must be the same exact set"
+    ]
+
+
 def _validate_scope(artifact: Artifact) -> list[str]:
     """Validate the Handoff Scope against finding and card inventories.
 
@@ -1944,6 +2043,7 @@ def _validate_scope(artifact: Artifact) -> list[str]:
                 allowed_extra_refs,
             )
         )
+    errors.extend(_attempted_card_set_errors(artifact, exact_refs))
     return errors
 
 

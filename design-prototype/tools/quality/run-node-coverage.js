@@ -12,6 +12,7 @@ const {
   parseCoverageReport,
 } = require('./check-node-coverage.js');
 const evidence = require('./evidence-utils.js');
+const { pinnedBrowserEnvironment } = require('./browser-executable.js');
 
 const { digest, inside } = evidence;
 
@@ -196,6 +197,7 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   const root = overrides.root || path.resolve(__dirname, '..');
   const stdout = overrides.stdout || process.stdout;
   const stderr = overrides.stderr || process.stderr;
+  const source = overrides.env || process.env;
   const { evidenceFile, tests } = parseArguments(argv);
   assertSupportedRuntime(runtimeVersion);
   const destination = openEvidence(root, evidenceFile);
@@ -204,6 +206,9 @@ function run(argv = process.argv.slice(2), overrides = {}) {
     result = spawn(runtime, ['--experimental-test-coverage', '--test', ...tests], {
       cwd: root,
       detached: true,
+      // `npm run test:coverage` is a published gate command in its own right, so it resolves the
+      // pinned browser itself rather than only inheriting it when `npm run test` spawned it.
+      env: { ...source, ...pinnedBrowserEnvironment({ ...overrides, env: source, stderr }) },
       maxBuffer: COVERAGE_CHILD_MAX_BUFFER_BYTES,
       timeout: COVERAGE_CHILD_TIMEOUT_MS,
     });

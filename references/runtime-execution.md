@@ -48,6 +48,15 @@ workspace, expected/started HEAD, execution/verdict owners, fallback/escalation:
 Always count installs/builds/suites/baselines/mutations/retries/readers/aborted actions,
 prompt/context bytes, timings/exits. Missing telemetry erases none. Never score, omit retry, or route by price.
 
+After the authoritative artifact is saved, staged-role checked, committed, and digest-read, invoke
+`python3 <resolved-toolkit>/tools/durable_projection.py --root . --artifact <artifact-path> --commit
+<artifact-commit>` for chat or a non-terminal Goal reply. It validates the embedded
+`runtime-cost-receipt-v1` and derives the compact cost vector from native values and unique event
+identities, including launches, retries, handoffs, and waits. Local wall-clock, coordination, and
+prompt/context-byte values remain numeric and provenance-bearing; absent runtime token/spend
+dimensions are omitted. A manual, stale, invented, undercounted, or overcounted vector refuses and
+falls back to the full authoritative evidence.
+
 Before optimization, B0 (no production-edit claim) fixes revision, same commit/defect, one closed
 primary metric with **zero** primary noise as its primary noise rule, one code-owned semantic adapter,
 and a written materiality tolerance for **every** reported cost dimension. A candidate must recover
@@ -122,6 +131,19 @@ verdict owner. Missing/stale capability, freshness, independence, checkout, writ
 envelope evidence is `BLOCKED`, never abstention or degradation; unavailable observables are legal
 only after admission. This derives no store, registry, sidecar, or cache.
 
+### Code-owned capability preflight
+
+The protected route is admitted by `tools/protected_runtime_record.py::preflight_launch` before
+the verifier launch call. Its input is the normalized inventory of calls visible in the current
+runtime and one explicitly selected call. The selected call must prove, through its own accepted
+parameters and native receipt, explicit `accepted_model`, `accepted_effort`, `no_history_run_id`,
+`admitted_writer_owners`, and `writer_terminal_evidence`. A model default, inherited effort,
+generic agent API, or prose assertion is not capability evidence. `preflight_and_launch` runs this
+check once and invokes the launch only for a `ready` route; a missing coordinate returns one
+`pre-admission-blocked-v1` handoff with the exact `Receipt-producing launch call` and leaves the
+launch uncalled. Native Claude and Codex records are read by the module's adapters and are the
+only producer input for the canonical receipt; a caller-supplied receipt object is rejected.
+
 ### Direct protected-admission record
 
 A direct protected admission retains one complete **Markdown** record in the verification report's
@@ -164,13 +186,15 @@ The existing `Protected admission` line carries exactly one parseable, backticke
 code-owned RFC 3339 `issued_at` exactly equals `admission_started_at`. A prior or copied receipt is
 not reusable.
 
-Runtime record map (measured 2026-08-26). The runtime's own records win; revisit this table whenever
-a harness changes.
+Runtime record map (measured 2026-08-26), re-measured 2026-08-31 against one live record of each
+kind. The runtime's own records win; revisit this table whenever a harness changes. The verifier's launch receipt and a
+writer's terminal record need not be the same file: a handover whose writers ran in an earlier
+session, or in the other runtime, reads each side with that runtime's own adapter.
 
 | Runtime | Launch receipt | Writer terminal record |
 |---|---|---|
-| Claude Code | `~/.claude/projects/<slug>/subagents/workflows/<runId>/agent-<id>.jsonl`: `message.model`, assistant-record `effort`, `agentId`, first-record `timestamp`. | The same `agent-<id>.jsonl` terminal result plus `~/.claude/projects/<slug>/<sessionId>.jsonl`; `agentId` carries owner identity and the first-record `timestamp` carries join time. |
-| Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: `session_meta.id`, `turn_context.model`, `turn_context.effort`. | The same rollout JSONL's terminal `event_msg`/`task_complete`; `turn_aborted` marks a writer that did not complete. |
+| Claude Code | `~/.claude/projects/<slug>/<sessionId>/subagents/workflows/<runId>/agent-<id>.jsonl`: `message.model` and top-level `effort`, both only on an `assistant` record, whose own `timestamp` is the issue instant. `agentId` is the fresh per-launch run id; the `sessionId` beside it names the parent history a no-history run exists to exclude and is never that run id. | The same `agent-<id>.jsonl`. It carries no `result` record — its record types are `user`, `assistant` and `attachment` — so terminal evidence is its last record: an `assistant` record holding a `text` block with a `stop_reason` other than `tool_use` returned; anything else did not. `agentId` carries owner identity and that owner's first-record `timestamp` carries join time. |
+| Codex | `$CODEX_HOME/sessions/<YYYY>/<MM>/<DD>/rollout-*-<threadId>.jsonl`: every coordinate sits under `payload`, never at the top level — the `session_meta` record's `payload.session_id` is the run id, and a `turn_context` record's `payload.collaboration_mode.settings.model` (also mirrored at `payload.model`) and `payload.effort` are the accepted pair, with that record's `timestamp` the issue instant. | The same rollout JSONL's last `event_msg` whose `payload.type` is `task_complete` or `turn_aborted`; `turn_aborted` marks a writer that did not complete. A rollout is one session, so its `payload.session_id` is also the writer identity and the `session_meta` record's `timestamp` carries join time. |
 
 Launch the fresh verifier with explicit model and effort selectors accepted by that launch call, and
 retain its launch receipt. A configuration default, inherited session setting, implementation rung,
@@ -187,15 +211,20 @@ Before semantics, unavailable direct facts permit only:
 
 ```markdown
 - **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`
+- **Receipt-producing launch call:** `{exact selected preflight launch call}`
 - **Protected admission:** `pre-admission-blocked-v1`
 ```
 
 The missing-coordinate field occurs exactly once and carries one non-blank, backticked top-level
-direct-record or `direct_launch_receipt` key; free text is blocked. No direct section/JSON; real
-40-hex `Commit`. Only nonempty `Card verification` table, empty
-`Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome/Handoff State:
-`blocked`; Evidence is `Admission facts unavailable.`; samples use one canonical no-measurement
-row/card. No other heading/prose, `IV-nn`, nonempty `Findings`, expected effect, or semantic verdict.
+direct-record or `direct_launch_receipt` key; the receipt-producing launch-call field occurs
+exactly once and carries the selected preflight route, never free text or an unselected call. No
+direct section/JSON; real 40-hex `Commit`. Only nonempty `Card verification` table, empty
+`Probe results`, nonempty `Falsifiability samples`, and Handoff follow. Card Outcome is
+`not checked`, while Handoff State is `blocked`; Evidence is `Admission facts unavailable.`;
+samples use one canonical no-measurement row/card. No other heading/prose, `IV-nn`, nonempty
+`Findings`, expected effect, or semantic verdict. This abstention does not close, reopen, or
+partially complete a card. An ordinary, malformed, post-semantic, or unmarked `blocked` Card
+outcome remains an IV-required downgrade.
 Unmarked reports use direct record above.
 
 Closing redo's pre-freeze semantic tuple contains only the current tree and review checklist; any

@@ -6114,10 +6114,13 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
     def test_treats_not_checked_as_an_abstention_not_a_downgrade(self) -> None:
-        """`not checked` contradicts nothing, so it needs no `IV-nn` row.
+        """Canonical pre-admission `not checked` contradicts nothing.
 
         Requiring one would force an honest partial-coverage report to invent a
-        regression it did not observe.
+        regression it did not observe.  The paired `blocked` test above remains
+        intentionally red without an IV row: only the pre-admission Card outcome
+        is `not checked`; Handoff State being `blocked` must not broaden this
+        exception to ordinary semantic failures.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9410,6 +9413,135 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
 
             self.assertFalse(typechanged.executable)
             self.assertIn("typechanged staged path", " ".join(typechanged.reasons))
+
+
+class AttemptedCardSubsetContractTests(unittest.TestCase):
+    """The implementation producer, Card results, and Handoff share one set."""
+
+    @staticmethod
+    def implementation(
+        *,
+        attempted: str,
+        results: str = "IMPL-01,IMPL-02",
+        scope: str = "IMPL-01,IMPL-02",
+    ) -> str:
+        result_rows = "\n".join(
+            f"| `docs/impl-guides/guide.md#{card.strip()}` | implemented | evidence |"
+            for card in results.split(",")
+            if card.strip()
+        )
+        return f"""# Implementation
+
+## Summary
+- **Attempted card subset:** {attempted}
+
+{IMPLEMENTATION.split("## Card results", 1)[0].split("# Implementation", 1)[1].strip()}
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+{result_rows}
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#{{{scope}}}`
+- State: implemented
+- Evidence: evidence
+- Next: `/impl-verify docs/impl-guides/guide.md`
+"""
+
+    @staticmethod
+    def write(root: Path, path: str, text: str) -> None:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def test_equal_attempted_results_and_scope_sets_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(
+                root,
+                "docs/impl-guides/impl.md",
+                self.implementation(
+                    attempted="`docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`"
+                ),
+            )
+            self.assertEqual(GUARD.analyze(root).errors, [])
+
+    def test_each_set_mismatch_is_named_without_silently_repairing_the_others(
+        self,
+    ) -> None:
+        cases = {
+            "attempted": self.implementation(
+                attempted="`docs/impl-guides/guide.md#IMPL-01`"
+            ),
+            "results": self.implementation(
+                attempted="`docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`",
+                results="IMPL-01",
+            ),
+            "scope": self.implementation(
+                attempted="`docs/impl-guides/guide.md#IMPL-01`, `docs/impl-guides/guide.md#IMPL-02`",
+                scope="IMPL-01",
+            ),
+        }
+        for name, implementation in cases.items():
+            with (
+                self.subTest(mismatch=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", SOURCE)
+                self.write(root, "docs/impl-guides/guide.md", GUIDE)
+                self.write(root, "docs/impl-guides/impl.md", implementation)
+                errors = GUARD.analyze(root).errors
+                joined = " ".join(errors)
+                self.assertIn("implementation card-set equality failed", joined)
+                self.assertIn("Attempted card subset", joined)
+                self.assertIn("Card results", joined)
+                self.assertIn("Handoff Scope", joined)
+
+    def test_an_empty_card_results_set_is_still_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(
+                root,
+                "docs/impl-guides/impl.md",
+                self.implementation(
+                    attempted="`docs/impl-guides/guide.md#IMPL-01`",
+                    results="",
+                    scope="IMPL-01",
+                ),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any(
+                    "implementation card-set equality failed" in error
+                    for error in errors
+                )
+            )
+
+    def test_a_review_summary_without_card_results_is_not_an_implementation_report(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace("# Review", "# Review\n\n## Summary\nA review summary."),
+            )
+
+            artifact = GUARD.parse_artifact(root, root / "docs/audits/review.md")
+
+            self.assertIsNone(artifact.attempted_card_subset)
+            self.assertFalse(
+                any("Attempted card subset" in error for error in artifact.errors)
+            )
 
 
 if __name__ == "__main__":

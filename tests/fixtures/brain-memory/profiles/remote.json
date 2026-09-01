@@ -1,0 +1,17 @@
+{
+  "brain_memory": {
+    "schema_version": 1,
+    "vault_root": "/fixtures/brain-memory",
+    "profile": "remote_ssh",
+    "remote_ssh": {
+      "user": "botmateusz",
+      "host": "macbook-bot-mateusz",
+      "options": [
+        "BatchMode=yes",
+        "StrictHostKeyChecking=yes",
+        "ConnectTimeout=10"
+      ],
+      "command": "OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main /usr/local/bin/python3 /Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+    }
+  }
+}

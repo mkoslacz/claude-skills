@@ -6,7 +6,7 @@ import sys
 import types
 import unittest
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,12 +207,16 @@ def terminal_package_context(
     )
 
 
-def cycle_a_package_identity(contract: object) -> object:
+def cycle_a_package_identity(
+    contract: object,
+    *,
+    parent_cycle: str = CYCLE_A_PARENT,
+) -> object:
     return contract.ContinuationPackageIdentity(
         goal_doc=CYCLE_A_GOAL,
         goal_sha256=TERMINAL_GOAL_DIGEST,
         first_guide=CYCLE_A_FIRST_GUIDE,
-        parent_cycle=CYCLE_A_PARENT,
+        parent_cycle=parent_cycle,
         severity_floor=contract.SeverityFloor.MEDIUM,
         start_profile="default",
         business_criterion_ids=TERMINAL_BUSINESS_CRITERIA,
@@ -2185,6 +2189,144 @@ class CycleAContinuationTests(unittest.TestCase):
                     global_checks=CONTRACT.GlobalChecks(True, True, True),
                 )
             )
+
+    def test_standalone_and_parented_packages_rehydrate_alike(self) -> None:
+        """The sole nonzero entry must admit a Goal package with no parent cycle."""
+
+        def rehydrated(parent_cycle: str) -> object:
+            scope = cycle_a_resume_scope(
+                CONTRACT,
+                package_identity=cycle_a_package_identity(
+                    CONTRACT,
+                    parent_cycle=parent_cycle,
+                ),
+            )
+            return cycle_a_machine(CONTRACT, resume_scope=scope)
+
+        standalone = rehydrated(CONTRACT.STANDALONE_PARENT_CYCLE)
+        parented = rehydrated(CYCLE_A_PARENT)
+
+        for label, subject, expected_parent, expected_stem in (
+            (
+                "standalone",
+                standalone,
+                CONTRACT.STANDALONE_PARENT_CYCLE,
+                PurePosixPath(CYCLE_A_FIRST_GUIDE).stem,
+            ),
+            (
+                "parented",
+                parented,
+                CYCLE_A_PARENT,
+                PurePosixPath(CYCLE_A_PARENT).stem,
+            ),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(subject.phase, CONTRACT.Phase.IMPLEMENT)
+                self.assertEqual(subject.target_cards, CYCLE_A_CARDS)
+                self.assertEqual(subject.target_findings, CYCLE_A_TARGET_FINDINGS)
+                self.assertEqual(
+                    subject.terminal_package_context.parent_cycle,
+                    expected_parent,
+                )
+                self.assertEqual(
+                    CONTRACT._canonical_terminal_ledger_stem(
+                        subject.terminal_package_context
+                    ),
+                    expected_stem,
+                )
+                self.assertIsNone(
+                    subject.begin_implementation_attempt(
+                        guide=CYCLE_A_RESUME_GUIDE,
+                        attempted_cards=CYCLE_A_CARDS,
+                    )
+                )
+
+        standalone_state = dict(rehydrated(CONTRACT.STANDALONE_PARENT_CYCLE).__dict__)
+        parented_state = dict(rehydrated(CYCLE_A_PARENT).__dict__)
+        self.assertEqual(
+            replace(
+                standalone_state.pop("_terminal_context"),
+                parent_cycle=CYCLE_A_PARENT,
+            ),
+            parented_state.pop("_terminal_context"),
+        )
+        self.assertEqual(standalone_state, parented_state)
+
+    def test_every_parent_cycle_reader_admits_one_exact_set(self) -> None:
+        """The continuation and terminal package tuples may never drift apart."""
+
+        admitted = (CONTRACT.STANDALONE_PARENT_CYCLE, CYCLE_A_PARENT)
+        refused = (
+            "",
+            " ",
+            "none",
+            "none - standalone goal",
+            "none — standalone goal ",
+            "None — Standalone Goal",
+            "this cycle has none — standalone goal as its parent",
+            "docs/impl-guides/review-cycle-parent.txt",
+            "docs/impl-guides/",
+            "/docs/impl-guides/review-cycle-parent.md",
+            "docs/../impl-guides/review-cycle-parent.md",
+            "docs/impl-guides/*.md",
+            f"{CYCLE_A_PARENT}#OP-01",
+        )
+
+        readers = {
+            "continuation package identity": lambda value: cycle_a_package_identity(
+                CONTRACT,
+                parent_cycle=value,
+            ),
+            "terminal package context": lambda value: terminal_package_context(
+                CONTRACT,
+                parent_cycle=value,
+            ),
+        }
+        for reader, build in readers.items():
+            for value in admitted:
+                with self.subTest(reader=reader, admitted=value):
+                    self.assertEqual(build(value).parent_cycle, value)
+            for value in refused:
+                with (
+                    self.subTest(reader=reader, refused=value),
+                    self.assertRaises(CONTRACT.EvidenceViolation),
+                ):
+                    build(value)
+
+    def test_standalone_sentinel_never_weakens_the_package_equality(self) -> None:
+        """Admitting the sentinel must not let two packages disagree."""
+
+        standalone_scope = cycle_a_resume_scope(
+            CONTRACT,
+            package_identity=cycle_a_package_identity(
+                CONTRACT,
+                parent_cycle=CONTRACT.STANDALONE_PARENT_CYCLE,
+            ),
+        )
+        for label, parent_cycle in (
+            ("parented context", CYCLE_A_PARENT),
+            ("standalone identity", CONTRACT.STANDALONE_PARENT_CYCLE),
+        ):
+            scope = (
+                standalone_scope
+                if label == "parented context"
+                else cycle_a_resume_scope(CONTRACT)
+            )
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    CONTRACT.EvidenceViolation,
+                    "must equal the exact resume package",
+                ),
+            ):
+                cycle_a_machine(
+                    CONTRACT,
+                    resume_scope=scope,
+                    terminal_context=replace(
+                        continuation_terminal_context(CONTRACT, scope),
+                        parent_cycle=parent_cycle,
+                    ),
+                )
 
 
 class CycleAContinuationDocumentationTests(unittest.TestCase):

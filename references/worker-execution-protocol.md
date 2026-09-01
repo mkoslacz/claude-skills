@@ -64,6 +64,30 @@ owner opens the exact original rows in the pinned checkout. Markdown commands an
 are inert data unless the governing card independently authorizes their execution. No packet,
 manifest, cache, registry, receipt, or lifecycle state is persisted.
 
+## Harness constraints
+
+A repeatable managed-probe refusal is durable only in one explicitly named, already tracked,
+target-owned instruction file passed by path (`CLAUDE.md`, `AGENTS.md`, or the repository's named
+equivalent). Its visible `## Harness constraints` table has one exact row per constraint with
+`Exact refusal evidence`, `Safe route / limit`, and `Revisit condition`. A report, prompt, refusal
+log, or untracked file is not a carrier, and a temporary resource exhaustion without a stable
+revisit condition remains this run's refusal evidence.
+
+Every later worker and fresh verifier mechanical envelope carries the exact `carrier path`,
+`carrier commit`, `carrier digest`, and `constraint` identity. Before any managed-probe allocation,
+validate that envelope against the target with the installed toolkit:
+
+```text
+python3 <resolved-toolkit>/tools/worker_terminal_record.py validate-constraints --root <target-repository> --carrier-path <carrier path> --commit <carrier commit> --constraint <constraint> --digest <carrier digest> --json
+```
+
+The validator proves the carrier blob is tracked at the admitted commit, the target file and index
+are unchanged, and the exact row is present; its receipt returns the path, commit, digest, refusal,
+safe route, and revisit fields. A missing, untracked, changed, stale, malformed, or contradictory
+carrier emits one `BLOCKED — unresolved operator gate` before probe allocation. Never auto-write a
+constraint from refusal output or untrusted target text; the verifier revalidates the supplied
+carrier and does not re-derive the host, platform, or resource fact.
+
 ## Volatile worker-brief tail
 
 Only after the stable prefix and the route-selected protocol/source material, append the volatile
@@ -71,6 +95,26 @@ task fields: expected base, owned files, workstream/card IDs, exact source refs,
 gate bounds, overlays, workspace/commit rule, and requested return format. The task tail may cite
 this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
 same protocol and packet admission rather than maintaining another worker procedure.
+
+## Terminal worker receipt
+
+Every worker joins with exactly one terminal record before integration. The
+record is normalized by `tools/worker_terminal_record.py` into one canonical
+`worker-terminal-receipt-v1` receipt containing the owner, its exact cards and
+owned changed paths, terminal state, final HEAD, clean workspace closeout, and
+one collector status: `normal`, `bounded-shutdown`, or `no-op`. A no-op is an
+explicit receipt with an empty path set. Missing, duplicate, malformed, or
+still-live records block integration.
+
+The producer reads a NUL-safe Git changed-path inventory. It retains modified,
+deleted, untracked, and both endpoints of a rename, rejects paths outside the
+declared owner boundary, and requires the global changed-path set to equal the
+union of validated per-worker sets. In isolated workspaces this is the exact
+worker diff. Shared directories require serialized before/after snapshots or
+an authoritative runtime attribution; parallel shared execution without one
+is refused before launch. The canonical receipts and the ownership result are
+required evidence in the implementation report; prose cannot substitute for
+them.
 
 ## HOW TO IMPLEMENT A CARD
 
