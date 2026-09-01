@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 import re
@@ -40,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import NamedTuple
+from typing import Any, NamedTuple, cast
 
 from markdown_it import MarkdownIt
 
@@ -59,6 +61,9 @@ from tools import probe_runner, worker_terminal_record
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
+FIXTURES = ROOT / "tests" / "fixtures" / "runtime-execution"
+GUIDE_PLAN_BASELINE_FIXTURE = FIXTURES / "guide-plan-defect-baseline.json"
+GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT = "7caa24a1df736bde07e37f52c1731486a9e38a2a"
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
 LAUNCHED_ADMISSION_PHRASES = (
     "freshly launched sub-agent",
@@ -254,6 +259,7 @@ STALE_BASE_COMMIT = "8c86eae"
 # are immutable historical artifacts; only guides whose adding commit descends from this boundary
 # can be required to satisfy the checker.
 GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
+GUIDE_BASENAME = re.compile(r"-impl-guide-(\d{8})-(\d{4})\.md$")
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -1024,6 +1030,150 @@ def guide_card_plan_assignments(
     return cards, planned, defects
 
 
+def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Fail closed: JSON's last-key-wins behavior is not valid fixture metadata."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def load_fixture(name: str) -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        json.loads(
+            (FIXTURES / name).read_text(encoding="utf-8"),
+            object_pairs_hook=_json_object_without_duplicate_keys,
+        ),
+    )
+
+
+def guide_plan_baseline_failures(
+    record: str, live: list[str], recorded: list[str]
+) -> list[str]:
+    """Return one failure for each defect whose live multiplicity exceeds its ceiling."""
+    live_counts = Counter(live)
+    recorded_counts = Counter(recorded)
+    return [
+        f"{record}: defect {defect!r} occurs {live_counts[defect]} time(s), "
+        f"exceeding recorded ceiling {recorded_counts[defect]}"
+        for defect in live_counts
+        if live_counts[defect] > recorded_counts[defect]
+    ]
+
+
+def trimmed_guide_plan_baseline(
+    baseline: Mapping[str, list[str]], live: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """Drop recorded defect strings that no longer occur in the live guide corpus."""
+    trimmed: dict[str, list[str]] = {}
+    for record, defects in baseline.items():
+        live_defects = set(live.get(record, []))
+        remaining = [defect for defect in defects if defect in live_defects]
+        if remaining:
+            trimmed[record] = remaining
+    return trimmed
+
+
+def guide_plan_baseline_fixture_errors(
+    baseline: Mapping[str, Any],
+    in_scope: Collection[str],
+    additions: Mapping[str, str],
+    measured_ancestors: Collection[str],
+) -> list[str]:
+    """Validate fixture guide keys against the live scope and recorded ancestry."""
+    raw_guides = baseline.get("guides")
+    if not isinstance(raw_guides, Mapping):
+        return ["guide-plan baseline fixture has no object-valued guides mapping"]
+
+    errors: list[str] = []
+    scope = set(in_scope)
+    ancestors = set("\n".join(measured_ancestors).split())
+    for raw_record in sorted(raw_guides, key=str):
+        if not isinstance(raw_record, str):
+            errors.append(f"fixture guide key {raw_record!r} is not a path string")
+            continue
+        if raw_record not in scope:
+            errors.append(
+                f"fixture guide {raw_record!r} is outside the in-scope corpus"
+            )
+            continue
+
+        adding_commit = additions.get(raw_record)
+        if adding_commit is None:
+            errors.append(f"fixture guide {raw_record!r} has no adding commit")
+        elif adding_commit not in ancestors:
+            errors.append(
+                f"fixture guide {raw_record!r} adding commit {adding_commit} is not "
+                f"reachable from measured_at_commit {baseline.get('measured_at_commit')!r}"
+            )
+
+        defects = raw_guides[raw_record]
+        if not isinstance(defects, list) or not all(
+            isinstance(defect, str) for defect in defects
+        ):
+            errors.append(
+                f"fixture guide {raw_record!r} does not contain defect strings"
+            )
+    return errors
+
+
+def newest_tracked_guides(additions: Mapping[str, str]) -> list[str]:
+    """Return every tracked guide carrying the newest basename minute stamp."""
+    stamped = []
+    for record in additions:
+        match = GUIDE_BASENAME.search(Path(record).name)
+        if match is not None:
+            stamped.append((match.group(1), match.group(2), record))
+    if not stamped:
+        return []
+    newest = max((date, minute) for date, minute, _ in stamped)
+    return sorted(
+        record for date, minute, record in stamped if (date, minute) == newest
+    )
+
+
+def guide_execution_plan_anchor_failures(
+    record: str,
+    guide: str,
+    composed_scope: Collection[str],
+    template_header: list[str],
+) -> list[str]:
+    """Validate one newest guide against the composed scope and live plan template."""
+    failures: list[str] = []
+    if record not in composed_scope:
+        failures.append(f"{record}: newest tracked guide is outside the composed scope")
+
+    plan_defects = guide_card_plan_assignments(guide)[2]
+    if plan_defects:
+        failures.append(f"{record}: plan defects {plan_defects}")
+
+    header, rows = markdown_table(guide, "Guide execution wave")
+    if header != template_header:
+        failures.append(
+            f"{record}: execution-plan header {header!r} does not match template "
+            f"{template_header!r}"
+        )
+    for row_number, row in enumerate(rows, start=1):
+        if len(row) != len(header):
+            failures.append(
+                f"{record}: execution-plan row {row_number} has {len(row)} cells; "
+                f"expected {len(header)}"
+            )
+        for cell_number, cell in enumerate(row):
+            if not cell:
+                cell_name = (
+                    header[cell_number] if cell_number < len(header) else cell_number
+                )
+                failures.append(
+                    f"{record}: execution-plan row {row_number} has empty cell "
+                    f"{cell_name!r}"
+                )
+    return failures
+
+
 # --- probe execution and the probe-results table -------------------------------------
 #
 # `IV-12` and `IV-18` of `…-verify-report-20260805-1535.md`, one subject: the rules a
@@ -1597,9 +1747,8 @@ def git_lines(*arguments: str) -> list[str] | None:
     return [record for record in result.stdout.split("\0") if record]
 
 
-def tracked_guides_added_after(boundary: str) -> list[str] | None:
-    """Return tracked guide-shaped paths added by commits descending from ``boundary``."""
-    ancestors = git_lines("rev-list", boundary)
+def tracked_guide_additions() -> dict[str, str] | None:
+    """Return tracked guide-shaped paths mapped to their earliest adding commit."""
     log = git_lines(
         "log",
         "--diff-filter=A",
@@ -1609,10 +1758,9 @@ def tracked_guides_added_after(boundary: str) -> list[str] | None:
         "--",
         "docs/impl-guides",
     )
-    if ancestors is None or log is None:
+    if log is None:
         return None
 
-    ancestor_commits = set("\n".join(ancestors).split())
     added: dict[str, str] = {}
     commit: str | None = None
     for record in log:
@@ -1622,11 +1770,31 @@ def tracked_guides_added_after(boundary: str) -> list[str] | None:
             # Newest commit first, so the last write for a path is its earliest add.
             added[record.strip("\n")] = commit
 
-    guide_name = re.compile(r"-impl-guide-\d{8}-\d{4}\.md$")
+    return {
+        path: adding_commit
+        for path, adding_commit in added.items()
+        if GUIDE_BASENAME.search(Path(path).name)
+    }
+
+
+def tracked_guides_added_after(
+    boundary: str,
+    additions: Mapping[str, str] | None = None,
+) -> list[str] | None:
+    """Return tracked guide-shaped paths added by commits descending from ``boundary``."""
+    ancestors = git_lines("rev-list", boundary)
+    if ancestors is None:
+        return None
+    if additions is None:
+        additions = tracked_guide_additions()
+    if additions is None:
+        return None
+
+    ancestor_commits = set("\n".join(ancestors).split())
     return sorted(
         path
-        for path, adding_commit in added.items()
-        if guide_name.search(Path(path).name) and adding_commit not in ancestor_commits
+        for path, adding_commit in additions.items()
+        if adding_commit not in ancestor_commits
     )
 
 
@@ -3419,13 +3587,106 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def runtime_reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
-    # The corpus sweep this class carried is intentionally absent between
-    # `docs/impl-guides/merged-review-v5-impl-guide-20260901-1244-verify-report-20260901-1551.md#IV-01`
-    # and its repair: it asserted zero defects over a corpus that measurably carries 314,
-    # so it could not go green and it reddened `markdown-runtime-reader`, which is the gate
-    # reader for the guide, implementation and verification staged roles. The boundary
-    # constant and `tracked_guides_added_after` above are kept for the baseline form that
-    # replaces it; do not re-add a zero-defect assertion here.
+    def test_every_post_rule_guide_satisfies_header_contract(self) -> None:
+        """Every editable guide stays at or below its recorded defect ceiling."""
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the guide-header boundary is unavailable"
+            )
+
+        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
+        self.assertEqual(
+            set(baseline),
+            {"version", "measured_at_commit", "note", "guides"},
+            "guide-plan baseline fixture has unexpected top-level fields",
+        )
+        measured_at = baseline.get("measured_at_commit")
+        if not isinstance(measured_at, str) or not measured_at:
+            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
+        measured_ancestors = git_lines("rev-list", measured_at)
+        if measured_ancestors is None:
+            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
+        self.assertEqual(
+            measured_at,
+            GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT,
+            "baseline must retain the exact historical measurement commit",
+        )
+        fixture_errors = guide_plan_baseline_fixture_errors(
+            baseline, guides, additions, measured_ancestors
+        )
+        self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
+        self.assertGreater(
+            len(guides), 0, "the post-rule guide corpus must be non-empty"
+        )
+
+        recorded_guides = baseline["guides"]
+        self.assertIsInstance(recorded_guides, dict)
+        live_by_guide = {
+            record: guide_card_plan_assignments(
+                (ROOT / record).read_text(encoding="utf-8")
+            )[2]
+            for record in guides
+        }
+        for record in guides:
+            with self.subTest(record=record):
+                failures = guide_plan_baseline_failures(
+                    record, live_by_guide[record], recorded_guides.get(record, [])
+                )
+                self.assertEqual(failures, [], "\n".join(failures))
+
+    def test_guide_plan_baseline_comparator_counts_multiplicity(self) -> None:
+        self.assertEqual(
+            guide_plan_baseline_failures("g.md", ["a", "b"], ["a", "b", "c"]),
+            [],
+        )
+        failures = guide_plan_baseline_failures("g.md", ["a", "z"], ["a", "b"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("g.md", failures[0])
+        self.assertIn("'z'", failures[0])
+        duplicate = guide_plan_baseline_failures("g.md", ["a", "a"], ["a"])
+        self.assertEqual(len(duplicate), 1)
+        missing = guide_plan_baseline_failures("g.md", ["a"], [])
+        self.assertEqual(len(missing), 1)
+
+    def test_trimmed_guide_plan_baseline_drops_only_absent_defects(self) -> None:
+        self.assertEqual(
+            trimmed_guide_plan_baseline({"g": ["a", "b"]}, {"g": ["a"]}),
+            {"g": ["a"]},
+        )
+        self.assertEqual(trimmed_guide_plan_baseline({"g": ["a"]}, {"g": []}), {})
+
+    def test_guide_plan_baseline_fixture_guard_rejects_scope_and_ancestry_drift(
+        self,
+    ) -> None:
+        outside = "docs/impl-guides/not-a-tracked-guide-20260101-0000.md"
+        unreachable = (
+            "docs/impl-guides/tracked-guide-20260101-0001-impl-guide-20260101-0001.md"
+        )
+        baseline = {
+            "measured_at_commit": "measured",
+            "guides": {outside: ["a"], unreachable: ["b"]},
+        }
+        errors = guide_plan_baseline_fixture_errors(
+            baseline,
+            {unreachable},
+            {unreachable: "b" * 40},
+            {"a" * 40},
+        )
+        self.assertTrue(any(outside in error for error in errors), errors)
+        self.assertTrue(any(unreachable in error for error in errors), errors)
+        self.assertTrue(any("not reachable" in error for error in errors), errors)
+
+    def test_guide_plan_fixture_loader_rejects_duplicate_guide_keys(self) -> None:
+        duplicate = '{\n  "guides": {\n    "g.md": ["a"],\n    "g.md": ["b"]\n  }\n}'
+        with self.assertRaisesRegex(ValueError, r"duplicate JSON key 'g\.md'"):
+            json.loads(
+                duplicate,
+                object_pairs_hook=_json_object_without_duplicate_keys,
+            )
 
     def declared_runtimes(self) -> dict[str, str]:
         # Derived from what `install.sh` actually installs into, so a new runtime
@@ -4751,6 +5012,106 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "missing, unreadable, or malformed declaration is fail-closed", planner
         )
         self.assertIn("records `full` plus the reason", planner)
+
+    def test_newest_tracked_guides_are_inside_the_composed_scope_and_match_template(
+        self,
+    ) -> None:
+        additions = tracked_guide_additions()
+        scope = tracked_guides_added_after(
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or scope is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked guides")
+
+        newest = newest_tracked_guides(additions)
+        self.assertTrue(newest, "no stamped tracked guide was discovered")
+        template_header, template_rows = markdown_table(
+            self.execution_plan_template(), "Guide execution wave"
+        )
+        self.assertTrue(template_header, "execution-plan template has no wave table")
+        self.assertTrue(template_rows, "execution-plan template has no data rows")
+        for record in newest:
+            with self.subTest(record=record):
+                text = (ROOT / record).read_text(encoding="utf-8")
+                failures = guide_execution_plan_anchor_failures(
+                    record, text, scope, template_header
+                )
+                self.assertEqual(failures, [], "\n".join(failures))
+
+    def test_newest_tracked_guide_selector_keeps_same_stamp_ties(self) -> None:
+        newest = "docs/impl-guides/new-impl-guide-20260901-1905.md"
+        tie = "docs/impl-guides/other-impl-guide-20260901-1905.md"
+        older = "docs/impl-guides/old-impl-guide-20260901-1904.md"
+        self.assertEqual(
+            newest_tracked_guides({older: "a" * 40, tie: "b" * 40, newest: "c" * 40}),
+            [newest, tie],
+        )
+
+    def test_newest_guide_anchor_names_a_boundary_exclusion(self) -> None:
+        record = "docs/impl-guides/new-impl-guide-20260901-1905.md"
+        failures = guide_execution_plan_anchor_failures(
+            record,
+            "## Execution plan\n\n| Guide execution wave |\n|---|\n| 1 |\n",
+            set(),
+            ["Guide execution wave"],
+        )
+        self.assertTrue(any(record in failure for failure in failures), failures)
+        self.assertTrue(
+            any("outside the composed scope" in failure for failure in failures),
+            failures,
+        )
+
+    def test_newest_guide_anchor_rejects_missing_fast_lane_and_empty_cells(
+        self,
+    ) -> None:
+        template = self.execution_plan_template()
+        header, rows = markdown_table(template, "Guide execution wave")
+        self.assertTrue(header and rows)
+        current_additions = tracked_guide_additions()
+        current_newest = newest_tracked_guides(current_additions or {})
+        self.assertTrue(current_newest, "no newest guide available for anchor fixtures")
+        record = current_newest[0]
+        source = (ROOT / record).read_text(encoding="utf-8")
+
+        missing_fast_lane = source.replace(
+            "| Target repository | Fast lane |",
+            "| Target repository | Removed lane |",
+            1,
+        )
+        missing_failures = guide_execution_plan_anchor_failures(
+            record, missing_fast_lane, [record], header
+        )
+        self.assertTrue(
+            any(
+                "header" in failure and "Fast lane" in failure
+                for failure in missing_failures
+            ),
+            missing_failures,
+        )
+
+        table_start = source.index("| Guide execution wave |")
+        table_lines = source[table_start:].splitlines(keepends=True)
+        self.assertGreaterEqual(len(table_lines), 3)
+        first_row_start = table_start + len(table_lines[0]) + len(table_lines[1])
+        first_row = table_lines[2]
+        first_row_content = first_row.rstrip("\r\n")
+        row_cells = first_row_content.strip().strip("|").split("|")
+        row_cells[0] = " "
+        empty_cell = (
+            source[:first_row_start]
+            + "|"
+            + "|".join(row_cells)
+            + "|"
+            + first_row[len(first_row_content) :]
+            + source[first_row_start + len(first_row) :]
+        )
+        empty_failures = guide_execution_plan_anchor_failures(
+            record, empty_cell, [record], header
+        )
+        self.assertTrue(
+            any("empty cell" in failure for failure in empty_failures),
+            empty_failures,
+        )
 
     def test_fast_lane_requires_opt_in_and_falls_back_without_it(self) -> None:
         executor = " ".join(

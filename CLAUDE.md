@@ -171,6 +171,10 @@ Local vault availability never implies MCP/network health.
   measurement commit), while `/start-impl` falls back to the existing test command for legacy
   guides. Its execution-plan template records the target repository and all three test-depth
   commands; the guide header and plan are checked before immutable delivery evidence is accepted.
+  The post-boundary guide-plan sweep holds known defects in
+  `tests/fixtures/runtime-execution/guide-plan-defect-baseline.json` as a per-guide ceiling,
+  while the newest stamped tracked guide must remain inside that composed scope and match the
+  full execution-plan template header.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
 - Runtime task-class routes, authority/capability floors, live launch-coordinate resolution,
