@@ -152,6 +152,10 @@ If the pattern is absent, create it — that is the fix.
    are that integrator and still owe it. Neither scopes a fresh `/impl-verify`, where the full test
    suite, the full quality-gate block, and the holistic regression audit run whole, every time.
    Claiming a gate that was not run is a reporting defect.
+
+Gate-depth citation for item 6: a wave worker may explicitly select `fast`, the orchestrator may
+explicitly select `wave` at a wave boundary, and final integration plus independent verification
+select `full`; all shallower selections require the recall admission in `references/gate-depth.md`.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
 9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,

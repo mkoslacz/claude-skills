@@ -157,7 +157,7 @@ cards, so a later `not checked` abstention never erases an earlier closure.
 The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
 block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
 needs that full look to catch a card an earlier committed report marked `verified` being regressed
-by the very repair made for a `partial` one. If one half is missing, write neither.
+by the very repair made for a `partial` one. If one half is missing, write neither. Depth: `full`.
 
 ### Whole-block evidence reuse
 

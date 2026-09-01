@@ -217,7 +217,8 @@ For each guide execution wave in the execution plan:
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
-   - Run the full test suite to catch cross-workstream issues
+   - Run the full test suite to catch cross-workstream issues; this is the `full` depth. A `wave` depth
+     requires the recall admission in `references/gate-depth.md` and is never inferred from cost.
 8. Start the next wave. The wave must be committed before the next one starts.
 
 ### Workstream report format (returned by each agent)

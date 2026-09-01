@@ -35,6 +35,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+# `python tools/concurrent_test_run.py` puts only `tools/` on `sys.path`; make
+# the repository package importable for the same direct CLI and module routes.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.gate_depth import GateDepthRefused, modules_for_depth
+
 #: `unittest discover`'s own default pattern. Discovery here must collect the
 #: same set the serial command did, so the pattern is the loader's, not a
 #: narrower `test_*.py` that would silently drop a differently named module.
@@ -230,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--jobs", type=int, default=default_jobs())
     parser.add_argument("--timeout", type=float, default=MODULE_TIMEOUT_SECONDS)
+    parser.add_argument("--depth", default="full")
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -243,7 +251,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    modules = discover_modules(root)
+    try:
+        modules = modules_for_depth(args.depth, root)
+    except GateDepthRefused as error:
+        print(f"ERROR: gate depth refused: {error}", file=sys.stderr)
+        return 2
     if not modules:
         print(
             f"ERROR: no test module matching {DISCOVER_PATTERN} under {root / 'tests'}",
