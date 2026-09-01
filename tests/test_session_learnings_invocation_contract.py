@@ -55,14 +55,15 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         cls.skill = SKILL.read_text(encoding="utf-8")
         cls.collapsed = " ".join(cls.skill.split())
 
-    def test_source_reading_exposes_sixth_lens_and_heading(self) -> None:
+    def test_source_reading_exposes_seventh_lens_and_heading(self) -> None:
         self.assertIn(
             "## The five lenses plus the committed-invocation lens", self.skill
         )
         self.assertIn("6. **Committed invocation drift**", self.skill)
         names = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
-        self.assertEqual(6, len(names))
+        self.assertEqual(7, len(names))
         self.assertTrue(any("Committed invocation drift" in name for name in names))
+        self.assertTrue(any("Declared test scope" in name for name in names))
 
     def test_authoritative_record_retains_exact_provenance_and_validation(self) -> None:
         for phrase in (
@@ -149,7 +150,7 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
             "named target repository, not the toolkit working directory", self.skill
         )
 
-    def test_report_row_preserves_sixth_lens_and_nonexecution_status(self) -> None:
+    def test_report_row_preserves_seventh_lens_and_nonexecution_status(self) -> None:
         lens_table = self.skill[
             self.skill.index("| Lens | Result") : self.skill.index(
                 "## Repetition verdicts"
@@ -158,7 +159,8 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         self.assertIn("| committed invocation drift |", lens_table)
         self.assertIn("artifact path, commit, arity/flag/path results", lens_table)
         self.assertIn("commands were not executed", lens_table)
-        self.assertIn("all six produced an observed result", self.skill)
+        self.assertIn("| declared test scope |", lens_table)
+        self.assertIn("all seven produced an observed result", self.skill)
 
 
 if __name__ == "__main__":

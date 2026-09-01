@@ -1672,6 +1672,7 @@ def learning_workflow_contract_defects(session_text: str, ingest_text: str) -> s
         "repeated research",
         "serialization",
         "knowledge in prompts instead of skills",
+        "declared test scope",
     }
     if any(f"| {lens} |" not in session_template for lens in lenses):
         defects.add("session-five-lenses")

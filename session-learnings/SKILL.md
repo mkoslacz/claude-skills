@@ -81,6 +81,10 @@ sixth lens is a bounded drift check over committed artifacts, not a command runn
    dispatch or conversation because no durable active instruction carried it.
 6. **Committed invocation drift** — a command prescribed by a committed authoritative artifact
    whose current owning skill, grammar, exact path set, arity, or flags no longer accepts it.
+7. **Declared test scope** — count whole suite and gate invocations per agent against the
+   declared scope for the role that agent was launched under; a writer that ran the whole suite,
+   or ran a gate outside its declared scope, is an observed result naming the agent, command, and
+   count. An integrator's permitted whole-suite run is not a breach.
 
 ### Committed invocation drift
 
@@ -193,6 +197,7 @@ explicit empty-lens section:
 | serialization | {observed or none observed in supplied evidence} | `{exact command}` | {numbers} | {claim limited to those readings} |
 | knowledge in prompts instead of skills | {observed or none observed in supplied evidence} | `{exact command}` | {numbers} | {claim limited to those readings} |
 | committed invocation drift | {observed or none observed in supplied evidence} | `{exact committed artifact inspection command}` | {artifact path, commit, arity/flag/path results} | {current or stale; commands were not executed} |
+| declared test scope | {observed or none observed in supplied evidence} | `{exact per-agent test-scope inspection command}` | {agent, role, command, and count} | {claim limited to declared role scope; integrator whole-suite runs are permitted} |
 
 ## Repetition verdicts
 
@@ -208,7 +213,7 @@ explicit empty-lens section:
 
 ## Empty lenses
 
-- {each lens with no admissible result and the exact zero/absence command; write `None` only when all six produced an observed result}
+- {each lens with no admissible result and the exact zero/absence command; write `None` only when all seven produced an observed result}
 ```
 
 The template's entries are fields, not permission to invent a row. Remove placeholder/example rows
