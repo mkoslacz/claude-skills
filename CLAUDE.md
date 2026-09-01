@@ -15,13 +15,15 @@ in memory and rejects silent loss; there is no persisted graph, event store, sid
   references -> ../references
 references/                    shared and on-demand procedures
 references/finding_guard.py    in-memory lifecycle derivation and integrity gate
-references/runtime-execution.md  runtime adapter: tier mapping, workspace mode, HEAD precondition
+references/runtime-execution.md  runtime adapter: task routing, profiles, workspace mode, HEAD precondition
+references/gate-depth.md          fail-closed fast/wave/full test-depth membership and recall admission
 docs/audits/                   versioned reports
 docs/impl-guides/              guides, implementation and verification reports
 docs/learnings/                evidence-only session retrospectives; outside the lifecycle graph
 design-prototype/tools/        executable prototype pipeline
 design-prototype/templates/    reusable prototype assets
 brain-memory/setup/            portable memory bootstrap
+tools/gate_depth.py            declared test-depth reader used by the concurrent runner
 tools/skill_payload_budget.py  raw invocation-size gate
 version.txt                    single semver source
 ```
@@ -160,6 +162,15 @@ Local vault availability never implies MCP/network health.
 - Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
 - Keep generated caches outside the repository when practical.
+- `references/gate-depth.md` owns the `fast`, `wave` and `full` test-depth contract. The concurrent
+  runner defaults to `full`; a shallower depth requires its recall admission, and an undeclared
+  module belongs to `full`. Guide-recorded target-repository commands are inert data unless the
+  invocation explicitly opts into package-script execution; malformed or missing declarations fall
+  back to `full` with the reason retained.
+- Implementation-guide cards record their whole-tree test baseline (count, exact command and
+  measurement commit), while `/start-impl` falls back to the existing test command for legacy
+  guides. Its execution-plan template records the target repository and all three test-depth
+  commands; the guide header and plan are checked before immutable delivery evidence is accepted.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
 - Runtime task-class routes, authority/capability floors, live launch-coordinate resolution,
