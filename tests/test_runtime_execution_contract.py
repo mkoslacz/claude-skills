@@ -250,6 +250,10 @@ RUNTIME_REFERENCE_SECTIONS = (
     "## Mandatory HEAD precondition",
 )
 STALE_BASE_COMMIT = "8c86eae"
+# The mandatory guide-level Start profile rule landed at this commit. Guides added before it
+# are immutable historical artifacts; only guides whose adding commit descends from this boundary
+# can be required to satisfy the checker.
+GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -1591,6 +1595,39 @@ def git_lines(*arguments: str) -> list[str] | None:
     if result.returncode:
         return None
     return [record for record in result.stdout.split("\0") if record]
+
+
+def tracked_guides_added_after(boundary: str) -> list[str] | None:
+    """Return tracked guide-shaped paths added by commits descending from ``boundary``."""
+    ancestors = git_lines("rev-list", boundary)
+    log = git_lines(
+        "log",
+        "--diff-filter=A",
+        "--format=%H",
+        "--name-only",
+        "-z",
+        "--",
+        "docs/impl-guides",
+    )
+    if ancestors is None or log is None:
+        return None
+
+    ancestor_commits = set("\n".join(ancestors).split())
+    added: dict[str, str] = {}
+    commit: str | None = None
+    for record in log:
+        if re.fullmatch(r"[0-9a-f]{40}", record):
+            commit = record
+        elif commit is not None:
+            # Newest commit first, so the last write for a path is its earliest add.
+            added[record.strip("\n")] = commit
+
+    guide_name = re.compile(r"-impl-guide-\d{8}-\d{4}\.md$")
+    return sorted(
+        path
+        for path, adding_commit in added.items()
+        if guide_name.search(Path(path).name) and adding_commit not in ancestor_commits
+    )
 
 
 def table_rows(body: str) -> dict[str, str]:
@@ -3381,6 +3418,23 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     def runtime_reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    def test_every_post_rule_guide_satisfies_header_contract(self) -> None:
+        """Every editable guide is checked, while immutable history stays out of scope."""
+        guides = tracked_guides_added_after(GUIDE_START_PROFILE_BOUNDARY_COMMIT)
+        if guides is None:
+            self.skipTest(
+                "no Git work tree, or the guide-header boundary is unavailable"
+            )
+        self.assertGreater(
+            len(guides), 0, "the post-rule guide corpus must be non-empty"
+        )
+        for record in guides:
+            with self.subTest(record=record):
+                defects = guide_card_plan_assignments(
+                    (ROOT / record).read_text(encoding="utf-8")
+                )[2]
+                self.assertEqual(defects, [], f"{record}: {defects}")
 
     def declared_runtimes(self) -> dict[str, str]:
         # Derived from what `install.sh` actually installs into, so a new runtime
