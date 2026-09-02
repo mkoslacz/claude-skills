@@ -259,11 +259,34 @@ Inspect what this session actually exposes, in this order:
    guide execution wave, and a finer one may charge for the control it adds — an explicit user
    opt-in, a different execution model or failure mode — a cost to state and weigh, never to avoid
    silently.
-   Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
-   `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
-   orchestration, gated on an explicit user opt-in to multi-agent orchestration. Verify both
-   against the live session, not this sentence; parameter sets change without notice. One call is
-   the common case and answers this in a line.
+   One worked example per runtime the Step 2 tier-mapping table enumerates follows. Verify every
+   one of them against the live session, not these sentences; parameter sets change without
+   notice. A short answer is not evidence that the enumeration was done — the length of the answer
+   is decided by the runtime, never by how quickly this step is discharged.
+
+   - Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
+     `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
+     orchestration, gated on an explicit user opt-in to multi-agent orchestration.
+   - Codex today exposes `multi_agent_v1__spawn_agent` — per-agent model and effort selectors, and
+     no workspace-isolation parameter — whose terminations `multi_agent_v1__wait_agent` collects.
+     Both names are measured in this repository rather than invented: they appear in the
+     `docs/learnings/session-learnings-20260829-1450-travelio-rw.md` and
+     `docs/learnings/session-learnings-20260829-1502-travelio-gate-report-chain.md`
+     retrospectives, and in this delivery's chapter-1 implementation report
+     `docs/impl-guides/merged-review-v5-impl-guide-20260901-1244-impl-report-20260901-1411.md`.
+     That report also records the limit to carry across: the call did not expose the model the
+     orchestrating session was itself running at, so the model half fell to that session's default
+     and was written down as a resolution instead of being left unsaid.
+   - any other runtime exposes its own equivalents, and this file names none of them: enumerate
+     the session's callable tools, record the three selectors per call exactly as above, and name
+     in the implementation report the call actually used.
+
+   Naming a launch call does not reopen this file's opening rule against vendor model names. A
+   model name is a **value this file hands the runtime**: a stale one is sent, resolves a card one
+   rung below its calibrated combination, and the report still reads as compliant. A launch call
+   name is only a **string the session matches its own live enumeration against**: step (1) stays
+   the authority, a stale call name matches nothing, and the session falls back to enumerating
+   rather than to a wrong answer.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
@@ -272,6 +295,14 @@ Inspect what this session actually exposes, in this order:
 If detection stays ambiguous after (1), **ask the user one question** and record the answer in the
 implementation report. Never guess a capability — a wrong guess is discovered only after agents
 have written to the wrong place.
+
+**A concluded absence asks the same question, not a shorter one.** A session that concludes that
+this runtime exposes no launch call at all is not ambiguous, so it never reaches the branch above:
+it asks that same one question **before** recording the conclusion, and quotes in the
+implementation report the enumeration that returned nothing. The two branches are not the same
+risk. An ambiguous detection is discovered by whoever acts on it; a wrong negative is never
+discovered at all, because a silently serialized guide execution wave still finishes and still
+reports success.
 
 ## Step 2 — map the reasoning tier
 
@@ -344,6 +375,20 @@ Rules:
   model to restore an on-table pair** — the within-row default and the collapse rule under
   *Advisory calibration* govern the model half. It applies only to models that accept an effort —
   one that rejects `effort` never acquires an implied value from this rule.
+- **A rung resolves per launched agent, from that agent's task class, whether or not a card names
+  it.** Every rule above resolves the tier of a card; a review, research or evidence fan-out
+  carries no card at all, and the orchestrator still owes each agent in it a resolution it
+  performs **before launch** rather than an inherited default. Read the agent's class off
+  `## Task-class routing policy` and resolve that row: a read-only enumeration or
+  evidence-gathering agent is `mechanical evidence gathering`, so it resolves to `economy`,
+  `evidence-only`. The rule keys on the task class and never on whether the agent mutates
+  anything — a cardless agent whose class is `independent verification` or `outcome measurement`
+  resolves above `economy` under those rows' standing "never economy" even though it writes
+  nothing, and a cardless agent of any other class resolves from its own row rather than falling
+  to `economy` because it happens to be read-only. Where the chosen launch call cannot carry a
+  per-agent rung, the rung every such agent inherits is **recorded as a resolution** in the
+  implementation report, exactly as the inherited effort one coordinate over already is; a
+  silence there is the same defect.
 - **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
   confirm its single value can express every tier in the guide execution wave; a single-tier guide
   execution wave needs no check.

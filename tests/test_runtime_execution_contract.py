@@ -620,6 +620,57 @@ RETIRED_SINGULAR_CALL_FRAMING = "**The agent API.**"
 LAUNCH_CALL_NAME = re.compile(r"`([A-Za-z][\w-]*)`\s*—\s*per-agent")
 NO_EFFORT_MARKER = re.compile(r"\*\*no\*\*\s*`effort`")
 
+# IMPL-80: Step 1 discharged its enumeration obligation with one worked example while
+# the Step 2 tier-mapping table enumerates three runtimes, so a session on either of
+# the other two was told to enumerate something it had never been shown. The coverage
+# needle is deliberately derived from that table rather than from the literal three
+# runtimes shipped today: a fourth table row with no matching Step 1 example is the
+# same defect one level up, and a pinned triple would stay green on it. The needle
+# itself is the source finding's own reader — the runtime's first word followed, inside
+# one sentence, by "exposes".
+RUNTIME_EXAMPLE_NEEDLE = r"[^.]{0,40}exposes"
+TIER_MAPPING_TABLE_HEADER = "Runtime"
+CONCLUDED_ABSENCE_BRANCH = (
+    "**A concluded absence asks the same question, not a shorter one.**"
+)
+AMBIGUITY_BRANCH = (
+    "If detection stays ambiguous after (1), **ask the user one question**"
+)
+LAUNCH_CALL_NAME_BOUNDARY = (
+    "Naming a launch call does not reopen this file's opening rule against vendor "
+    "model names."
+)
+
+# IMPL-11: every rule in Step 2 resolved the tier of a *card*, so an agent launched
+# without one — a review, research or evidence fan-out — resolved nothing and inherited
+# the orchestrating session's rung. These needles are the clause's load-bearing halves:
+# the per-agent resolution itself, the routing of a read-only agent through the
+# `mechanical evidence gathering` row, and the recording of an inherited rung as a
+# resolution rather than a default.
+NON_CARD_RUNG_CLAUSE = (
+    "**A rung resolves per launched agent, from that agent's task class, whether or "
+    "not a card names it.**"
+)
+NON_CARD_RUNG_FRAGMENTS = (
+    "carries no card at all",
+    "**before launch**",
+    "`## Task-class routing policy`",
+)
+CARDLESS_READ_ONLY_ROUTE = (
+    "a read-only enumeration or evidence-gathering agent is `mechanical evidence "
+    "gathering`, so it resolves to `economy`, `evidence-only`"
+)
+CARDLESS_CLASS_KEYING = (
+    "The rule keys on the task class and never on whether the agent mutates anything"
+)
+INHERITED_RUNG_RECORDED = (
+    "the rung every such agent inherits is **recorded as a resolution** in the "
+    "implementation report"
+)
+INHERITED_EFFORT_CLAUSE = (
+    "**An inherited effort is a resolution decision, not a degradation.**"
+)
+
 # IMPL-8 (2140 round): the verification-tier floor becomes a single cross-artifact grep
 # only if the implementation-report and verification-report templates carry an
 # identical bold field label. This locates any "…tier applied…" field by its own bold
@@ -4715,6 +4766,145 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_one,
             NO_EFFORT_MARKER,
             "no enumerated launch call is recorded as carrying no effort parameter",
+        )
+
+    def test_step_one_names_a_launch_call_for_every_mapped_runtime(self) -> None:
+        # IMPL-80. Step 1 obliges a session to enumerate its launch calls and then
+        # discharged that obligation with one worked example, while the Step 2
+        # tier-mapping table enumerates three runtimes: a session on either of the
+        # other two was told to enumerate something it had never been shown, and a
+        # Codex `/start-impl` on this repository silently serialized a whole guide
+        # execution wave as a result. The runtime set is read out of that table rather
+        # than pinned here on purpose — a fourth table row with no matching Step 1
+        # example is the same defect one level up, and a hard-coded triple stays green
+        # on exactly that mutation.
+        reference = self.runtime_reference()
+        step_one = " ".join(section_body(reference, STEP_ONE_HEADING).split())
+        step_two = section_body(reference, STEP_TWO_HEADING)
+        header, rows = markdown_table(step_two, TIER_MAPPING_TABLE_HEADER)
+        self.assertEqual(
+            header,
+            [TIER_MAPPING_TABLE_HEADER, "Where both coordinates are applied"],
+            "the Step 2 tier-mapping table header is not canonical",
+        )
+        runtimes = [row[0] for row in rows if len(row) == 2 and row[0]]
+        self.assertGreaterEqual(
+            len(runtimes), 3, f"tier-mapping table enumerates too few runtimes: {rows}"
+        )
+        unexampled = [
+            runtime
+            for runtime in runtimes
+            if not re.search(
+                re.escape(runtime.split()[0]) + RUNTIME_EXAMPLE_NEEDLE,
+                step_one,
+                re.IGNORECASE,
+            )
+        ]
+        self.assertEqual(
+            unexampled,
+            [],
+            "Step 2 maps these runtimes but Step 1 names no launch call for them: "
+            f"{unexampled}",
+        )
+
+    def test_the_detection_escape_hatch_fires_on_a_concluded_absence(self) -> None:
+        # IMPL-80. The shipped hatch fired only on ambiguity, and a session that
+        # *concludes* there is no launch call is not ambiguous — so the branch never
+        # ran, and the wrong negative it produced is the one failure nobody discovers,
+        # because a serialized wave still finishes and still reports success. Both
+        # branches are asserted: replacing one with the other is the regression.
+        step_one = " ".join(
+            section_body(self.runtime_reference(), STEP_ONE_HEADING).split()
+        )
+        self.assertIn(AMBIGUITY_BRANCH, step_one)
+        self.assertIn(CONCLUDED_ABSENCE_BRANCH, step_one)
+        self.assertIn("exposes no launch call at all is not ambiguous", step_one)
+        self.assertIn(
+            "quotes in the implementation report the enumeration that returned nothing",
+            step_one,
+        )
+        self.assertIn("a wrong negative is never discovered at all", step_one)
+
+    def test_step_one_separates_a_launch_call_name_from_a_model_name(self) -> None:
+        # IMPL-80. Naming concrete launch calls sits next to this file's opening rule
+        # against vendor model names, so the distinction has to be written down rather
+        # than assumed: a model name is a value handed to the runtime (a stale one is
+        # sent and silently downgrades a card), while a call name is only matched
+        # against the session's own live enumeration (a stale one matches nothing and
+        # returns the session to step (1)). The vendor-neutrality sweep in
+        # `test_the_adapter_resolves_tiers_against_the_live_environment` enforces the
+        # other half.
+        step_one = " ".join(
+            section_body(self.runtime_reference(), STEP_ONE_HEADING).split()
+        )
+        self.assertIn(LAUNCH_CALL_NAME_BOUNDARY, step_one)
+        self.assertIn("**value this file hands the runtime**", step_one)
+        self.assertIn(
+            "**string the session matches its own live enumeration against**", step_one
+        )
+        self.assertIn(
+            "Verify every one of them against the live session, not these sentences",
+            step_one,
+            "the live-session instruction no longer covers all of the worked examples",
+        )
+
+    def test_step_two_resolves_a_rung_for_an_agent_that_carries_no_card(self) -> None:
+        # IMPL-11. Every rule in Step 2 resolved the tier of a *card*; a review,
+        # research or evidence fan-out carries none, so the orchestrator launching it
+        # was told to resolve nothing and every agent inherited the orchestrating
+        # session's own rung. This guards the resolution half only — the routing table
+        # is unchanged, and `task_class_policy_defects` still owns that half, so
+        # deleting this clause reddens here and nowhere else.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(NON_CARD_RUNG_CLAUSE, step_two)
+        for fragment in NON_CARD_RUNG_FRAGMENTS:
+            self.assertIn(
+                fragment,
+                step_two,
+                f"the cardless-agent rung rule no longer states {fragment!r}",
+            )
+        self.assertEqual(
+            task_class_policy_defects(self.runtime_reference()),
+            [],
+            "the cardless-agent rule was added as a routing-table row rather than "
+            "as a Step 2 rule",
+        )
+
+    def test_a_cardless_read_only_agent_routes_through_the_mechanical_row(self) -> None:
+        # IMPL-11. The routing table already carried the row such a fan-out needs, so
+        # the rule wires it rather than adding a ninth class. Two halves are asserted:
+        # the read-only enumeration agent lands on `mechanical evidence gathering`, and
+        # the rule keys on the task class rather than on whether the agent mutates —
+        # otherwise a cardless `independent verification` agent would fall to `economy`
+        # on the strength of writing nothing, against that row's standing "never
+        # economy".
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(CARDLESS_READ_ONLY_ROUTE, step_two)
+        self.assertIn(CARDLESS_CLASS_KEYING, step_two)
+        self.assertIn(
+            "a cardless agent whose class is `independent verification` or "
+            "`outcome measurement` resolves above `economy`",
+            step_two,
+        )
+
+    def test_an_inherited_rung_is_recorded_as_a_resolution(self) -> None:
+        # IMPL-11. The rung half is given the treatment the effort half already had:
+        # where the chosen call cannot carry a per-agent rung, what every agent
+        # inherits is written down as a resolution rather than passing as a default.
+        # The existing inherited-effort clause is asserted beside it, because the new
+        # rule is only meaningful as its sibling — rewording the rung clause into a
+        # default reddens here while that clause stays untouched.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(INHERITED_EFFORT_CLAUSE, step_two)
+        self.assertIn(INHERITED_RUNG_RECORDED, step_two)
+        self.assertIn(
+            "exactly as the inherited effort one coordinate over already is", step_two
         )
 
     def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
