@@ -564,6 +564,36 @@ to resolve the required toolchain on `PATH`, each mandated gate's measured wall 
 explicit command bound needed above the harness default; otherwise the agent re-derives them
 before running a gate. A bound-kill is not a gate failure.
 
+## Cross-invocation concurrency
+
+Everything above scopes to the agents of one dispatch. This is the invocation level: whether a whole
+`/start-impl`, `/impl-verify` or `/outcome-review` run may overlap another. Two independent
+dimensions decide it and their remedies differ, so answering only one both forbids something safe
+and permits something that corrupts a measurement.
+
+**Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
+never let two writers share one checkout. A measurement is the tree and index it was pointed at; a
+commit, stash, checkout or staged re-run underneath it changes what it measured, and the report then
+describes a tree that never existed. **Remedy: isolation** — one checkout per invocation, pinned to
+its own commit, and the collision cannot occur.
+
+**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in. The
+gate block saturates this host: the suites starve each other and a bounded command dies on its
+budget rather than on a defect, so the second run fails naming a timeout instead of the code.
+**Isolation does not cure this** — a second worktree buys a second tree, not a second machine.
+**Remedy: serialization** — let one gate block finish before the next starts.
+
+| Invocation pair | Tree/HEAD collision | Machine contention |
+|---|---|---|
+| implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
+| two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
+| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
+| outcome review beside anything | safe: it reads committed artifacts at a pinned commit | safe: it runs no gate block |
+
+Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
+up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to
+`## Isolated workspace` and is not restated here.
+
 ## Isolated workspace
 
 Each agent gets its own checkout, so agents may share file scope. That worktree is provisioned from

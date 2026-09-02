@@ -365,11 +365,37 @@ STEP_TWO_OPT_IN_PIN = (
 )
 DELEGATED_WAVE_NOT_MAX = "The `max()` uplift above cannot resolve it"
 DELEGATED_WAVE_INERT = "A wave carrying no delegated card reaches none of this rule"
+# IMPL-24 / OP-01 (…-1713). The dispatch reference specified isolation only *inside* one
+# `/start-impl` wave; a heading sweep for concurrency returned `[]` at emission, so the
+# operator-facing question of what may overlap a running invocation had no written answer.
+CROSS_INVOCATION_HEADING = "## Cross-invocation concurrency"
+# The finding's own `Read how`, kept as the expression it names rather than a paraphrase.
+CROSS_INVOCATION_READER = re.compile(
+    r"concurren|overlap|simultan|schedul", re.IGNORECASE
+)
+# The two dimensions and the remedy each one actually has. They are asserted by separate
+# tests below, never by one assertion either could satisfy, because the whole finding is
+# that a reader who is told only one of them still hits the failure the other names.
+TREE_COLLISION_LEAD = "**Tree/HEAD collision.**"
+TREE_COLLISION_REMEDY = "**Remedy: isolation**"
+MACHINE_CONTENTION_LEAD = "**Machine contention.**"
+MACHINE_CONTENTION_REMEDY = "**Remedy: serialization**"
+MACHINE_CONTENTION_ISOLATION_LIMIT = "Isolation does not cure this"
+CROSS_INVOCATION_PAIRS = (
+    "implementation beside verification",
+    "two verifications",
+    "two independent guides' attempts",
+    "outcome review beside anything",
+)
+# `## Isolated workspace` owns the per-agent commit rule; this fragment of it is the
+# duplicate the concurrency section must never grow.
+ISOLATED_COMMIT_RULE_FRAGMENT = "When all your work is done you MUST commit it with"
 RUNTIME_REFERENCE_SECTIONS = (
     EXECUTOR_AXIS_HEADING,
     STEP_ONE_HEADING,
     STEP_TWO_HEADING,
     "## Step 3 — choose the workspace mode",
+    CROSS_INVOCATION_HEADING,
     "## Isolated workspace",
     "## Shared working directory",
     "## Single-agent sequential fallback",
@@ -649,6 +675,18 @@ def operative_workspace_verification_item(text: str) -> str:
 def agent_testing_instructions(section: str) -> list[str]:
     """Every instruction unit of the copied executor section that speaks about tests."""
     return [unit for unit in instruction_units(section) if TESTING_SUBJECT.search(unit)]
+
+
+def cross_invocation_paragraph(body: str, lead: str) -> str:
+    """The one paragraph of the concurrency section that opens with `lead`.
+
+    Deleting that paragraph raises here, so each dimension is pinned by the test that
+    names it instead of by a shared assertion the surviving dimension would satisfy.
+    """
+    for block in body.split("\n\n"):
+        if block.lstrip().startswith(lead):
+            return " ".join(block.split())
+    raise AssertionError(f"{lead} paragraph missing from {CROSS_INVOCATION_HEADING}")
 
 
 def ordered_steps(section: str) -> list[str]:
@@ -5704,6 +5742,97 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(
             "reporting its own workspace rather than the shared checkout", precondition
         )
+
+    def cross_invocation_body(self) -> str:
+        return section_body(self.runtime_reference(), CROSS_INVOCATION_HEADING)
+
+    def test_cross_invocation_section_answers_the_findings_own_reader(self) -> None:
+        """OP-01 (…-1713): the reader that returned `[]` at emission now names the section.
+
+        Run as the finding wrote it — a heading sweep of the whole reference — so this
+        stays the finding's observable rather than a restatement of it.
+        """
+        headings = [
+            line
+            for line in self.runtime_reference().splitlines()
+            if re.match(r"#{2,3} ", line) and CROSS_INVOCATION_READER.search(line)
+        ]
+        self.assertTrue(
+            headings,
+            "the dispatch reference still has no cross-invocation concurrency heading",
+        )
+        self.assertIn(CROSS_INVOCATION_HEADING, headings)
+
+    def test_cross_invocation_tree_collision_is_remedied_by_isolation(self) -> None:
+        """The first dimension, pinned alone: deleting its paragraph reddens only this."""
+        paragraph = cross_invocation_paragraph(
+            self.cross_invocation_body(), TREE_COLLISION_LEAD
+        )
+        self.assertIn(
+            "commit land on the branch a running measurement is reading", paragraph
+        )
+        self.assertIn("never let two writers share one checkout", paragraph)
+        self.assertIn(TREE_COLLISION_REMEDY, paragraph)
+        # Its remedy is the one the other dimension does not have.
+        self.assertNotIn(MACHINE_CONTENTION_REMEDY, paragraph)
+
+    def test_cross_invocation_machine_contention_is_not_cured_by_isolation(
+        self,
+    ) -> None:
+        """The second dimension, pinned alone, with the asymmetry that is the whole point.
+
+        A separate worktree fixes the collision above and does nothing here, so a reader
+        obeying only the isolation remedy still walks into the starvation.
+        """
+        paragraph = cross_invocation_paragraph(
+            self.cross_invocation_body(), MACHINE_CONTENTION_LEAD
+        )
+        self.assertIn("Never run two full gate blocks at once", paragraph)
+        self.assertIn(MACHINE_CONTENTION_ISOLATION_LIMIT, paragraph)
+        self.assertIn(
+            "a second worktree buys a second tree, not a second machine", paragraph
+        )
+        self.assertIn(MACHINE_CONTENTION_REMEDY, paragraph)
+        # Naming isolation as this dimension's remedy is the defect the finding measured.
+        self.assertNotIn(TREE_COLLISION_REMEDY, paragraph)
+
+    def test_cross_invocation_table_classifies_each_pair_under_both_dimensions(
+        self,
+    ) -> None:
+        body = self.cross_invocation_body()
+        header, rows = markdown_table(body, "Invocation pair")
+        self.assertEqual(
+            header,
+            ["Invocation pair", "Tree/HEAD collision", "Machine contention"],
+        )
+        by_pair = {row[0]: row for row in rows}
+        self.assertEqual(sorted(by_pair), sorted(CROSS_INVOCATION_PAIRS))
+        for pair in CROSS_INVOCATION_PAIRS:
+            with self.subTest(pair=pair):
+                row = by_pair[pair]
+                for column in header[1:]:
+                    cell = row[header.index(column)]
+                    # Every cell carries a verdict, so no pair is silently unclassified
+                    # under one of the two dimensions.
+                    self.assertRegex(cell, r"\b(?:un)?safe\b")
+        # The one pair that is free under both dimensions, and the one that never is.
+        self.assertNotIn(
+            "unsafe", " ".join(by_pair["outcome review beside anything"][1:])
+        )
+        self.assertIn(
+            "unsafe", by_pair["two verifications"][header.index("Machine contention")]
+        )
+
+    def test_cross_invocation_section_does_not_restate_per_agent_isolation(
+        self,
+    ) -> None:
+        """Two homes, one rule each: the commit block stays in `## Isolated workspace`."""
+        body = self.cross_invocation_body()
+        reference = self.runtime_reference()
+        self.assertIn(ISOLATED_COMMIT_RULE_FRAGMENT, reference)
+        self.assertNotIn(ISOLATED_COMMIT_RULE_FRAGMENT, body)
+        self.assertNotIn("git tag impl-save/", body)
+        self.assertIn("`## Isolated workspace`", body)
 
     def test_the_head_precondition_is_mandatory_and_evidenced(self) -> None:
         precondition = section_body(
