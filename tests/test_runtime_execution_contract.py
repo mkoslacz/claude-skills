@@ -4440,6 +4440,82 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
 
+    def test_an_implementation_card_resolves_downward_with_the_ladder_as_recovery(
+        self,
+    ) -> None:
+        # OP-04/IMPL-13. Every other tier-resolving clause in Step 2 resolves upward,
+        # and the asymmetry is not a safety property: the escalation ladder recovers a
+        # card that starts too low, while nothing recovers one that starts too high.
+        # The clause has to actually LOWER the resolved tier — a phrase that merely
+        # matches a downward-sounding pattern while biasing upward does not deliver it.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(
+            "An implementation card resolves downward: to the lowest tier that its own "
+            "Definition of Done and revert-checkable tests can carry**, not to the "
+            "highest tier its subject matter suggests.",
+            step_two,
+        )
+        # Scope. An unscoped downward rule would let a verification card resolve to
+        # `economy`, contradicting the verification-card rule directly above it and the
+        # "never economy" cells in `## Task-class routing policy`.
+        self.assertIn("scoped to implementation cards alone", step_two)
+        self.assertIn(
+            "a planning, verification or outcome-measurement card is governed by the "
+            "clauses around it and stays outside this one's reach, so no card of those "
+            "three classes ever resolves to `economy` through it",
+            step_two,
+        )
+        # The recovery that makes starting low safe is named in the same clause, and
+        # named as a recovery rather than merely mentioned.
+        self.assertIn(
+            "the escalation ladder below is its recovery: an implementation card that "
+            "fails advances one calibrated rung on the evidence of that failure, once, "
+            "while a card that starts too high is recovered by nothing",
+            step_two,
+        )
+        # A card that has not earned the lower tier does not get it.
+        self.assertIn(
+            "Where the DoD is loose, the file count is open-ended, or no test reddens "
+            "on a revert, the card has not earned the lower tier.",
+            step_two,
+        )
+
+    def test_step_two_keeps_five_upward_clauses_against_a_live_downward_one(
+        self,
+    ) -> None:
+        # OP-04/IMPL-13. The source finding's own reading, run as an assertion: the
+        # five upward clauses protect planning, verification and outcome measurement
+        # and must survive intact, while the downward count must no longer be zero.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        upward = (
+            "when uncertain, keep",
+            "never use it for",
+            "degrades to the strongest",
+            "at least as strong",
+            "re-attempted one calibrated rung up",
+        )
+        downward = (
+            "when uncertain, prefer",
+            "bias downward",
+            "default to economy",
+            "start at the cheapest",
+            "lowest tier that",
+        )
+        upward_hits = sum(
+            len(re.findall(re.escape(phrase), step_two, re.I)) for phrase in upward
+        )
+        downward_hits = sum(
+            len(re.findall(re.escape(phrase), step_two, re.I)) for phrase in downward
+        )
+        self.assertEqual(
+            upward_hits, 5, "the five upward clauses stay exactly as they are"
+        )
+        self.assertGreater(downward_hits, 0, "Step 2 owes at least one downward clause")
+
     def test_the_report_records_both_coordinates_and_which_was_inherited(self) -> None:
         # P. The adapter states the obligation; `start-impl`'s template is where it is
         # actually filled in, so both must ask for the same two named coordinates. The

@@ -332,6 +332,15 @@ Rules:
   work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
   verification carry the quality burden. Never use it for planning or verification cards; when
   uncertain, keep `standard`.
+- **An implementation card resolves downward: to the lowest tier that its own Definition of Done
+  and revert-checkable tests can carry**, not to the highest tier its subject matter suggests. The
+  rule is scoped to implementation cards alone; a planning, verification or outcome-measurement
+  card is governed by the clauses around it and stays outside this one's reach, so no card of those
+  three classes ever resolves to `economy` through it. Starting low is safe here and nowhere else
+  because the escalation ladder below is its recovery: an implementation card that fails advances
+  one calibrated rung on the evidence of that failure, once, while a card that starts too high is
+  recovered by nothing. Where the DoD is loose, the file count is open-ended, or no test reddens on
+  a revert, the card has not earned the lower tier.
 - A verification card resolves at a rung at least as strong as the final tier/profile/model/effort rung
   used to implement the card, and never at `economy`.
 - A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
