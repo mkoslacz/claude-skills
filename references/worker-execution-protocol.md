@@ -159,9 +159,11 @@ step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a dec
 its own result against: its own run stays unconditional, every time, and an admitted baseline never
 shortens it.
 
-Gate-depth citation for item 6: a wave worker may explicitly select `fast`, the orchestrator may
-explicitly select `wave` at a wave boundary, and final integration plus independent verification
-select `full`; all shallower selections require the recall admission in `references/gate-depth.md`.
+Gate-depth citation for item 6: the recall admission in `references/gate-depth.md` has been run
+against this toolkit and no gate point earned a depth below `full`, so every gate point keeps the
+whole-repository selection — the wave boundary, final integration and independent verification each
+run `python3 tools/concurrent_test_run.py --depth full`. Item 6's own file scope stays what it is, a
+scoping rule for one worker's own modules, never a declared depth. Cost admits nothing on its own.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
 9. **Walk every point of both card lists, and measure the walk.** For each edge/scenario bullet,

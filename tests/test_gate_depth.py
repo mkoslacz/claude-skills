@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import io
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -14,6 +16,32 @@ from tools import gate_depth
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+GATE_POINT_FILES = {
+    "wave worker": ROOT / "references" / "worker-execution-protocol.md",
+    "wave boundary": ROOT / "start-impl" / "SKILL.md",
+}
+"""The two files that tell an agent what to run before it may report a card."""
+
+# Gate points the recorded recall table shows as zero-miss, and the depth each
+# earned.  Empty by measurement rather than by omission: the seeded-defect
+# comparison recorded in the implementation report of
+# `docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md` found,
+# at both gate points, defects `full` caught and the candidate missed.  Adding a
+# name here without a zero-miss row in that table is the defect this constant
+# exists to make visible; `tools/gate_depth.py` never reads it, and no file in
+# the repository records an admission verdict for a reader to consume.
+ADMITTED_SHALLOW_GATE_DEPTHS: dict[str, str] = {}
+
+SHALLOW_SELECTION = re.compile(
+    r"--depth\s+(fast|wave)\b|select(?:s|ing|ed)?\s+`(fast|wave)`"
+)
+"""A shallower depth named as the thing a gate point runs."""
+
+NO_WHOLE_REPOSITORY_SELECTION = (
+    "`node_suites_for_depth` returns nothing below `full`, so no shallow depth "
+    "is a whole-repository selection until a Node membership is admitted."
+)
 
 
 class GateDepthReaderTests(unittest.TestCase):
@@ -154,6 +182,104 @@ class RunnerDepthContractTests(unittest.TestCase):
         full = gate_depth.modules_for_depth("full", ROOT)
         self.assertTrue(fast)
         self.assertLess(len(fast), len(full))
+
+
+class CumulativeDepthTests(unittest.TestCase):
+    """`wave` may never skip what the worker gate before it already ran."""
+
+    def test_wave_selection_contains_every_fast_member(self) -> None:
+        fast = set(gate_depth.modules_for_depth("fast", ROOT))
+        wave = set(gate_depth.modules_for_depth("wave", ROOT))
+        self.assertTrue(fast)
+        self.assertEqual(set(), fast - wave)
+        self.assertTrue(wave - fast)
+
+    def test_the_cumulative_map_is_monotone_over_every_depth(self) -> None:
+        self.assertEqual(set(gate_depth.CUMULATIVE_DEPTHS), set(gate_depth.DEPTHS))
+        previous: set[str] = set()
+        for depth in gate_depth.DEPTHS:
+            with self.subTest(depth=depth):
+                included = set(gate_depth.CUMULATIVE_DEPTHS[depth])
+                self.assertIn(depth, included)
+                self.assertLessEqual(previous, included)
+                previous = included
+
+    def test_each_shallow_depth_stays_strictly_smaller_than_full(self) -> None:
+        full = gate_depth.modules_for_depth("full", ROOT)
+        for depth in gate_depth.SHALLOW_DEPTHS:
+            with self.subTest(depth=depth):
+                selected = gate_depth.modules_for_depth(depth, ROOT)
+                self.assertTrue(selected)
+                self.assertLess(len(selected), len(full))
+
+    def test_no_shallow_depth_is_a_whole_repository_selection(self) -> None:
+        self.assertTrue(gate_depth.discover_node_suites(ROOT))
+        for depth in gate_depth.SHALLOW_DEPTHS:
+            with self.subTest(depth=depth):
+                self.assertEqual([], gate_depth.node_suites_for_depth(depth, ROOT))
+        contract = " ".join(
+            (ROOT / "references" / "gate-depth.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(NO_WHOLE_REPOSITORY_SELECTION, contract)
+
+
+class AdmittedGateDepthTests(unittest.TestCase):
+    """A gate point may name a shallower depth only where recall admitted it."""
+
+    def test_no_gate_point_names_an_unadmitted_shallow_depth(self) -> None:
+        for gate_point, path in GATE_POINT_FILES.items():
+            with self.subTest(gate_point=gate_point):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("`full`", text)
+                named = {
+                    match.group(1) or match.group(2)
+                    for match in SHALLOW_SELECTION.finditer(text)
+                }
+                admitted = {
+                    depth
+                    for point, depth in ADMITTED_SHALLOW_GATE_DEPTHS.items()
+                    if point == gate_point
+                }
+                self.assertEqual(set(), named - admitted)
+
+    def test_every_admitted_gate_point_is_one_this_module_reads(self) -> None:
+        self.assertEqual(
+            set(),
+            set(ADMITTED_SHALLOW_GATE_DEPTHS) - set(GATE_POINT_FILES),
+        )
+        self.assertEqual(
+            set(),
+            set(ADMITTED_SHALLOW_GATE_DEPTHS.values()) - set(gate_depth.SHALLOW_DEPTHS),
+        )
+
+    def test_the_reader_neither_reads_nor_writes_a_stored_gate_outcome(self) -> None:
+        tree = ast.parse((ROOT / "tools" / "gate_depth.py").read_text(encoding="utf-8"))
+        names = {
+            node.func.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        attributes = {
+            node.func.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+        self.assertEqual(set(), names & {"open"})
+        self.assertEqual(
+            set(),
+            attributes
+            & {
+                "read_text",
+                "read_bytes",
+                "write_text",
+                "write_bytes",
+                "open",
+                "load",
+                "loads",
+                "dump",
+                "dumps",
+            },
+        )
 
 
 if __name__ == "__main__":

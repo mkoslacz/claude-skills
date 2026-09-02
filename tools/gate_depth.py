@@ -4,7 +4,9 @@
 The declaration is intentionally small and explicit.  A member listed at a
 shallow depth must be present in the discovered repository; an absent member
 is a refusal rather than a silently shrinking selection.  Members not listed
-at either shallow depth resolve to ``full``.  The reader has no result cache
+at either shallow depth resolve to ``full``.  A depth is cumulative: ``wave``
+selects ``fast``'s members as well as its own, so a wave-boundary gate can
+never skip what the worker gate before it ran.  The reader has no result cache
 and never records a gate outcome.
 """
 
@@ -19,9 +21,28 @@ DEPTHS = ("fast", "wave", "full")
 SHALLOW_DEPTHS = ("fast", "wave")
 NODE_SUITE_GLOB = "design-prototype/tools/test/**/*.test.js"
 
-# These memberships are the quiet-machine profile's measured low-cost and
-# middle-cost groups.  The selection signal is the measured profile plus I/O,
-# flakiness, and blast radius; it is not the test's unit/integration label.
+# A depth selects its own members and every shallower depth's members.  The
+# non-cumulative form was measured and was wrong: `fast` held 18 modules and
+# `wave` 12 with intersection 0, so a wave-boundary gate skipped every module
+# the worker gate before it had run, and the seeded-defect comparison recorded
+# that as its own miss row.
+CUMULATIVE_DEPTHS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "fast": ("fast",),
+        "wave": ("fast", "wave"),
+        "full": DEPTHS,
+    }
+)
+
+# These memberships are a declaration, not a derived result: nothing here reads
+# a profile, a timing record, or a recall verdict, and this module stores no
+# gate outcome.  The quiet-machine per-module timing a shallow assignment must
+# be re-derived from, and the seeded-defect recall table that alone can admit a
+# gate point to one of these depths, are recorded in the implementation report
+# of `docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md`;
+# `references/gate-depth.md` owns that admission rule.  Runtime cost admits
+# nothing on its own, and the selection signal is I/O class, flakiness, and
+# blast radius rather than the test's unit/integration label.
 PYTHON_DEPTH_MEMBERS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "fast": frozenset(
@@ -177,10 +198,11 @@ def modules_for_depth(
     modules = discover_python_modules(root)
     if depth == "full":
         return modules
+    included = frozenset(CUMULATIVE_DEPTHS[depth])
     return [
         module
         for module in modules
-        if depth_for_module(module, declaration=selected) == depth
+        if depth_for_module(module, declaration=selected) in included
     ]
 
 

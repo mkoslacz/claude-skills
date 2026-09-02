@@ -231,8 +231,11 @@ For each guide execution wave in the execution plan:
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
-   - Run the full test suite to catch cross-workstream issues; this is the `full` depth. A `wave` depth
-     requires the recall admission in `references/gate-depth.md` and is never inferred from cost.
+   - Run the full test suite to catch cross-workstream issues; this is the `full` depth. Here that
+     is `python3 tools/concurrent_test_run.py --depth full`; in a target repository it is that
+     repository's own whole-tree command. A shallower depth requires the recall admission in
+     `references/gate-depth.md`, which has been run and admitted no gate point, so `full` stands and
+     is never inferred from cost.
    - Compare that count against the recorded baseline admitted in `## BEFORE YOU START` step 4,
      never against a separately derived before-value. Where no baseline was admitted, record the
      before-side as unknown and never guess it.

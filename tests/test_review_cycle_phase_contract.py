@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import ast
 import copy
 import importlib.util
+import inspect
+import re
 import sys
 import types
 import unittest
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+
+from tests.test_skill_behaviour import mandatory_references
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +54,7 @@ REFERENCE = ROOT / "references" / "prototype-delivery-phase-machine.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 START_IMPL_SKILL = ROOT / "start-impl" / "SKILL.md"
+IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
 WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
 MANDATORY_PHASE_FIELDS = (
     "entry_projection",
@@ -10718,6 +10724,462 @@ class TerminalAttestationContractTests(unittest.TestCase):
         self.assertEqual(
             {report.path for report in attestation.evidence.reports},
             {SOURCE, IMPL_1, VERIFY_1},
+        )
+
+
+IV_GUIDE = "docs/impl-guides/target-iv-impl-guide-20260902-1100.md"
+SECOND_GUIDE = "docs/impl-guides/second-impl-guide-20260902-1101.md"
+THIRD_GUIDE = "docs/impl-guides/third-impl-guide-20260902-1102.md"
+SECOND_CARD_A = f"{SECOND_GUIDE}#IMPL-01"
+SECOND_IMPL = "docs/impl-guides/second-impl-report-20260902-1103.md"
+THIRD_VERIFY = "docs/impl-guides/third-verify-report-20260902-1104.md"
+
+
+def planned(kind: str, **fields: object) -> object:
+    """One declared step, addressed by the transition name the plan prints."""
+
+    return CONTRACT.PlannedStep(kind=CONTRACT.PlannedStepKind(kind), **fields)
+
+
+def begin_step(guide: str, cards: frozenset[str]) -> object:
+    return planned("begin_implementation_attempt", guide=guide, attempted_cards=cards)
+
+
+def implementation_step(
+    report: str,
+    order: int,
+    cards: frozenset[str],
+    feedback: str | None = None,
+    *,
+    guide: str = GUIDE,
+) -> object:
+    return planned(
+        "accept_implementation",
+        evidence=implementation(report, order, cards, feedback, guide=guide),
+    )
+
+
+def verification_step(
+    *,
+    report: str,
+    implementation_report: str,
+    implementation_order: int,
+    previous: str | None,
+    outcomes: dict[str, str],
+    guide: str = GUIDE,
+) -> object:
+    return planned(
+        "accept_verification",
+        evidence=verification(
+            report=report,
+            implementation_report=implementation_report,
+            implementation_order=implementation_order,
+            previous=previous,
+            outcomes=outcomes,
+            guide=guide,
+        ),
+    )
+
+
+CLEAN_OUTCOMES = {CARD_A: "verified", CARD_B: "verified"}
+DIRTY_OUTCOMES = {CARD_A: "verified", CARD_B: "failed"}
+
+
+def admissible_round(outcomes: dict[str, str]) -> tuple[object, ...]:
+    """One complete `/start-impl` → report → fresh verification round."""
+
+    return (
+        begin_step(GUIDE, CARDS),
+        implementation_step(IMPL_1, 1, CARDS),
+        verification_step(
+            report=VERIFY_1,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous=None,
+            outcomes=outcomes,
+        ),
+    )
+
+
+class PlanDryRunTests(unittest.TestCase):
+    """Replay a proposed multi-admission sequence before its artifacts exist."""
+
+    def test_admissible_sequence_replays_without_any_artifact_on_disk(self) -> None:
+        subject = machine()
+        for prospective in (GUIDE, IMPL_1, VERIFY_1):
+            self.assertFalse((ROOT / prospective).exists(), prospective)
+        before_phase = subject.phase
+        self.assertIsNone(
+            CONTRACT.dry_run_planned_sequence(
+                machine=subject, steps=admissible_round(CLEAN_OUTCOMES)
+            )
+        )
+        # The caller owns the machine: an admissible replay leaves it advanced,
+        # which is why the contract is a throwaway built for this replay.
+        self.assertEqual(before_phase, CONTRACT.Phase.IMPLEMENT)
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_CLEAN)
+        self.assertEqual(subject.pointers.delivery_round, 1)
+
+    def test_the_declared_plan_cannot_be_cloned_so_ownership_is_the_contract(
+        self,
+    ) -> None:
+        steps = admissible_round(CLEAN_OUTCOMES)
+        with self.assertRaises(TypeError) as raised:
+            copy.deepcopy(steps)
+        self.assertIn("mappingproxy", str(raised.exception))
+
+    def test_a_second_attempt_on_another_guide_is_refused_at_its_own_index(
+        self,
+    ) -> None:
+        subject = machine()
+        steps = admissible_round(DIRTY_OUTCOMES) + (
+            begin_step(SECOND_GUIDE, frozenset({CARD_B})),
+        )
+        refusal = CONTRACT.dry_run_planned_sequence(machine=subject, steps=steps)
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.step_index, 3)
+        self.assertEqual(
+            refusal.kind, CONTRACT.PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT
+        )
+        self.assertEqual(refusal.violation, "EvidenceViolation")
+        self.assertEqual(
+            refusal.message, "implementation attempt belongs to another guide"
+        )
+        self.assertIsNone(refusal.stop_reason)
+        self.assertIsNone(refusal.triggering_evidence)
+        self.assertEqual(
+            refusal.render(),
+            "step 3 begin_implementation_attempt refused by EvidenceViolation: "
+            "implementation attempt belongs to another guide",
+        )
+
+    def test_the_keyword_only_parameters_are_exactly_machine_and_steps(self) -> None:
+        parameters = inspect.signature(CONTRACT.dry_run_planned_sequence).parameters
+        self.assertEqual(tuple(parameters), ("machine", "steps"))
+        self.assertEqual(
+            {name: parameter.kind for name, parameter in parameters.items()},
+            {
+                "machine": inspect.Parameter.KEYWORD_ONLY,
+                "steps": inspect.Parameter.KEYWORD_ONLY,
+            },
+        )
+        with self.assertRaises(TypeError):
+            CONTRACT.dry_run_planned_sequence(
+                machine=machine(),
+                steps=admissible_round(CLEAN_OUTCOMES),
+                verification_chain_head=VERIFY_1,
+            )
+
+    def test_more_admissions_than_the_round_bound_return_the_bound_stop(self) -> None:
+        subject = machine(round_bound=1)
+        steps = admissible_round(DIRTY_OUTCOMES) + (
+            begin_step(GUIDE, frozenset({CARD_B})),
+        )
+        refusal = CONTRACT.dry_run_planned_sequence(machine=subject, steps=steps)
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.step_index, 3)
+        self.assertEqual(refusal.stop_reason, CONTRACT.StopReason.BOUND)
+        self.assertIsNone(refusal.violation)
+        self.assertIn("delivery round bound reached:", refusal.message)
+        self.assertEqual(refusal.triggering_evidence, refusal.message)
+        self.assertIn("round bound", refusal.render())
+
+    def test_replay_halts_at_the_first_refusal_and_applies_no_later_step(self) -> None:
+        subject = machine()
+        probe = planned(
+            "accept_target_iv_guide",
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=IV_GUIDE,
+                source_reports=frozenset({VERIFY_1}),
+                card_sources={f"{IV_GUIDE}#IMPL-01": frozenset({f"{VERIFY_1}#IV-01"})},
+            ),
+            target_cards=frozenset({f"{IV_GUIDE}#IMPL-01"}),
+            invocation_interface_cards=frozenset(),
+        )
+        steps = (
+            begin_step(GUIDE, CARDS),
+            implementation_step(IMPL_1, 1, CARDS, guide=SECOND_GUIDE),
+            probe,
+        )
+        self.assertIsNone(
+            CONTRACT.dry_run_planned_sequence(machine=subject, steps=steps[:1])
+        )
+        phase_before_index_1 = subject.phase
+
+        subject = machine()
+        refusal = CONTRACT.dry_run_planned_sequence(machine=subject, steps=steps)
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.step_index, 1)
+        self.assertEqual(refusal.violation, "EvidenceViolation")
+        self.assertEqual(subject.phase, phase_before_index_1)
+        self.assertEqual(subject.pointers.current_guide, GUIDE)
+        self.assertIsNone(subject.pointers.latest_implementation_report)
+
+    def test_a_repair_naming_an_already_verified_card_is_refused(self) -> None:
+        subject = machine()
+        steps = admissible_round(DIRTY_OUTCOMES) + (begin_step(GUIDE, CARDS),)
+        refusal = CONTRACT.dry_run_planned_sequence(machine=subject, steps=steps)
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.step_index, 3)
+        self.assertEqual(refusal.violation, "ScopeViolation")
+        self.assertTrue(
+            refusal.message.startswith(
+                "implementation attempt must equal the repair selection;"
+            ),
+            refusal.message,
+        )
+        self.assertIn(f"expected {sorted(frozenset({CARD_B}))}", refusal.message)
+        self.assertIn(f"got {sorted(CARDS)}", refusal.message)
+
+    def test_an_admissible_target_iv_replan_step_moves_the_cursor(self) -> None:
+        chain_head = "docs/impl-guides/dirty-verify-report-20260902-1105.md"
+        target_iv = f"{chain_head}#IV-01"
+        iv_card = f"{IV_GUIDE}#IMPL-01"
+        subject = dirty_target_iv_subject(
+            CONTRACT, chain_head=chain_head, target_ivs={target_iv: frozenset({CARD_A})}
+        )
+        step = planned(
+            "accept_target_iv_guide",
+            evidence=target_iv_replan_evidence(
+                CONTRACT,
+                guide=IV_GUIDE,
+                source_reports=frozenset({chain_head}),
+                card_sources={iv_card: frozenset({target_iv})},
+            ),
+            target_cards=frozenset({iv_card}),
+            invocation_interface_cards=frozenset(),
+        )
+        self.assertIsNone(
+            CONTRACT.dry_run_planned_sequence(machine=subject, steps=(step,))
+        )
+        self.assertEqual(subject.pointers.current_guide, IV_GUIDE)
+
+    def test_the_measured_six_command_plan_is_refused_at_its_second_start_impl(
+        self,
+    ) -> None:
+        """The session's own failure, replayed from paths that exist nowhere."""
+
+        plan = admissible_round(DIRTY_OUTCOMES) + (
+            begin_step(SECOND_GUIDE, frozenset({CARD_B})),
+            implementation_step(
+                SECOND_IMPL, 2, frozenset({SECOND_CARD_A}), guide=SECOND_GUIDE
+            ),
+            verification_step(
+                report=THIRD_VERIFY,
+                implementation_report=SECOND_IMPL,
+                implementation_order=2,
+                previous=VERIFY_1,
+                outcomes=CLEAN_OUTCOMES,
+                guide=THIRD_GUIDE,
+            ),
+        )
+        self.assertEqual(len(plan), 6)
+        for prospective in (SECOND_GUIDE, THIRD_GUIDE, SECOND_IMPL, THIRD_VERIFY):
+            self.assertFalse((ROOT / prospective).exists(), prospective)
+        refusal = CONTRACT.dry_run_planned_sequence(machine=machine(), steps=plan)
+        self.assertIsNotNone(refusal)
+        self.assertEqual(refusal.step_index, 3)
+        self.assertEqual(
+            refusal.message, "implementation attempt belongs to another guide"
+        )
+
+    def test_a_declared_step_pairs_one_kind_with_that_transitions_arguments(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "a begin_implementation_attempt step carries no evidence class",
+                {
+                    "kind": CONTRACT.PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT,
+                    "guide": GUIDE,
+                    "evidence": implementation(IMPL_1, 1, CARDS),
+                },
+            ),
+            (
+                "a begin_implementation_attempt step must name its exact guide",
+                {"kind": CONTRACT.PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT},
+            ),
+            (
+                "takes no target-IV replan card sets",
+                {
+                    "kind": CONTRACT.PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT,
+                    "guide": GUIDE,
+                    "attempted_cards": CARDS,
+                    "target_cards": CARDS,
+                },
+            ),
+            (
+                "takes its guide from its evidence payload",
+                {
+                    "kind": CONTRACT.PlannedStepKind.ACCEPT_IMPLEMENTATION,
+                    "guide": GUIDE,
+                    "evidence": implementation(IMPL_1, 1, CARDS),
+                },
+            ),
+            (
+                "takes no loose attempt fields",
+                {
+                    "kind": CONTRACT.PlannedStepKind.ACCEPT_IMPLEMENTATION,
+                    "attempted_cards": CARDS,
+                    "evidence": implementation(IMPL_1, 1, CARDS),
+                },
+            ),
+            (
+                "requires exact VerificationEvidence",
+                {
+                    "kind": CONTRACT.PlannedStepKind.ACCEPT_VERIFICATION,
+                    "evidence": implementation(IMPL_1, 1, CARDS),
+                },
+            ),
+            (
+                "planned step kind must be an exact PlannedStepKind",
+                {"kind": "begin_implementation_attempt", "guide": GUIDE},
+            ),
+        )
+        for message, fields in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(CONTRACT.EvidenceViolation) as raised:
+                    CONTRACT.PlannedStep(**fields)
+                self.assertIn(message, str(raised.exception))
+
+    def test_a_refusal_names_exactly_one_cause_at_a_zero_based_index(self) -> None:
+        kind = CONTRACT.PlannedStepKind.ACCEPT_VERIFICATION
+        cases = (
+            (
+                "zero-based step index",
+                {
+                    "step_index": -1,
+                    "kind": kind,
+                    "message": "x",
+                    "violation": "ScopeViolation",
+                },
+            ),
+            (
+                "exact step kind",
+                {
+                    "step_index": 0,
+                    "kind": "accept_verification",
+                    "message": "x",
+                    "violation": "ScopeViolation",
+                },
+            ),
+            (
+                "refusal text",
+                {
+                    "step_index": 0,
+                    "kind": kind,
+                    "message": "  ",
+                    "violation": "ScopeViolation",
+                },
+            ),
+            (
+                "never both and never neither",
+                {"step_index": 0, "kind": kind, "message": "x"},
+            ),
+            (
+                "never both and never neither",
+                {
+                    "step_index": 0,
+                    "kind": kind,
+                    "message": "x",
+                    "violation": "ScopeViolation",
+                    "stop_reason": CONTRACT.StopReason.BOUND,
+                },
+            ),
+        )
+        for message, fields in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(CONTRACT.EvidenceViolation) as raised:
+                    CONTRACT.PlanDryRunRefusal(**fields)
+                self.assertIn(message, str(raised.exception))
+
+    def test_the_replay_container_is_exact_and_never_a_contract_violation(
+        self,
+    ) -> None:
+        cases = (
+            ("one exact DeliveryPhaseMachine", {"machine": object(), "steps": ()}),
+            (
+                "steps must be an exact tuple",
+                {"machine": machine(), "steps": list(admissible_round(CLEAN_OUTCOMES))},
+            ),
+            (
+                "step 1 must be an exact PlannedStep",
+                {
+                    "machine": machine(),
+                    "steps": (begin_step(GUIDE, CARDS), "accept_implementation"),
+                },
+            ),
+        )
+        for message, fields in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(TypeError) as raised:
+                    CONTRACT.dry_run_planned_sequence(**fields)
+                self.assertIn(message, str(raised.exception))
+                self.assertNotIsInstance(raised.exception, CONTRACT.ContractViolation)
+
+    def test_the_module_the_replay_runs_in_still_performs_no_io(self) -> None:
+        """The recorded measurement, re-run: a later I/O import fails here."""
+
+        tree = ast.parse(CONTRACT_PATH.read_text(encoding="utf-8"))
+        imported: set[str] = set()
+        pathlib_names: set[str] = set()
+        opened: list[str] = []
+        attributes: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.module is not None:
+                    imported.add(node.module.split(".")[0])
+                if node.module == "pathlib":
+                    pathlib_names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "open":
+                    opened.append(node.func.id)
+            elif isinstance(node, ast.Attribute):
+                attributes.add(node.attr)
+        self.assertEqual(imported & {"os", "subprocess", "glob", "shutil", "io"}, set())
+        self.assertEqual(pathlib_names, {"PurePosixPath"})
+        self.assertEqual(opened, [])
+        self.assertEqual(attributes & {"read_text", "write_text", "open"}, set())
+
+    def test_the_rule_is_owned_by_the_phase_machine_reference_and_mandated(
+        self,
+    ) -> None:
+        reference = REFERENCE.read_text(encoding="utf-8")
+        self.assertIn("\n## Plan dry run\n", reference)
+        section = reference.split("\n## Plan dry run\n", 1)[1].split("\n## ", 1)[0]
+        flat = " ".join(section.split())
+        for claim in (
+            "more than one admission",
+            "before its first artifact is written",
+            "PhasePointers",
+            "step index",
+            "plan intent",
+            "`begin_implementation_attempt` remains the sole admission",
+            "admissible, not that the planned work is right",
+        ):
+            with self.subTest(claim=claim):
+                self.assertIn(claim, flat)
+
+        planner = IMPL_GUIDE_SKILL.read_text(encoding="utf-8")
+        step_six = planner.split("### Step 6: Save and display", 1)[1].split(
+            "\n### ", 1
+        )[0]
+        mandate = next(
+            sentence
+            for sentence in re.split(r"(?<=[.;])\s+", " ".join(step_six.split()))
+            if "prototype-delivery-phase-machine.md" in sentence
+        )
+        self.assertIn("replay the proposed", mandate.lower())
+        self.assertLess(
+            step_six.index("prototype-delivery-phase-machine.md"),
+            step_six.index("lossless check"),
+            "the mandate must fire before save and the lossless check",
+        )
+        self.assertNotIn(
+            "prototype-delivery-phase-machine.md", mandatory_references(planner)
         )
 
 

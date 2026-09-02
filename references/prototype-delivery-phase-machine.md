@@ -92,6 +92,35 @@ legitimate outcome remain allowed; the bound fires before implementation attempt
 agents or an implementation report exist. `N` defaults to 5 only when the cycle plan does not select
 another positive bound.
 
+## Plan dry run
+
+A plan declaring more than one admission declares its intended sequence: replay the proposed
+sequence against the phase machine before its first artifact is written, and report a refused
+sequence as a plan defect. `dry_run_planned_sequence(*, machine, steps)` in
+`references/review-cycle-phase-contract.py` is the replay, and it is how you simulate the phase
+machine in memory. It opens nothing, so a prospective report path that names no file on disk
+replays exactly as a committed one does.
+
+The only legal starting state is a machine built by the ordinary `DeliveryPhaseMachine` constructor
+from the exact `PhasePointers` the real run will use. The replay takes no chain-head, spent-round,
+outcome, or open-IV parameter, so it adds no state-entry point: whatever those pointers refuse, a
+dry run refuses identically. It takes ownership of the machine it is handed and mutates it exactly
+as a real run would, so the caller passes a throwaway built for the replay. Cloning the plan instead
+is not available: a declared step's evidence normalises its mappings to `MappingProxyType`, which
+`copy.deepcopy` refuses with `TypeError`.
+
+An admissible sequence returns `None`. The first inadmissible step returns one refusal carrying its
+zero-based step index, the declared step kind, and either the contract-violation class name with
+`str(error)` verbatim, or — for the round-bound stop, which is a legal terminal transition rather
+than an exception — the `StopReason` with the handover's own `triggering_evidence`. Replay stops
+there and applies no later step, and no `ContractViolation` reaches the caller.
+
+The declared sequence is plan intent. Nothing downstream reads it, no checker derives from it, it is
+never an admission authority, and it is not a second lifecycle state store:
+`begin_implementation_attempt` remains the sole admission, and only an accepted admission starts a
+delivery round. An admissible replay proves the sequence is admissible, not that the planned work is
+right and not that the guide will be obeyed.
+
 ## Divergent continuation rehydration
 
 Divergent ledger: cost-only, never serial replay. Derive Markdown/Git facts,

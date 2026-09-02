@@ -5473,3 +5473,211 @@ class DeliveryPhaseMachine:
         )
         self._sealed_terminal_attestation = attestation
         return attestation
+
+
+class PlannedStepKind(StrEnum):
+    """The four transitions one plan spanning several admissions can declare."""
+
+    BEGIN_IMPLEMENTATION_ATTEMPT = "begin_implementation_attempt"
+    ACCEPT_IMPLEMENTATION = "accept_implementation"
+    ACCEPT_VERIFICATION = "accept_verification"
+    ACCEPT_TARGET_IV_GUIDE = "accept_target_iv_guide"
+
+
+_PLANNED_STEP_EVIDENCE: Mapping[PlannedStepKind, type[object]] = MappingProxyType(
+    {
+        PlannedStepKind.ACCEPT_IMPLEMENTATION: ImplementationEvidence,
+        PlannedStepKind.ACCEPT_VERIFICATION: VerificationEvidence,
+        PlannedStepKind.ACCEPT_TARGET_IV_GUIDE: TargetIVReplanEvidence,
+    }
+)
+
+
+@dataclass(frozen=True)
+class PlannedStep:
+    """One declared command of a proposed sequence, with that command's arguments.
+
+    The payload is the transition's own evidence class — an
+    ``ImplementationEvidence``, a ``VerificationEvidence``, or a
+    ``TargetIVReplanEvidence`` — so a declared sequence introduces no second
+    schema and nothing reads it after the replay returns.  Only
+    ``begin_implementation_attempt``, which has no evidence class, carries the
+    loose ``guide``/``attempted_cards``/``changed_declared_scope`` fields, and
+    only ``accept_target_iv_guide`` carries the two card sets that transition
+    takes beside its evidence.
+    """
+
+    kind: PlannedStepKind
+    guide: str | None = None
+    attempted_cards: frozenset[str] | set[str] | tuple[str, ...] = frozenset()
+    changed_declared_scope: frozenset[str] | set[str] | tuple[str, ...] = frozenset()
+    evidence: (
+        ImplementationEvidence | VerificationEvidence | TargetIVReplanEvidence | None
+    ) = None
+    target_cards: frozenset[str] | set[str] | tuple[str, ...] = frozenset()
+    invocation_interface_cards: frozenset[str] | set[str] | tuple[str, ...] = (
+        frozenset()
+    )
+
+    def __post_init__(self) -> None:
+        if type(self.kind) is not PlannedStepKind:
+            raise EvidenceViolation(
+                "planned step kind must be an exact PlannedStepKind"
+            )
+        if self.kind is PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT:
+            if self.evidence is not None:
+                raise EvidenceViolation(
+                    "a begin_implementation_attempt step carries no evidence class"
+                )
+            if type(self.guide) is not str:
+                raise EvidenceViolation(
+                    "a begin_implementation_attempt step must name its exact guide"
+                )
+            self._require_no_replan_cards()
+            return
+        if self.guide is not None:
+            raise EvidenceViolation(
+                f"a {self.kind} step takes its guide from its evidence payload"
+            )
+        if self.attempted_cards or self.changed_declared_scope:
+            raise EvidenceViolation(f"a {self.kind} step takes no loose attempt fields")
+        expected = _PLANNED_STEP_EVIDENCE[self.kind]
+        if type(self.evidence) is not expected:
+            raise EvidenceViolation(
+                f"a {self.kind} step requires exact {expected.__name__}"
+            )
+        if self.kind is not PlannedStepKind.ACCEPT_TARGET_IV_GUIDE:
+            self._require_no_replan_cards()
+
+    def _require_no_replan_cards(self) -> None:
+        if self.target_cards or self.invocation_interface_cards:
+            raise EvidenceViolation(
+                f"a {self.kind} step takes no target-IV replan card sets"
+            )
+
+
+@dataclass(frozen=True)
+class PlanDryRunRefusal:
+    """Why one declared step would be refused, and which step it is.
+
+    ``message`` is carried verbatim: ``str(error)`` for a contract violation, and
+    the ``BlockedHandover``'s own ``triggering_evidence`` for the round-bound
+    stop, which is a legal terminal transition rather than an exception.
+    """
+
+    step_index: int
+    kind: PlannedStepKind
+    message: str
+    violation: str | None = None
+    stop_reason: StopReason | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.step_index) is not int or self.step_index < 0:
+            raise EvidenceViolation(
+                "plan dry-run refusal needs a zero-based step index"
+            )
+        if type(self.kind) is not PlannedStepKind:
+            raise EvidenceViolation("plan dry-run refusal needs an exact step kind")
+        if type(self.message) is not str or not self.message.strip():
+            raise EvidenceViolation("plan dry-run refusal needs the refusal text")
+        if (self.violation is None) == (self.stop_reason is None):
+            raise EvidenceViolation(
+                "plan dry-run refusal names either one contract violation class "
+                "or one stop reason, never both and never neither"
+            )
+
+    @property
+    def triggering_evidence(self) -> str | None:
+        """The handover's own evidence text, or ``None`` for a violation."""
+
+        return self.message if self.stop_reason is not None else None
+
+    def render(self) -> str:
+        cause = self.violation if self.violation is not None else str(self.stop_reason)
+        return f"step {self.step_index} {self.kind} refused by {cause}: {self.message}"
+
+
+def _apply_planned_step(
+    machine: DeliveryPhaseMachine, step: PlannedStep
+) -> BlockedHandover | None:
+    """Route one declared step onto the transition it names."""
+
+    if step.kind is PlannedStepKind.BEGIN_IMPLEMENTATION_ATTEMPT:
+        return machine.begin_implementation_attempt(
+            guide=cast(str, step.guide),
+            attempted_cards=cast("frozenset[str]", step.attempted_cards),
+            changed_declared_scope=cast("frozenset[str]", step.changed_declared_scope),
+        )
+    if step.kind is PlannedStepKind.ACCEPT_IMPLEMENTATION:
+        machine.accept_implementation(cast(ImplementationEvidence, step.evidence))
+        return None
+    if step.kind is PlannedStepKind.ACCEPT_VERIFICATION:
+        return machine.accept_verification(cast(VerificationEvidence, step.evidence))
+    machine.accept_target_iv_guide(
+        evidence=cast(TargetIVReplanEvidence, step.evidence),
+        target_cards=cast("frozenset[str]", step.target_cards),
+        invocation_interface_cards=cast(
+            "frozenset[str]", step.invocation_interface_cards
+        ),
+    )
+    return None
+
+
+def dry_run_planned_sequence(
+    *,
+    machine: DeliveryPhaseMachine,
+    steps: tuple[PlannedStep, ...],
+) -> PlanDryRunRefusal | None:
+    """Replay one proposed multi-admission sequence before its artifacts exist.
+
+    The replay is in memory and touches nothing: this module opens no path, so a
+    prospective report path that names no file on disk replays exactly like a
+    committed one.
+
+    Ownership: the function mutates ``machine`` exactly as a real run would and
+    takes ownership of it, so the caller must hand it a throwaway built for this
+    replay.  Cloning is not the escape: a declared step's evidence normalises its
+    mappings to ``MappingProxyType``, and ``copy.deepcopy`` of one raises
+    ``TypeError: cannot pickle 'mappingproxy' object``, so the plan cannot be
+    duplicated per replay either.  Ownership is stated, not enforced.
+
+    There is no parameter for a verification-chain head, a spent delivery round,
+    a prior outcome, or an open IV: every starting state still arrives through
+    ``DeliveryPhaseMachine.__init__`` and its ``PhasePointers``, so whatever
+    those refuse a dry run refuses identically.
+
+    Returns ``None`` for an admissible sequence, and the first step's exact
+    refusal otherwise.  Replay stops at that step and applies no later one; a
+    ``ContractViolation`` is never propagated to the caller, because the value
+    here is the exact refusal text and a caller forced to catch exceptions will
+    eventually catch them too broadly.  An admissible replay proves the sequence
+    is admissible, not that the planned work is right.
+    """
+
+    if type(machine) is not DeliveryPhaseMachine:
+        raise TypeError("dry_run_planned_sequence needs one exact DeliveryPhaseMachine")
+    if type(steps) is not tuple:
+        raise TypeError("dry_run_planned_sequence steps must be an exact tuple")
+    for index, step in enumerate(steps):
+        if type(step) is not PlannedStep:
+            raise TypeError(
+                f"dry_run_planned_sequence step {index} must be an exact PlannedStep"
+            )
+    for index, step in enumerate(steps):
+        try:
+            handover = _apply_planned_step(machine, step)
+        except ContractViolation as error:
+            return PlanDryRunRefusal(
+                step_index=index,
+                kind=step.kind,
+                message=str(error),
+                violation=type(error).__name__,
+            )
+        if handover is not None:
+            return PlanDryRunRefusal(
+                step_index=index,
+                kind=step.kind,
+                message=handover.triggering_evidence,
+                stop_reason=handover.stop_reason,
+            )
+    return None

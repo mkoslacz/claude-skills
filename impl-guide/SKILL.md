@@ -101,7 +101,7 @@ Optional second argument — minimum severity filter:
 Optional flag — `--goal` (anywhere in the arguments):
 - In addition to the normal guide, emit a **goal handoff package** for Claude Code's built-in `/goal` command — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
 - Works with any source: a report path, `conversation`, or just a loose description in the chat.
-- Triggers **Step 7** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
+- Triggers **Step 7** below, which owns the procedure.
 
 Optional execution hint — `--runtime-profile promoted` (anywhere in the arguments):
 - Record one guide-level `**Start profile:** promoted` when the operator explicitly asks to begin
@@ -292,7 +292,10 @@ Summarize these in the output (format below) so implementing agents know what ar
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
 IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
-5. Save, run the lossless check, and display to the user.
+5. When the plan declares more than one admission, replay the proposed sequence against the
+   phase machine first (`references/prototype-delivery-phase-machine.md` `## Plan dry run`);
+   a refused sequence is a plan defect.
+6. Save, run the lossless check, and display to the user.
 
 Two runs inside the same minute collide and fail closed on the immutability guard. That is the
 accepted residual: write the second one in the next minute rather than adding a counter.
@@ -500,7 +503,7 @@ another agent.
 
 ## NEXT STEP
 
-**Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
+**Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
 
 **Goal mode (`--goal`):** Standalone, tell the user to review the goal-doc and paste the emitted
 condition after `/goal`. When invoked by Review Cycle, return the exact package to the parent; its

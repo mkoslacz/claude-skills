@@ -20,6 +20,14 @@ The declaration is fail-closed:
 - A member listed twice or under an unknown name is refused.
 - Node suites absent from a shallow declaration remain in `full`.
 
+Selection is cumulative: `wave` returns every `fast` member as well as its own,
+so a wave-boundary gate can never skip what the worker gate before it ran. The
+non-cumulative form was measured — 18 `fast` members and 12 `wave` members with
+intersection 0 — and produced its own miss row.
+
+`node_suites_for_depth` returns nothing below `full`, so no shallow depth is a
+whole-repository selection until a Node membership is admitted.
+
 `full` selects the complete discovered universe. It does not carry a previous
 result, and the reader stores no gate outcome.
 
@@ -32,6 +40,15 @@ produces both outcomes on one unchanged tree during one round is immediately
 at least `wave` for that round and is named in the round report. A flake seen
 during independent verification is an `IV-nn` row naming the class; the
 verifier does not edit its fixture. Budgets are re-derived on a quiet machine.
+
+That comparison has been run once for this repository, and no gate point earned
+a depth below `full`. Its seeded-defect recall table, its quiet-machine
+per-module timing table and the idleness evidence for both live in the
+implementation report of
+`docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md`. This is a
+pointer to evidence a reader may re-derive, not a verdict any code consumes: no
+file in this repository records an admission outcome that `tools/gate_depth.py`
+reads back.
 
 ## Reader interface
 
