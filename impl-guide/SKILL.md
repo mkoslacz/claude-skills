@@ -383,7 +383,12 @@ did not are reported against this guide in `start-impl`'s `## Deviations from pl
 ```
 
 A card's `#### Context` may not assert a measurement unless `#### Reading at guide time` carries
-the self-contained reading that produced it.
+the self-contained reading that produced it. A `Definition of Done` bullet may not assert one
+either when the tree, not the card's own work, makes it true: name the command that reads it and
+its value, so the end state is reachable. A bullet the card discharges itself (tests pass, new
+tests cover it, lint passes) is a standing obligation and owes no reading. A bullet compressing a
+finding's recommendation must keep the recommendation's qualifier; dropping one shipped a
+regression.
 
 ---
 
@@ -499,7 +504,6 @@ another agent.
 - **Workstreams must be TRULY independent.** Same file = same workstream.
 - **Estimate complexity, not time.** S/M/L/XL.
 - **DoD must be verifiable.** Not "cleaner code" — "consistent error format across endpoints."
-- **A DoD bullet that compresses a finding's recommendation must keep the recommendation's qualifier.** The DoD is what the implementer is measured against, not the finding's prose — dropping a qualifier like "for the before-unavailable cases" turned a narrow, correct fix into an instruction to apply it everywhere, and the implementer who built to the DoD literally shipped the regression that had to be backed out at integration.
 
 ## NEXT STEP
 

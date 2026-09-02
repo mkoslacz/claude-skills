@@ -5855,6 +5855,65 @@ class ExecutionPlanTierTests(unittest.TestCase):
             executor,
         )
 
+    # IMPL-83 — the provenance rule bound `#### Context` alone, so a Definition of
+    # Done bullet could promise an end state nobody had measured (the IMPL-77 /
+    # IV-01 regression). Both halves now live in the card-format span, and this
+    # reads the span rather than `self.planner()`: the older whole-file assertion
+    # stays green when a correct clause drifts out of the span the source's own
+    # reader slices, which is exactly how the first key could silently drop to 0.
+    CARD_FORMAT_SPAN_BOUNDS = (
+        "## IMPLEMENTATION CARD FORMAT",
+        "## New Patterns This Guide Introduces",
+    )
+    CARD_FORMAT_PROVENANCE_CLAUSES = (
+        "`#### Context` may not assert a measurement unless `#### Reading at guide "
+        "time` carries the self-contained reading that produced it",
+        "`Definition of Done` bullet may not assert one either when the tree, not "
+        "the card's own work, makes it true",
+        "is a standing obligation and owes no reading",
+    )
+
+    def card_format_span(self, planner: str) -> str:
+        start, end = (planner.index(bound) for bound in self.CARD_FORMAT_SPAN_BOUNDS)
+        self.assertLess(start, end, "the card-format span bounds are out of order")
+        return " ".join(planner[start:end].split())
+
+    def assert_card_format_binds_context_and_dod(self, planner: str) -> None:
+        span = self.card_format_span(planner)
+        for clause in self.CARD_FORMAT_PROVENANCE_CLAUSES:
+            self.assertIn(
+                clause,
+                span,
+                "the card-format span must bind both `#### Context` and `#### "
+                "Definition of Done` to a recorded reading, and name the bullet "
+                f"shape that owes none; missing: {clause!r}",
+            )
+
+    def without_clause(self, planner: str, clause: str) -> str:
+        pattern = re.compile(r"\s+".join(re.escape(word) for word in clause.split()))
+        mutated, hits = pattern.subn("", planner)
+        self.assertEqual(hits, 1, f"expected exactly one {clause!r} to splice out")
+        return mutated
+
+    def test_card_format_span_binds_both_context_and_definition_of_done(self) -> None:
+        planner = self.planner()
+        self.assert_card_format_binds_context_and_dod(planner)
+
+        for clause in self.CARD_FORMAT_PROVENANCE_CLAUSES:
+            with self.assertRaises(AssertionError, msg=clause):
+                self.assert_card_format_binds_context_and_dod(
+                    self.without_clause(planner, clause)
+                )
+
+        # A correct rule written outside the span leaves the source reader at 0.
+        for clause in self.CARD_FORMAT_PROVENANCE_CLAUSES[:2]:
+            relocated = self.without_clause(planner, clause).replace(
+                "## GUIDELINES", f"## GUIDELINES\n\n{clause}\n", 1
+            )
+            self.assertIn(clause, " ".join(relocated.split()), clause)
+            with self.assertRaises(AssertionError, msg=clause):
+                self.assert_card_format_binds_context_and_dod(relocated)
+
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:
         planner = " ".join(self.planner().split())
         self.assertIn("extra guide-execution-wave boundary", planner)
