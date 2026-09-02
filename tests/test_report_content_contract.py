@@ -10262,7 +10262,12 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         times on an emptied constant and pass, which is the recorded way to defang this
         shape silently.
         """
-        settled = settled_report_paths()
+        # The FULL post-rule corpus, deliberately not narrowed to unsettled reports.
+        # A discharge exists for the rounds that re-sweep everything, so validating it
+        # against the narrowed view inverts its purpose: once this module's own commit
+        # becomes the boundary, the discharged report is settled, drops out, and its
+        # live entry reads as stale. Measured: narrowed 0 claimants against the full
+        # corpus's 1, so the narrowed form passed only while this file was dirty.
         claiming: set[str] = set()
         for _role, pattern in (
             ("implementation", IMPLEMENTATION_REPORT_ROLE),
@@ -10271,7 +10276,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             corpus = tracked_report_corpus(PAYLOAD_EVIDENCE_RULE_COMMIT, role=pattern)
             if corpus is None:
                 self.skipTest("Git report corpus or payload boundary is unavailable")
-            for record, text in narrow_to_unsettled(corpus[0], settled):
+            for record, text in corpus[0]:
                 if probe_results_has_data_row(text):
                     continue
                 if claims_probe_evidence(text):
