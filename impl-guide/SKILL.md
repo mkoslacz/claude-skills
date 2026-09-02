@@ -274,7 +274,7 @@ Summarize these in the output (format below) so implementing agents know what ar
 ### Step 6: Save and display
 
 1. Create `docs/impl-guides/` if needed.
-2. File name: `{report-name-without-extension}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the
+2. File name: `{scope-stem}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the
    run's identity — every run writes a **new** file and never edits or overwrites a committed one.
 3. `## Handoff` `Source:` names the exact predecessor path: the report this guide plans from, plus
    the previous attempt's exact path when this is a re-plan of the same scope. A second attempt is a

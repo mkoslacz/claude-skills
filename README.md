@@ -137,9 +137,9 @@ version.txt
 | Code/product/UX/conversion/legal review | `docs/audits/{type}-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Open-thread snapshot | `docs/audits/open-threads-YYYYMMDD-HHMM.md` |
-| Implementation guide | `docs/impl-guides/{name}-impl-guide-YYYYMMDD-HHMM.md` |
-| Implementation report | `docs/impl-guides/{name}-impl-report-YYYYMMDD-HHMM.md` |
-| Verification report | `docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md` |
+| Implementation guide | `docs/impl-guides/{scope-stem}-impl-guide-YYYYMMDD-HHMM.md` |
+| Implementation report | `docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md` |
+| Verification report | `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md` |
 
 Every repeatable producer carries a minute stamp. A retry, a partial reimplementation, or a
 re-verification writes a **new** file whose `## Handoff` `Source:` names the exact predecessor path;

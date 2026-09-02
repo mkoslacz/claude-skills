@@ -294,7 +294,7 @@ Classify major/minor/patch and ask approval. If approved, update manifest/displa
 
 ### Implementation report
 
-Save as `docs/impl-guides/{guide-name}-impl-report-YYYYMMDD-HHMM.md`. The minute stamp is the
+Save as `docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md`. The minute stamp is the
 attempt's identity — a retry, a partial reimplementation, or a second pass over the same guide writes
 a **new** file and never edits or overwrites a committed one. `Source:` names the exact guide path
 plus the previous attempt's exact path (the exact previous verification-chain head), or `none` on an initial/full attempt. Two runs inside
@@ -462,7 +462,7 @@ Implementation complete: X/Y cards done
   Architectural changes: N shared mechanisms introduced
   Warnings: N patterns to watch
   Tests: N passing (+M new)
-  Report: docs/impl-guides/{name}-impl-report-YYYYMMDD-HHMM.md
+  Report: docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md
   Next: fresh, gate-aware /impl-verify handoff recorded in the report
 ```
 

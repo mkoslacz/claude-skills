@@ -41,6 +41,7 @@ from tests.contract_support import (
 )
 from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
+from tests.test_review_cycle_phase_contract import CONTRACT as PHASE_CONTRACT
 from tests.test_skill_behaviour import (
     findings_emitters,
     invocation_text,
@@ -489,7 +490,7 @@ TEMPLATE_SUBSTITUTIONS = {
     # sit in, so the placeholder must resolve to the same path `materialize`
     # writes them to; otherwise every row reads as an effect claimed for another
     # report's finding.
-    "docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md": (
+    "docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md": (
         "docs/impl-guides/verify-report.md"
     ),
     "docs/impl-guides/{guide}.md": FIXTURE_GUIDE_PATH,
@@ -3056,6 +3057,29 @@ def over_ceiling_components(records: list[str], exempt: set[str]) -> list[str]:
     return breaches
 
 
+# A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`
+# (`references/review-lifecycle.md`, `## Artifact names`). Any other `{...}` placeholder
+# in the stem position is the predecessor's whole name coming back.
+CHAINED_STEM = re.compile(
+    r"\{(?!scope-stem\})[^{}]*\}-(?:impl-guide|impl-report|verify-report)-"
+)
+# Literal names built the new way. No filesystem, no discovery: these are the exact
+# strings the marker, stamp and role-shape readers are handed elsewhere in the toolkit.
+STEM_MINTED_REPORTS = {
+    "-verify-report-": (
+        "docs/impl-guides/plumbrule-naming-verify-report-20260902-1130.md"
+    ),
+    "-impl-report-": "docs/impl-guides/plumbrule-naming-impl-report-20260902-1130.md",
+}
+STEM_MINTED_GUIDE = "docs/impl-guides/plumbrule-naming-impl-guide-20260902-1130.md"
+UNMARKED_NAME = "docs/impl-guides/plumbrule-naming-20260902-1130.md"
+# `tests/test_report_content_contract.py`'s `REPORT_ROLE_NAME` and
+# `tests/test_runtime_execution_contract.py`'s `GUIDE_BASENAME`, restated here as the
+# shapes a stem-minted name must keep matching so both subject sets stay the same.
+REPORT_ROLE_SHAPE = re.compile(r"-(?:impl-report|verify-report)-\d{8}-\d{4}\.md$")
+GUIDE_ROLE_SHAPE = re.compile(r"-impl-guide-(\d{8})-(\d{4})\.md$")
+
+
 class RepeatableArtifactTests(unittest.TestCase):
     """A second run of any repeatable role must not collide with the first."""
 
@@ -3150,6 +3174,79 @@ class RepeatableArtifactTests(unittest.TestCase):
                         f"{relative} names the fixed output path {name!r}; "
                         "repeatable artifacts are minute-stamped",
                     )
+
+    def chained_stem_violations(self, text: str, relative: str) -> list[str]:
+        """Every line minting a lifecycle name from its predecessor's whole name.
+
+        The sweep is over the **shape** — any `{...}` placeholder other than
+        `{scope-stem}` sitting immediately before a role marker — not over the four
+        literals the finding's own reader knew. A literal sweep passes the moment the
+        chain returns under a fifth spelling, which is the narrow-guard failure this
+        repository keeps re-measuring.
+        """
+        return [
+            f"{relative}:{number}: {line.strip()}"
+            for number, line in enumerate(text.splitlines(), 1)
+            if CHAINED_STEM.search(line)
+        ]
+
+    def test_no_active_instruction_mints_a_name_from_its_predecessor(self) -> None:
+        paths = self.tracked_instruction_markdown()
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        violations: list[str] = []
+        for path in paths:
+            violations += self.chained_stem_violations(
+                path.read_text(encoding="utf-8"), path.relative_to(ROOT).as_posix()
+            )
+        self.assertEqual(
+            violations,
+            [],
+            "a lifecycle artifact name is minted from its predecessor's whole name, "
+            "so every round pays bytes toward NAME_MAX to encode a lineage no reader "
+            "parses:\n" + "\n".join(violations) + "\n\nMint from `{scope-stem}` "
+            "instead — `references/review-lifecycle.md`, `## Artifact names`. Lineage "
+            "is carried by `**Source:**` and `## Handoff` `Source:`.",
+        )
+
+    def test_the_chained_stem_sweep_is_measuring_something(self) -> None:
+        # Non-vacuity: a broken enumeration or a predicate that matched nothing would
+        # pass the sweep above in silence. The synthetic line is the exact shape the
+        # sweep exists to catch, and `{scope-stem}` in the same position must not fire.
+        chained = (
+            "Save as `docs/impl-guides/{guide-name}-verify-report-20260101-0000.md`."
+        )
+        self.assertEqual(
+            self.chained_stem_violations(chained, "synthetic.md"),
+            [f"synthetic.md:1: {chained}"],
+        )
+        minted = chained.replace("{guide-name}", "{scope-stem}")
+        self.assertEqual(self.chained_stem_violations(minted, "synthetic.md"), [])
+
+    def test_a_stem_minted_name_still_carries_its_role_marker(self) -> None:
+        """A dropped marker would make every marker gate go quiet, not red."""
+        for marker, path in STEM_MINTED_REPORTS.items():
+            with self.subTest(marker=marker):
+                self.assertEqual(
+                    PHASE_CONTRACT._exact_markdown_path(
+                        path, kind="stem-minted report", marker=marker
+                    ),
+                    path,
+                )
+                with self.assertRaises(PHASE_CONTRACT.EvidenceViolation):
+                    PHASE_CONTRACT._exact_markdown_path(
+                        UNMARKED_NAME, kind="stem-minted report", marker=marker
+                    )
+
+    def test_a_stem_minted_name_still_carries_its_minute_stamp(self) -> None:
+        for path in (*STEM_MINTED_REPORTS.values(), STEM_MINTED_GUIDE):
+            with self.subTest(path=path):
+                stamp = GUARD.REPORT_STAMP.search(Path(path).name)
+                self.assertIsNotNone(stamp)
+                assert stamp is not None
+                self.assertEqual(stamp.groups(), ("2026", "09", "02"))
+        for path in STEM_MINTED_REPORTS.values():
+            self.assertRegex(path, REPORT_ROLE_SHAPE)
+        self.assertRegex(STEM_MINTED_GUIDE, GUIDE_ROLE_SHAPE)
 
     def tracked_path_records(self) -> list[str]:
         """Every tracked path, not just the Markdown ones — see `tracked_records`."""

@@ -25,6 +25,24 @@ exclusion: carry-forward is reviewer procedure until a dropped row triggers guar
 `## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
 and an unmet effect opens a new finding rather than mutating an earlier outcome.
 
+## Artifact names
+
+A lifecycle artifact's basename is `{scope-stem}-{role}-YYYYMMDD-HHMM.md`. `{role}` is `impl-guide`,
+`impl-report` or `verify-report`; `{scope-stem}` is the source artifact's basename with **every**
+trailing `-{role}-YYYYMMDD-HHMM` group removed. The stem is therefore invariant across a lineage,
+and a name stays bounded by `len(stem) + 28` however many rounds that lineage takes. A stem built
+from the predecessor's whole name instead grows 25 to 28 bytes per round toward the filesystem's
+255-byte ceiling, which two lineages here have already reached.
+
+Nothing reads ancestry out of a name: a path yields a role marker and a minute stamp, never a
+lineage. Lineage is carried by `**Source:**` and `## Handoff` `Source:`, which is what the checker
+parses, and those fields have no length limit. Committed names are never renamed; this rule is
+forward-only and leaves every already-committed name exactly as it is.
+
+Two artifacts of the same role and the same stem written in the same minute therefore produce the
+same basename, where a chained stem sometimes differentiated them. The immutability guard refuses
+the second rather than overwriting it; write the next minute.
+
 ## Canonical rows
 
 Every actionable source item occurs exactly once in one `## Findings` table. First cell is a

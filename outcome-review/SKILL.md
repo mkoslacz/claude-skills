@@ -65,7 +65,7 @@ Two explicit paths, both required as arguments:
 1. **Source report** — the report whose findings closed, e.g. `docs/audits/code-review-report-v10.md`
    or `docs/audits/operator-findings-20260803-1424.md`.
 2. **Closing report** — the independent verification report that closed them, e.g.
-   `docs/impl-guides/{guide}-verify-report-YYYYMMDD-HHMM.md`.
+   `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md`.
 
 Prefer explicit paths. Automatic selection considers only unambiguous complete five-field artifacts
 and never file time. If either path is ambiguous, ask — a wrong pairing measures the wrong findings
