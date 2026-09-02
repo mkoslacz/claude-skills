@@ -386,6 +386,26 @@ with `split_optimization_observer_output` for the guard and
 `split_executed_gate_observer_output` for the dispatcher before comparing semantic output; both
 retain every other byte and refuse a duplicate, lookalike, or malformed tagged line.
 
+#### A card can redden the reader that gates its own round
+
+The `markdown-*` IDs in `tools/lifecycle_gate_dispatch.py`'s `GATE_COMMANDS` resolve to seven
+tracked modules under `tests/`, so a gate reader is also an ordinary editable test module that a
+card may change.
+Reddening a gate reader blocks every staged role `references/finding_guard.py`'s `_ROLE_GATES` runs
+it for. Measured: a corpus sweep reddened `markdown-runtime-reader`, and `guide-goal-plan`,
+`implementation`, `verification` and `documentation` all became uncommittable — including the round
+whose guide would have carried the repair.
+
+The route out is a park, not a closure. Remove **only** the reddening assertion by direct commit,
+cite the `IV-nn`/`OP-nn` ref in the message, leave a comment where the assertion was saying why it
+is absent, and plan its restoration as its own card in the next guide. A park emits no decision row,
+is not `landed`, and leaves the finding open. Never weaken or bypass the gate itself, and never edit
+a committed artifact to escape it.
+
+Plan-time, the overlap is declared rather than discovered: a card whose `#### Scope` names one of
+those modules carries `**Gate reader:** <module paths>`, and
+`tests/test_gate_reader_scope_contract.py` reconciles that field against the scope.
+
 ### Deriving still-open work
 
 To derive all still-open work without writing state:
