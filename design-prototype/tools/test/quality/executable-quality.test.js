@@ -30,7 +30,11 @@ const {
   TERMINATION_GRACE_MS,
   run: runNodeTests,
 } = require('../../quality/run-node-tests.js');
-const { pinnedBrowserEnvironment } = require('../../quality/browser-executable.js');
+const {
+  BROWSER_PROBE_TIMEOUT_MS,
+  pinnedBrowserEnvironment,
+  probeBrowserExecutable,
+} = require('../../quality/browser-executable.js');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
@@ -1022,6 +1026,160 @@ test('the gate resolves the pinned browser from CHROME_PATH without overriding a
   );
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /CHROME_PATH=\/gone\/chrome does not exist/);
+});
+
+// IMPL-1 (…-impl-guide-20260901-2232.md#IV-01). The four browser-backed tests in
+// test/comments/panel-controls.test.js used to decide their skip from fs.existsSync, so an
+// installed-but-undriveable Chrome never reached a skip guard and each test burned its full
+// 300,000 ms bound. These exercise the replacement through its injection seam; that THIS host's
+// Chrome is or is not driveable is a property of the machine and is deliberately not asserted here.
+function hangingBrowser(pid) {
+  return { close: () => new Promise(() => {}), process: () => ({ pid }) };
+}
+
+test('the browser preflight returns the candidate path once a launch and its close both complete', async () => {
+  const launches = [];
+  const kills = [];
+  const overrides = {
+    bound: 40,
+    executablePath: '/pinned/chrome',
+    launch: options => {
+      launches.push(options);
+      return Promise.resolve({ close: () => Promise.resolve(), process: () => ({ pid: 111111 }) });
+    },
+    memo: new Map(),
+    processKill: (pid, signal) => kills.push([pid, signal]),
+  };
+  const verdict = await probeBrowserExecutable(overrides);
+  assert.deepEqual(verdict, { executablePath: '/pinned/chrome', skipDetail: '' }, 'a driveable browser is usable');
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    assert.deepEqual(await probeBrowserExecutable(overrides), verdict, 'the memo answers every later caller');
+  }
+  assert.equal(launches.length, 1, 'four callers in one module run must cost exactly one launch attempt');
+  assert.deepEqual(launches[0], {
+    args: ['--no-sandbox'],
+    executablePath: '/pinned/chrome',
+    headless: true,
+    timeout: 40,
+  });
+  assert.deepEqual(kills, [], 'a completed probe signals nothing');
+});
+
+test('the browser preflight attempts no launch at all when the host has no candidate path', async () => {
+  const launches = [];
+  assert.deepEqual(
+    await probeBrowserExecutable({ executablePath: null, launch: options => launches.push(options), memo: new Map() }),
+    { executablePath: null, skipDetail: '' },
+    'no candidate adds nothing to the caller’s own "Chrome/Chromium is required …" wording'
+  );
+  assert.deepEqual(await probeBrowserExecutable(), { executablePath: null, skipDetail: '' }, 'and it needs no bag');
+  assert.deepEqual(launches, [], 'a host with no browser must never be launched');
+});
+
+test('a launch that never settles expires inside its own bound and names the cause', async () => {
+  const started = Date.now();
+  const verdict = await probeBrowserExecutable({
+    bound: 40,
+    executablePath: '/wedged/chrome',
+    launch: () => new Promise(() => {}),
+    memo: new Map(),
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(verdict.executablePath, null, 'a browser that never launches is not usable');
+  assert.match(
+    verdict.skipDetail,
+    /^ The 40 ms launch probe of \/wedged\/chrome completed no launch\/close cycle within 40 ms after \d+ ms\.$/
+  );
+  assert.ok(elapsed < 2000, `the probe took ${elapsed} ms, which is no small multiple of its own 40 ms bound`);
+});
+
+test('a browser that never returns from close is classified unlaunchable and killed by pid', async () => {
+  const kills = [];
+  let tick = 0;
+  const verdict = await probeBrowserExecutable({
+    bound: 40,
+    executablePath: '/hanging/chrome',
+    launch: () => Promise.resolve(hangingBrowser(515151)),
+    memo: new Map(),
+    now: () => (tick += 7),
+    processKill: (pid, signal) => kills.push([pid, signal]),
+  });
+  assert.equal(verdict.executablePath, null, 'a launch alone is not proof the browser can be driven');
+  assert.equal(
+    verdict.skipDetail,
+    ' The 40 ms launch probe of /hanging/chrome completed no launch/close cycle within 40 ms after 7 ms;' +
+      ' its browser process was killed.'
+  );
+  assert.deepEqual(kills, [[515151, 'SIGKILL']], 'the abandoned OS process is reaped, not just its handle');
+});
+
+test('an expired probe never claims a kill it did not deliver', async () => {
+  const kills = [];
+  const detached = await probeBrowserExecutable({
+    bound: 40,
+    executablePath: '/detached/chrome',
+    launch: () => Promise.resolve({ close: () => new Promise(() => {}), process: () => null }),
+    memo: new Map(),
+    processKill: (pid, signal) => kills.push([pid, signal]),
+  });
+  assert.match(detached.skipDetail, / after \d+ ms\.$/, 'a handle with no process ends the sentence with no claim');
+  assert.deepEqual(kills, [], 'there is no pid to signal');
+  const gone = await probeBrowserExecutable({
+    bound: 40,
+    executablePath: '/gone/chrome',
+    launch: () => Promise.resolve(hangingBrowser(626262)),
+    memo: new Map(),
+    processKill: () => {
+      throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+    },
+  });
+  assert.match(gone.skipDetail, / after \d+ ms\.$/, 'a browser already gone is not reported as killed');
+});
+
+test('the preflight default is the real puppeteer-core launch, loaded lazily at probe time', async () => {
+  const verdict = await probeBrowserExecutable({ executablePath: '/definitely/not/a/browser', memo: new Map() });
+  assert.equal(verdict.executablePath, null);
+  assert.match(
+    verdict.skipDetail,
+    new RegExp(
+      `^ The ${BROWSER_PROBE_TIMEOUT_MS} ms launch probe of /definitely/not/a/browser failed to launch or close: `
+    ),
+    'the unmocked default must reach puppeteer-core and report its refusal'
+  );
+  const loaded = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      "require('./quality/browser-executable.js');" +
+        "console.log(Object.keys(require.cache).some(id => id.includes('puppeteer-core')))",
+    ],
+    { cwd: TOOLS_ROOT, encoding: 'utf8' }
+  );
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.equal(
+    loaded.stdout.trim(),
+    'false',
+    'every gate entry requires this module; none of them may pay a puppeteer-core load for it'
+  );
+});
+
+test('the preflight bound is its own named constant, no tighter than the launch floor it contains', () => {
+  const source = fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'browser-executable.js'), 'utf8');
+  const declared = source.match(/^const BROWSER_PROBE_TIMEOUT_MS = ([\d_]+);$/m);
+  assert.ok(declared, 'the probe bound must be a named module-level constant');
+  assert.equal(Number(declared[1].replace(/_/g, '')), BROWSER_PROBE_TIMEOUT_MS);
+  const panelControls = fs.readFileSync(path.join(TOOLS_ROOT, 'test', 'comments', 'panel-controls.test.js'), 'utf8');
+  const launchFloor = panelControls.match(/const BROWSER_LAUNCH_TIMEOUT_MS = ([\d_]+);/);
+  assert.ok(launchFloor, 'panel-controls.test.js must still declare its own launch timeout');
+  assert.ok(
+    BROWSER_PROBE_TIMEOUT_MS >= Number(launchFloor[1].replace(/_/g, '')),
+    `${BROWSER_PROBE_TIMEOUT_MS} ms is tighter than the launch alone is allowed to take`
+  );
+  assert.doesNotMatch(
+    source,
+    /BROWSER_PROBE_TIMEOUT_MS\s*=[^;]*BROWSER_TEST_TIMEOUT_MS/,
+    'a diagnostic ceiling for a whole test may never size this probe'
+  );
 });
 
 // The gate block CLAUDE.md publishes, selected exactly as tests/test_version_consistency.py selects

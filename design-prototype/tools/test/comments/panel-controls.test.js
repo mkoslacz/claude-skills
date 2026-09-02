@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const puppeteer = require('puppeteer-core');
+const { probeBrowserExecutable } = require('../../quality/browser-executable.js');
 
 const TEMPLATES = path.resolve(__dirname, '..', '..', '..', 'templates');
 const TOOLS_SOURCE = fs.readFileSync(path.join(TEMPLATES, 'proto-tools.js'), 'utf8');
@@ -407,10 +408,12 @@ test(
   'held stale initialization cannot acquire resources or return a live layer',
   { timeout: BROWSER_TEST_TIMEOUT_MS },
   async t => {
-    const executablePath = chromeExecutable();
-    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template lifecycle proof.');
+    const probe = await probeBrowserExecutable({ executablePath: chromeExecutable() });
+    if (!probe.executablePath) {
+      return t.skip(`Chrome/Chromium is required for the real-template lifecycle proof.${probe.skipDetail}`);
+    }
     const browser = await puppeteer.launch({
-      executablePath,
+      executablePath: probe.executablePath,
       headless: true,
       args: ['--no-sandbox'],
       timeout: BROWSER_LAUNCH_TIMEOUT_MS,
@@ -434,10 +437,12 @@ test(
   'real templates keep all screen controls in one panel and clear mobile overlay geometry',
   { timeout: BROWSER_TEST_TIMEOUT_MS },
   async t => {
-    const executablePath = chromeExecutable();
-    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template geometry proof.');
+    const probe = await probeBrowserExecutable({ executablePath: chromeExecutable() });
+    if (!probe.executablePath) {
+      return t.skip(`Chrome/Chromium is required for the real-template geometry proof.${probe.skipDetail}`);
+    }
     const browser = await puppeteer.launch({
-      executablePath,
+      executablePath: probe.executablePath,
       headless: true,
       args: ['--no-sandbox'],
       timeout: BROWSER_LAUNCH_TIMEOUT_MS,
@@ -731,10 +736,12 @@ test(
   '390x320 uses a bounded scrollable popover without masking panel controls',
   { timeout: BROWSER_TEST_TIMEOUT_MS },
   async t => {
-    const executablePath = chromeExecutable();
-    if (!executablePath) return t.skip('Chrome/Chromium is required for the short-mobile geometry proof.');
+    const probe = await probeBrowserExecutable({ executablePath: chromeExecutable() });
+    if (!probe.executablePath) {
+      return t.skip(`Chrome/Chromium is required for the short-mobile geometry proof.${probe.skipDetail}`);
+    }
     const browser = await puppeteer.launch({
-      executablePath,
+      executablePath: probe.executablePath,
       headless: true,
       args: ['--no-sandbox'],
       timeout: BROWSER_LAUNCH_TIMEOUT_MS,
@@ -774,10 +781,12 @@ test(
   'export, missing configuration, overview, and pre-panel init create no fallback comment chrome',
   { timeout: BROWSER_TEST_TIMEOUT_MS },
   async t => {
-    const executablePath = chromeExecutable();
-    if (!executablePath) return t.skip('Chrome/Chromium is required for the real-template integration proof.');
+    const probe = await probeBrowserExecutable({ executablePath: chromeExecutable() });
+    if (!probe.executablePath) {
+      return t.skip(`Chrome/Chromium is required for the real-template integration proof.${probe.skipDetail}`);
+    }
     const browser = await puppeteer.launch({
-      executablePath,
+      executablePath: probe.executablePath,
       headless: true,
       args: ['--no-sandbox'],
       timeout: BROWSER_LAUNCH_TIMEOUT_MS,

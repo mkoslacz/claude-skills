@@ -113,6 +113,37 @@ test('every browser-backed panel-controls test declares a test-level timeout, an
   }
 });
 
+// IMPL-1 (…-impl-guide-20260901-2232.md#IV-01): the companion to the invariant above. That one
+// pins WHAT bounds a browser-backed test; this one pins what decides whether it runs at all. A
+// guard that reads `fs.existsSync` lets an installed-but-undriveable Chrome past and each of these
+// tests then burns its whole 300,000 ms ceiling, which is the failure the preflight exists to
+// prevent — so the source, not a comment, has to carry the decision.
+test('every browser-backed panel-controls test decides its skip from an attempted launch, not a path', () => {
+  const source = panelControlsSource();
+  assert.match(
+    source,
+    /require\('\.\.\/\.\.\/quality\/browser-executable\.js'\)/,
+    'the shared preflight is what owns "can this browser actually be driven"'
+  );
+  const browserBacked = testBlocks(source).filter(isBrowserBacked);
+  assert.ok(browserBacked.length > 0, 'at least one browser-backed test must exist for this invariant to bite');
+  for (const block of browserBacked) {
+    const name = JSON.stringify(testName(block));
+    assert.match(
+      block,
+      /await probeBrowserExecutable\(\{ executablePath: chromeExecutable\(\) \}\)/,
+      `${name}: the existence walk survives only as the preflight's candidate input`
+    );
+    assert.match(block, /if \(!probe\.executablePath\)/, `${name}: the skip decision is the preflight's verdict`);
+    assert.match(block, /\$\{probe\.skipDetail\}`\)/, `${name}: the skip reason must name the probe's own cause`);
+    assert.doesNotMatch(
+      block,
+      /if \(!executablePath\) return t\.skip/,
+      `${name}: no path-existence guard may decide this test again`
+    );
+  }
+});
+
 test('the shared browser-test timeout is a named constant no tighter than the 300000 ms diagnostic floor', () => {
   const source = panelControlsSource();
   const match = source.match(/const\s+BROWSER_TEST_TIMEOUT_MS\s*=\s*([\d_]+)\s*;/);
