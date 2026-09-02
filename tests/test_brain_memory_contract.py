@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -646,6 +647,230 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
             )
             self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
             self.assertEqual(list(dry_home.rglob("*")), [])
+
+
+class RoutingRow(NamedTuple):
+    owner_profile: bool
+    sections: list[str]
+
+
+class AgreementRead(NamedTuple):
+    mode: str
+    body: str
+    read: list[str]
+    skipped: list[str]
+
+
+class StartupRoutingContractTests(unittest.TestCase):
+    """The task-selective startup read, executed rather than merely asserted.
+
+    Nothing in this repository reads the operator's vault, so the contract these
+    tests defend lives in two documents: the startup routing table in
+    `brain-memory/SKILL.md` and the bounded read in `references/memory-schema.md`.
+    `read_agreement` below is not a hard-coded copy of that policy — it parses the
+    table, the bound and the over-bound directive out of those two documents and
+    applies them to a synthetic vault built in a throwaway directory. Reverting
+    the schema to a headings-only over-bound read therefore reddens the section
+    tests, not only the wording test.
+    """
+
+    SECTION_KEYS = ("universal", "code", "ui", "vault", "communication", "openclaw")
+
+    @staticmethod
+    def skill_text() -> str:
+        return (ROOT / "brain-memory" / "SKILL.md").read_text(encoding="utf-8")
+
+    @staticmethod
+    def schema_text() -> str:
+        return (ROOT / "references" / "memory-schema.md").read_text(encoding="utf-8")
+
+    def routing_table(self) -> dict[str, RoutingRow]:
+        """Parse the startup routing table out of `brain-memory/SKILL.md`."""
+        rows: dict[str, RoutingRow] = {}
+        inside = False
+        for line in self.skill_text().splitlines():
+            if line.startswith("### "):
+                inside = line.strip() == "### Startup routing table"
+                continue
+            if not inside or not line.startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) != 3:
+                continue
+            task_class = cells[0].strip("`")
+            if task_class == "Task class" or set(cells[0]) <= set("-: "):
+                continue
+            rows[task_class] = RoutingRow(
+                owner_profile=cells[1].lower() == "yes",
+                sections=[
+                    part.strip().strip("`")
+                    for part in cells[2].split(",")
+                    if part.strip()
+                ],
+            )
+        return rows
+
+    def bound(self) -> int:
+        match = re.search(r"up to ([\d,]+) B", self.schema_text())
+        self.assertIsNotNone(match, "the schema no longer states the bound")
+        assert match is not None
+        return int(match.group(1).replace(",", ""))
+
+    def headroom(self) -> int:
+        match = re.search(r"Minimum headroom: ([\d,]+) B", self.schema_text())
+        self.assertIsNotNone(match, "the schema no longer states the headroom rule")
+        assert match is not None
+        return int(match.group(1).replace(",", ""))
+
+    def over_bound_directive(self) -> str:
+        for paragraph in self.schema_text().split("\n\n"):
+            if "Over the bound," in paragraph:
+                return paragraph
+        return ""
+
+    def schema_selects_sections(self) -> bool:
+        directive = self.over_bound_directive()
+        return "read the sections" in directive and "universal section" in directive
+
+    @staticmethod
+    def split_sections(text: str) -> tuple[str, list[tuple[str, str]]]:
+        preamble: list[str] = []
+        sections: list[tuple[str, list[str]]] = []
+        for line in text.splitlines():
+            if line.startswith("## "):
+                sections.append((line, []))
+            elif sections:
+                sections[-1][1].append(line)
+            else:
+                preamble.append(line)
+        return "\n".join(preamble), [
+            (heading, "\n".join(body)) for heading, body in sections
+        ]
+
+    def read_agreement(self, vault: Path, task_class: str) -> AgreementRead:
+        """Apply the two documents' startup read to a synthetic vault."""
+        raw = (vault / "AI" / "Working-Agreement.md").read_text(encoding="utf-8")
+        if len(raw.encode("utf-8")) <= self.bound():
+            return AgreementRead("full", raw, ["<whole file>"], [])
+        preamble, sections = self.split_sections(raw)
+        if not self.schema_selects_sections():
+            return AgreementRead(
+                "headings-only",
+                "\n".join(heading for heading, _ in sections),
+                [],
+                [heading for heading, _ in sections],
+            )
+        row = self.routing_table().get(task_class)
+        keywords = row.sections if row is not None else ["universal"]
+        body = [preamble]
+        read: list[str] = []
+        skipped: list[str] = []
+        for heading, section_body in sections:
+            if any(keyword in heading.lower() for keyword in keywords):
+                read.append(heading)
+                body.append(heading)
+                body.append(section_body)
+            else:
+                skipped.append(heading)
+        return AgreementRead("section-aware", "\n".join(body), read, skipped)
+
+    def build_vault(self, directory: str, agreement_bytes: int) -> Path:
+        """Write a synthetic vault whose agreement has the requested size."""
+        vault = Path(directory) / "brain"
+        (vault / "AI").mkdir(parents=True)
+        parts = ["Preamble: the rules that apply to every session.\n"]
+        parts.extend(
+            f"## {key.capitalize()} rules\n\nBODY-{key.upper()}\n"
+            for key in self.SECTION_KEYS
+        )
+        text = "\n".join(parts)
+        padding = agreement_bytes - len(text.encode("utf-8"))
+        if padding > 0:
+            text += "\n" + ("p" * (padding - 1))
+        (vault / "AI" / "Working-Agreement.md").write_text(text, encoding="utf-8")
+        self.assertGreaterEqual(len(text.encode("utf-8")), agreement_bytes)
+        return vault
+
+    def test_over_bound_agreement_yields_the_selected_sections_not_headings_only(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.build_vault(directory, 45_000)
+            result = self.read_agreement(vault, "code")
+        self.assertEqual(result.mode, "section-aware")
+        self.assertIn("BODY-UNIVERSAL", result.body)
+        self.assertIn("BODY-CODE", result.body)
+        self.assertNotIn("BODY-UI", result.body)
+        self.assertNotIn("BODY-COMMUNICATION", result.body)
+
+    def test_over_bound_read_names_every_skipped_section(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.build_vault(directory, 45_000)
+            result = self.read_agreement(vault, "code")
+        self.assertEqual(result.read, ["## Universal rules", "## Code rules"])
+        self.assertEqual(
+            set(result.skipped),
+            {
+                "## Ui rules",
+                "## Vault rules",
+                "## Communication rules",
+                "## Openclaw rules",
+            },
+        )
+
+    def test_under_bound_agreement_is_read_whole_on_every_task_class(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.build_vault(directory, 10_000)
+            for task_class in [*self.routing_table(), "handover"]:
+                with self.subTest(task_class=task_class):
+                    result = self.read_agreement(vault, task_class)
+                    self.assertEqual(result.mode, "full")
+                    for key in self.SECTION_KEYS:
+                        self.assertIn(f"BODY-{key.upper()}", result.body)
+
+    def test_over_bound_read_of_an_unmatched_task_class_keeps_the_universal_section(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            vault = self.build_vault(directory, 45_000)
+            result = self.read_agreement(vault, "no-such-task-class")
+        self.assertEqual(result.mode, "section-aware")
+        self.assertEqual(result.read, ["## Universal rules"])
+        self.assertIn("BODY-UNIVERSAL", result.body)
+        self.assertTrue(result.skipped, "a selective read must name what it skipped")
+
+    def test_the_schema_no_longer_makes_headings_only_the_over_bound_read(self) -> None:
+        directive = self.over_bound_directive()
+        self.assertTrue(directive, "the schema states no over-bound behaviour")
+        self.assertTrue(self.schema_selects_sections(), directive)
+        self.assertIn("skipped", directive)
+        self.assertNotIn("headings only", self.schema_text())
+
+    def test_the_schema_states_one_bound_and_the_minimum_headroom_rule(self) -> None:
+        self.assertEqual(self.bound(), 40_000)
+        self.assertEqual(self.schema_text().count("40,000"), 1)
+        self.assertEqual(self.headroom(), 8_192)
+        headroom_paragraph = next(
+            paragraph
+            for paragraph in self.schema_text().split("\n\n")
+            if "Minimum headroom:" in paragraph
+        )
+        self.assertIn("report it by name", headroom_paragraph)
+
+    def test_the_routing_table_makes_the_owner_profile_conditional(self) -> None:
+        table = self.routing_table()
+        self.assertTrue(table, "the startup routing table is missing")
+        self.assertEqual(
+            {name for name, row in table.items() if row.owner_profile},
+            {"people", "company", "communication"},
+        )
+        for name, row in table.items():
+            with self.subTest(task_class=name):
+                self.assertEqual(row.sections[0], "universal")
+        self.assertNotIn(
+            "**Core** — `AI/Working-Agreement.md` and `AI/Owner-Profile.md`. Always",
+            self.skill_text(),
+        )
 
 
 if __name__ == "__main__":

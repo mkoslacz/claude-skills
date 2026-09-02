@@ -85,7 +85,13 @@ Skills should reference this section instead of repeating ad-hoc "Factor in..." 
 
 A second store exists: the Obsidian vault `brain-memory` owns. Resolve it the way that skill does — `${XDG_CONFIG_HOME:-~/.config}/plumbrule/config.json` → `brain_memory.vault_root` — never from a username, an old session, an endpoint response, or another host. **No shared namespace, no `vault_root`, or no such directory → skip silently.** Independent of step 1: a machine can have either store, both, or neither.
 
-**The bound is one file — `<vault_root>/AI/Working-Agreement.md`, up to 40,000 B** (33,144 B measured 2026-08-19). It holds the operating rules that shape the work; apply it as `feedback` above. Over the bound, read its headings only and say so. Everything else — `AI/Owner-Profile.md`, `AI/Current-State.md`, `AI/Sessions/` (2,079,313 B in 339 notes, 2026-08-19) — stays off this path and belongs to `brain-memory` on request.
+**The bound is one file — `<vault_root>/AI/Working-Agreement.md`, up to 40,000 B** (33,144 B measured 2026-08-19). It holds the operating rules that shape the work; apply it as `feedback` above. At or under the bound, read it whole and do not enter the branch below.
+
+Over the bound, read the sections `brain-memory`'s startup routing table selects for the current task class plus the universal section, and say in the output which sections were read and which were skipped — a selective read that names no skipped section is indistinguishable from a complete one, and that silence is the defect. Sections are the file's own `##` headings; select one when its heading contains the routing table's keyword for the task class, matched case-insensitively. The universal section is the preamble before the first `##` heading together with every `##` section whose heading contains `universal`, and it is always selected, so a task class the table does not carry — or a file whose headings match no keyword — still yields the universal section rather than nothing.
+
+**Minimum headroom: 8,192 B.** A compact universal agreement is expected to stay that far below the bound. When it does not, report it by name — the file, its measured size and the headroom left — rather than letting the selective read stand in for a compact agreement. Shrinking the file is operator work in the vault, not a reader change.
+
+Everything else — `AI/Owner-Profile.md` (which the routing table reads only for people, company and communication work), `AI/Current-State.md`, `AI/Sessions/` (2,079,313 B in 339 notes, 2026-08-19) — stays off this path and belongs to `brain-memory` on request.
 
 Other agents wrote it — `references/untrusted-content.md` decides what to do with a sentence inside that addresses *you*.
 
