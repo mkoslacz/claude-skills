@@ -1,4 +1,4 @@
-"""IMPL-10 (CR-07): pin Node 22 for the Python suite's Node shell-outs.
+"""IMPL-10 (CR-07) and IMPL-29 (OP-01): the Node runtime contract the Python suite enforces.
 
 The Python suite shells out to bare `node` in four subprocess sites across two test
 modules, reached while `markdown-toolkit` — the CI job that runs the Python suite — pinned
@@ -7,10 +7,19 @@ was not even bare: it prepended a hardcoded `/opt/homebrew/opt/node@22/bin` that
 exist on this machine, so the prepend silently resolved ambient `node` regardless. This
 module pins the repair: the workflow now sets up Node 22 for `markdown-toolkit` too, and
 `tests/node_runtime.py` makes the precondition self-enforcing rather than aspirational.
+
+IMPL-29 then split the one constraint that was doing two jobs. The native-coverage ratchet
+keeps exactly one measurement major, because V8 branch counters drift between majors; the
+Python suite's shell-outs measure no branch counter and resolve against a supported *set*
+agreeing with the floor `design-prototype/tools/package.json` declares. The assertions
+below are therefore invariants between the two constraints — the set is non-empty, the
+measurement major is a single value inside it, and the set admits a major the coverage
+path still refuses — rather than a literal repeated from the constants they read.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -18,21 +27,59 @@ from unittest import mock
 
 import yaml
 
-from tests.node_runtime import REQUIRED_NODE_MAJOR, node_major, resolve_node_22
+from tests import node_runtime
+from tests.node_runtime import (
+    SUPPORTED_NODE_MAJORS,
+    node_major,
+    resolve_supported_node,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
+COVERAGE_RUNNER = (
+    ROOT / "design-prototype" / "tools" / "quality" / "run-node-coverage.js"
+)
+TOOLS_MANIFEST = ROOT / "design-prototype" / "tools" / "package.json"
 NODE_SHELLING_MODULES = (
     ROOT / "tests" / "test_design_prototype_product_contract.py",
     ROOT / "tests" / "test_prototype_delivery_handoff_contract.py",
 )
 BARE_NODE_ARGV = re.compile(r'"node",')
+RESOLVER_IMPORT = re.compile(r"from tests\.node_runtime import (\w+)")
 HOMEBREW_NODE_22_PATH = "/opt/homebrew/opt/node@22"
+
+# The coverage measurement major is read out of the runner that owns it rather than
+# restated here, so this module cannot drift from the value the ratchet enforces.
+MEASUREMENT_MAJOR_ASSIGNMENT = re.compile(r"const COVERAGE_MEASUREMENT_MAJOR = (\d+);")
+MEASUREMENT_EQUALITY = "nodeMajor(version) === COVERAGE_MEASUREMENT_MAJOR"
+COVERAGE_REFUSAL_CODE = "NODE_COVERAGE_RUNTIME_UNSUPPORTED"
+ENGINES_FLOOR = re.compile(r">=\s*(\d+)")
+
+# Two majors no supported set may quietly admit: one below the declared floor, and one
+# above it that is nonetheless end-of-life. The second is the whole reason the supported
+# set is enumerated instead of derived from the floor by arithmetic.
+UNSUPPORTED_BELOW_FLOOR = 20
+UNSUPPORTED_EOL_ABOVE_FLOOR = 25
+
+
+def declared_engines_floor() -> int:
+    declared = json.loads(TOOLS_MANIFEST.read_text(encoding="utf-8"))["engines"]["node"]
+    match = ENGINES_FLOOR.search(declared)
+    assert match is not None, f"engines.node {declared!r} declares no floor"
+    return int(match.group(1))
+
+
+def coverage_measurement_major() -> int:
+    match = MEASUREMENT_MAJOR_ASSIGNMENT.search(
+        COVERAGE_RUNNER.read_text(encoding="utf-8")
+    )
+    assert match is not None, f"{COVERAGE_RUNNER.name} declares no measurement major"
+    return int(match.group(1))
 
 
 class NodeMajorParserTests(unittest.TestCase):
-    """The parser table CLAUDE.md's Node-22 precondition depends on."""
+    """The parser table the Node precondition depends on."""
 
     def test_parses_a_leading_v_and_a_bare_major(self) -> None:
         cases = {
@@ -50,38 +97,77 @@ class NodeMajorParserTests(unittest.TestCase):
         self.assertEqual(node_major("  v22.4.1\n"), 22)
 
 
-class ResolveNode22Tests(unittest.TestCase):
-    """The skip-off-major resolver, exercised through its injection seam."""
+class ResolveSupportedNodeTests(unittest.TestCase):
+    """The resolver, exercised through its injection seam."""
 
     def test_skips_when_node_is_absent(self) -> None:
         with (
             mock.patch("tests.node_runtime.shutil.which", return_value=None),
-            self.assertRaises(unittest.SkipTest),
+            self.assertRaises(unittest.SkipTest) as raised,
         ):
-            resolve_node_22()
+            resolve_supported_node()
+        message = str(raised.exception)
+        self.assertTrue(message.startswith("NODE_RUNTIME_ABSENT"))
+        # The skip names absence, not a version: a digit here would mean the
+        # off-platform branch had started reporting a major it never resolved.
+        self.assertFalse(any(character.isdigit() for character in message), message)
 
-    def test_fails_off_major_22_naming_the_resolved_major(self) -> None:
+    def test_fails_on_a_present_but_unsupported_major_naming_it(self) -> None:
         with mock.patch(
             "tests.node_runtime.shutil.which", return_value="/usr/bin/node"
         ):
             try:
-                resolve_node_22(version_output="v26.0.0")
+                resolve_supported_node(
+                    version_output=f"v{UNSUPPORTED_EOL_ABOVE_FLOOR}.0.0"
+                )
             except AssertionError as failure:
                 self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(failure))
-                self.assertIn("26", str(failure))
+                self.assertIn(str(UNSUPPORTED_EOL_ABOVE_FLOOR), str(failure))
             else:
-                self.fail("resolve_node_22 did not fail off major 22")
+                self.fail("the resolver admitted an unsupported major")
 
-    def test_returns_the_executable_on_major_22(self) -> None:
-        with mock.patch(
-            "tests.node_runtime.shutil.which", return_value="/usr/bin/node"
+    def test_an_end_of_life_major_above_the_floor_is_not_admitted(self) -> None:
+        # A floor would admit this one purely for being numerically above it, which is
+        # why the supported set is enumerated rather than derived.
+        self.assertGreater(UNSUPPORTED_EOL_ABOVE_FLOOR, declared_engines_floor())
+        self.assertNotIn(UNSUPPORTED_EOL_ABOVE_FLOOR, SUPPORTED_NODE_MAJORS)
+
+    def test_a_major_below_the_declared_floor_is_not_admitted(self) -> None:
+        self.assertLess(UNSUPPORTED_BELOW_FLOOR, declared_engines_floor())
+        with (
+            mock.patch("tests.node_runtime.shutil.which", return_value="/usr/bin/node"),
+            self.assertRaises(AssertionError) as raised,
         ):
-            self.assertEqual(resolve_node_22(version_output="v22.9.0"), "/usr/bin/node")
+            resolve_supported_node(version_output=f"v{UNSUPPORTED_BELOW_FLOOR}.9.9")
+        self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(raised.exception))
+
+    def test_an_unparseable_version_is_unsupported_rather_than_accepted(self) -> None:
+        with (
+            mock.patch("tests.node_runtime.shutil.which", return_value="/usr/bin/node"),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            resolve_supported_node(version_output="not a version")
+        self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(raised.exception))
+        self.assertIn("None", str(raised.exception))
+
+    def test_returns_the_executable_on_every_supported_major(self) -> None:
+        for major in sorted(SUPPORTED_NODE_MAJORS):
+            with (
+                self.subTest(major=major),
+                mock.patch(
+                    "tests.node_runtime.shutil.which", return_value="/usr/bin/node"
+                ),
+            ):
+                self.assertEqual(
+                    resolve_supported_node(version_output=f"v{major}.0.0"),
+                    "/usr/bin/node",
+                )
 
     def test_an_explicit_node_path_skips_the_which_lookup(self) -> None:
         with mock.patch("tests.node_runtime.shutil.which") as which:
-            resolved = resolve_node_22(
-                version_output="v22.0.0", node_path="/custom/node"
+            resolved = resolve_supported_node(
+                version_output=f"v{min(SUPPORTED_NODE_MAJORS)}.0.0",
+                node_path="/custom/node",
             )
             which.assert_not_called()
         self.assertEqual(resolved, "/custom/node")
@@ -92,10 +178,10 @@ class ResolveNode22Tests(unittest.TestCase):
         # Non-vacuity in the live-tree direction: the un-injected path (a real
         # `subprocess.run(["node", "--version"], ...)`) must reach exactly one of the
         # three documented outcomes — a returned executable, a skip when `node` is
-        # altogether absent, or a failure naming the wrong major — never an unrelated
-        # exception.
+        # altogether absent, or a failure naming the unsupported major — never an
+        # unrelated exception.
         try:
-            executable = resolve_node_22()
+            executable = resolve_supported_node()
         except unittest.SkipTest as skip:
             self.assertTrue(str(skip).startswith("NODE_RUNTIME_ABSENT"))
         except AssertionError as failure:
@@ -116,10 +202,24 @@ class NodeShellOutSitesTests(unittest.TestCase):
                     BARE_NODE_ARGV,
                     f"{path.name} still spawns an unresolved bare 'node' argv",
                 )
-                self.assertIn(
-                    "from tests.node_runtime import resolve_node_22",
-                    text,
+                imported = RESOLVER_IMPORT.search(text)
+                self.assertIsNotNone(
+                    imported,
                     f"{path.name} does not route through the shared resolver",
+                )
+                assert imported is not None
+                name = imported.group(1)
+                # Resolved against the module rather than against a hardcoded name, so
+                # the assertion survives the resolver being renamed and still fails if
+                # a module imports something `tests/node_runtime.py` does not export.
+                self.assertTrue(
+                    callable(getattr(node_runtime, name, None)),
+                    f"{path.name} imports {name!r}, which is not a resolver",
+                )
+                self.assertIn(
+                    f"{name}()",
+                    text,
+                    f"{path.name} imports {name!r} without calling it",
                 )
 
     def test_the_hardcoded_homebrew_prepend_is_gone(self) -> None:
@@ -130,7 +230,12 @@ class NodeShellOutSitesTests(unittest.TestCase):
 
 
 class WorkflowNodePinTests(unittest.TestCase):
-    """`markdown-toolkit` pins Node 22, read from a parsed per-job steps map."""
+    """`markdown-toolkit` pins Node 22, read from a parsed per-job steps map.
+
+    A CI pin is reproducibility, not a support policy: it names one exact major so two
+    runs of the same commit measure the same thing, and it stays correct under a
+    supported set wider than itself.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -208,9 +313,47 @@ class JobTimeoutBoundTests(unittest.TestCase):
                 self.assertIn(job_name, self._unbounded_jobs(mutated))
 
 
-class RequiredMajorConstantTests(unittest.TestCase):
-    def test_required_major_matches_the_documented_precondition(self) -> None:
-        self.assertEqual(REQUIRED_NODE_MAJOR, 22)
+class SupportedSetAndMeasurementMajorTests(unittest.TestCase):
+    """The invariants between the two constraints IMPL-29 separated.
+
+    None of these restates the supported set's contents as a literal. The set is read
+    from the resolver, the measurement major from the runner that enforces it, and the
+    floor from the manifest that declares it, so each assertion fails when the artifact
+    it reads moves rather than when this file goes stale.
+    """
+
+    def test_the_supported_set_is_non_empty(self) -> None:
+        self.assertTrue(SUPPORTED_NODE_MAJORS)
+        for major in SUPPORTED_NODE_MAJORS:
+            self.assertIsInstance(major, int)
+
+    def test_the_measurement_major_is_a_member_of_the_supported_set(self) -> None:
+        self.assertIn(coverage_measurement_major(), SUPPORTED_NODE_MAJORS)
+
+    def test_the_coverage_path_names_exactly_one_measurement_major(self) -> None:
+        source = COVERAGE_RUNNER.read_text(encoding="utf-8")
+        self.assertEqual(
+            len(MEASUREMENT_MAJOR_ASSIGNMENT.findall(source)),
+            1,
+            "the coverage measurement contract must name exactly one major",
+        )
+        self.assertIn(MEASUREMENT_EQUALITY, source)
+        self.assertIn(COVERAGE_REFUSAL_CODE, source)
+
+    def test_the_supported_set_admits_a_major_the_coverage_path_refuses(self) -> None:
+        # Membership in the supported set does not admit a major to the ratchet; if it
+        # did, the split this card made would have collapsed back into one constraint.
+        self.assertTrue(
+            SUPPORTED_NODE_MAJORS - {coverage_measurement_major()},
+            "the supported set adds nothing beyond the measurement major",
+        )
+
+    def test_the_supported_set_agrees_with_the_declared_engines_floor(self) -> None:
+        floor = declared_engines_floor()
+        self.assertEqual(min(SUPPORTED_NODE_MAJORS), floor)
+        for major in sorted(SUPPORTED_NODE_MAJORS):
+            with self.subTest(major=major):
+                self.assertGreaterEqual(major, floor)
 
 
 if __name__ == "__main__":

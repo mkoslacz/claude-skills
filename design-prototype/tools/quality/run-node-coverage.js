@@ -17,7 +17,7 @@ const { pinnedBrowserEnvironment } = require('./browser-executable.js');
 const { digest, inside } = evidence;
 
 const FAILURE_TAIL_BYTES = 2048;
-const REQUIRED_NODE_MAJOR = 22;
+const COVERAGE_MEASUREMENT_MAJOR = 22;
 
 // This is the ACTUAL nested `node --experimental-test-coverage --test` process — the innermost
 // spawn in the tree — and until this change it carried no bound of its own: no `timeout`, no
@@ -147,10 +147,10 @@ function nodeMajor(version) {
 }
 
 function assertSupportedRuntime(version) {
-  if (nodeMajor(version) === REQUIRED_NODE_MAJOR) return;
+  if (nodeMajor(version) === COVERAGE_MEASUREMENT_MAJOR) return;
   throw new NodeCoverageEvidenceError(
     'NODE_COVERAGE_RUNTIME_UNSUPPORTED',
-    `native coverage requires Node.js ${REQUIRED_NODE_MAJOR}; received ${version}`
+    `native coverage requires Node.js ${COVERAGE_MEASUREMENT_MAJOR}; received ${version}`
   );
 }
 
