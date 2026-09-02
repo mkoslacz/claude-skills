@@ -5002,6 +5002,152 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertNotIn("Run the existing tests; record count", before_start)
 
+    def test_start_impl_admits_a_recorded_baseline_on_exactly_two_conditions(
+        self,
+    ) -> None:
+        executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        before_start = executor[
+            executor.index("## BEFORE YOU START") : executor.index(
+                "## PARALLEL EXECUTION"
+            )
+        ]
+        collapsed = " ".join(before_start.split())
+        self.assertIn(
+            "The recorded baseline is admitted as the before-side **without a re-run** "
+            "only when *both* hold: its exact command equals the whole-tree command this "
+            "invocation would run, and its measurement commit is reachable from this "
+            "attempt's starting HEAD (`git merge-base --is-ancestor {commit} HEAD`, exit 0).",
+            collapsed,
+        )
+        self.assertIn(
+            "there is no third one, and a docs-only interval between the two commits is "
+            "not an admission ground",
+            collapsed,
+        )
+        self.assertIn(
+            "record **both** values in the implementation report with the mismatch class "
+            "named — `command drift` or `commit unreachable`; the live value is the "
+            "comparison point",
+            collapsed,
+        )
+        self.assertIn(
+            "a recorded baseline may only let a role skip a measurement; it never "
+            "overrides one that was taken",
+            collapsed,
+        )
+        self.assertIn(
+            "the live value still wins and the divergence goes to "
+            "`## Deviations from plan` as a defect of the guide",
+            collapsed,
+        )
+
+    def test_wave_reconcile_names_the_admitted_baseline_as_its_before_side(
+        self,
+    ) -> None:
+        executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        collapsed = " ".join(executor.split())
+        self.assertIn(
+            "Run the full test suite to catch cross-workstream issues; this is the "
+            "`full` depth.",
+            collapsed,
+        )
+        self.assertIn(
+            "Compare that count against the recorded baseline admitted in "
+            "`## BEFORE YOU START` step 4, never against a separately derived "
+            "before-value. Where no baseline was admitted, record the before-side as "
+            "unknown and never guess it.",
+            collapsed,
+        )
+        self.assertIn(
+            "- **Baseline tests:** {the admitted recorded baseline — count, exact command,",
+            executor,
+        )
+        write_cells = re.findall(r"(?m)^- \*\*Baseline[^*]*:\*\*", executor)
+        self.assertEqual(write_cells, ["- **Baseline tests:**"], write_cells)
+
+    def test_worker_protocol_separates_integrator_reuse_from_fresh_verification(
+        self,
+    ) -> None:
+        protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
+            encoding="utf-8"
+        )
+        collapsed = " ".join(protocol.split())
+        self.assertIn(
+            "Baseline citation for item 6: the integrator reads the recorded baseline "
+            "of each selected card as that one run's before-side, admitted under the "
+            "rule in `start-impl/SKILL.md` `## BEFORE YOU START` step 4.",
+            collapsed,
+        )
+        self.assertIn(
+            "reads the recorded baseline only as a declared value to check its own "
+            "result against: its own run stays unconditional, every time, and an "
+            "admitted baseline never shortens it",
+            collapsed,
+        )
+        self.assertIn(
+            "the full test suite, the full quality-gate block, and the holistic "
+            "regression audit run whole, every time",
+            collapsed,
+        )
+
+    def test_baseline_reader_counts_across_the_three_role_facing_contracts(
+        self,
+    ) -> None:
+        files = [
+            ROOT / "impl-guide" / "SKILL.md",
+            ROOT / "start-impl" / "SKILL.md",
+            ROOT / "references" / "worker-execution-protocol.md",
+        ]
+        collapsed = {
+            path: re.sub(r"\s+", " ", path.read_text(encoding="utf-8"))
+            for path in files
+        }
+        suite_runs = re.compile(
+            "|".join(
+                (
+                    "Run the existing tests",
+                    "Run the full test suite",
+                    "the integrator runs that once",
+                    "full test suite, the full quality-gate block",
+                )
+            )
+        )
+        baseline_reads = re.compile(
+            "|".join(
+                (
+                    r"recorded (?:test )?baseline",
+                    r"baseline recorded",
+                    r"(?:read|reuse|inherit|cite)[a-z]* the [a-z ]*baseline",
+                )
+            ),
+            re.IGNORECASE,
+        )
+        template = self.implementation_card_template()
+        card_fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
+        reading = {
+            "suite_run_orders": sum(
+                len(suite_runs.findall(text)) for text in collapsed.values()
+            ),
+            "baseline_read_sites": sum(
+                len(baseline_reads.findall(text)) for text in collapsed.values()
+            ),
+            "card_fields": len(card_fields),
+            "card_baseline_fields": len(
+                [field for field in card_fields if re.search("baseline", field, re.I)]
+            ),
+            "impl_report_baseline_write_cells": len(
+                re.findall(
+                    r"(?m)^- \*\*Baseline[^*]*:\*\*",
+                    (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8"),
+                )
+            ),
+        }
+        self.assertGreaterEqual(reading["baseline_read_sites"], 2, reading)
+        self.assertEqual(reading["suite_run_orders"], 3, reading)
+        self.assertEqual(reading["card_fields"], 9, reading)
+        self.assertEqual(reading["card_baseline_fields"], 1, reading)
+        self.assertEqual(reading["impl_report_baseline_write_cells"], 1, reading)
+
     def test_execution_plan_template_records_all_target_test_lanes(self) -> None:
         template = self.execution_plan_template()
         for cell in ("Target repository", "Fast lane", "Wave lane", "Full lane"):

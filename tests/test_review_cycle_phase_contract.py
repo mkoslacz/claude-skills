@@ -1411,6 +1411,39 @@ class CumulativeClosureTests(unittest.TestCase):
         self.assertIn("5 completed implementation", handover.triggering_evidence)
         self.assertIn("would start delivery round 6", handover.triggering_evidence)
 
+    def test_seeded_verification_head_requires_a_spent_delivery_round(self) -> None:
+        foreign_head = "docs/impl-guides/other-guide-verify-report-20260902-0800.md"
+
+        def build(**overrides: object) -> object:
+            fields: dict[str, object] = {
+                "entry_projection": None,
+                "root_sources": (SOURCE,),
+                "work_source": SOURCE,
+                "effect_source": None,
+                "closure_guide": GUIDE,
+                "current_guide": GUIDE,
+                "outcome_pending": (SOURCE,),
+                "invocation_interface_cards": CARDS,
+                "target_open_refs": frozenset({SOURCE_OP_01}),
+                "global_open_set": frozenset({SOURCE_OP_01}),
+                "target_subset": frozenset({SOURCE_OP_01}),
+            }
+            fields.update(overrides)
+            return CONTRACT.PhasePointers(**fields)
+
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "verification chain head requires at least one spent delivery round",
+        ):
+            build(delivery_round=0, verification_chain_head=foreign_head)
+
+        clean = build(delivery_round=0, verification_chain_head=None)
+        self.assertIsNone(clean.verification_chain_head)
+
+        spent = build(delivery_round=1, verification_chain_head=foreign_head)
+        self.assertEqual(spent.verification_chain_head, foreign_head)
+        self.assertEqual(spent.delivery_round, 1)
+
     def test_pending_admission_carries_and_cannot_cross_the_round_bound(self) -> None:
         subject = machine(round_bound=12)
         self.assertIsNone(
@@ -6858,6 +6891,37 @@ class OutcomeAndTerminalTests(unittest.TestCase):
             outcome_subject.pointers.entering_ref_accounting[0].subject,
             "canonical effect",
         )
+
+    def test_machine_constructor_refuses_a_seeded_verification_chain_head(self) -> None:
+        foreign_head = "docs/impl-guides/other-guide-verify-report-20260902-0800.md"
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "verification chain head requires at least one spent delivery round",
+        ):
+            CONTRACT.DeliveryPhaseMachine(
+                pointers=CONTRACT.PhasePointers(
+                    entry_projection=None,
+                    root_sources=(SOURCE,),
+                    work_source=SOURCE,
+                    effect_source=None,
+                    closure_guide=GUIDE,
+                    current_guide=GUIDE,
+                    outcome_pending=(SOURCE,),
+                    invocation_interface_cards=CARDS,
+                    target_open_refs=frozenset({SOURCE_OP_01}),
+                    global_open_set=frozenset({SOURCE_OP_01}),
+                    target_subset=frozenset({SOURCE_OP_01}),
+                    verification_chain_head=foreign_head,
+                ),
+                target_cards=CARDS,
+                target_findings=frozenset({SOURCE_OP_01}),
+                terminal_context=terminal_package_context(CONTRACT),
+            )
+
+    def test_derived_verification_head_survives_the_spent_round_clause(self) -> None:
+        subject, chain_head, _target_iv = direct_origin_target_iv_subject(CONTRACT)
+        self.assertEqual(subject.pointers.verification_chain_head, chain_head)
+        self.assertEqual(subject.pointers.delivery_round, 1)
 
     def test_machine_constructor_rejects_fake_pointers_and_freezes_a_copy(self) -> None:
         fake = StatefulAttributePointers()

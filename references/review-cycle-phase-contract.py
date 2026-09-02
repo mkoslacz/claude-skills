@@ -1569,6 +1569,16 @@ class PhasePointers:
                 kind="verification chain head",
                 marker="-verify-report-",
             )
+            # The module performs no I/O, so belonging is undecidable here.  The
+            # spent delivery round is the derivable stand-in, because a seeded
+            # verification_chain_head is only ever installed for current_guide by
+            # a transition that already compared the two, and every such
+            # transition advanced the round first.  Refusing a head at round zero
+            # therefore refuses every head a construction did not earn.
+            if self.delivery_round < 1:
+                raise EvidenceViolation(
+                    "a verification chain head requires at least one spent delivery round"
+                )
         for source in self.outcome_pending:
             _exact_markdown_path(source, kind="pending outcome source")
         expected_pending = (

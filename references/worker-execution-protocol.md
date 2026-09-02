@@ -153,6 +153,12 @@ If the pattern is absent, create it — that is the fix.
    suite, the full quality-gate block, and the holistic regression audit run whole, every time.
    Claiming a gate that was not run is a reporting defect.
 
+Baseline citation for item 6: the integrator reads the recorded baseline of each selected card as
+that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `## BEFORE YOU START`
+step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a declared value to check
+its own result against: its own run stays unconditional, every time, and an admitted baseline never
+shortens it.
+
 Gate-depth citation for item 6: a wave worker may explicitly select `fast`, the orchestrator may
 explicitly select `wave` at a wave boundary, and final integration plus independent verification
 select `full`; all shallower selections require the recall admission in `references/gate-depth.md`.

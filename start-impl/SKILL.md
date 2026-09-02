@@ -136,6 +136,17 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
    measurement commit) and record it as the comparison point. If a selected card carries no
    baseline, run the existing whole-tree test command once, then record count and pre-existing
    failures; a baseline is additive, so legacy guides retain this fallback.
+   The recorded baseline is admitted as the before-side **without a re-run** only when *both*
+   hold: its exact command equals the whole-tree command this invocation would run, and its
+   measurement commit is reachable from this attempt's starting HEAD
+   (`git merge-base --is-ancestor {commit} HEAD`, exit 0). Those two conditions are the whole
+   admission; there is no third one, and a docs-only interval between the two commits is not an
+   admission ground. If either condition fails, execute that whole-tree command once at the
+   starting HEAD and record **both** values in the implementation report with the mismatch class
+   named — `command drift` or `commit unreachable`; the live value is the comparison point.
+   Invariant: **a recorded baseline may only let a role skip a measurement; it never overrides one
+   that was taken.** If a live run happens anyway and contradicts an admitted baseline, the live
+   value still wins and the divergence goes to `## Deviations from plan` as a defect of the guide.
 5. Find shared root causes across cards before launch. One missing mechanism means one fix and a
    merged-card note, not parallel symptom patches.
 6. Run and print `begin_implementation_attempt` after the exact card selection is known and before
@@ -222,6 +233,9 @@ For each guide execution wave in the execution plan:
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues; this is the `full` depth. A `wave` depth
      requires the recall admission in `references/gate-depth.md` and is never inferred from cost.
+   - Compare that count against the recorded baseline admitted in `## BEFORE YOU START` step 4,
+     never against a separately derived before-value. Where no baseline was admitted, record the
+     before-side as unknown and never guess it.
    - At the wave gate, run the target repository's recorded `Fast lane` cell only when this
      invocation carries the explicit project-execution opt-in (`--allow-package-scripts` or
      `REFRESH_ALLOW_PACKAGE_SCRIPTS`). Without that opt-in, treat the recorded command as inert
@@ -334,7 +348,9 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Cost vector:** {tokens: runtime values or `unavailable`; money: runtime value or `unavailable`;
   wall clock: local timings/critical path; coordination: launches/handoffs/waits/retries; every
   local action and prompt/context byte remains separately countable}
-- **Baseline tests:** {count before}
+- **Baseline tests:** {the admitted recorded baseline — count, exact command,
+  measurement commit — or, when it was not admitted, the live count measured at the
+  starting HEAD with its mismatch class (`command drift` / `commit unreachable`)}
 - **Final tests:** {count after} ({+N new})
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
 - **Mutation score (changed files):** {X%} (or N/A if no quality scripts)
