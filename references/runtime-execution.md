@@ -79,6 +79,31 @@ proposes replacing a default route with a cheaper candidate, read
 `references/optimization-shadow-contract.md`, which owns what a prospective declaration freezes,
 what an observation binds, and who may call a revision eligible. Skip it otherwise.
 
+### Delegation cost baseline (recorded 2026-09-02)
+
+The A/B this block holds: the same cards implemented twice from one base commit, once by the
+orchestrating runtime itself and once by a delegated execution runtime, in separate isolated
+workspaces so neither run sees the other's edits. One result is discarded; the reading is the point.
+
+- Base commit both sides start from: `a1638b6d9903e98b638a06666dad3cb2ece33f5f`.
+- Cards held equal: `IMPL-84` and `IMPL-17` of `merged-review-v5-impl-guide-20260901-1818`.
+- Workspace mode: isolated workspace, one detached worktree per side.
+- Executors: in-session — the orchestrating Claude Code session; delegated — `codex exec`.
+- Neither side ran at this round. The operator decision this record depends on — which cards may be
+  implemented twice at one base commit, and whether that second run's spend is authorized — was not
+  answered, so every dimension below is the literal `unavailable` rather than a reading, exactly as
+  hidden telemetry is recorded everywhere else in this section.
+
+| Cost dimension | In-session executor | Delegated executor |
+|---|---|---|
+| tokens | `unavailable` | `unavailable` |
+| money | `unavailable` | `unavailable` |
+| wall clock | `unavailable` | `unavailable` |
+| coordination | `unavailable` | `unavailable` |
+
+This block records no comparison and no verdict: a later round reads its own values against these
+cells, and no sentence here ranks the two executors.
+
 ## Protected independent admission
 
 Before `impl-verify`, `outcome-review`, or closing `redo-code-review` reads implementation meaning,
@@ -263,19 +288,23 @@ admission` keeps `execution_owner` and `verdict_owner` distinct. A delegated car
 implementation card whose execution owner is another runtime; its verdict owner is untouched, and
 verification still closes it here.
 
-- **Tier boundary.** `economy` and `standard` cards may resolve to a delegated execution runtime.
-  `high` never does, and a `high` card is never demoted to `standard` or `economy` in order to reach
-  one: lowering a card's tier to make a delegated executor legal is the failure this boundary
-  forbids, not a way of satisfying it.
+- **Delegation scope.** Enabling delegation selects exactly one of two scopes and no third: **all
+  implementation tiers**, or **`economy` and `standard` only**. The second is the scope in force
+  whenever the operator enables delegation without naming one. Delegation selects the executing
+  process, never the rung: a card delegated under either scope resolves the same model and effort
+  its tier calibrates to, through the same advisory rows below and the executing family's own
+  column, so no scope demotes or promotes a card's tier in either direction. The floors above are
+  untouched by the choice — the `independent verification` and `outcome measurement` rows of
+  `## Task-class routing policy` still read `never economy` under both scopes.
 - **Both coordinates still resolve per card.** Delegation changes where the model and the effort are
   applied, never how they are chosen: resolve both through Step 2's rules against the *same*
   advisory calibration rows below, read down the executing family's own column, and apply them as
   that runtime's own per-invocation model and effort selectors. Delegation adds no tier, no column
   and no second calibration table, and Step 2's degradation, retry-rung and missing-coordinate rules
   govern a delegated card exactly as they govern a locally executed one.
-- **The choice lasts one invocation.** The execution runtime is named explicitly in the dispatching
-  turn and is never inherited — not from a guide, a Goal package, `Start profile`, a previous guide
-  execution wave, or a Review Cycle `run` directive, which authorizes bounded multi-agent
+- **The choice lasts one invocation.** The execution runtime and the delegation scope in force are
+  named explicitly in the dispatching turn and are never inherited — not from a guide, a Goal
+  package, `Start profile`, a previous guide execution wave, or a Review Cycle `run` directive, which authorizes bounded multi-agent
   orchestration and never a change of executor. `Start profile` admits exactly `default` and
   `promoted` and carries Goal-package identity alongside the severity floor and the admitted HEAD,
   so the executor is never carried on it; a third value there corrupts package agreement on resume.
@@ -394,13 +423,15 @@ Rules:
   combination. Default and `promoted` standard cards are distinct pairs. With per-agent model and
   reasoning-effort selectors, those pairs use separate agents in the same guide execution wave.
   Only a call with one session-wide tier puts them in separate guide execution waves.
-- A guide execution wave that mixes a `high` card with **delegated cards** is that plan defect at
-  wave scale, and it splits into separate waves or refuses. The `max()` uplift above cannot resolve
-  it: that rule uplifts a bundle *within one executor*, and a `high` card and a delegated card
-  cannot share an executor at all — `## Orchestrating runtime and execution runtime` forbids the
-  pairing. Demoting the `high` card into the delegated executor is forbidden. Promoting a delegated
-  card to `high` to keep the bundle together is forbidden too. A wave carrying no delegated card
-  reaches none of this rule and behaves exactly as the two bullets above.
+- A guide execution wave that mixes **delegated cards** with a card whose tier the delegation scope
+  in force does not admit is that plan defect at wave scale, and it splits into separate waves or
+  refuses. The `max()` uplift above cannot resolve it: that rule uplifts a bundle *within one
+  executor*, and those two cards cannot share an executor at all — `## Orchestrating runtime and
+  execution runtime` scopes the pairing. Under the default narrow scope the unadmitted tier is
+  `high`; under the wide scope every implementation tier is admitted and no such pairing arises.
+  Demoting the unadmitted card into the delegated executor is forbidden. Promoting a delegated card
+  to the unadmitted card's tier to keep the bundle together is forbidden too. A wave carrying no
+  delegated card reaches none of this rule and behaves exactly as the two bullets above.
 - **Choosing between launch calls is part of the mapping.** Where the session offers both a call
   that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
   one that does not: the turn already carries the opt-in → use the finer call and resolve effort per

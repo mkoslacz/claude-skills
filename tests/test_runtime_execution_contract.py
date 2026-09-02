@@ -258,16 +258,32 @@ EXECUTOR_AXIS_ROLES = (
     "**orchestrating runtime**",
     "**execution runtime**",
 )
-# The tier ceiling, and — the half that actually costs something — the prohibition on
-# reaching a delegated executor by demoting the card. A presence-only check on the first
-# sentence stays green on a file that keeps the ceiling and drops the anti-demotion
-# clause, which is the mutation that makes the ceiling meaningless.
-EXECUTOR_TIER_CEILING = (
-    "`economy` and `standard` cards may resolve to a delegated execution runtime"
+# IMPL-84 / OP-04 (…-1656). The operator turned IMPL-14's fixed ceiling into a scope the
+# dispatching turn selects, so the ceiling sentence is gone and its two constants with
+# it. Each fragment is asserted on its own: a file that names the wide scope and drops
+# the default sentence leaves a reader unable to say which scope is in force, and a file
+# that keeps the scope words while restoring the ceiling wording is IMPL-14 again.
+DELEGATION_SCOPE_CLAUSE = "**Delegation scope.**"
+DELEGATION_SCOPE_FRAGMENTS = (
+    "exactly one of two scopes and no third",
+    "**all implementation tiers**",
+    "**`economy` and `standard` only**",
+    "The second is the scope in force whenever the operator enables delegation without "
+    "naming one.",
 )
-EXECUTOR_NO_DEMOTION = (
-    "`high` never does, and a `high` card is never demoted to `standard` or `economy` "
-    "in order to reach one"
+DELEGATION_ORTHOGONALITY = "Delegation selects the executing process, never the rung"
+DELEGATION_NO_TIER_MOVE = (
+    "no scope demotes or promotes a card's tier in either direction"
+)
+DELEGATION_RETAINED_ECONOMY_FLOOR = (
+    "the `independent verification` and `outcome measurement` rows of `## Task-class "
+    "routing policy` still read `never economy` under both scopes"
+)
+# The exact ceiling wording IMPL-14 shipped, asserted **absent**. This is the one
+# assertion that separates this contract from its predecessor: every other sentence of
+# the axis is compatible with a file that still forbids delegating a named tier.
+IMPL_14_CEILING_WORDING = (
+    "`economy` and `standard` cards may resolve to a delegated execution runtime"
 )
 # The lifetime clause, one fragment per source the choice is forbidden to be inherited
 # from. Deleting any single one of them reddens: a list that survives losing "a Goal
@@ -323,14 +339,29 @@ DELEGATED_REPORT_FORBIDDEN_LITERALS = (
 # being hollowed out: dropping the split-or-refuse resolution, dropping the demotion
 # prohibition, and dropping the promotion prohibition.
 DELEGATED_WAVE_RESOLUTION = (
-    "A guide execution wave that mixes a `high` card with **delegated cards** is that "
-    "plan defect at wave scale, and it splits into separate waves or refuses."
+    "A guide execution wave that mixes **delegated cards** with a card whose tier the "
+    "delegation scope in force does not admit is that plan defect at wave scale, and it "
+    "splits into separate waves or refuses."
+)
+# IMPL-84 keeps the rule and makes its condition scope-aware. Without this branch the
+# rule reads as an unconditional `high` ban again, which is the wording it replaced.
+DELEGATED_WAVE_SCOPES = (
+    "Under the default narrow scope the unadmitted tier is `high`; under the wide scope "
+    "every implementation tier is admitted and no such pairing arises."
 )
 DELEGATED_WAVE_NO_DEMOTION = (
-    "Demoting the `high` card into the delegated executor is forbidden."
+    "Demoting the unadmitted card into the delegated executor is forbidden."
 )
 DELEGATED_WAVE_NO_PROMOTION = (
-    "Promoting a delegated card to `high` to keep the bundle together is forbidden too."
+    "Promoting a delegated card to the unadmitted card's tier to keep the bundle "
+    "together is forbidden too."
+)
+# Step 2's per-turn multi-agent opt-in bullet. It has nothing to do with delegation and
+# is pinned here precisely for that reason: it is the only `never does` left inside the
+# routing-policy span the OP-04 reader slices, so a reword of it would move that
+# finding's ceiling count without touching the contract the count is about.
+STEP_TWO_OPT_IN_PIN = (
+    "Merely emitting a condition in `plan-only` or standalone goal mode never does"
 )
 DELEGATED_WAVE_NOT_MAX = "The `max()` uplift above cannot resolve it"
 DELEGATED_WAVE_INERT = "A wave carrying no delegated card reaches none of this rule"
@@ -3344,12 +3375,284 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
         )
 
 
+DELEGATION_BASELINE_HEADING_PREFIX = "### Delegation cost baseline"
+DELEGATION_BASELINE_DATE = re.compile(
+    r"^### Delegation cost baseline \((?:recorded|measured) \d{4}-\d{2}-\d{2}\)$",
+    re.MULTILINE,
+)
+DELEGATION_BASELINE_HEADER = [
+    "Cost dimension",
+    "In-session executor",
+    "Delegated executor",
+]
+# Neither a reading nor the literal `unavailable`. `unavailable` is a recorded absence
+# with a rule behind it; these are a blank somebody left behind.
+DELEGATION_BASELINE_PLACEHOLDERS = (
+    "",
+    "-",
+    "\u2014",
+    "n/a",
+    "na",
+    "tbd",
+    "?",
+    "unknown",
+    "none",
+    "pending",
+)
+DELEGATION_BASELINE_ESTIMATES = (
+    "~",
+    "approx",
+    "estimate",
+    "roughly",
+    "about ",
+    "circa",
+)
+# The block records; it never ranks. A comparative word here would be the verdict the
+# card forbids, written before any second reading exists to support it.
+DELEGATION_BASELINE_COMPARATIVES = (
+    "cheaper",
+    "costlier",
+    "faster",
+    "slower",
+    "saving",
+    "savings",
+    "advantage",
+    "outperform",
+    "beats",
+    "more expensive",
+    "less expensive",
+    "better",
+    "worse",
+)
+
+
+def delegation_scope_defects(text: str) -> list[str]:
+    """IMPL-84 / OP-04: the delegated tier set is a scope, not a hard-coded ceiling."""
+
+    axis = " ".join(section_body(text, EXECUTOR_AXIS_HEADING).split())
+    step_two = " ".join(section_body(text, STEP_TWO_HEADING).split())
+    defects: list[str] = []
+    if DELEGATION_SCOPE_CLAUSE not in axis:
+        defects.append("the axis names no delegation scope")
+    defects.extend(
+        f"scope clause missing {fragment}"
+        for fragment in DELEGATION_SCOPE_FRAGMENTS
+        if fragment not in axis
+    )
+    for label, fragment in (
+        ("orthogonality sentence", DELEGATION_ORTHOGONALITY),
+        ("tier-move prohibition", DELEGATION_NO_TIER_MOVE),
+        ("retained economy floor", DELEGATION_RETAINED_ECONOMY_FLOOR),
+    ):
+        if fragment not in axis:
+            defects.append(f"scope clause missing the {label}")
+    if IMPL_14_CEILING_WORDING in axis:
+        defects.append("the axis still carries the hard-coded tier ceiling")
+    for label, fragment in (
+        ("resolution", DELEGATED_WAVE_RESOLUTION),
+        ("max() exclusion", DELEGATED_WAVE_NOT_MAX),
+        ("scope branches", DELEGATED_WAVE_SCOPES),
+        ("demotion prohibition", DELEGATED_WAVE_NO_DEMOTION),
+        ("promotion prohibition", DELEGATED_WAVE_NO_PROMOTION),
+        ("inert condition", DELEGATED_WAVE_INERT),
+    ):
+        if fragment not in step_two:
+            defects.append(f"delegated-wave rule missing the {label}")
+    if STEP_TWO_OPT_IN_PIN not in step_two:
+        defects.append("Step 2's per-turn opt-in bullet is reworded or gone")
+    return defects
+
+
+def delegation_baseline_defects(text: str) -> list[str]:
+    """IMPL-17 / OP-05: the delegation cost baseline exists and is well-formed."""
+
+    lines = section_body(text, CYCLE_ECONOMICS_HEADING).splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.startswith(DELEGATION_BASELINE_HEADING_PREFIX)
+        ),
+        None,
+    )
+    if start is None:
+        return ["the delegation cost baseline block is missing"]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("### ")
+        ),
+        len(lines),
+    )
+    block = "\n".join(lines[start:end])
+    defects: list[str] = []
+    if not DELEGATION_BASELINE_DATE.search(block):
+        defects.append("the baseline block carries no recording date")
+    header, rows = markdown_table(block, "Cost dimension")
+    if header != DELEGATION_BASELINE_HEADER:
+        defects.append("the baseline table does not name the two executor sides")
+    dimensions = tuple(row[0] for row in rows if len(row) == 3)
+    if dimensions != COST_DIMENSIONS:
+        defects.append(
+            f"the baseline is not the four-dimension vector: {list(dimensions)}"
+        )
+    enumerates_launch = re.search(r"\b[1-9]\d* launch", block) is not None
+    for row in rows:
+        if len(row) != 3:
+            defects.append(f"a baseline row does not carry both sides: {row}")
+            continue
+        dimension, *sides = row
+        for side, cell in zip(DELEGATION_BASELINE_HEADER[1:], sides, strict=True):
+            bare = cell.strip("`$ ").casefold()
+            if cell == "`unavailable`":
+                continue
+            if bare in DELEGATION_BASELINE_PLACEHOLDERS:
+                defects.append(
+                    f"{dimension} on the {side} is neither a reading nor `unavailable`"
+                )
+                continue
+            if any(mark in cell.casefold() for mark in DELEGATION_BASELINE_ESTIMATES):
+                defects.append(f"{dimension} on the {side} is an estimate")
+                continue
+            if not any(character.isdigit() for character in cell):
+                defects.append(f"{dimension} on the {side} carries no runtime reading")
+                continue
+            if dimension == "money" and re.fullmatch(r"0(?:\.0+)?", bare):
+                defects.append(f"money on the {side} is a typed zero, not a spend")
+            if dimension == "coordination" and bare == "0" and enumerates_launch:
+                defects.append(
+                    f"coordination on the {side} is a typed zero while the block "
+                    "enumerates a launch"
+                )
+    commits = set(LOWERCASE_FULL_HEAD.findall(block))
+    if len(commits) != 1:
+        defects.append(
+            f"the two sides do not name one identical base commit: {sorted(commits)}"
+        )
+    for sentence in re.split(r"(?<=[.;])\s+", " ".join(block.split())):
+        lowered = sentence.casefold()
+        if any(word in lowered for word in DELEGATION_BASELINE_COMPARATIVES):
+            defects.append(f"comparative claim in the baseline block: {sentence}")
+    return defects
+
+
 class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
     def test_receipt_keeps_four_budgets_as_a_vector(self) -> None:
         self.assertEqual(cycle_economics_defects(self.reference()), [])
+
+    def test_the_delegation_baseline_is_recorded_and_well_formed(self) -> None:
+        # IMPL-17 / OP-05. Nothing asserted that a delegation cost baseline exists, so a
+        # later finding could claim "delegation is cheaper" against no recorded prior
+        # value and the suite would stay green. The block is the `Value at emission`
+        # such a finding has to be compared against; this is the guard that makes its
+        # absence, and its malformation, visible.
+        self.assertEqual(delegation_baseline_defects(self.reference()), [])
+        self.assertNotEqual(
+            delegation_baseline_defects(
+                replace_one_normalized_phrase(
+                    self.reference(),
+                    "### Delegation cost baseline (recorded 2026-09-02)",
+                    "### Delegation cost notes",
+                )
+            ),
+            [],
+        )
+
+    def test_a_baseline_side_that_is_neither_reading_nor_unavailable_is_rejected(
+        self,
+    ) -> None:
+        # A dimension dropped on one side only is the shape that survives a
+        # presence-only check: the row is still there, the vector still has four names,
+        # and one executor simply has no money figure. Each mutation targets one cell.
+        reference = self.reference()
+        for old, new in (
+            (
+                "| money | `unavailable` | `unavailable` |",
+                "| money | `unavailable` |  |",
+            ),
+            (
+                "| tokens | `unavailable` | `unavailable` |",
+                "| tokens | `unavailable` | n/a |",
+            ),
+            (
+                "| wall clock | `unavailable` | `unavailable` |",
+                "| wall clock | `unavailable` | ~40 min |",
+            ),
+            (
+                "| coordination | `unavailable` | `unavailable` |",
+                "| coordination | `unavailable` | derived locally |",
+            ),
+        ):
+            with self.subTest(cell=new):
+                self.assertNotEqual(
+                    delegation_baseline_defects(reference.replace(old, new, 1)),
+                    [],
+                )
+
+    def test_a_baseline_typed_zero_and_a_fifth_dimension_are_rejected(self) -> None:
+        # The section's own rule — coordination is derived from local launches and
+        # actions, never typed as a convenient manual zero — becomes an assertion here,
+        # and money gets the same treatment. The fifth-dimension case is separate: an
+        # extra row would silently fork the cost vector this file fixes at four.
+        reference = self.reference()
+        typed_coordination = reference.replace(
+            "| coordination | `unavailable` | `unavailable` |",
+            "| coordination | 0 | 0 |",
+            1,
+        ).replace(
+            "- Workspace mode: isolated workspace, one detached worktree per side.",
+            "- Coordination sources: 1 launch, 0 handoffs, 0 waits, 0 retries.",
+            1,
+        )
+        self.assertNotEqual(delegation_baseline_defects(typed_coordination), [])
+        typed_money = reference.replace(
+            "| money | `unavailable` | `unavailable` |",
+            "| money | 0 | 0 |",
+            1,
+        )
+        self.assertNotEqual(delegation_baseline_defects(typed_money), [])
+        forked = reference.replace(
+            "| coordination | `unavailable` | `unavailable` |",
+            "| coordination | `unavailable` | `unavailable` |\n"
+            "| context bytes | `unavailable` | `unavailable` |",
+            1,
+        )
+        self.assertNotEqual(delegation_baseline_defects(forked), [])
+
+    def test_a_baseline_with_two_base_commits_is_rejected_by_name(self) -> None:
+        # An A/B whose two sides start from different trees measures two trees, not two
+        # executors. The defect names the commits it found rather than only failing, so
+        # the reader is told which pair broke the comparison.
+        mismatched = self.reference().replace(
+            "- Workspace mode: isolated workspace, one detached worktree per side.",
+            "- Workspace mode: isolated workspace; the delegated side started from "
+            "`0123456789abcdef0123456789abcdef01234567`.",
+            1,
+        )
+        defects = delegation_baseline_defects(mismatched)
+        self.assertTrue(
+            any("one identical base commit" in defect for defect in defects),
+            defects,
+        )
+
+    def test_a_baseline_carrying_a_comparative_claim_names_the_sentence(self) -> None:
+        # This round records the baseline and nothing else; whether one executor costs
+        # what the other does is a later reading taken against these cells. A verdict
+        # written here would be that reading asserted before it exists.
+        claimed = self.reference().replace(
+            "This block records no comparison and no verdict:",
+            "The delegated side is cheaper. This block records no verdict:",
+            1,
+        )
+        defects = delegation_baseline_defects(claimed)
+        self.assertTrue(
+            any("The delegated side is cheaper." in defect for defect in defects),
+            defects,
+        )
 
     def test_hidden_telemetry_is_unavailable_and_never_guessed(self) -> None:
         reference = self.reference()
@@ -5007,15 +5310,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_STEP_ONE_SENTENCE, step_one)
         self.assertIn("never the execution runtime a card is dispatched to", step_one)
 
-    def test_the_executor_axis_never_delegates_a_high_card(self) -> None:
-        # IMPL-14 / OP-02, the operator's own boundary (B-09). Two assertions, not one:
-        # the ceiling, and the prohibition on reaching a delegated executor by demoting
-        # the card. Without the second, the first is satisfied by lowering `high` to
-        # `standard` and delegating it, which is exactly the move the boundary exists
-        # to stop.
+    def test_the_executor_axis_scopes_delegation_by_operator_choice(self) -> None:
+        # IMPL-84 / OP-04 (…-1656) replaces IMPL-14's fixed ceiling in place. The whole
+        # scope contract is derived at once — both values, the default, the
+        # orthogonality sentence, the retained economy floor, and the absence of the
+        # ceiling wording — because a file carrying three of those five reads as a scope
+        # contract while behaving like the ceiling it replaced.
+        self.assertEqual(delegation_scope_defects(self.runtime_reference()), [])
         axis = self.executor_axis()
-        self.assertIn(EXECUTOR_TIER_CEILING, axis)
-        self.assertIn(EXECUTOR_NO_DEMOTION, axis)
+        self.assertIn(DELEGATION_SCOPE_CLAUSE, axis)
+        self.assertNotIn(IMPL_14_CEILING_WORDING, axis)
         # The coordinates stay Step 2's, resolved per card, against the one advisory
         # table. A delegated executor that earned its own tier row or its own column
         # would be a second calibration — the edge case this card is forbidden to open.
@@ -5026,6 +5330,73 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             contains_vendor_model(axis),
             "the executor axis must not become a second model calibration",
         )
+
+    def test_the_narrow_scope_is_the_default_and_the_ceiling_cannot_return(
+        self,
+    ) -> None:
+        # IMPL-84 / OP-04. Three mutations, one per way the change can be undone
+        # without deleting a word of it: drop the default sentence and no reader can
+        # say which scope is in force; drop the wide value and only the old behaviour
+        # is left; splice IMPL-14's ceiling sentence back in and the file forbids
+        # delegating a named tier again while still using the word "scope".
+        reference = self.runtime_reference()
+        for phrase in (
+            "The second is the scope in force whenever the operator enables "
+            "delegation without naming one.",
+            "**all implementation tiers**",
+        ):
+            with self.subTest(removed=phrase):
+                self.assertNotEqual(
+                    delegation_scope_defects(
+                        replace_one_normalized_phrase(reference, phrase, "")
+                    ),
+                    [],
+                )
+        restored = replace_one_normalized_phrase(
+            reference,
+            "Enabling delegation selects exactly one of two scopes and no third",
+            "`economy` and `standard` cards may resolve to a delegated execution "
+            "runtime and no third",
+        )
+        self.assertNotEqual(delegation_scope_defects(restored), [])
+
+    def test_delegation_selects_the_process_and_never_the_rung(self) -> None:
+        # IMPL-84 / OP-04. The wrong resolution a widened scope invites is running a
+        # delegated card at a lower rung than its tier calibrates to. Both halves are
+        # mutated: the orthogonality sentence itself, and the prohibition on moving a
+        # tier in either direction that keeps promotion out too.
+        reference = self.runtime_reference()
+        lowered = replace_one_normalized_phrase(
+            reference,
+            DELEGATION_ORTHOGONALITY,
+            "Delegation may resolve a card at a lower rung than its tier",
+        )
+        self.assertNotEqual(delegation_scope_defects(lowered), [])
+        moved = replace_one_normalized_phrase(
+            reference,
+            DELEGATION_NO_TIER_MOVE,
+            "a wide scope may demote a card's tier",
+        )
+        self.assertNotEqual(delegation_scope_defects(moved), [])
+
+    def test_step_two_pins_the_unrelated_per_turn_opt_in_bullet(self) -> None:
+        # IMPL-84 / OP-04. After this card the only `never does` left inside the span
+        # the finding's ceiling reader slices belongs to Step 2's multi-agent opt-in
+        # bullet, which has nothing to do with delegation. Unpinned, a later reword of
+        # it would move that finding's count without touching the contract the count is
+        # about — so the count would read as progress nobody made.
+        reference = self.runtime_reference()
+        self.assertIn(
+            STEP_TWO_OPT_IN_PIN,
+            " ".join(section_body(reference, STEP_TWO_HEADING).split()),
+        )
+        reworded = replace_one_normalized_phrase(
+            reference,
+            STEP_TWO_OPT_IN_PIN,
+            "Merely emitting a condition in `plan-only` or standalone goal mode "
+            "supplies no opt-in",
+        )
+        self.assertNotEqual(delegation_scope_defects(reworded), [])
 
     def test_the_executor_choice_lasts_one_invocation_and_never_start_profile(
         self,
@@ -5084,20 +5455,40 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     f"citing it: {literal}",
                 )
 
-    def test_a_wave_mixing_high_with_delegated_cards_splits_or_refuses(self) -> None:
-        # IMPL-15 / OP-04. Step 2's mixed-tier bullet resolves a knowingly-kept bundle
-        # by `max()` uplift *within one executor*. Applied to a wave pairing a `high`
-        # card with delegated ones that resolution is meaningless — the two cannot share
-        # an executor — and left alone it silently demotes the `high` card, which is
-        # exactly the boundary the operator set. One assertion per clause: a variant
-        # text that resolves the mixed wave by uplift carries none of these three.
-        step_two = " ".join(
-            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
-        )
+    def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
+        self,
+    ) -> None:
+        # IMPL-15 / OP-04, made scope-aware by IMPL-84. Step 2's mixed-tier bullet
+        # resolves a knowingly-kept bundle by `max()` uplift *within one executor*.
+        # Applied to a wave pairing a delegated card with one whose tier the scope in
+        # force does not admit, that resolution is meaningless — the two cannot share an
+        # executor — and left alone it silently demotes the unadmitted card. The rule
+        # survives the widening rather than being deleted with the ceiling: under the
+        # wide scope its condition simply stops firing. One assertion per clause, plus
+        # two mutations: deleting the rule outright, and resolving it by demotion.
+        reference = self.runtime_reference()
+        step_two = " ".join(section_body(reference, STEP_TWO_HEADING).split())
         self.assertIn(DELEGATED_WAVE_RESOLUTION, step_two)
         self.assertIn(DELEGATED_WAVE_NOT_MAX, step_two)
+        self.assertIn(DELEGATED_WAVE_SCOPES, step_two)
         self.assertIn(DELEGATED_WAVE_NO_DEMOTION, step_two)
         self.assertIn(DELEGATED_WAVE_NO_PROMOTION, step_two)
+        self.assertNotEqual(
+            delegation_scope_defects(
+                replace_one_normalized_phrase(reference, DELEGATED_WAVE_RESOLUTION, "")
+            ),
+            [],
+        )
+        self.assertNotEqual(
+            delegation_scope_defects(
+                replace_one_normalized_phrase(
+                    reference,
+                    DELEGATED_WAVE_NO_DEMOTION,
+                    "The unadmitted card is demoted into the delegated executor.",
+                )
+            ),
+            [],
+        )
         # An all-in-session wave reaches none of it: the rule's condition is a delegated
         # card being present, and saying so is what keeps it from reading as a new
         # constraint on every wave.
