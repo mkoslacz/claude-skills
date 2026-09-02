@@ -1671,5 +1671,197 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
         self.assertNotRegex(section, r"(?m)^\|\s*Task class\s*\|")
 
 
+class RemeasureCostBoundTests(unittest.TestCase):
+    """IMPL-9: the re-measure procedure bounds its own cost.
+
+    Truth conditions, not recitals: the deferral phrase alone is not enough —
+    the sentence that makes `needs execution` a disposition *of the reading*
+    must be present alongside the two unchanged verdict routes, and the
+    shared-state clause must bind one pass rather than name somewhere to keep a
+    result. Removing either half reddens.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    PERSISTED = (
+        "cache",
+        "registry",
+        "sidecar",
+        "ledger",
+        "manifest",
+        "event log",
+        "artifact",
+        "file",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.section = RemeasureTaskClassCitationTests.remeasure_section(
+            cls.LIFECYCLE.read_text(encoding="utf-8")
+        )
+        cls.flat = normalized(cls.section)
+
+    def test_the_section_states_a_cheapness_condition_and_the_deferral(self) -> None:
+        self.assertRegex(
+            self.flat,
+            r"(?i)only when .{0,20}cheap",
+            "the procedure still instructs execution with no cheapness condition",
+        )
+        self.assertIn(
+            "`needs execution`",
+            self.flat,
+            "an observable that is not cheap has no recorded disposition",
+        )
+
+    def test_the_deferral_is_a_reading_disposition_and_not_a_third_route(
+        self,
+    ) -> None:
+        self.assertIn(
+            "Two routes, no third.",
+            self.flat,
+            "the two verdict routes must survive the added cost bound",
+        )
+        self.assertRegex(
+            self.flat,
+            r"(?i)disposition of the reading,[^.]{0,60}not a third verdict route",
+            "the route boundary is missing: `needs execution` reads as a third "
+            "verdict rather than as a disposition of the reading",
+        )
+
+    def test_a_deferred_ref_stays_open_work_that_closed_nothing(self) -> None:
+        self.assertRegex(
+            self.flat,
+            r"(?i)the ref stays open work",
+            "a deferred ref must remain ordinary open work",
+        )
+
+    def test_the_shared_state_clause_binds_one_pass_and_persists_nothing(
+        self,
+    ) -> None:
+        clause = [
+            sentence
+            for sentence in re.split(r"(?<=\.) ", self.flat)
+            if "producer" in sentence.lower()
+        ]
+        self.assertTrue(
+            clause,
+            "nothing stops each ref, and each agent in a fan-out, from "
+            "re-establishing the same expensive state",
+        )
+        joined = " ".join(clause)
+        self.assertRegex(
+            joined,
+            r"(?i)bound to that pass",
+            "a producer/consumer clause that outlives its pass is persisted state",
+        )
+        for word in self.PERSISTED:
+            self.assertNotRegex(
+                joined,
+                rf"(?i)\b{word}s?\b",
+                f"the shared-state clause names {word}, which "
+                "`## Selection and cost boundary` forbids",
+            )
+
+
+class RemeasureExpensiveReadHowTests(unittest.TestCase):
+    """IMPL-10: an expensive `Read how` is reported unread, under a named authority.
+
+    Cross-reference resolution, the module's first recurring shape: the
+    authorisation the lifecycle file names is resolved against the headings
+    `references/runtime-execution.md` actually carries, and the pointer added to
+    the revert-probe bullet is resolved against this file's own headings.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    RUNTIME = ROOT / "references" / "runtime-execution.md"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+        cls.section = RemeasureTaskClassCitationTests.remeasure_section(cls.text)
+        cls.flat = normalized(cls.section)
+
+    def test_expensive_observables_are_reported_unread_by_default(self) -> None:
+        self.assertRegex(
+            self.flat,
+            r"(?i)reported unread by default",
+            "an expensive `Read how` is still inherited as an execution instruction",
+        )
+        for shape in ("whole suite", "UI suite", "mutation probe", "revert probe"):
+            self.assertIn(
+                shape,
+                self.flat,
+                f"{shape} is not classified by the re-measure procedure",
+            )
+        self.assertIn(
+            "`needs execution`",
+            self.flat,
+            "a reported-unread observable must take IMPL-9's deferral disposition",
+        )
+
+    def test_reported_unread_and_unreadable_stay_distinguishable(self) -> None:
+        self.assertRegex(
+            self.flat,
+            r"(?i)unlike an observable that cannot be read it is no defect",
+            "policy-deferred and unreadable observables have collapsed into one "
+            "disposition, and the admissibility rule reads as its opposite",
+        )
+
+    def test_the_authorisation_resolves_against_the_runtime_reference(self) -> None:
+        cited = {
+            match
+            for match in BACKTICKED_HEADING.findall(self.section)
+            if "Step" in match
+        }
+        self.assertTrue(
+            cited,
+            "no authorisation heading is cited for running an expensive observable",
+        )
+        headings = unfenced_headings(self.RUNTIME.read_text(encoding="utf-8"))
+        unresolved = {name for name in cited if name not in headings}
+        self.assertEqual(
+            set(),
+            unresolved,
+            f"unresolved authorisation cited by the re-measure procedure: "
+            f"{sorted(unresolved)}",
+        )
+        self.assertRegex(
+            self.flat,
+            r"(?i)per-turn operator opt-in",
+            "the authorisation must be the existing per-turn opt-in, not a new "
+            "gate, role or authority name",
+        )
+
+    def test_the_revert_probe_bullet_points_back_and_the_pointer_resolves(
+        self,
+    ) -> None:
+        region = section_outside_fences(self.text, "## Expected effects")
+        bullets = [normalized(bullet) for bullet in joined_bullets(region)]
+        probe = [
+            bullet
+            for bullet in bullets
+            if "revert the fix and confirm the test fails" in bullet
+        ]
+        self.assertTrue(
+            probe,
+            "the revert probe bullet is gone, so the pointer added here has no source",
+        )
+        pointer = re.search(r"bounded by `([^`]+)`", " ".join(probe))
+        self.assertIsNotNone(
+            pointer,
+            "the sanctioned probe form and its consumption cost are not readable "
+            "together",
+        )
+        assert pointer is not None
+        titles = {
+            heading.lstrip("#").strip() for heading in unfenced_headings(self.text)
+        }
+        self.assertIn(
+            pointer.group(1),
+            titles,
+            "the cross-reference added to the revert-probe bullet resolves to no "
+            "section of this file",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

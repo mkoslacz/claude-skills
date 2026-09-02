@@ -296,7 +296,7 @@ carries a worked findings row and its matching effects row.
   splits the row the reader sees — write `&#124;`.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
-  emission` `no such test exists`.
+  emission` `no such test exists`. Consuming one is bounded by `Re-measuring an aged ref`.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys
@@ -418,6 +418,14 @@ gathering`. Comparing what came back with `Value at emission` to reach a verdict
 measurement`. `references/runtime-execution.md` `## Task-class routing policy` owns the route,
 authority and capability of both classes; read them there, and copy no cell of that table into this
 file.
+
+Run an observable only when cheap; else record `needs execution` and stop. A `Read how` naming a
+whole suite, a UI suite, a mutation probe or a revert probe is reported unread by default and takes
+that disposition unless the per-turn operator opt-in of `references/runtime-execution.md`
+`## Step 2 — map the reasoning tier` authorises running it. That is a disposition of the reading,
+not a third verdict route, and unlike an observable that cannot be read it is no defect: the ref
+stays open work. One pass needing expensive shared state has one producer establish it and the
+rest consume it — a caller rule bound to that pass, never a stored result.
 ## Selection and cost boundary
 
 - Prefer paths. Auto-select complete five-field artifacts with one unambiguous candidate; `latest` and file time are never authority.
