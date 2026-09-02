@@ -2713,6 +2713,12 @@ SOURCE_GUIDE_FIELD = re.compile(
     r"^(\s*)-\s+\*\*Source guide:?\*\*\s*(.*)$", re.IGNORECASE
 )
 CHAIN_HEAD_NONE = re.compile(r"^none\b", re.IGNORECASE)
+VERIFICATION_SOURCE_FIELD = re.compile(
+    r"^(\s*)\*\*Source:?\*\*\s*(.*)$", re.IGNORECASE | re.MULTILINE
+)
+SCOPE_STEM_ROLE_GROUP = re.compile(
+    r"-(?:impl-guide|impl-report|verify-report)-\d{8}-\d{4}$"
+)
 _BACKTICK_TOKEN = re.compile(r"`([^`]*)`")
 
 # Measured at `0c9b2e4` with the functions below: 26 of the 62 tracked implementation
@@ -2845,17 +2851,68 @@ def _first_field_value(text: str, pattern: re.Pattern[str]) -> str | None:
     return None
 
 
+def scope_stem(path: str) -> str:
+    """A lifecycle basename reduced to the scope stem both naming rules share.
+
+    `references/review-lifecycle.md` → `## Artifact names` defines the stem as the
+    basename with **every** trailing `-{role}-YYYYMMDD-HHMM` group removed, so it is
+    invariant across a lineage under either naming rule: a chained
+    `a-impl-guide-D-T-verify-report-D-T` and a stem-minted `a-verify-report-D-T` both
+    reduce to `a`. Returns the directory-qualified stem, so two identically named
+    artifacts in different directories never compare equal.
+    """
+    if not path.endswith(".md"):
+        return path
+    stem = path[: -len(".md")]
+    while True:
+        trimmed = SCOPE_STEM_ROLE_GROUP.sub("", stem, count=1)
+        if trimmed == stem:
+            return stem
+        stem = trimmed
+
+
+def verification_report_names_guide(head_path: str):
+    """A predicate over guide paths derived from the head report's own `Source:` row,
+    or `None` when that report cannot be read here.
+
+    `references/review-lifecycle.md` → `## Artifact names` states lineage is carried by
+    `**Source:**`, not by a filename. Reading it is therefore the authoritative check and
+    the only one that survives a stem-minted name: a scope-stem comparison cannot tell a
+    verification of *this* guide from a verification of an **earlier guide in the same
+    lineage**, which is a real stale-head violation the filename proxy did catch. When
+    the head names no readable tracked file — a historical or prospective path — the
+    caller keeps the old prefix proxy rather than passing silently.
+    """
+    candidate = ROOT / head_path
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    source = _first_field_value(text, VERIFICATION_SOURCE_FIELD)
+    if source is None:
+        return None
+    named = set(_BACKTICK_TOKEN.findall(source))
+    if not named:
+        return None
+    return lambda guide_path: guide_path in named
+
+
 def chain_head_violates(guide: str, head: str) -> bool:
     """Whether a report's `Previous verification-chain head` value breaks the
     same-guide chain-head contract, given that same report's own `Source guide`
     value.
 
     `none` — with or without a trailing reason — never violates. Otherwise `head`
-    must name a verification-report path sharing `guide`'s own filename stem: the
-    filename-prefix proxy the module comment above `CHAIN_HEAD_RULE_COMMIT`
-    explains and bounds. A `guide` value that is empty or does not end `.md`
-    cannot be resolved to a stem, so any path-naming `head` against it is a
-    violation rather than a silent pass.
+    must name a `-verify-report-` path whose **scope stem** equals `guide`'s own, per
+    `references/review-lifecycle.md` → `## Artifact names`. That section states lineage
+    lives in `**Source:**` and that nothing reads ancestry out of a name, and it mints
+    `{scope-stem}-{role}-YYYYMMDD-HHMM.md`; the filename-prefix proxy this predicate used
+    before admitted only the chained form and refused every stem-minted head, which is
+    `docs/audits/operator-findings-20260902-1733-chain-head-filename-proxy.md#OP-01`.
+    Comparing stems admits both shapes while still refusing a head belonging to another
+    guide, so the constraint is narrowed to the naming rule rather than retired. A
+    `guide` value that is empty or does not end `.md` cannot be resolved to a stem, so
+    any path-naming `head` against it is a violation rather than a silent pass.
     """
     head_path = _bare_path(head)
     if CHAIN_HEAD_NONE.match(head_path):
@@ -2863,8 +2920,12 @@ def chain_head_violates(guide: str, head: str) -> bool:
     guide_path = _bare_path(guide)
     if not guide_path.endswith(".md"):
         return True
-    stem = guide_path[: -len(".md")]
-    return not head_path.startswith(f"{stem}-verify-report-")
+    if "-verify-report-" not in head_path:
+        return True
+    verified = verification_report_names_guide(head_path)
+    if verified is not None:
+        return not verified(guide_path)
+    return not head_path.startswith(f"{guide_path[: -len('.md')]}-verify-report-")
 
 
 class ChainHeadInImplementationReportsTests(unittest.TestCase):
@@ -3061,6 +3122,72 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
             return result.wasSuccessful()
         finally:
             globals()["tracked_report_corpus"] = original
+
+    def test_both_naming_rules_reach_the_same_guide_and_a_foreign_one_does_not(
+        self,
+    ) -> None:
+        """OP-01 (`…-1733-chain-head-filename-proxy.md`): the chain-head relation is a
+        scope-stem comparison, so a stem-minted head and a chained head for one guide
+        are both admitted while a head belonging to another guide is still refused.
+
+        All three directions in one test on purpose. Admitting only the stem-minted
+        shape would break every committed chained report; admitting any
+        `-verify-report-` path would retire the constraint the predicate exists for.
+        """
+        guide = "docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md"
+        stem_minted = (
+            "docs/impl-guides/stranded-work-recovery-verify-report-20260902-1555.md"
+        )
+        chained = (
+            "docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939"
+            "-verify-report-20260902-1555.md"
+        )
+        foreign = "docs/impl-guides/merged-review-v5-verify-report-20260902-1555.md"
+        self.assertFalse(
+            chain_head_violates(guide, stem_minted),
+            "a stem-minted head for its own guide must be admitted",
+        )
+        self.assertFalse(
+            chain_head_violates(guide, chained),
+            "a chained head for its own guide must still be admitted",
+        )
+        self.assertTrue(
+            chain_head_violates(guide, foreign),
+            "a head whose scope stem belongs to another guide must still be refused",
+        )
+
+    def test_the_chain_head_refusal_arms_still_bite(self) -> None:
+        """The non-vacuity control for the widening above.
+
+        A predicate that returned `False` unconditionally would pass the admitted half
+        of the test above; these are the arms that would then fail.
+        """
+        guide = "docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md"
+        without_marker = (
+            "docs/impl-guides/stranded-work-recovery-impl-report-20260902-1500.md"
+        )
+        self.assertTrue(
+            chain_head_violates(guide, without_marker),
+            "the right stem without the `-verify-report-` role marker must be refused",
+        )
+        self.assertTrue(
+            chain_head_violates(
+                "", without_marker.replace("impl-report", "verify-report")
+            ),
+            "an empty guide value cannot resolve a stem, so a path-naming head violates",
+        )
+        self.assertTrue(
+            chain_head_violates(
+                "notmarkdown", "docs/impl-guides/a-verify-report-20260101-0000.md"
+            ),
+            "a guide value that is not a `.md` path violates rather than silently passing",
+        )
+        for none_value in ("none", "none — initial/full attempt"):
+            with self.subTest(head=none_value):
+                self.assertFalse(
+                    chain_head_violates(guide, none_value),
+                    "`none`, with or without a trailing reason, never violates",
+                )
 
     def test_a_synthesised_post_rule_violator_is_still_caught(self) -> None:
         # The discharge is an enumeration of exact paths, so a report authored after
@@ -4646,6 +4773,43 @@ PROBE_TABLE_MEASURED_REPORT = (
 # `## Probe results` table — so an entry identifies one measured defect rather than
 # excusing a file.
 PROBE_TABLE_EXCEPTIONS: dict[str, dict[str, str]] = {}
+
+# OP-01 (`docs/audits/operator-findings-20260902-1740-empty-probe-table-prose-claim.md`).
+# One immutable report claims probe evidence in prose while its `## Probe results` section
+# carries no table at all.  It was written before this predicate could see it: the corpus
+# sweep narrows to reports added after the rule module last changed, so the defect stayed
+# latent until a round changed that module — which is exactly what makes it block *every*
+# future rule-module change rather than only the round that found it.  A committed report
+# is never edited, so the escape route the module comments name is a finding plus a named
+# discharge, not a rewrite.  Both recorded halves must equal the report's current values
+# byte-for-byte, so this entry can never widen to whatever that report says next, and the
+# bijection test below refuses it the moment the defect stops being live.
+EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS: dict[str, dict[str, str]] = {
+    (
+        "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
+        "20260830-1406-verify-report-20260830-2318-iv-guide-20260831-0002-impl-report-"
+        "20260831-1016.md"
+    ): {
+        "claims": "reddened",
+        "adding_commit": "a9527a2be51e0c517a60711323003c3198f4e0d6",
+    },
+}
+
+
+def empty_probe_table_claim_discharged(record: str | None, text: str) -> bool:
+    """Whether `record`'s empty-table prose claim is the exact one a reviewed entry
+    discharges.
+
+    The recorded `claims` value must equal the report's current derived claim spans
+    joined verbatim; an entry naming a report is never an exemption for whatever that
+    report says next.  A record absent from the constant is never discharged.
+    """
+    if record is None:
+        return False
+    waiver = EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS.get(record)
+    if waiver is None:
+        return False
+    return waiver["claims"] == ",".join(probe_evidence_claims(text))
 
 
 @functools.cache
@@ -9193,7 +9357,9 @@ def report_payload_violations(
             f"expected {required!r}, got {table.columns!r}"
         ]
     if not table.rows:
-        if claims_probe_evidence(text):
+        if claims_probe_evidence(text) and not empty_probe_table_claim_discharged(
+            record, text
+        ):
             return [
                 "report claims probe evidence but its Probe results table has no row"
             ]
@@ -10086,6 +10252,54 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
             report, "implementation", blob_reader=lambda _commit, _target: b"same same"
         )
         self.assertIn("occurs 2 times", violations[0])
+
+    def test_the_empty_probe_table_discharge_still_names_a_live_defect(self) -> None:
+        """The discharge constant, probed against the corpus rather than beside it.
+
+        Asserted as a bijection in both directions: an entry whose report no longer
+        makes the claim is refused as stale, and a report that makes the claim without
+        an entry is refused as undischarged. Iterating the constant alone would run zero
+        times on an emptied constant and pass, which is the recorded way to defang this
+        shape silently.
+        """
+        settled = settled_report_paths()
+        claiming: set[str] = set()
+        for _role, pattern in (
+            ("implementation", IMPLEMENTATION_REPORT_ROLE),
+            ("verification", VERIFICATION_REPORT_ROLE),
+        ):
+            corpus = tracked_report_corpus(PAYLOAD_EVIDENCE_RULE_COMMIT, role=pattern)
+            if corpus is None:
+                self.skipTest("Git report corpus or payload boundary is unavailable")
+            for record, text in narrow_to_unsettled(corpus[0], settled):
+                if probe_results_has_data_row(text):
+                    continue
+                if claims_probe_evidence(text):
+                    claiming.add(record)
+        self.assertEqual(
+            sorted(set(EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS) - claiming),
+            [],
+            "a discharge entry names a report that no longer claims probe evidence "
+            "over an empty table; remove the entry rather than carrying it",
+        )
+        self.assertEqual(
+            sorted(claiming - set(EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS)),
+            [],
+            "a report claims probe evidence over an empty table with no reviewed "
+            "discharge entry; file a finding against it rather than widening the rule",
+        )
+        for record, waiver in EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                text = (ROOT / record).read_text(encoding="utf-8")
+                self.assertTrue(
+                    empty_probe_table_claim_discharged(record, text),
+                    "the recorded claim no longer equals the report's own",
+                )
+                self.assertNotEqual(
+                    waiver["adding_commit"],
+                    "",
+                    "a discharge must record the commit that made the report immutable",
+                )
 
     def test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit(
         self,
