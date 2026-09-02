@@ -297,6 +297,13 @@ carries a worked findings row and its matching effects row.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
   emission` `no such test exists`. Consuming one is bounded by `Re-measuring an aged ref`.
+- Before it is committed, a row's author **executes** the `Read how` and shows it **discriminates**:
+  some tree exists, or existed, in which that exact command returns a value other than the one
+  recorded. A reading nothing can move is inadmissible for the reason a whole-graph count is — it
+  reads as a pass in every tree, so `outcome-review` catching it a round later is already the wrong
+  side of the commit. For an existence observable the demonstration is the revert probe above:
+  revert the fix, confirm the named test fails. For a manual reading, name who observed the other
+  value. Executing it is the author's obligation, not the checker's, and it adds no cell.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys

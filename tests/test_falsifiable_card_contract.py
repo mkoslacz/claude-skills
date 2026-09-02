@@ -1982,5 +1982,114 @@ class IncompletePredictionRuleTests(unittest.TestCase):
                 self.assertNotIn("incomplete prediction", probes.lower())
 
 
+class ExecutedReadingDiscriminatesTests(unittest.TestCase):
+    """IMPL-28 / OP-02 — the author runs the reading before the row is committed.
+
+    The section enumerates four inadmissible shapes, and every one of them is a
+    shape a reader recognises by inspection. Nothing obliged the author to run
+    the `Read how` and show it can return anything else, so two rows that
+    discriminate nothing were authored, reviewed and merged, and both were
+    caught a round later at outcome review — the wrong side of the commit for a
+    defect of the finding itself. Judging a reading is not machine-checkable;
+    executing one is, which is the half this pins.
+
+    The subject is derived from the bullets of the section that sets the bar, so
+    deleting the rule reddens rather than relocating the guard's target. The
+    control is a rule on the author: the table shape is asserted unchanged at
+    four cells here too, because a fifth cell would invalidate every committed
+    report.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    HEADING = "## Expected effects"
+    CELLS = ["Finding", "Observable", "Read how", "Value at emission"]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+        cls.bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(section_outside_fences(cls.text, cls.HEADING))
+        ]
+
+    def execution_bullets(self) -> list[str]:
+        return [
+            bullet
+            for bullet in self.bullets
+            if re.search(r"(?i)discriminat", bullet)
+            and re.search(r"(?i)`Read how`", bullet)
+        ]
+
+    def test_the_author_executes_the_reading_before_committing_the_row(self) -> None:
+        bullets = self.execution_bullets()
+        self.assertTrue(
+            bullets,
+            "nothing where the admissibility bar is set obliges the author to "
+            "execute a `Read how` at emission and show that the reading "
+            "discriminates",
+        )
+        joined = " ".join(bullets)
+        self.assertRegex(joined, r"(?i)\*\*executes\*\*")
+        self.assertRegex(joined, r"(?i)before it is committed")
+        self.assertRegex(
+            joined,
+            r"(?i)returns a value other than the one\s+recorded",
+            "the rule names no other value the reading could return, so it asks "
+            "for an execution without a demonstration",
+        )
+
+    def test_a_reading_no_tree_can_move_is_named_inadmissible(self) -> None:
+        joined = " ".join(self.execution_bullets())
+        self.assertRegex(joined, r"(?i)inadmissible")
+        self.assertRegex(
+            joined,
+            r"(?i)whole-graph count",
+            "the rule does not tie a non-discriminating reading to the "
+            "inadmissible shape it shares a failure mode with",
+        )
+
+    def test_the_existence_observable_demonstrates_with_the_revert_probe(self) -> None:
+        joined = " ".join(self.execution_bullets())
+        self.assertRegex(joined, r"(?i)revert probe")
+        self.assertRegex(
+            joined,
+            r"(?i)confirm the named test fails",
+            "the worked case for an existence observable does not say what the "
+            "author actually runs",
+        )
+
+    def test_a_manual_reading_names_who_observed_the_other_value(self) -> None:
+        joined = " ".join(self.execution_bullets())
+        self.assertRegex(joined, r"(?i)manual reading")
+        self.assertRegex(joined, r"(?i)who observed the other value")
+
+    def test_the_control_adds_no_cell_to_the_four_cell_table(self) -> None:
+        joined = " ".join(self.execution_bullets())
+        self.assertRegex(
+            joined,
+            r"(?i)adds no cell",
+            "the rule does not say it leaves the row shape alone, so a reader "
+            "may add a fifth cell to carry the demonstration",
+        )
+        lines = self.text.splitlines()
+        fenced = fenced_line_indices(lines)
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if line.strip() == self.HEADING and index not in fenced
+        )
+        end = next(
+            index
+            for index in range(start + 1, len(lines))
+            if index not in fenced and lines[index].startswith("## ")
+        )
+        self.assertEqual(
+            table_header_cells("\n".join(lines[start:end])),
+            self.CELLS,
+            "the worked table no longer carries exactly the four mandatory "
+            "cells every committed report was written against",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
