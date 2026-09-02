@@ -285,6 +285,13 @@ npm run format:check
 npm run lint
 ```
 
+**No CI run has ever executed this block.** Every recorded `.github/workflows/tests.yml` run
+concludes `failure` in the same second it started with zero jobs, so the block above
+is the release gate until a `tests.yml` run reports `jobs.total_count > 0`.
+Read CI workflow-scoped with `gh api repos/:owner/:repo/actions/workflows/tests.yml/runs`,
+never whole-account `gh run list`, which counts `Dependabot Updates` successes alongside this
+workflow's own failures.
+
 This block answers whether a line executed, never whether anything would notice if it stopped
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.

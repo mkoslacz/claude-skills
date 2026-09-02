@@ -119,6 +119,19 @@ BUDGET_REGIONS = {
     "README.md": "## Development",
 }
 EXEMPTION_SOURCE_OF_TRUTH = "TARGET_EXEMPTIONS"
+
+# IMPL-19: `.github/workflows/tests.yml` has never produced a job, so the block a
+# contributor runs locally is what actually gates a release. `read_gate_blocks` compares the
+# bash fence only, so that promise — and the workflow-scoped read command that keeps the
+# claim checkable — lived nowhere a test would notice its removal. The subject is the gate
+# region's prose for the reason IV-14 measured one level down: `CLAUDE.md`'s `## Current
+# state` names both commands, so a whole-file search passes on exactly the defect this
+# exists to catch.
+RELEASE_GATE_MARKERS = (
+    "is the release gate until a `tests.yml` run reports `jobs.total_count > 0`",
+    "gh api repos/:owner/:repo/actions/workflows/tests.yml/runs",
+    "never whole-account `gh run list`",
+)
 FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 
 
@@ -155,6 +168,24 @@ def budget_region_defects(root: Path, exemptions: set[str]) -> dict[str, str]:
                 f"{document}: its budget region neither names "
                 f"{EXEMPTION_SOURCE_OF_TRUTH} as the source of truth nor names the live "
                 f"exemption(s) {missing}"
+            )
+    return defects
+
+
+def release_gate_defects(root: Path) -> dict[str, str]:
+    """One message per gate document whose own gate region omits a release-gate marker.
+
+    Per document rather than by identity of one copy: the three regions are not compared to
+    each other anywhere in this module's prose guards, so deleting the paragraph from
+    `README.md` alone must be reported as `README.md` and not absorbed by its two siblings.
+    """
+    defects: dict[str, str] = {}
+    for document in BUDGET_REGIONS:
+        region = read_budget_region(root, document)
+        missing = [marker for marker in RELEASE_GATE_MARKERS if marker not in region]
+        if missing:
+            defects[document] = (
+                f"{document}: its gate region omits the release-gate statement(s) {missing}"
             )
     return defects
 
@@ -654,6 +685,64 @@ class VersionConsistencyTests(unittest.TestCase):
                 sorted(budget_region_defects(root, exemptions)),
                 sorted(BUDGET_REGIONS),
                 "a name outside the budget region must not satisfy the check",
+            )
+
+    def test_every_gate_document_states_the_release_gate(self) -> None:
+        # CR-01: no `tests.yml` run has ever produced a job, and none of the three
+        # documents a contributor reads said so. Green local gates are the release gate
+        # until that changes, and this is the test that reddens when the statement goes.
+        self.assertEqual(
+            release_gate_defects(ROOT),
+            {},
+            "a gate document's region no longer states the release gate",
+        )
+
+    def test_a_document_missing_the_release_gate_statement_is_detected(self) -> None:
+        # Paired non-vacuity: each document in turn drops one marker, and exactly that
+        # document must be reported — the `README.md`-alone deletion the identity test on
+        # the bash fence cannot see, because the statement is prose outside the fence.
+        for divergent in BUDGET_REGIONS:
+            for dropped in RELEASE_GATE_MARKERS:
+                with (
+                    self.subTest(divergent=divergent, dropped=dropped),
+                    TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    for document, heading in BUDGET_REGIONS.items():
+                        present = [
+                            marker
+                            for marker in RELEASE_GATE_MARKERS
+                            if not (document == divergent and marker == dropped)
+                        ]
+                        body = "\n".join(present)
+                        (root / document).write_text(
+                            f"# doc\n\n{heading}\n\n{body}\n\n## Next\n\nmore\n",
+                            encoding="utf-8",
+                        )
+                    self.assertEqual(
+                        sorted(release_gate_defects(root)),
+                        [divergent],
+                        f"dropping {dropped} from {divergent} must name that document",
+                    )
+
+    def test_a_release_gate_statement_outside_the_gate_region_is_not_credited(
+        self,
+    ) -> None:
+        # The real-tree false negative reproduced: `CLAUDE.md` already carries both
+        # commands under `## Current state`, so only the gate region may satisfy this.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            named = "\n".join(RELEASE_GATE_MARKERS)
+            for document, heading in BUDGET_REGIONS.items():
+                (root / document).write_text(
+                    f"# doc\n\n## Current state\n\n{named}\n\n{heading}\n\n"
+                    "run the gate block\n",
+                    encoding="utf-8",
+                )
+            self.assertEqual(
+                sorted(release_gate_defects(root)),
+                sorted(BUDGET_REGIONS),
+                "a statement outside the gate region must not satisfy the check",
             )
 
     def test_tools_readme_separates_general_support_from_native_coverage(self) -> None:
