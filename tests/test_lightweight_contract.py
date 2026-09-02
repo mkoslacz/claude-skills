@@ -3750,6 +3750,12 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
     BOOTSTRAP_FORM = "/start-impl {guide} {repair-card-IDs}"
     TARGET_VERIFY_FORM = "/impl-verify {guide} {latest-impl-report}"
     BOOTSTRAP_VERIFY_FORM = "/impl-verify {guide}"
+    # The terminal summary is the last text an operator reads, and `impl-verify`
+    # forbids path discovery — so the block must carry the whole two-argument
+    # invocation, line-anchored, not a pointer to the file that holds it.
+    SUMMARY_INVOCATION = re.compile(r"^ *(/impl-verify +(\S+) +(\S+)) *$", re.M)
+    SUMMARY_REPORT_LINE = re.compile(r"^ *Report: (\S+) *$", re.M)
+    SUMMARY_SUBSTITUTION = "substituted with this run's exact values"
     OPENING_VERIFY_REPORT = (
         "docs/impl-guides/merged-review-v2-impl-guide-20260808-1514"
         "-verify-report-20260808-1916.md"
@@ -3939,10 +3945,54 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 errors.append("NEXT STEP restores the retired bootstrap branch")
             if "Next: /impl-verify to check compliance" in text:
                 errors.append("summary reverts to an ungated verification instruction")
+
+        try:
+            summary = self.section(text, "### Summary to user", "## NEXT STEP")
+        except ValueError:
+            errors.append("missing summary block")
+        else:
+            calls = self.SUMMARY_INVOCATION.findall(summary)
+            if len(calls) != 1:
+                errors.append(
+                    "summary block must carry exactly one two-argument "
+                    f"/impl-verify invocation, found {len(calls)}"
+                )
+            else:
+                _, guide_argument, report_argument = calls[0]
+                report_line = self.SUMMARY_REPORT_LINE.search(summary)
+                if report_line is None:
+                    errors.append("summary block omits the Report: line")
+                elif report_argument != report_line.group(1):
+                    errors.append(
+                        "summary invocation's second argument is not the "
+                        "implementation-report path the Report: line prints"
+                    )
+                if "docs/impl-guides/" not in guide_argument:
+                    errors.append(
+                        "summary invocation's first argument is not the guide"
+                    )
+            if self.SUMMARY_SUBSTITUTION not in " ".join(summary.split()):
+                errors.append("summary block omits the substitution obligation")
         return errors
 
     def test_shipped_repair_contract_is_complete_and_bootstrapped(self) -> None:
         self.assertEqual(self.contract_errors(self.skill_text()), [])
+
+    def test_summary_invocation_must_live_inside_the_summary_block(self) -> None:
+        """Moving the line to NEXT STEP satisfies the old rules and fails the new one."""
+        text = self.skill_text()
+        line = (
+            "  /impl-verify docs/impl-guides/{guide-name}.md "
+            "docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md"
+        )
+        self.assertIn(line, text, "mutation subject disappeared")
+        moved = text.replace(line + "\n", "", 1) + "\n" + line + "\n"
+        errors = self.contract_errors(moved)
+        self.assertTrue(errors, "a relocated invocation left the contract green")
+        self.assertFalse(
+            [error for error in errors if error.startswith("NEXT STEP omits")],
+            "the move must fail the summary branch, not the NEXT STEP rules",
+        )
 
     def test_interface_and_admission_mutations_fail_the_contract(self) -> None:
         text = self.skill_text()
@@ -4005,6 +4055,15 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 "- Next: `/impl-verify {exact guide path} "
                 "{this exact implementation-report path}`",
                 "- Next: `/impl-verify {exact guide path}`",
+            ),
+            "reduce the summary invocation to one argument": (
+                "  /impl-verify docs/impl-guides/{guide-name}.md "
+                "docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md",
+                "  /impl-verify docs/impl-guides/{guide-name}.md",
+            ),
+            "delete the summary substitution obligation": (
+                "substituted with this run's exact values",
+                "recorded somewhere in the report",
             ),
             "restore the closed-gate branch in NEXT STEP": (
                 "naming its exact implementation report",

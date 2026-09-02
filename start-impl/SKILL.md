@@ -482,8 +482,15 @@ Implementation complete: X/Y cards done
   Warnings: N patterns to watch
   Tests: N passing (+M new)
   Report: docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md
-  Next: fresh, gate-aware /impl-verify handoff recorded in the report
+  Next (fresh session, paste-ready):
+  /impl-verify docs/impl-guides/{guide-name}.md docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md
 ```
+
+Both arguments of that last line are substituted with this run's exact values before the summary is
+shown: the guide exactly as this run was invoked, and the implementation-report path this run just
+minted — the same path the `Report:` line above prints, and the same two arguments in the same order
+as the report's own Handoff `Next` cell. A left-in placeholder or a rediscovered path is a defect,
+not a hint: `impl-verify` forbids path discovery and cannot repair a wrong argument.
 
 ## NEXT STEP
 
