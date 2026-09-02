@@ -2942,7 +2942,15 @@ class ContextCostTests(unittest.TestCase):
         number, and the floor that survives is the live one — a ceiling at or below the
         family's measured maximum still fails, through the recorded-ceiling test."""
         lowered = copy.deepcopy(self.budget)
-        lowered["families"]["review"]["ceiling_bytes"] = 120_000
+        # Strictly between review's measured maximum and its ceiling, derived rather than
+        # literal. A hard-coded 120,000 B was chosen when review's maximum was 115,828 B and
+        # went stale the moment a measured breach raised the ceiling to 138,000 B over a
+        # 125,048 B maximum: the test then failed naming its own probe constant instead of the
+        # behaviour under test. The midpoint is always lowered and always clears the maximum.
+        review_budget = self.budget["families"]["review"]
+        lowered["families"]["review"]["ceiling_bytes"] = (
+            review_budget["measured_max_bytes"] + review_budget["ceiling_bytes"]
+        ) // 2
         self.assertEqual(
             [
                 defect
@@ -2956,7 +2964,7 @@ class ContextCostTests(unittest.TestCase):
         self.assertEqual(
             recorded_ceiling_defects(lowered),
             [],
-            "120,000 B still clears review's measured maximum",
+            "a ceiling between the maximum and the current one still clears it",
         )
 
         at_maximum = copy.deepcopy(self.budget)
