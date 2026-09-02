@@ -1287,5 +1287,201 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
         )
 
 
+SCHEDULING_HEADING = "## Scheduling the next invocations"
+SCHEDULING_REFERENCE_PATH = ROOT / "references" / "review-cycle-scheduling.md"
+PHASE_CONTRACT_PATH = ROOT / "references" / "review-cycle-phase-contract.py"
+RUNTIME_REFERENCE_PATH = ROOT / "references" / "runtime-execution.md"
+CONCURRENCY_HEADING = "## Cross-invocation concurrency"
+# The verbatim reader of
+# docs/audits/operator-findings-20260819-1713-launch-and-concurrency.md#OP-03, kept as
+# the pattern it actually is so this test measures the finding's own observable rather
+# than a paraphrase of it.
+SCHEDULING_HEADING_PATTERN = re.compile(r"schedul|concurren|overlap|parallel", re.I)
+SCHEDULING_REASONS = (
+    "not legal yet",
+    "legal but conflicting",
+    "deliberately serialised",
+)
+PHASE_CONTRACT_ENTRY_POINTS = (
+    "classify_open_lineage",
+    "select_repair_cards",
+    "plan_implementation_invocation",
+    "plan_verification_invocation",
+)
+
+
+def markdown_tables(text: str) -> list[tuple[tuple[str, ...], list[tuple[str, ...]]]]:
+    """Every pipe table in `text`, as (header cells, body rows)."""
+
+    def cells(line: str) -> tuple[str, ...]:
+        return tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+
+    tables: list[tuple[tuple[str, ...], list[tuple[str, ...]]]] = []
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines) - 1:
+        line = lines[index].strip()
+        divider = lines[index + 1].strip()
+        if line.startswith("|") and re.fullmatch(r"\|[\s:|-]+\|", divider):
+            header = cells(line)
+            rows: list[tuple[str, ...]] = []
+            index += 2
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                rows.append(cells(lines[index]))
+                index += 1
+            tables.append((header, rows))
+            continue
+        index += 1
+    return tables
+
+
+class ReviewCycleSchedulingContractTests(unittest.TestCase):
+    """IMPL-26: the orchestrator derives its inter-invocation schedule and prints why.
+
+    `docs/audits/operator-findings-20260819-1713-launch-and-concurrency.md#OP-03`
+    measured `[]` for a heading sweep of `review-cycle/SKILL.md`: the toolkit's only
+    bounded orchestrator had no step deciding what may run at the same time, so the
+    schedule was re-derived by judgement every round.
+    """
+
+    def setUp(self) -> None:
+        self.skill = read(SKILL_PATH)
+        self.section = section(self.skill, SCHEDULING_HEADING)
+        self.reference = read(SCHEDULING_REFERENCE_PATH)
+
+    def test_the_source_reader_now_finds_a_scheduling_heading(self) -> None:
+        headings = [
+            heading
+            for heading in re.findall(r"^#{2,3} .+", self.skill, re.M)
+            if SCHEDULING_HEADING_PATTERN.search(heading)
+        ]
+        self.assertNotEqual(
+            headings, [], "OP-03's reader still measures its emission []"
+        )
+        self.assertIn(SCHEDULING_HEADING, headings)
+
+    def test_the_step_carries_three_reasons_it_never_collapses(self) -> None:
+        collapsed = normalized(self.section)
+        for reason in SCHEDULING_REASONS:
+            self.assertIn(f"`{reason}`", collapsed, f"the step drops {reason!r}")
+        self.assertEqual(len(set(SCHEDULING_REASONS)), 3)
+        self.assertRegex(
+            collapsed,
+            r'never (?:collapsed into )?one "skipped"',
+            "the three reasons may collapse into one undifferentiated exclusion",
+        )
+
+    def test_legality_is_derived_by_calling_the_phase_contract(self) -> None:
+        self.assertIn("`references/review-cycle-phase-contract.py`", self.section)
+        contract = read(PHASE_CONTRACT_PATH)
+        for entry_point in PHASE_CONTRACT_ENTRY_POINTS:
+            with self.subTest(entry_point=entry_point):
+                self.assertIn(
+                    f"`{entry_point}`",
+                    self.reference,
+                    "the procedure does not name the call it derives legality from",
+                )
+                self.assertIn(
+                    f"def {entry_point}(",
+                    contract,
+                    "the procedure cites a phase-contract call that no longer exists",
+                )
+
+    def test_the_procedure_reaches_the_cross_invocation_concurrency_home(self) -> None:
+        self.assertIn(f"`{CONCURRENCY_HEADING}`", self.reference)
+        self.assertIn(
+            f"\n{CONCURRENCY_HEADING}\n",
+            read(RUNTIME_REFERENCE_PATH),
+            "serialisation is derived from a heading its owner no longer carries",
+        )
+
+    def test_the_worked_example_returns_three_rows_carrying_three_reasons(self) -> None:
+        schedules = [
+            rows
+            for header, rows in markdown_tables(self.reference)
+            if header[:1] == ("Rank",)
+        ]
+        self.assertEqual(len(schedules), 1, "expected exactly one worked schedule")
+        rows = schedules[0]
+        self.assertEqual(len(rows), 3, "the three-candidate example lost a candidate")
+        reasons = [
+            next(
+                (reason for reason in SCHEDULING_REASONS if f"`{reason}`" in row[-1]),
+                "",
+            )
+            for row in rows
+        ]
+        self.assertEqual(sorted(reasons), sorted(SCHEDULING_REASONS))
+        refused = rows[reasons.index("not legal yet")]
+        self.assertIn("review-cycle-phase-contract.py", refused[-1])
+        conflicting = rows[reasons.index("legal but conflicting")]
+        self.assertRegex(conflicting[-1], r"`[\w./-]+\.(?:md|py)`")
+
+    def test_a_single_candidate_and_no_candidate_both_still_print(self) -> None:
+        edges = normalized(section(self.reference, "## Edge cases"))
+        self.assertIn("one-row schedule", edges)
+        self.assertIn("Never print an empty schedule with no explanation.", edges)
+
+    def test_the_procedure_is_cited_only_when_the_step_runs(self) -> None:
+        citing = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+", normalized(self.section))
+            if "references/review-cycle-scheduling.md" in sentence
+        ]
+        self.assertEqual(len(citing), 1, "expected one citation of the procedure")
+        self.assertRegex(
+            citing[0],
+            r"^(?:When|If|Whenever)\b",
+            "an unconditional read puts the procedure on every invocation's context",
+        )
+
+    @staticmethod
+    def authority_defects(section_text: str) -> set[str]:
+        """What the section would have to say to claim authority it does not have."""
+        collapsed = normalized(section_text)
+        defects: set[str] = set()
+        if "never widens scope" not in collapsed:
+            defects.add("scope boundary missing")
+        if "the contract refuses stays refused" not in collapsed:
+            defects.add("refusal boundary missing")
+        if re.search(
+            r"may (?:widen|extend|broaden) (?:the )?scope|"
+            r"(?:override|overrule|ignore|bypass) (?:the |a )?(?:phase )?contract|"
+            r"schedul\w*[^.]{0,40}\banyway\b",
+            collapsed,
+            re.I,
+        ):
+            defects.add("claims authority the contract does not grant")
+        return defects
+
+    def test_the_section_claims_no_scope_or_refusal_authority(self) -> None:
+        self.assertEqual(self.authority_defects(self.section), set())
+
+    def test_dropping_either_boundary_or_claiming_authority_reddens(self) -> None:
+        self.assertEqual(
+            self.authority_defects(
+                normalized(self.section).replace("it never widens scope, and ", "")
+            ),
+            {"scope boundary missing"},
+        )
+        self.assertEqual(
+            self.authority_defects(
+                normalized(self.section).replace(
+                    "a candidate the contract refuses stays refused",
+                    "a refused candidate may be scheduled anyway",
+                )
+            ),
+            {
+                "refusal boundary missing",
+                "claims authority the contract does not grant",
+            },
+        )
+        self.assertEqual(
+            self.authority_defects(section(read(SKILL_PATH), SCHEDULING_HEADING)),
+            set(),
+            "byte-restored section probe",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
