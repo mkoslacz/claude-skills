@@ -55,15 +55,16 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         cls.skill = SKILL.read_text(encoding="utf-8")
         cls.collapsed = " ".join(cls.skill.split())
 
-    def test_source_reading_exposes_seventh_lens_and_heading(self) -> None:
+    def test_source_reading_exposes_eighth_lens_and_heading(self) -> None:
         self.assertIn(
             "## The five lenses plus the committed-invocation lens", self.skill
         )
         self.assertIn("6. **Committed invocation drift**", self.skill)
         names = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
-        self.assertEqual(7, len(names))
+        self.assertEqual(8, len(names))
         self.assertTrue(any("Committed invocation drift" in name for name in names))
         self.assertTrue(any("Declared test scope" in name for name in names))
+        self.assertTrue(any("Launch rung" in name for name in names))
 
     def test_authoritative_record_retains_exact_provenance_and_validation(self) -> None:
         for phrase in (
@@ -160,7 +161,44 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         self.assertIn("artifact path, commit, arity/flag/path results", lens_table)
         self.assertIn("commands were not executed", lens_table)
         self.assertIn("| declared test scope |", lens_table)
-        self.assertIn("all seven produced an observed result", self.skill)
+        self.assertIn("all eight produced an observed result", self.skill)
+
+
+class LaunchRungLensContractTests(unittest.TestCase):
+    """The launch-rung lens owes a numbered lens, a template row, and bounded reads."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def test_lens_table_pins_a_launch_rung_row(self) -> None:
+        lens_table = self.skill[
+            self.skill.index("| Lens | Result") : self.skill.index(
+                "## Repetition verdicts"
+            )
+        ]
+        self.assertIn("| launch rung |", lens_table)
+        self.assertIn("recorded model", lens_table)
+        self.assertIn("recorded effort", lens_table)
+        self.assertIn("mutating or read-only", lens_table)
+        self.assertIn("an inherited rung is named with its source", lens_table)
+
+    def test_launch_rung_section_states_bounded_reads_and_inheritance(self) -> None:
+        section = self.skill[
+            self.skill.index("### Launch rung") : self.skill.index(
+                "### Committed invocation drift"
+            )
+        ]
+        self.assertIn("rg --count-matches", section)
+        self.assertIn("rg -n --max-count", section)
+        self.assertNotIn("cat ", section)
+        self.assertNotIn("read_text()", section)
+        self.assertNotIn("open(", section)
+        self.assertIn("name the record the", section)
+        self.assertIn(
+            "is reserved for evidence that carries no per-agent model or effort at all",
+            section,
+        )
 
 
 if __name__ == "__main__":

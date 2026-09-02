@@ -85,6 +85,25 @@ sixth lens is a bounded drift check over committed artifacts, not a command runn
    declared scope for the role that agent was launched under; a writer that ran the whole suite,
    or ran a gate outside its declared scope, is an observed result naming the agent, command, and
    count. An integrator's permitted whole-suite run is not a breach.
+8. **Launch rung** — the reasoning model and effort actually recorded for each launched agent,
+   each agent classified as mutating or read-only, and any rung an agent inherited rather than
+   received named as a resolution with its source.
+
+### Launch rung
+
+Run this lens over the supplied launch evidence only — dispatch prompts, workflow journals, and
+launch records the invocation named — with the same bounded-reading rules the other lenses use:
+`rg --count-matches` for counts and `rg -n --max-count` for the lines behind a count. Never read a
+transcript or journal whole.
+
+For every agent the evidence names, record the agent identity, the recorded reasoning model, the
+recorded effort, and whether that agent changed any tracked file. An agent whose launch call carries
+no effort parameter did not run without one: report the rung it inherited and name the record the
+inheritance was resolved from, never omit it as unknown. A fan-out where every agent ran at one rung
+is an observed result naming that rung and its agent count, not an empty lens; `none observed in the
+supplied evidence` is reserved for evidence that carries no per-agent model or effort at all. Report
+the read-only agents that ran at a rung above the mutating agents in the same fan-out as an observed
+result; the lens names the mismatch and never selects a rung for future work.
 
 ### Committed invocation drift
 
@@ -169,7 +188,7 @@ path. A collision stops the invocation with no partial report; rerun with a late
 successful invocation writes exactly one final learning report, already checked by the barrier, and
 no manifest, index, receipt, registry, cache, or sidecar; the checker persists nothing.
 
-Use this shape. Repeat lens and entry blocks as needed, but retain all six named lens rows and the
+Use this shape. Repeat lens and entry blocks as needed, but retain all eight named lens rows and the
 explicit empty-lens section:
 
 ```markdown
@@ -198,6 +217,7 @@ explicit empty-lens section:
 | knowledge in prompts instead of skills | {observed or none observed in supplied evidence} | `{exact command}` | {numbers} | {claim limited to those readings} |
 | committed invocation drift | {observed or none observed in supplied evidence} | `{exact committed artifact inspection command}` | {artifact path, commit, arity/flag/path results} | {current or stale; commands were not executed} |
 | declared test scope | {observed or none observed in supplied evidence} | `{exact per-agent test-scope inspection command}` | {agent, role, command, and count} | {claim limited to declared role scope; integrator whole-suite runs are permitted} |
+| launch rung | {observed or none observed in supplied evidence} | `{exact bounded per-agent launch-record inspection command}` | {agent, recorded model, recorded effort, mutating or read-only} | {claim limited to recorded rungs; an inherited rung is named with its source} |
 
 ## Repetition verdicts
 
@@ -213,16 +233,16 @@ explicit empty-lens section:
 
 ## Empty lenses
 
-- {each lens with no admissible result and the exact zero/absence command; write `None` only when all seven produced an observed result}
+- {each lens with no admissible result and the exact zero/absence command; write `None` only when all eight produced an observed result}
 ```
 
 The template's entries are fields, not permission to invent a row. Remove placeholder/example rows
-that the evidence did not support. When no repetition survives the evidence bar, preserve the five
+that the evidence did not support. When no repetition survives the evidence bar, preserve the eight
 lens results, write `No admissible repetitions` under the verdict and candidate sections, and still
 produce the one evidence-bounded report.
 
 The report is intentionally outside `docs/audits/` and `docs/impl-guides/`, the only lifecycle scan
 roots. It carries no lifecycle headings, no finding-shaped identifiers, and no handoff block. Do not
 run the lifecycle guard on it as though it were a source report, do not invoke another skill, and do
-not change any prior learning document. Return the exact report path plus the five observed/empty
+not change any prior learning document. Return the exact report path plus the eight observed/empty
 lens statuses.
