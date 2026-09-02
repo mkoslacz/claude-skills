@@ -247,7 +247,49 @@ Every generated worker prompt's mechanical envelope carries this exact sentence 
 a CLEAN tree whose HEAD is an ANCESTOR of the expected base runs git merge --ff-only <base> and PROCEEDS; only a divergent or dirty tree stops.
 ```
 
+## Orchestrating runtime and execution runtime
+
+Two runtimes, not one, and this file has until now described only the first. The **orchestrating
+runtime** is the session that reads the guide, resolves every tier, dispatches the cards, integrates
+the result and owns verification. The **execution runtime** is the agent process that actually
+implements a card — the runtime a card is dispatched to. They are the same runtime by default and
+need not be: an orchestrating session may have a card implemented by an agent it launches in another
+runtime, `codex exec` being the one such executor measured on this toolkit today. Step 1 detects the
+orchestrating runtime and nothing else.
+
+Nothing here weakens the routing already in force. `## Task-class routing policy` gives
+`implementation` `advisory` authority with "verification closes", and `## Protected independent
+admission` keeps `execution_owner` and `verdict_owner` distinct. A delegated card is an
+implementation card whose execution owner is another runtime; its verdict owner is untouched, and
+verification still closes it here.
+
+- **Tier boundary.** `economy` and `standard` cards may resolve to a delegated execution runtime.
+  `high` never does, and a `high` card is never demoted to `standard` or `economy` in order to reach
+  one: lowering a card's tier to make a delegated executor legal is the failure this boundary
+  forbids, not a way of satisfying it.
+- **Both coordinates still resolve per card.** Delegation changes where the model and the effort are
+  applied, never how they are chosen: resolve both through Step 2's rules against the *same*
+  advisory calibration rows below, read down the executing family's own column, and apply them as
+  that runtime's own per-invocation model and effort selectors. Delegation adds no tier, no column
+  and no second calibration table, and Step 2's degradation, retry-rung and missing-coordinate rules
+  govern a delegated card exactly as they govern a locally executed one.
+- **The choice lasts one invocation.** The execution runtime is named explicitly in the dispatching
+  turn and is never inherited — not from a guide, a Goal package, `Start profile`, a previous guide
+  execution wave, or a Review Cycle `run` directive, which authorizes bounded multi-agent
+  orchestration and never a change of executor. `Start profile` admits exactly `default` and
+  `promoted` and carries Goal-package identity alongside the severity floor and the admitted HEAD,
+  so the executor is never carried on it; a third value there corrupts package agreement on resume.
+  Exactly like the per-turn multi-agent opt-in in Step 2, an executor chosen in one turn supplies
+  nothing to the next, and a turn that names none delegates nothing.
+- **The workspace mode is unchanged and still resolved by Step 3.** A delegated execution runtime
+  works in the workspace the orchestrating runtime gives it — isolated, shared, or the sequential
+  fallback — under that mode's own commit rule. It never runs in a managed mutation probe checkout:
+  a probe is a bounded gate, not a place to implement a card.
+
 ## Step 1 — detect the runtime
+
+Step 1 answers the orchestrating half of the axis above and only that half: it identifies
+the runtime **this** session is, never the execution runtime a card is dispatched to.
 
 Inspect what this session actually exposes, in this order:
 

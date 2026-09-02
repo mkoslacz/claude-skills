@@ -242,10 +242,61 @@ RUNTIME_LABELS = {"claude": "Claude Code", "codex": "Codex"}
 INSTALL_TARGET = re.compile(r"\$HOME/\.([a-z0-9-]+)/skills")
 STEP_ONE_HEADING = "## Step 1 — detect the runtime"
 STEP_TWO_HEADING = "## Step 2 — map the reasoning tier"
+EXECUTOR_AXIS_HEADING = "## Orchestrating runtime and execution runtime"
+# IMPL-14 / OP-02 (…-1449). The finding's own `Read how`, kept as the regular
+# expression it names rather than a paraphrase: the adapter modelled which runtime it
+# *is* and never which runtime a card is dispatched to, and this reader returned `0` at
+# emission. It is asserted non-zero here so the DoD's own observable is a test, not a
+# number somebody re-typed into a report.
+EXECUTOR_AXIS_READER = re.compile(
+    r"execution runtime|dispatch(?:ed)? to (?:another|a different) runtime|delegat",
+    re.IGNORECASE,
+)
+# The two halves of the axis. Both are asserted, because a file naming only one of them
+# reads as a rename of Step 1 rather than as a second coordinate.
+EXECUTOR_AXIS_ROLES = (
+    "**orchestrating runtime**",
+    "**execution runtime**",
+)
+# The tier ceiling, and — the half that actually costs something — the prohibition on
+# reaching a delegated executor by demoting the card. A presence-only check on the first
+# sentence stays green on a file that keeps the ceiling and drops the anti-demotion
+# clause, which is the mutation that makes the ceiling meaningless.
+EXECUTOR_TIER_CEILING = (
+    "`economy` and `standard` cards may resolve to a delegated execution runtime"
+)
+EXECUTOR_NO_DEMOTION = (
+    "`high` never does, and a `high` card is never demoted to `standard` or `economy` "
+    "in order to reach one"
+)
+# The lifetime clause, one fragment per source the choice is forbidden to be inherited
+# from. Deleting any single one of them reddens: a list that survives losing "a Goal
+# package" is a list nobody is checking.
+EXECUTOR_LIFETIME_CLAUSE = "**The choice lasts one invocation.**"
+EXECUTOR_LIFETIME_FRAGMENTS = (
+    "named explicitly in the dispatching turn",
+    "never inherited",
+    "not from a guide",
+    "a Goal package",
+    "`Start profile`",
+    "a previous guide execution wave",
+    "a Review Cycle `run` directive",
+    "never a change of executor",
+)
+EXECUTOR_START_PROFILE_PROHIBITION = (
+    "`Start profile` admits exactly `default` and `promoted`"
+)
+EXECUTOR_WORKSPACE_CLAUSE = (
+    "**The workspace mode is unchanged and still resolved by Step 3.**"
+)
+EXECUTOR_STEP_ONE_SENTENCE = (
+    "Step 1 answers the orchestrating half of the axis above and only that half"
+)
 REPORT_RECORD_HEADING = (
     "## What the implementation report and verification report must record"
 )
 RUNTIME_REFERENCE_SECTIONS = (
+    EXECUTOR_AXIS_HEADING,
     STEP_ONE_HEADING,
     STEP_TWO_HEADING,
     "## Step 3 — choose the workspace mode",
@@ -4882,6 +4933,89 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "Step 2 maps these runtimes but Step 1 names no launch call for them: "
             f"{unexampled}",
         )
+
+    def executor_axis(self) -> str:
+        """The axis section, whitespace-normalized, so a soft wrap is not a mutation."""
+        return " ".join(
+            section_body(self.runtime_reference(), EXECUTOR_AXIS_HEADING).split()
+        )
+
+    def test_the_adapter_names_an_execution_runtime_beside_the_one_it_detects(
+        self,
+    ) -> None:
+        # IMPL-14 / OP-02. Every branch of Step 1 answers "who am I"; nothing answered
+        # "which runtime does this card get dispatched to", so a non-Claude executor was
+        # unmodelled rather than forbidden. The `Read how` the finding published is run
+        # here rather than paraphrased — it returned `0` at emission, and a paraphrase
+        # would let the shipped file and the reported observable drift apart.
+        reference = self.runtime_reference()
+        self.assertGreater(
+            len(EXECUTOR_AXIS_READER.findall(reference)),
+            0,
+            "the OP-02 reader still finds no executor axis in the runtime adapter",
+        )
+        axis = self.executor_axis()
+        self.assertNotEqual(axis, "", "the executor-axis section is missing")
+        for role in EXECUTOR_AXIS_ROLES:
+            with self.subTest(role=role):
+                self.assertIn(role, axis)
+        # Both halves in one section is the point: naming only the executor renames
+        # Step 1, and naming only the orchestrator changes nothing at all.
+        self.assertIn("Step 1 detects the orchestrating runtime and nothing else", axis)
+        # ... and Step 1 itself says which of the two it answers, rather than leaving a
+        # reader to infer it from a section it may never reach.
+        step_one = " ".join(section_body(reference, STEP_ONE_HEADING).split())
+        self.assertIn(EXECUTOR_STEP_ONE_SENTENCE, step_one)
+        self.assertIn("never the execution runtime a card is dispatched to", step_one)
+
+    def test_the_executor_axis_never_delegates_a_high_card(self) -> None:
+        # IMPL-14 / OP-02, the operator's own boundary (B-09). Two assertions, not one:
+        # the ceiling, and the prohibition on reaching a delegated executor by demoting
+        # the card. Without the second, the first is satisfied by lowering `high` to
+        # `standard` and delegating it, which is exactly the move the boundary exists
+        # to stop.
+        axis = self.executor_axis()
+        self.assertIn(EXECUTOR_TIER_CEILING, axis)
+        self.assertIn(EXECUTOR_NO_DEMOTION, axis)
+        # The coordinates stay Step 2's, resolved per card, against the one advisory
+        # table. A delegated executor that earned its own tier row or its own column
+        # would be a second calibration — the edge case this card is forbidden to open.
+        self.assertIn("Both coordinates still resolve per card", axis)
+        self.assertIn("Delegation adds no tier, no column", axis)
+        self.assertIn("second calibration table", axis)
+        self.assertFalse(
+            contains_vendor_model(axis),
+            "the executor axis must not become a second model calibration",
+        )
+
+    def test_the_executor_choice_lasts_one_invocation_and_never_start_profile(
+        self,
+    ) -> None:
+        # IMPL-14 / OP-02, Q10: the option's lifetime is one invocation, which is the
+        # opposite of package identity. `Start profile` is hard-compared against
+        # {"default", "promoted"} inside the three frozen dataclasses that also carry
+        # Goal-package identity, so a third value there corrupts package agreement on
+        # resume. Each inheritance source is asserted separately: a list that survives
+        # losing "a Goal package" is a list nobody is checking.
+        axis = self.executor_axis()
+        self.assertIn(EXECUTOR_LIFETIME_CLAUSE, axis)
+        for fragment in EXECUTOR_LIFETIME_FRAGMENTS:
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, axis)
+        self.assertIn(EXECUTOR_START_PROFILE_PROHIBITION, axis)
+        self.assertIn("corrupts package agreement on resume", axis)
+
+    def test_a_delegated_executor_keeps_step_three_and_stays_out_of_a_probe(
+        self,
+    ) -> None:
+        # IMPL-14 / OP-02. The workspace mode is Step 3's answer and delegation does not
+        # reopen it. The managed probe exclusion is named rather than implied: a probe
+        # checkout is a bounded gate with a detached exact-SHA worktree and no commit
+        # route, so an executor sent there would lose its work to cleanup.
+        axis = self.executor_axis()
+        self.assertIn(EXECUTOR_WORKSPACE_CLAUSE, axis)
+        self.assertIn("works in the workspace the orchestrating runtime gives it", axis)
+        self.assertIn("never runs in a managed mutation probe checkout", axis)
 
     def test_the_detection_escape_hatch_fires_on_a_concluded_absence(self) -> None:
         # IMPL-80. The shipped hatch fired only on ambiguity, and a session that
