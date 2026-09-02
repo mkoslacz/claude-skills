@@ -117,6 +117,10 @@ These are intentionally excluded — never add them by default:
 - `chmod *` — arbitrary permission change, including making a file executable
 - `chown *` — arbitrary ownership change
 - `mv *` — arbitrary move or overwrite, the same breadth `cp *` is excluded on above
+- `codex exec --dangerously-bypass-approvals-and-sandbox*` — skips every approval and runs
+  model-generated commands unsandboxed; refused wherever the flag appears in an argv, not only
+  directly after `exec`, enforced by
+  `AllowlistContractTests.test_active_and_documented_allowlists_reject_the_delegated_bypass_flag`
 - `python3 tools/probe_runner.py*` — mutates tracked files by design; excluded from every tier
   (a wrapper or absolute-path spelling too), enforced by
   `AllowlistContractTests.test_active_agent_permission_files_reject_direct_probe_runner_approvals`

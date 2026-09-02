@@ -770,6 +770,23 @@ LOCAL_CLONE_PERMISSION_PATTERN = re.compile(
 DIRECT_PROBE_RUNNER_PERMISSION_PATTERN = re.compile(
     r"^Bash\((?:[^()]*\s)?(?:[^()\s]*/)?probe_runner\.py(?:\s|\*|\)|$)"
 )
+# OP-03 / IMPL-16: `codex exec` really exposes
+# `--dangerously-bypass-approvals-and-sandbox`, which skips every confirmation and
+# runs model-generated commands unsandboxed. A `## NOT included` bullet can only
+# express a leading prefix, and this flag may sit anywhere in an argv — after
+# other flags, or behind an absolute-path spelling of the binary — so it is a
+# shape pattern, a structural sibling of `PIPE_TO_SHELL_PATTERN` below, checked in
+# addition to the documented verb-and-prefix sweep rather than instead of it.
+DELEGATED_BYPASS_FLAG = "--dangerously-bypass-approvals-and-sandbox"
+DELEGATED_BYPASS_PERMISSION_PATTERN = re.compile(
+    r"^Bash\([^()]*" + re.escape(DELEGATED_BYPASS_FLAG)
+)
+# The delegated executor the grant in `.claude/settings.json` is scoped to, and
+# the working-directory flags `codex exec` accepts. The grant must pin one of
+# them, so a launch that omits it — or points it outside this repository — falls
+# outside the granted prefix and prompts.
+DELEGATED_LAUNCH_BINARY = "codex"
+DELEGATED_WORKING_DIRECTORY_FLAGS = {"-C", "--cd"}
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
 NOT_INCLUDED_LEADING_COMMAND = re.compile(r"^- `([^`]+)`")
 # CR-26 additionally names a shape no `## NOT included` bullet can express as a
@@ -825,6 +842,31 @@ def direct_probe_runner_permission_entries(entries: list[str]) -> set[str]:
         if isinstance(entry, str)
         and DIRECT_PROBE_RUNNER_PERMISSION_PATTERN.search(entry)
     }
+
+
+def delegated_bypass_permission_entries(entries: list[str]) -> set[str]:
+    """Reject any approval carrying the delegated executor's sandbox-bypass flag,
+    wherever it sits in the argv.
+    """
+    return {
+        entry
+        for entry in entries
+        if isinstance(entry, str) and DELEGATED_BYPASS_PERMISSION_PATTERN.search(entry)
+    }
+
+
+def delegated_launch_permission_entries(entries: list[str]) -> set[str]:
+    """Every entry whose command names the delegated launch binary as its first
+    token — the grant itself, which must live in `.claude/settings.json` alone.
+    """
+    found: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        tokens = _entry_command_tokens(entry)
+        if tokens and Path(tokens[0]).name == DELEGATED_LAUNCH_BINARY:
+            found.add(entry)
+    return found
 
 
 def _entry_command_tokens(entry: str) -> list[str] | None:
@@ -3579,6 +3621,130 @@ class AllowlistContractTests(unittest.TestCase):
             set(),
             "active agent permission files must not pre-approve the child-only "
             f"probe runner: {sorted(offending)}",
+        )
+
+    def test_active_and_documented_allowlists_reject_the_delegated_bypass_flag(
+        self,
+    ) -> None:
+        """OP-03 / IMPL-16: a delegated card must be able to write, so the launch
+        grant cannot simply be withheld — which makes the sandbox-bypass flag the
+        thing that has to be refused by name. Both halves are asserted separately
+        here, in the shape of the probe-runner precedent above: the template's
+        `## NOT included` section names the flag with its one-line reason, and
+        neither the active permission files nor the template documents an entry
+        carrying it. Deleting the bullet reddens this test; planting a bypass
+        spelling in `.claude/settings.json` reddens it too.
+        """
+        text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+        excluded = text.split("## NOT included", 1)[1]
+        not_included = excluded.split("## How to apply", 1)[0]
+        self.assertIn(
+            DELEGATED_BYPASS_FLAG,
+            not_included,
+            "references/baseline-allowlist.md: `## NOT included` must refuse the "
+            "delegated executor's sandbox-bypass flag by name",
+        )
+        self.assertIn(
+            "unsandboxed",
+            not_included,
+            "the exclusion needs the same one-line reason its `probe_runner.py` "
+            "and `git stash drop`/`clear` neighbours carry, not a bare listing",
+        )
+
+        sources = dict(agent_permission_entries())
+        self.assertTrue(
+            sources,
+            "no active agent permission files found; bypass sweep is vacuous",
+        )
+        documented = documented_allowlist_entries()
+        self.assertTrue(
+            documented,
+            "references/baseline-allowlist.md: no allowlist entries found; "
+            "bypass sweep is vacuous",
+        )
+        sources["references/baseline-allowlist.md"] = documented
+        offending = {
+            f"{source}: {entry}"
+            for source, entries in sources.items()
+            for entry in delegated_bypass_permission_entries(entries)
+        }
+        self.assertEqual(
+            offending,
+            set(),
+            "no allowlist may pre-approve the delegated executor's "
+            f"sandbox-bypass flag: {sorted(offending)}",
+        )
+
+        # Negative fixtures: the detector catches the plain spelling, an
+        # absolute-path spelling of the binary, and the flag placed after other
+        # flags rather than immediately after `exec`.
+        for planted in (
+            f"Bash(codex exec {DELEGATED_BYPASS_FLAG}*)",
+            f"Bash(/usr/local/bin/codex exec {DELEGATED_BYPASS_FLAG}*)",
+            f"Bash(codex exec --json --cd /tmp {DELEGATED_BYPASS_FLAG}*)",
+        ):
+            with self.subTest(planted=planted):
+                self.assertEqual(
+                    delegated_bypass_permission_entries([planted]), {planted}
+                )
+
+        # The two halves are asserted separately: with the bullet stripped from a
+        # copy of the template text the documentation half is unsatisfied while
+        # the active-file sweep still passes, so neither half can carry the other.
+        stripped = "\n".join(
+            line for line in text.splitlines() if DELEGATED_BYPASS_FLAG not in line
+        )
+        self.assertNotIn(DELEGATED_BYPASS_FLAG, stripped.split("## NOT included", 1)[1])
+        self.assertEqual(
+            delegated_bypass_permission_entries(live_allowlist_entries()), set()
+        )
+
+    def test_the_delegated_launch_grant_is_pinned_and_lives_only_in_settings(
+        self,
+    ) -> None:
+        """OP-03 / IMPL-16: the grant is argv-shaped and confined to this
+        repository — its token list carries a working-directory flag, so a launch
+        that omits it, or points it elsewhere, falls outside the granted prefix
+        and prompts. It stays out of `references/baseline-allowlist.md`, which
+        every new project copies.
+        """
+        granted = delegated_launch_permission_entries(live_allowlist_entries())
+        self.assertTrue(
+            granted,
+            ".claude/settings.json carries no delegated-launch grant, so every "
+            "delegated launch prompts",
+        )
+        for entry in sorted(granted):
+            with self.subTest(entry=entry):
+                tokens = _entry_command_tokens(entry)
+                assert tokens is not None
+                self.assertEqual(
+                    tokens[1:2],
+                    ["exec"],
+                    f"{entry}: the grant must pin the non-interactive subcommand",
+                )
+                self.assertTrue(
+                    DELEGATED_WORKING_DIRECTORY_FLAGS.intersection(tokens),
+                    f"{entry}: the granted prefix must pin a working-directory "
+                    f"flag ({sorted(DELEGATED_WORKING_DIRECTORY_FLAGS)}), or a "
+                    "launch anywhere on this host matches it",
+                )
+                self.assertTrue(
+                    len(tokens) > 3,
+                    f"{entry}: a two-token `codex exec` grant pins nothing",
+                )
+
+        documented = documented_allowlist_entries()
+        self.assertTrue(
+            documented,
+            "references/baseline-allowlist.md: no allowlist entries found; "
+            "delegated-grant sweep is vacuous",
+        )
+        self.assertEqual(
+            delegated_launch_permission_entries(documented),
+            set(),
+            "the delegated-launch grant must not be copied into the template "
+            "every new project inherits",
         )
 
     def test_local_clone_permission_probe_distinguishes_active_config_from_history(
