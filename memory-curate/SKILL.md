@@ -63,6 +63,29 @@ rather than into a cluster it does not belong to.
 Refreshing is the same operation: rebuild the file. The index is derived, so it is never the source
 of truth for anything and never carries a claim no note carries.
 
+Rebuild three derived slices in the same pass, appended to the same file and derived from the rows
+above them — never a second store, and never a claim no row carries:
+
+- `## Recent` — the newest notes by their own `date:`.
+- `## Active` — the rows with no inbound supersession.
+- `## Superseded-by` — the reverse of the `Supersedes` column: one row per superseded note naming
+  the newer note that replaced it. This is the direction `brain-memory`'s read path needs and the
+  forward column alone cannot answer.
+
+### The deterministic refresh is separately runnable
+
+Phase 1 is the **deterministic refresh**: recount the notes, restamp `notes:` and `generated:`, and
+rebuild the index and its three derived slices from frontmatter alone. It reaches no judgement — no
+duplicate, contradiction, stale fact, or deletion is decided here — so it may be run on its own,
+without Phases 2–5, whenever retrieval needs a current index. Ask for it by name; "refresh the
+index" is the request.
+
+Run alone, it writes exactly one path, `AI/Sessions/__index.md`, holding the index and its derived
+slices, and nothing else — no core file, no note, no report file, and nothing outside `AI/Sessions/`.
+It then goes straight to Phase 6 and emits the no-proposal disposition, because a refresh that
+reached no judgement has no proposal to gate. Phases 2–5 remain the judgement-heavy half and are
+never entered implicitly by asking for the refresh.
+
 ## Phase 2 — duplicates and superseded content
 
 Two notes covering the same work, or a note whose conclusion a later note replaced. For each,
