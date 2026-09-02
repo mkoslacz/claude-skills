@@ -191,6 +191,14 @@ same command, so a tree carrying known failures reports what this probe broke
 rather than a raw total, and a scoped command (one module rather than the suite)
 is measured against its own baseline.
 
+A mismatch whose reddened set strictly contains its prediction — every
+predicted test reddened, and further tests with them — carries
+``incomplete-prediction:`` naming the extra members, because
+`references/review-lifecycle.md` has that card amend the predicted set and
+re-run rather than report it, while a mismatch holding a predicted test
+that stayed green stays reported. The discrimination is a reason the
+published verdict vocabulary never grows a word for.
+
 Consecutive probes in one spec that share a command **and** a target reuse
 that baseline instead of re-measuring it: a batch of N such probes costs
 N + 1 runs of the command rather than 2N, because the second and later
@@ -2306,13 +2314,27 @@ def _measured(
         if probe.canonical_predictions
         else {method_name(name) for name in probe.predicted}
     )
+    reasons: tuple[str, ...] = ()
     if predicted:
         verdict = "match" if set(reddened) == predicted else "mismatch"
+        # An overshoot — every predicted test reddened and more with it — is the
+        # incomplete prediction `references/review-lifecycle.md` amends and
+        # re-runs; a prediction with an unreddened member stays a plain mismatch.
+        # The discrimination rides in the reason so the published verdict
+        # vocabulary both delivery skills assert stays closed.
+        if verdict == "mismatch" and predicted < set(reddened):
+            extra = ", ".join(sorted(set(reddened) - predicted))
+            reasons = (
+                "incomplete-prediction: every predicted test reddened and these "
+                f"reddened with them: {extra}; amend the predicted set and "
+                "re-run the probe inside the card",
+            )
     else:
         verdict = "green-control" if not reddened else "mismatch"
     return Result(
         probe_id=probe.probe_id,
         verdict=verdict,
+        reasons=reasons,
         reddened=reddened,
         healed=healed,
         baseline=baseline_tuple,

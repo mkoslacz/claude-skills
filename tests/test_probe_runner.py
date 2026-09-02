@@ -4207,5 +4207,107 @@ class NodeTestInventoryTests(unittest.TestCase):
         self.assertEqual(probe_runner.validate(probe(REAL_NODE_IDENTITY), ROOT), [])
 
 
+class IncompletePredictionReasonTests(unittest.TestCase):
+    """`IMPL-57` — a mismatch says which of the two cases it is.
+
+    The verdict vocabulary both delivery skills publish is closed, so the
+    discrimination the lifecycle reference now states rides in the reason text:
+    a prediction the run overshot is an incomplete prediction the card amends
+    and re-runs, while a prediction naming a test that stayed green is a plain
+    mismatch that stays reported.
+    """
+
+    SUITE = """import pathlib
+
+text = pathlib.Path("target.txt").read_text()
+failures = []
+if "GUARD" not in text:
+    failures.append("test_guard_present")
+    failures.append("test_guard_second")
+for name in failures:
+    print(f"FAIL: {name} (fake.Suite.{name})")
+print("Ran 2 tests")
+"""
+
+    def tree(self, root: Path) -> None:
+        (root / "target.txt").write_text("GUARD\n", encoding="utf-8")
+        (root / "fake_suite.py").write_text(self.SUITE, encoding="utf-8")
+
+    def run_probe(self, root: Path, predicted: list[str], **extra: object) -> object:
+        probe: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted_reddened_tests": predicted,
+        }
+        probe.update(extra)
+        spec_path = root / "probes.json"
+        spec_path.write_text(json.dumps({"probes": [probe]}), encoding="utf-8")
+        spec = probe_runner.load_spec(spec_path)
+        self.assertEqual(spec.errors, [])
+        return probe_runner.execute(spec, root)[0]
+
+    def test_an_overshot_prediction_is_marked_and_names_the_extra_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+
+            result = self.run_probe(root, ["test_guard_present"])
+
+            self.assertEqual(result.verdict, "mismatch")
+            self.assertEqual(
+                result.reddened, ("test_guard_present", "test_guard_second")
+            )
+            reasons = " ".join(result.reasons)
+            self.assertIn("incomplete-prediction:", reasons)
+            self.assertIn("test_guard_second", reasons)
+
+    def test_an_unreddened_predicted_member_carries_no_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+
+            result = self.run_probe(
+                root,
+                ["test_guard_present", "test_guard_second", "test_never_reddens"],
+            )
+
+            self.assertEqual(result.verdict, "mismatch")
+            self.assertNotIn(
+                "incomplete-prediction:",
+                " ".join(result.reasons),
+            )
+
+    def test_an_exact_prediction_stays_a_match_with_no_reason_text(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+
+            result = self.run_probe(root, ["test_guard_present", "test_guard_second"])
+
+            self.assertEqual(result.verdict, "match")
+            self.assertEqual(result.reasons, ())
+
+    def test_a_green_control_that_reddens_is_a_mismatch_without_the_marker(
+        self,
+    ) -> None:
+        """It predicted nothing, so there is no prediction to be incomplete."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+
+            result = self.run_probe(
+                root, [], green_control="the guard stays green under this edit"
+            )
+
+            self.assertEqual(result.verdict, "mismatch")
+            self.assertNotIn(
+                "incomplete-prediction:",
+                " ".join(result.reasons),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

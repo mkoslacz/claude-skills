@@ -304,6 +304,14 @@ carries a worked findings row and its matching effects row.
   `before + old/new + after`. At commit: regular UTF-8 target; old unique in normalized text/bytes;
   change non-inert. Newlines and `|` round-trip. Prose/ellipses/flattening/ambiguity/
   spec/overlay refs fail. Runner restores; reports baseline difference.
+- An **incomplete prediction** — every predicted test reddened and further tests reddened with
+  them — is amended and re-run inside the card, never reported as it stands: correct the spec's
+  predicted set to the observed one, re-run the probe, and let the re-run's row be the one the
+  implementation report's `Probe results` carries. The runner marks the overshoot
+  `incomplete-prediction:` and names the extra members.
+- A prediction naming an observable that did **not** redden is a mismatch and stays reported: it
+  keeps its `mismatch` verdict in `Probe results` and its entry in `## Deviations from plan`, and
+  is never amended into agreement — the prediction was wrong about what the assertion holds.
 - Specs batched into one probe run must target disjoint assertions: no two specs in the same
   invocation may predict the same reddened test. An attribution a batch leaves ambiguous — two
   specs' predicted sets overlap, or the reddened set does not resolve to a single spec — is settled

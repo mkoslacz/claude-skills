@@ -1863,5 +1863,124 @@ class RemeasureExpensiveReadHowTests(unittest.TestCase):
         )
 
 
+class IncompletePredictionRuleTests(unittest.TestCase):
+    """IMPL-57 / IV-03 — both mismatch cases are published, and once.
+
+    Two reports committed the same night disposed of the same overshot
+    prediction differently, because only half the rule was ever published: an
+    imperative to report mismatches, with the amend-and-re-run half living
+    inside one immutable card's DoD. The subject sets here are derived — the
+    bullets of the section where the probe is specified, and every verdict
+    vocabulary either delivery skill publishes — so deleting a case, or adding a
+    sixth verdict word to carry the discrimination instead of the reason text,
+    reddens.
+    """
+
+    SKILLS = ("start-impl", "impl-verify")
+    VERDICTS = frozenset(
+        {"match", "mismatch", "green-control", "refused", "restore-failed", "skipped"}
+    )
+    VOCABULARY = re.compile(r"(?:Verdicts|verdict vocabulary): ((?:`[^`]+`(?:, )?)+)\.")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        text = (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+        cls.bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(
+                section_outside_fences(text, "## Expected effects")
+            )
+        ]
+
+    def overshoot_bullets(self) -> list[str]:
+        return [
+            bullet
+            for bullet in self.bullets
+            if "incomplete prediction" in bullet.lower()
+        ]
+
+    def unreddened_bullets(self) -> list[str]:
+        return [
+            bullet
+            for bullet in self.bullets
+            if re.search(r"did \*\*not\*\* redden", bullet)
+        ]
+
+    def test_the_overshot_prediction_is_amended_and_re_run_inside_the_card(
+        self,
+    ) -> None:
+        bullets = self.overshoot_bullets()
+        self.assertTrue(
+            bullets,
+            "nothing where the probe is specified says what an overshot "
+            "prediction — every predicted test reddened, and more with it — is",
+        )
+        joined = " ".join(bullets)
+        self.assertRegex(joined, r"(?i)amended and re-run")
+        self.assertRegex(
+            joined,
+            r"(?i)`Probe results`",
+        )
+
+    def test_a_prediction_that_did_not_redden_stays_a_reported_mismatch(self) -> None:
+        bullets = self.unreddened_bullets()
+        self.assertTrue(
+            bullets,
+            "nothing where the probe is specified says that a prediction naming "
+            "a test that stayed green is reported rather than amended",
+        )
+        joined = " ".join(bullets)
+        self.assertRegex(joined, r"(?i)mismatch")
+        self.assertRegex(joined, r"(?i)stays reported")
+
+    def test_the_two_cases_are_separable_so_deleting_either_reddens_one(self) -> None:
+        overshoot = set(self.overshoot_bullets())
+        unreddened = set(self.unreddened_bullets())
+        self.assertFalse(
+            overshoot & unreddened,
+            "both cases share a bullet, so deleting one deletes the other and "
+            "the guard cannot say which half was lost",
+        )
+
+    def test_every_published_verdict_vocabulary_is_the_closed_runner_set(self) -> None:
+        for skill in self.SKILLS:
+            with self.subTest(skill=skill):
+                surfaces = self.VOCABULARY.findall(normalized(skill_text(skill)))
+                self.assertTrue(
+                    surfaces, f"{skill}/SKILL.md publishes no verdict vocabulary"
+                )
+                for surface in surfaces:
+                    self.assertEqual(
+                        frozenset(re.findall(r"`([^`]+)`", surface)),
+                        self.VERDICTS,
+                        f"{skill}/SKILL.md publishes a verdict vocabulary that is "
+                        "not the runner's closed set",
+                    )
+
+    def test_the_discrimination_marker_is_not_a_verdict_word(self) -> None:
+        self.assertNotIn("incomplete-prediction", self.VERDICTS)
+        for skill in self.SKILLS:
+            with self.subTest(skill=skill):
+                for surface in self.VOCABULARY.findall(normalized(skill_text(skill))):
+                    self.assertNotIn("incomplete-prediction", surface)
+
+    def test_each_delivery_skill_defers_to_the_reference_for_the_cases(self) -> None:
+        for skill in self.SKILLS:
+            with self.subTest(skill=skill):
+                probes = normalized(
+                    section_of_block(
+                        template_block(
+                            skill,
+                            "implementation-report"
+                            if skill == "start-impl"
+                            else "verification-report",
+                        ),
+                        "## Probe results",
+                    )
+                )
+                self.assertIn("`## Expected effects`", probes)
+                self.assertNotIn("incomplete prediction", probes.lower())
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
