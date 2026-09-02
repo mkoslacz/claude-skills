@@ -960,6 +960,98 @@ def first_dirty_pass(subject: object) -> None:
     )
 
 
+BLOCKED_REPAIR_VERIFY = "docs/impl-guides/guide-verify-report-20260808-1204.md"
+
+
+def accepted_head_repair_subject(contract: object) -> object:
+    """Reach the exact shape a *repair* round's blocked verifier arrives in.
+
+    One accepted verification leaves `CARD_A` verified and `CARD_B` dirty, and
+    the repair implementation of `CARD_B` is then accepted, so the machine sits
+    in `verify` with an accepted chain head already behind it.  Built from an
+    arbitrary contract module so a mutant oracle replays the same sequence.
+    """
+
+    subject = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=None,
+            root_sources=(SOURCE,),
+            work_source=SOURCE,
+            effect_source=None,
+            closure_guide=GUIDE,
+            current_guide=GUIDE,
+            outcome_pending=(SOURCE,),
+            invocation_interface_cards=CARDS,
+            target_open_refs=frozenset({SOURCE_OP_01}),
+            global_open_set=frozenset({SOURCE_OP_01}),
+            target_subset=frozenset({SOURCE_OP_01}),
+        ),
+        target_cards=CARDS,
+        target_findings=frozenset({SOURCE_OP_01}),
+        terminal_context=terminal_package_context(contract),
+    )
+    if (
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        is not None
+    ):
+        raise AssertionError("the first implementation attempt hit a terminal gate")
+    subject.accept_implementation(
+        contract.ImplementationEvidence(
+            report=IMPL_1,
+            guide=GUIDE,
+            order=1,
+            attempted_cards=CARDS,
+        )
+    )
+    subject.accept_verification(
+        contract.VerificationEvidence(
+            report=VERIFY_1,
+            guide=GUIDE,
+            implementation_report=IMPL_1,
+            implementation_order=1,
+            previous_verification_report=None,
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            target_open_ivs={},
+            global_checks=contract.GlobalChecks(True, True, True),
+        )
+    )
+    if (
+        subject.begin_implementation_attempt(
+            guide=GUIDE, attempted_cards=frozenset({CARD_B})
+        )
+        is not None
+    ):
+        raise AssertionError("the repair implementation attempt hit a terminal gate")
+    subject.accept_implementation(
+        contract.ImplementationEvidence(
+            report=IMPL_2,
+            guide=GUIDE,
+            order=2,
+            attempted_cards=frozenset({CARD_B}),
+            feedback_verification=VERIFY_1,
+        )
+    )
+    return subject
+
+
+def pre_admission_block(
+    contract: object,
+    *,
+    report: str,
+    implementation_report: str,
+    implementation_order: int,
+    attempted_cards: frozenset[str],
+    guide: str = GUIDE,
+) -> object:
+    return contract.PreAdmissionBlockedEvidence(
+        report=report,
+        guide=guide,
+        implementation_report=implementation_report,
+        implementation_order=implementation_order,
+        attempted_cards=attempted_cards,
+    )
+
+
 def record_target_closed(
     subject: object,
     *,
@@ -1176,6 +1268,300 @@ class CumulativeClosureTests(unittest.TestCase):
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
         self.assertEqual(subject.pointers.verification_chain_head, second_block)
         self.assertEqual(subject.required_implementation_cards(), CARDS)
+
+    def test_pre_admission_block_of_a_repair_round_routes_behind_an_accepted_head(
+        self,
+    ) -> None:
+        """The blocked repair the first verification's head used to strand."""
+
+        subject = accepted_head_repair_subject(CONTRACT)
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+
+        subject.recover_pre_admission_block(
+            pre_admission_block(
+                CONTRACT,
+                report=BLOCKED_REPAIR_VERIFY,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(
+            subject.pointers.verification_chain_head, BLOCKED_REPAIR_VERIFY
+        )
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+        self.assertEqual(subject.pointers.delivery_round, 3)
+        self.assertEqual(
+            subject.pointers.pending_implementation_attempt.attempted_cards,
+            frozenset({CARD_B}),
+        )
+
+    def test_pre_admission_recovery_refuses_the_accepted_verification_head(
+        self,
+    ) -> None:
+        """The guard's real intent: an accepted verification never re-classifies."""
+
+        subject = accepted_head_repair_subject(CONTRACT)
+
+        with self.assertRaises(CONTRACT.TransitionViolation) as raised:
+            subject.recover_pre_admission_block(
+                pre_admission_block(
+                    CONTRACT,
+                    report=VERIFY_1,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    attempted_cards=frozenset({CARD_B}),
+                )
+            )
+
+        self.assertIn(
+            "cannot re-classify the accepted verification head", str(raised.exception)
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+        self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertEqual(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+
+    def test_the_accepted_head_refusal_is_the_guard_and_not_a_later_check(
+        self,
+    ) -> None:
+        """Neutralising the guard must lose the named refusal, not merely reorder it."""
+
+        source = CONTRACT_PATH.read_text(encoding="utf-8")
+        guard = (
+            "        if evidence.report == chain_head "
+            "and not head_routed_by_this_recovery:\n"
+        )
+        self.assertEqual(
+            source.count(guard), 1, "the accepted-head guard is not unique"
+        )
+        module_name = "pre_admission_accepted_head_mutant"
+        mutant = types.ModuleType(module_name)
+        mutant.__file__ = str(CONTRACT_PATH)
+        sys.modules[module_name] = mutant
+        try:
+            exec(
+                compile(
+                    source.replace(guard, "        if False:\n", 1),
+                    str(CONTRACT_PATH),
+                    "exec",
+                ),
+                mutant.__dict__,
+            )
+            mutated = accepted_head_repair_subject(mutant)
+            with self.assertRaises(mutant.ContractViolation) as raised:
+                mutated.recover_pre_admission_block(
+                    pre_admission_block(
+                        mutant,
+                        report=VERIFY_1,
+                        implementation_report=IMPL_2,
+                        implementation_order=2,
+                        attempted_cards=frozenset({CARD_B}),
+                    )
+                )
+        finally:
+            sys.modules.pop(module_name, None)
+
+        self.assertNotIsInstance(raised.exception, mutant.TransitionViolation)
+        self.assertNotIn(
+            "cannot re-classify the accepted verification head", str(raised.exception)
+        )
+        self.assertIn("must be fresh", str(raised.exception))
+
+    def test_pre_admission_recovery_keeps_outcomes_outside_the_repair_selection(
+        self,
+    ) -> None:
+        """The route may not quietly reset a guide it did not measure."""
+
+        subject = accepted_head_repair_subject(CONTRACT)
+        self.assertEqual(
+            subject.cumulative_outcomes,
+            {
+                CARD_A: CONTRACT.CardOutcome.VERIFIED,
+                CARD_B: CONTRACT.CardOutcome.PARTIAL,
+            },
+        )
+
+        subject.recover_pre_admission_block(
+            pre_admission_block(
+                CONTRACT,
+                report=BLOCKED_REPAIR_VERIFY,
+                implementation_report=IMPL_2,
+                implementation_order=2,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+
+        self.assertEqual(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+        self.assertEqual(
+            subject.latest_measured_outcomes,
+            {CARD_B: CONTRACT.CardOutcome.BLOCKED},
+        )
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+
+    def test_repeating_one_pre_admission_recovery_spends_no_second_round(
+        self,
+    ) -> None:
+        """A head this route carried is refused as stale, not as an accepted head."""
+
+        subject = machine()
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        first_block = "docs/impl-guides/guide-verify-report-20260808-1204.md"
+        subject.recover_pre_admission_block(
+            pre_admission_block(
+                CONTRACT,
+                report=first_block,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                attempted_cards=CARDS,
+            )
+        )
+        subject.begin_implementation_attempt(guide=GUIDE, attempted_cards=CARDS)
+        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, first_block))
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertIn(first_block, subject._pre_admission_blocked_heads)
+
+        with self.assertRaises(CONTRACT.EvidenceViolation) as raised:
+            subject.recover_pre_admission_block(
+                pre_admission_block(
+                    CONTRACT,
+                    report=first_block,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    attempted_cards=CARDS,
+                )
+            )
+
+        self.assertIn("must be fresh", str(raised.exception))
+        self.assertNotIn(
+            "cannot re-classify the accepted verification head", str(raised.exception)
+        )
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+        self.assertEqual(subject._pre_admission_blocked_heads, {first_block})
+
+    def test_the_pre_admission_recovery_refusal_ladder_keeps_every_precondition(
+        self,
+    ) -> None:
+        """A widening that admitted everything would pass the two routing tests."""
+
+        tree = ast.parse(CONTRACT_PATH.read_text(encoding="utf-8"))
+        function = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "recover_pre_admission_block"
+        )
+        ladder = [
+            (
+                raised.exc.func.id,
+                raised.exc.args[0].value,
+            )
+            for raised in ast.walk(function)
+            if isinstance(raised, ast.Raise)
+            and isinstance(raised.exc, ast.Call)
+            and isinstance(raised.exc.func, ast.Name)
+            and isinstance(raised.exc.args[0], ast.Constant)
+        ]
+
+        self.assertEqual(
+            ladder,
+            [
+                (
+                    "TransitionViolation",
+                    "pre-admission recovery requires the current implementation VERIFY phase",
+                ),
+                (
+                    "TransitionViolation",
+                    "pre-admission recovery cannot re-classify the accepted verification head",
+                ),
+                (
+                    "EvidenceViolation",
+                    "pre-admission blocked report belongs to another guide",
+                ),
+                (
+                    "EvidenceViolation",
+                    "pre-admission blocked report must name the exact latest implementation report",
+                ),
+                (
+                    "ScopeViolation",
+                    "pre-admission blocked repair must retain the exact attempted-card selection",
+                ),
+            ],
+        )
+        called = {
+            node.func.attr
+            for node in ast.walk(function)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+        self.assertIn("_require_fresh_artifact_path", called)
+        self.assertIn("add", called)
+
+    def test_pre_admission_recovery_still_refuses_foreign_stale_and_rescoped_blocks(
+        self,
+    ) -> None:
+        """The narrower head test is only sufficient while these still refuse."""
+
+        cases = (
+            (
+                "another guide",
+                CONTRACT.EvidenceViolation,
+                "pre-admission blocked report belongs to another guide",
+                {
+                    "guide": "docs/impl-guides/other-guide.md",
+                    "report": "docs/impl-guides/other-guide-verify-report-20260808-1205.md",
+                    "implementation_report": IMPL_2,
+                    "implementation_order": 2,
+                    "attempted_cards": frozenset({CARD_B}),
+                },
+            ),
+            (
+                "stale implementation",
+                CONTRACT.EvidenceViolation,
+                "pre-admission blocked report must name the exact latest implementation report",
+                {
+                    "report": "docs/impl-guides/guide-verify-report-20260808-1206.md",
+                    "implementation_report": IMPL_1,
+                    "implementation_order": 1,
+                    "attempted_cards": frozenset({CARD_B}),
+                },
+            ),
+            (
+                "rescoped selection",
+                CONTRACT.ScopeViolation,
+                "pre-admission blocked repair must retain the exact attempted-card selection",
+                {
+                    "report": "docs/impl-guides/guide-verify-report-20260808-1207.md",
+                    "implementation_report": IMPL_2,
+                    "implementation_order": 2,
+                    "attempted_cards": CARDS,
+                },
+            ),
+        )
+        for label, violation, message, fields in cases:
+            with self.subTest(refusal=label):
+                subject = accepted_head_repair_subject(CONTRACT)
+                with self.assertRaises(violation) as raised:
+                    subject.recover_pre_admission_block(
+                        pre_admission_block(CONTRACT, **fields)
+                    )
+                self.assertIn(message, str(raised.exception))
+                self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+                self.assertEqual(subject.pointers.verification_chain_head, VERIFY_1)
 
     def test_prior_verified_survives_later_not_checked_and_chain_reaches_outcome(
         self,

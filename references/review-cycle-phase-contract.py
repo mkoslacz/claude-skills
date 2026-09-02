@@ -4558,6 +4558,16 @@ class DeliveryPhaseMachine:
         A verifier that cannot establish protected admission has no semantic
         verification result to accept.  Its immutable blocked report is still
         the exact feedback head for the repair mandated by ``start-impl``.
+
+        The route serves a repair round exactly as it serves a guide's first
+        verification.  What may never be re-classified is the report being
+        routed, not the chain head that report would land on: a report that
+        **is** the accepted verification-chain head is refused here, while a
+        blocked report of the current latest implementation is already proven
+        a new attempt by the guide, implementation, order, card-set and
+        freshness checks below.  A repeat of a report this route already
+        carried is refused as a stale artifact path, so it can never spend a
+        second delivery round.
         """
 
         evidence = _normalise_pre_admission_blocked_evidence(
@@ -4568,13 +4578,11 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "pre-admission recovery requires the current implementation VERIFY phase"
             )
-        if (
-            self.pointers.verification_chain_head is not None
-            and self.pointers.verification_chain_head
-            not in self._pre_admission_blocked_heads
-        ):
+        chain_head = self.pointers.verification_chain_head
+        head_routed_by_this_recovery = chain_head in self._pre_admission_blocked_heads
+        if evidence.report == chain_head and not head_routed_by_this_recovery:
             raise TransitionViolation(
-                "pre-admission recovery cannot replace an accepted verification head"
+                "pre-admission recovery cannot re-classify the accepted verification head"
             )
         implementation = self._latest_implementation
         if evidence.guide != self.pointers.current_guide:

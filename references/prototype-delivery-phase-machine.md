@@ -141,7 +141,14 @@ A fresh verifier that is blocked before protected admission has no semantic veri
 Its immutable `pre-admission-blocked-v1` report is nevertheless the exact feedback head for the
 same-guide repair: `recover_pre_admission_block` moves the current `verify` attempt to `verify dirty`
 without importing outcomes or global checks, so `/start-impl {guide} {repair-IDs} {exact-verify-report}`
-can be admitted. The repaired writer must then be the terminal producer of the HEAD used for the next
+can be admitted. The route serves a **repair round** exactly as it serves a guide's first
+verification: an earlier accepted verification head does not close it, and that head's own outcomes
+survive the recovery, because only the attempted cards are marked `blocked` and the cumulative fold
+is left alone. What it still refuses: a report that **is** the accepted verification-chain head,
+since a recovery may never re-classify a verification that was accepted; a report naming another
+guide, a stale implementation report or order, or a different attempted-card set; and a repeat of a
+report this route already carried, refused as a stale artifact path and therefore spending no second
+delivery round. The repaired writer must then be the terminal producer of the HEAD used for the next
 fresh verifier admission; no report commit may land between that writer's terminal record and the
 protected verifier admission.
 
