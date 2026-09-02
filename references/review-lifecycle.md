@@ -108,6 +108,16 @@ in a cell that *is* that ref or ID by itself — any column, never a sentence co
 never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not checked` abstains
 from the card and is not a downgrade.
 
+A verification that both leaves a target card `partial`, `failed` or `blocked` and emits a target
+`IV-nn` states an order rather than a choice: repair the dirty cards before the replan the IV
+mandates. The phase machine refuses that replan while any target card is cumulatively repairable,
+because the replan moves its single cursor to the new guide and no route returns it, so those card
+identities and their outcome history would be abandoned with nothing warning at replan time. The
+repair round is the admissible move until every target card is clean, and its verification must
+carry every target IV that was open when the round began — by its exact ref, or by that `IV-nn` ID
+re-emitted under the repair verification's own report, which is the only shape the replan can then
+be rooted in — so ordering the work never drops the mandated replan.
+
 A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
 joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that
 rule; write the bare ref (`IMPL-4`) instead so the row licenses cleanly. This is a decision, not a

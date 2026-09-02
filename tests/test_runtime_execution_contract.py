@@ -1080,7 +1080,7 @@ def trimmed_guide_plan_baseline(
 def guide_plan_baseline_fixture_errors(
     baseline: Mapping[str, Any],
     in_scope: Collection[str],
-    additions: Mapping[str, str],
+    additions: Mapping[str, str | None],
     measured_ancestors: Collection[str],
 ) -> list[str]:
     """Validate fixture guide keys against the live scope and recorded ancestry."""
@@ -1120,7 +1120,7 @@ def guide_plan_baseline_fixture_errors(
     return errors
 
 
-def newest_tracked_guides(additions: Mapping[str, str]) -> list[str]:
+def newest_tracked_guides(additions: Mapping[str, str | None]) -> list[str]:
     """Return every tracked guide carrying the newest basename minute stamp."""
     stamped = []
     for record in additions:
@@ -1747,20 +1747,30 @@ def git_lines(*arguments: str) -> list[str] | None:
     return [record for record in result.stdout.split("\0") if record]
 
 
-def tracked_guide_additions() -> dict[str, str] | None:
-    """Return tracked guide-shaped paths mapped to their earliest adding commit."""
-    log = git_lines(
-        "log",
-        "--diff-filter=A",
-        "--format=%H",
-        "--name-only",
-        "-z",
-        "--",
-        "docs/impl-guides",
-    )
-    if log is None:
-        return None
+def guide_additions_from_git_records(
+    log: Collection[str], staged: Collection[str]
+) -> dict[str, str | None]:
+    """Map guide-shaped paths to their adding commit, or `None` when only staged.
 
+    This is the single subject derivation the guide-header sweep and the newest-guide
+    execution-plan anchor both read, so widening it widens both. Subjects are the
+    commit-history additions **plus** the guide-shaped paths staged as new in the index,
+    because staging is the last moment a guide is still editable: once committed it is
+    immutable, so its defect can neither be fixed in place nor added to
+    `guide-plan-defect-baseline.json`, whose keys must carry an adding commit reachable
+    from the pinned `measured_at_commit`. A staged subject therefore carries `None`,
+    which is exactly what makes `guide_plan_baseline_fixture_errors` refuse it as a
+    fixture key rather than accept it as a ceiling.
+
+    An untracked, unstaged guide-shaped path is deliberately **not** a subject. That is
+    narrower than the precedent in this module,
+    `test_a_probe_table_written_since_head_carries_the_documented_columns`, which also
+    sweeps `git ls-files --others`: that test asks what this round is *writing* and
+    wants every new draft in view, while this one asks what is about to become
+    immutable. An unstaged draft is in no commit being made, can still be edited or
+    deleted freely, and would only make the gate refuse work nobody has committed to.
+    Do not "fix" this back to the probe-table shape.
+    """
     added: dict[str, str] = {}
     commit: str | None = None
     for record in log:
@@ -1770,18 +1780,53 @@ def tracked_guide_additions() -> dict[str, str] | None:
             # Newest commit first, so the last write for a path is its earliest add.
             added[record.strip("\n")] = commit
 
-    return {
+    subjects: dict[str, str | None] = {
         path: adding_commit
         for path, adding_commit in added.items()
         if GUIDE_BASENAME.search(Path(path).name)
     }
+    for record in staged:
+        path = record.strip("\n")
+        if path and path not in subjects and GUIDE_BASENAME.search(Path(path).name):
+            subjects[path] = None
+    return subjects
+
+
+def tracked_guide_additions() -> dict[str, str | None] | None:
+    """Return guide-shaped subjects: commit-history additions plus staged-new paths."""
+    log = git_lines(
+        "log",
+        "--diff-filter=A",
+        "--format=%H",
+        "--name-only",
+        "-z",
+        "--",
+        "docs/impl-guides",
+    )
+    staged = git_lines(
+        "diff",
+        "--name-only",
+        "-z",
+        "--diff-filter=A",
+        "HEAD",
+        "--",
+        "docs/impl-guides",
+    )
+    if log is None or staged is None:
+        return None
+
+    return guide_additions_from_git_records(log, staged)
 
 
 def tracked_guides_added_after(
     boundary: str,
-    additions: Mapping[str, str] | None = None,
+    additions: Mapping[str, str | None] | None = None,
 ) -> list[str] | None:
-    """Return tracked guide-shaped paths added by commits descending from ``boundary``."""
+    """Return guide-shaped subjects added after ``boundary``, staged-new ones included.
+
+    A staged subject has no adding commit, so it is never an ancestor of the boundary
+    and is always in scope.
+    """
     ancestors = git_lines("rev-list", boundary)
     if ancestors is None:
         return None
@@ -3637,6 +3682,47 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     record, live_by_guide[record], recorded_guides.get(record, [])
                 )
                 self.assertEqual(failures, [], "\n".join(failures))
+
+    def test_guide_subject_derivation_admits_a_staged_new_guide(self) -> None:
+        commit = "a" * 40
+        committed = "docs/impl-guides/old-impl-guide-20260101-0000.md"
+        staged_guide = "docs/impl-guides/new-impl-guide-20260902-0939.md"
+        staged_other = "docs/impl-guides/notes.md"
+        subjects = guide_additions_from_git_records(
+            [commit, committed], [staged_guide, staged_other]
+        )
+        self.assertEqual(subjects, {committed: commit, staged_guide: None})
+        # One derivation, so the execution-plan anchor sees the staged guide too.
+        self.assertEqual(newest_tracked_guides(subjects), [staged_guide])
+
+    def test_guide_subject_derivation_excludes_untracked_unstaged_guides(self) -> None:
+        untracked = "docs/impl-guides/draft-impl-guide-20260902-1000.md"
+        self.assertEqual(guide_additions_from_git_records([], []), {})
+        self.assertNotIn(untracked, guide_additions_from_git_records(["b" * 40], []))
+        # Only the index widens the corpus: the same path staged is a subject.
+        self.assertEqual(
+            guide_additions_from_git_records([], [untracked]), {untracked: None}
+        )
+
+    def test_staged_guide_is_never_accepted_as_a_baseline_ceiling(self) -> None:
+        staged = "docs/impl-guides/new-impl-guide-20260902-0939.md"
+        defect = "guide has no single mandatory Start profile"
+        failures = guide_plan_baseline_failures(staged, [defect] * 2, [])
+        self.assertEqual(len(failures), 1)
+        self.assertIn(staged, failures[0])
+        self.assertIn("2 time(s)", failures[0])
+        errors = guide_plan_baseline_fixture_errors(
+            {"measured_at_commit": "c" * 40, "guides": {staged: [defect]}},
+            {staged},
+            {staged: None},
+            {"c" * 40},
+        )
+        self.assertTrue(
+            any(
+                staged in error and "has no adding commit" in error for error in errors
+            ),
+            errors,
+        )
 
     def test_guide_plan_baseline_comparator_counts_multiplicity(self) -> None:
         self.assertEqual(

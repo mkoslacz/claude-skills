@@ -624,7 +624,7 @@ def direct_origin_target_iv_subject(
             implementation_report=IMPL_1,
             implementation_order=1,
             previous_verification_report=None,
-            outcomes={CARD_A: "verified", CARD_B: "partial"},
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
             target_open_ivs={target_iv: frozenset({CARD_B})},
             global_checks=contract.GlobalChecks(True, True, True),
         )
@@ -772,7 +772,7 @@ def carried_target_iv_subject(
             implementation_report=intermediate_impl,
             implementation_order=1,
             previous_verification_report=None,
-            outcomes={intermediate_card: "partial"},
+            outcomes={intermediate_card: "verified"},
             target_open_ivs={current_iv: frozenset({intermediate_card})},
             global_checks=contract.GlobalChecks(True, True, True),
         )
@@ -901,7 +901,7 @@ def recarried_target_iv_subject(
             implementation_report=intermediate_impl,
             implementation_order=1,
             previous_verification_report=None,
-            outcomes={intermediate_card: "partial"},
+            outcomes={intermediate_card: "verified"},
             target_open_ivs={current_iv: frozenset({intermediate_card})},
             global_checks=contract.GlobalChecks(True, True, True),
         )
@@ -3202,8 +3202,15 @@ class EvidenceAndTransitionTests(unittest.TestCase):
         with self.assertRaises(CONTRACT.TransitionViolation):
             subject.enter_outcome()
 
-    def test_open_target_iv_requires_its_guide_before_repair_preflight(self) -> None:
-        """A normal repair cannot erase an emitted IV by issuing a fresh verify."""
+    def test_open_target_iv_admits_the_repair_it_orders_before_the_replan(self) -> None:
+        """A dirty card is repaired on its own guide before the IV is replanned.
+
+        Inverted from ``test_open_target_iv_requires_its_guide_before_repair_preflight``
+        by ``docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md#IMPL-4``
+        for ``docs/audits/operator-findings-20260902-0734-replan-strands-dirty-cards.md#OP-01``:
+        the old assertion made the replan the only admissible move, and the replan
+        moves the machine's single cursor off this guide for good.
+        """
 
         subject = machine()
         iv_verify = "docs/impl-guides/guide-verify-report-20260808-1309.md"
@@ -3230,7 +3237,7 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                 entering_ref_accounting=(
                     CONTRACT.EnteringRefAccounting(
                         ref=target_iv,
-                        subject="target-IV must replan before repair",
+                        subject="target-IV orders repair before replan",
                         prior_cycle_count=1,
                         current_cycle_cost=2,
                     ),
@@ -3238,24 +3245,43 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             )
         )
 
-        with self.assertRaisesRegex(
-            CONTRACT.TransitionViolation, "open target IV requires its replanned guide"
-        ):
+        # Inverted at this line by IMPL-4 of
+        # docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md for
+        # docs/audits/operator-findings-20260902-0734-replan-strands-dirty-cards.md#OP-01:
+        # this assertion used to be assertRaisesRegex on the open-IV refusal.
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+        self.assertIsNone(
             subject.begin_implementation_attempt(
                 guide=GUIDE,
                 attempted_cards=frozenset({CARD_B}),
             )
+        )
 
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
-        self.assertEqual(subject.pointers.delivery_round, 1)
-        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertEqual(subject.pointers.delivery_round, 2)
+        admitted = subject.pointers.pending_implementation_attempt
+        self.assertIsNotNone(admitted)
+        assert admitted is not None
+        self.assertEqual(admitted.guide, GUIDE)
+        self.assertEqual(admitted.attempted_cards, frozenset({CARD_B}))
+        self.assertEqual(admitted.verification_feedback, iv_verify)
+        self.assertEqual(subject.pointers.current_guide, GUIDE)
         self.assertEqual(subject.pointers.verification_chain_head, iv_verify)
         self.assertIn(target_iv, subject.open_target_ivs)
 
     def test_replan_cannot_discard_a_pending_attempt_or_accept_its_repair_report(
         self,
     ) -> None:
-        """Defend the invariant even if an old in-memory admission is supplied."""
+        """Defend the invariant even if an old in-memory admission is supplied.
+
+        The first half is inverted by
+        ``docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md#IMPL-4``
+        for ``docs/audits/operator-findings-20260902-0734-replan-strands-dirty-cards.md#OP-01``:
+        while a target card is dirty the repair round is the admissible move, so its
+        implementation evidence is accepted rather than refused for the open IV. The
+        replanned-guide invariant itself is unchanged and is re-measured below on a
+        machine whose cards are clean.
+        """
 
         subject = machine()
         iv_verify = "docs/impl-guides/guide-verify-report-20260808-1308.md"
@@ -3300,36 +3326,466 @@ class EvidenceAndTransitionTests(unittest.TestCase):
             pending_implementation_attempt=pending,
         )
 
-        with self.assertRaisesRegex(
-            CONTRACT.TransitionViolation, "open target IV requires its replanned guide"
-        ):
-            subject.accept_implementation(
-                implementation(IMPL_2, 2, frozenset({CARD_B}), iv_verify)
-            )
+        # Inverted at this line by IMPL-4 of
+        # docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md for
+        # docs/audits/operator-findings-20260902-0734-replan-strands-dirty-cards.md#OP-01:
+        # this assertion used to be assertRaisesRegex on the open-IV refusal.
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), iv_verify)
+        )
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+        self.assertIsNone(subject.pointers.pending_implementation_attempt)
+        self.assertEqual(subject.pointers.latest_implementation_report, IMPL_2)
+        self.assertEqual(subject.pointers.current_guide, GUIDE)
+        self.assertIn(target_iv, subject.open_target_ivs)
 
+        clean = machine()
+        clean_verify = "docs/impl-guides/guide-verify-report-20260808-1307.md"
+        clean_iv = f"{clean_verify}#IV-01"
+        admit_and_accept_implementation(clean, implementation(IMPL_1, 1, CARDS))
+        clean.accept_verification(
+            verification(
+                report=clean_verify,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "verified"},
+                target_ivs={clean_iv: frozenset({CARD_A})},
+            )
+        )
+        self.assertIsNone(
+            clean.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({clean_iv}),
+                    target_subset=frozenset({clean_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=clean_iv,
+                        subject="clean pending-attempt IV bypass probe",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+        clean_pending = CONTRACT.ImplementationAttemptAdmission(
+            guide=GUIDE,
+            delivery_round=2,
+            attempted_cards=frozenset({CARD_B}),
+            verification_feedback=clean_verify,
+        )
+        clean._install_delivery_round(
+            2,
+            pending_implementation_attempt=clean_pending,
+        )
         iv_guide = "docs/impl-guides/pending-iv-replan-guide.md"
         iv_card = f"{iv_guide}#IMPL-01"
         with self.assertRaisesRegex(
             CONTRACT.TransitionViolation,
             "cannot replace an admitted implementation attempt",
         ):
+            clean.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({clean_verify}),
+                    card_sources={iv_card: frozenset({clean_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+
+        self.assertEqual(clean.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertEqual(clean.pointers.delivery_round, 2)
+        self.assertIs(clean.pointers.pending_implementation_attempt, clean_pending)
+        self.assertEqual(clean.pointers.current_guide, GUIDE)
+        self.assertEqual(clean.pointers.verification_chain_head, clean_verify)
+        self.assertIn(clean_iv, clean.open_target_ivs)
+
+    def _dirty_replan_subject(
+        self,
+        *,
+        verify_report: str,
+        outcomes: dict[str, str],
+    ) -> tuple[object, str]:
+        """Reach VERIFY_DIRTY with one emitted target IV and the given outcomes."""
+
+        subject = machine()
+        target_iv = f"{verify_report}#IV-01"
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=verify_report,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes=outcomes,
+                target_ivs={target_iv: frozenset({CARD_A})},
+            )
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({target_iv}),
+                    target_subset=frozenset({target_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=target_iv,
+                        subject="replan ordering probe",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+        return subject, target_iv
+
+    def test_target_iv_replan_refuses_while_dirty_and_names_every_dirty_card(
+        self,
+    ) -> None:
+        """IMPL-4 / #OP-01 — the abandonment the replan used to perform silently."""
+
+        iv_guide = "docs/impl-guides/dirty-ordering-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+
+        dirty, dirty_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1420.md",
+            outcomes={CARD_A: "partial", CARD_B: "failed"},
+        )
+        with self.assertRaises(CONTRACT.TransitionViolation) as raised:
+            dirty.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({dirty_iv.rpartition("#")[0]}),
+                    card_sources={iv_card: frozenset({dirty_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        message = str(raised.exception)
+        self.assertIn(CARD_A, message)
+        self.assertIn(CARD_B, message)
+        self.assertEqual(dirty.pointers.current_guide, GUIDE)
+        self.assertEqual(dirty.phase, CONTRACT.Phase.VERIFY_DIRTY)
+        self.assertIn(dirty_iv, dirty.open_target_ivs)
+        # The refusal can never leave the machine with no admissible move: every
+        # card it names is selected by the repair it demands.
+        self.assertEqual(
+            dirty.required_implementation_cards(), frozenset({CARD_A, CARD_B})
+        )
+
+        clean, clean_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1421.md",
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        self.assertIsNone(
+            clean.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({clean_iv.rpartition("#")[0]}),
+                    card_sources={iv_card: frozenset({clean_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        )
+        self.assertEqual(clean.pointers.current_guide, iv_guide)
+
+    def test_a_downgraded_but_cumulatively_verified_card_does_not_refuse_a_replan(
+        self,
+    ) -> None:
+        """IMPL-4 / #OP-01 — the dirty set reads the optimistic union, not the round.
+
+        `CARD_A` is `verified` in round 1 and `partial` in round 2 under a target IV
+        that names it. The union keeps it `verified`, its downgrade is already carried
+        by that mandatory `IV-nn` row, and the replan is therefore not refused.
+        """
+
+        subject = machine()
+        first_verify = "docs/impl-guides/guide-verify-report-20260808-1430.md"
+        admit_and_accept_implementation(subject, implementation(IMPL_1, 1, CARDS))
+        subject.accept_verification(
+            verification(
+                report=first_verify,
+                implementation_report=IMPL_1,
+                implementation_order=1,
+                previous=None,
+                outcomes={CARD_A: "verified", CARD_B: "partial"},
+            )
+        )
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=CARDS,
+                changed_declared_scope=frozenset({CARD_A}),
+            )
+        )
+        subject.accept_implementation(implementation(IMPL_2, 2, CARDS, first_verify))
+        second_verify = "docs/impl-guides/guide-verify-report-20260808-1431.md"
+        target_iv = f"{second_verify}#IV-01"
+        self.assertIsNone(
+            subject.accept_verification(
+                verification(
+                    report=second_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=first_verify,
+                    outcomes={CARD_A: "partial", CARD_B: "verified"},
+                    target_ivs={target_iv: frozenset({CARD_A})},
+                )
+            )
+        )
+        self.assertEqual(
+            subject.latest_measured_outcomes[CARD_A], CONTRACT.CardOutcome.PARTIAL
+        )
+        self.assertEqual(
+            subject.cumulative_outcomes[CARD_A], CONTRACT.CardOutcome.VERIFIED
+        )
+        self.assertEqual(subject._dirty_target_cards(), frozenset())
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=1,
+                    previous_open=frozenset({SOURCE_OP_01}),
+                    current_open=frozenset({target_iv}),
+                    target_subset=frozenset({target_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=target_iv,
+                        subject="downgrade carried by its own IV row",
+                        prior_cycle_count=1,
+                        current_cycle_cost=2,
+                    ),
+                ),
+            )
+        )
+        iv_guide = "docs/impl-guides/union-keeps-verified-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        self.assertIsNone(
             subject.accept_target_iv_guide(
                 evidence=target_iv_replan_evidence(
                     CONTRACT,
                     guide=iv_guide,
-                    source_reports=frozenset({iv_verify}),
+                    source_reports=frozenset({second_verify}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        )
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+
+    def test_not_checked_never_makes_a_card_dirty_at_the_replan_boundary(self) -> None:
+        """IMPL-4 / #OP-01 — an abstention is not a repairable outcome."""
+
+        subject, target_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1432.md",
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        subject.cumulative_outcomes[CARD_A] = CONTRACT.CardOutcome.NOT_CHECKED
+        self.assertEqual(subject._dirty_target_cards(), frozenset())
+        iv_guide = "docs/impl-guides/abstention-is-not-dirty-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+        self.assertIsNone(
+            subject.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({target_iv.rpartition("#")[0]}),
+                    card_sources={iv_card: frozenset({target_iv})},
+                ),
+                target_cards=frozenset({iv_card}),
+                invocation_interface_cards=frozenset(),
+            )
+        )
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+
+    def test_open_target_iv_still_mandates_its_replan_once_no_card_is_dirty(
+        self,
+    ) -> None:
+        """IMPL-4 / #OP-01 — re-gating orders the two moves, it does not drop one."""
+
+        subject, target_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1422.md",
+            outcomes={CARD_A: "verified", CARD_B: "verified"},
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation,
+            "open target IV requires its replanned guide before repair selection",
+        ):
+            subject.required_implementation_cards()
+        with self.assertRaisesRegex(
+            CONTRACT.TransitionViolation,
+            "open target IV requires its replanned guide before another "
+            "implementation attempt",
+        ):
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        self.assertEqual(subject.pointers.delivery_round, 1)
+        self.assertIn(target_iv, subject.open_target_ivs)
+
+    def test_repair_verification_must_carry_every_target_iv_open_on_entry(
+        self,
+    ) -> None:
+        """IMPL-4 / #OP-01 — the repair round may not empty the mandated IV set."""
+
+        subject, target_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1423.md",
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+        )
+        feedback = target_iv.rpartition("#")[0]
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), feedback)
+        )
+        before = dict(subject.open_target_ivs)
+        repair_verify = "docs/impl-guides/guide-verify-report-20260808-1424.md"
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation,
+            "must carry every target IV open on entry",
+        ):
+            subject.accept_verification(
+                verification(
+                    report=repair_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=feedback,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                    target_ivs={},
+                )
+            )
+        self.assertEqual(subject.open_target_ivs, before)
+        self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY)
+
+        reemitted = f"{repair_verify}#IV-01"
+        self.assertIsNone(
+            subject.accept_verification(
+                verification(
+                    report=repair_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=feedback,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                    target_ivs={reemitted: frozenset({CARD_B})},
+                )
+            )
+        )
+        self.assertEqual(subject.open_target_ivs, {reemitted: frozenset({CARD_B})})
+
+    def test_repair_before_replan_abandons_no_measured_dirty_card(self) -> None:
+        """IMPL-4 / #OP-01 — the whole ordered sequence, end to end.
+
+        The replan is refused while `IMPL-02` is dirty, the repair round it
+        demands is admissible on the same guide, and the replan admits only once
+        every parent target card is `verified` in `cumulative_outcomes`, so the
+        reset abandons no measured-dirty card.
+        """
+
+        subject, first_iv = self._dirty_replan_subject(
+            verify_report="docs/impl-guides/guide-verify-report-20260808-1425.md",
+            outcomes={CARD_A: "verified", CARD_B: "partial"},
+        )
+        first_head = first_iv.rpartition("#")[0]
+        iv_guide = "docs/impl-guides/ordered-replan-iv-guide.md"
+        iv_card = f"{iv_guide}#IMPL-01"
+
+        def replan(*, chain_head: str, target_iv: str) -> None:
+            subject.accept_target_iv_guide(
+                evidence=target_iv_replan_evidence(
+                    CONTRACT,
+                    guide=iv_guide,
+                    source_reports=frozenset({chain_head}),
                     card_sources={iv_card: frozenset({target_iv})},
                 ),
                 target_cards=frozenset({iv_card}),
                 invocation_interface_cards=frozenset(),
             )
 
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            replan(chain_head=first_head, target_iv=first_iv)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+
+        self.assertEqual(subject.required_implementation_cards(), frozenset({CARD_B}))
+        self.assertIsNone(
+            subject.begin_implementation_attempt(
+                guide=GUIDE,
+                attempted_cards=frozenset({CARD_B}),
+            )
+        )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+        subject.accept_implementation(
+            implementation(IMPL_2, 2, frozenset({CARD_B}), first_head)
+        )
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+
+        repair_verify = "docs/impl-guides/guide-verify-report-20260808-1426.md"
+        second_iv = f"{repair_verify}#IV-01"
+        self.assertIsNone(
+            subject.accept_verification(
+                verification(
+                    report=repair_verify,
+                    implementation_report=IMPL_2,
+                    implementation_order=2,
+                    previous=first_head,
+                    outcomes={CARD_A: "not checked", CARD_B: "verified"},
+                    target_ivs={second_iv: frozenset({CARD_B})},
+                )
+            )
+        )
         self.assertEqual(subject.phase, CONTRACT.Phase.VERIFY_DIRTY)
-        self.assertEqual(subject.pointers.delivery_round, 2)
-        self.assertIs(subject.pointers.pending_implementation_attempt, pending)
-        self.assertEqual(subject.pointers.current_guide, GUIDE)
-        self.assertEqual(subject.pointers.verification_chain_head, iv_verify)
-        self.assertIn(target_iv, subject.open_target_ivs)
+        with self.assertRaises(CONTRACT.TransitionViolation):
+            subject.enter_outcome()
+        self.assertIsNone(
+            subject.record_iteration(
+                CONTRACT.IterationSnapshot.derive(
+                    iteration=2,
+                    previous_open=frozenset({first_iv}),
+                    current_open=frozenset({second_iv}),
+                    target_subset=frozenset({second_iv}),
+                ),
+                entering_ref_accounting=(
+                    CONTRACT.EnteringRefAccounting(
+                        ref=second_iv,
+                        subject="re-emitted target IV after the ordered repair",
+                        prior_cycle_count=2,
+                        current_cycle_cost=3,
+                    ),
+                ),
+            )
+        )
+
+        self.assertEqual(
+            {
+                card: subject.cumulative_outcomes[card]
+                for card in sorted(subject.target_cards)
+            },
+            {
+                CARD_A: CONTRACT.CardOutcome.VERIFIED,
+                CARD_B: CONTRACT.CardOutcome.VERIFIED,
+            },
+        )
+        replan(chain_head=repair_verify, target_iv=second_iv)
+        self.assertEqual(subject.pointers.current_guide, iv_guide)
+        self.assertEqual(subject.target_cards, frozenset({iv_card}))
 
     def test_target_iv_replan_resets_chain_then_its_first_attempt_starts_next_round(
         self,
@@ -5910,7 +6366,13 @@ class EvidenceAndTransitionTests(unittest.TestCase):
                     outcomes=(
                         {CARD_A: "verified", CARD_B: "partial"}
                         if delivery_round == 1
-                        else {CARD_A: "not checked", CARD_B: "partial"}
+                        else {
+                            CARD_A: "not checked",
+                            # IMPL-4 / #OP-01: the fifth round repairs CARD_B, so
+                            # the replan this test measures is not the refused
+                            # kind that would strand a still-dirty card.
+                            CARD_B: ("verified" if delivery_round == 5 else "partial"),
+                        }
                     ),
                     target_ivs=target_ivs,
                 )

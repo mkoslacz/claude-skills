@@ -3855,10 +3855,12 @@ class DeliveryPhaseMachine:
                     "implementation attempt"
                 ),
             )
-        if self.phase is Phase.VERIFY_DIRTY and self.open_target_ivs:
+        if self.phase is Phase.VERIFY_DIRTY and (
+            self.open_target_ivs and not self._dirty_target_cards()
+        ):
             raise TransitionViolation(
                 "an open target IV requires its replanned guide before another "
-                "implementation attempt"
+                "implementation attempt, once no target card is dirty"
             )
         _exact_markdown_path(guide, kind="implementation-attempt guide")
         if guide != self.pointers.current_guide:
@@ -4078,9 +4080,10 @@ class DeliveryPhaseMachine:
             label="changed declared scope",
             prefix="IMPL-",
         )
-        if self.open_target_ivs:
+        if self.open_target_ivs and not self._dirty_target_cards():
             raise TransitionViolation(
-                "an open target IV requires its replanned guide before repair selection"
+                "an open target IV requires its replanned guide before repair "
+                "selection, once no target card is dirty"
             )
         if not self.latest_measured_outcomes:
             outsiders = changed_declared_scope - self.target_cards
@@ -4195,6 +4198,16 @@ class DeliveryPhaseMachine:
         if self.phase is not Phase.VERIFY_DIRTY or not self.open_target_ivs:
             raise TransitionViolation(
                 "target IV guide requires a dirty verification with emitted target IVs"
+            )
+        dirty_cards = self._dirty_target_cards()
+        if dirty_cards:
+            # The replan moves the machine's single cursor to the new guide and
+            # nothing returns it, so admitting one here would abandon these card
+            # identities and their outcome history silently.  Ordering is the fix:
+            # repair them on the current guide first, then replan.
+            raise TransitionViolation(
+                "repair the dirty cards on the current guide before this target IV "
+                "replan; still dirty: " + ", ".join(sorted(dirty_cards))
             )
         guide = evidence.guide
         _exact_markdown_path(guide, kind="target IV guide")
@@ -4467,6 +4480,21 @@ class DeliveryPhaseMachine:
             current_effect_source=self.pointers.current_effect_source,
         )
 
+    def _dirty_target_cards(self) -> frozenset[str]:
+        """Target cards the optimistic union still counts as open work.
+
+        Keyed on ``cumulative_outcomes`` rather than the latest measurement: the
+        union is what decides whether a card is still open, and a card that was
+        ever ``verified`` carries a later downgrade through its mandatory
+        ``IV-nn`` row instead of through this set.
+        """
+
+        return frozenset(
+            card
+            for card in self.target_cards
+            if self.cumulative_outcomes.get(card) in REPAIRABLE_OUTCOMES
+        )
+
     def accept_implementation(
         self,
         evidence: ImplementationEvidence,
@@ -4479,9 +4507,10 @@ class DeliveryPhaseMachine:
         )
         if self.phase not in {Phase.IMPLEMENT, Phase.VERIFY_DIRTY}:
             raise TransitionViolation(f"cannot implement from {self.phase}")
-        if self.open_target_ivs:
+        if self.open_target_ivs and not self._dirty_target_cards():
             raise TransitionViolation(
-                "an open target IV requires its replanned guide before implementation evidence"
+                "an open target IV requires its replanned guide before implementation "
+                "evidence, once no target card is dirty"
             )
         admission = self.pointers.pending_implementation_attempt
         if admission is None:
@@ -4590,9 +4619,10 @@ class DeliveryPhaseMachine:
             raise TransitionViolation(
                 "verification requires a new accepted implementation report"
             )
-        if self.open_target_ivs:
+        if self.open_target_ivs and not self._dirty_target_cards():
             raise TransitionViolation(
-                "an open target IV requires its replanned guide before another verification"
+                "an open target IV requires its replanned guide before another "
+                "verification, once no target card is dirty"
             )
         implementation = self._latest_implementation
         if evidence.guide != self.pointers.current_guide:
@@ -4654,6 +4684,28 @@ class DeliveryPhaseMachine:
             if outsiders:
                 raise ScopeViolation(
                     f"target IV {finding} names non-target cards: {sorted(outsiders)}"
+                )
+        entry_target_ivs = frozenset(self.open_target_ivs)
+        if entry_target_ivs:
+            # The repair round admitted while cards are dirty must not empty the
+            # IV set on its way out; that would lose the mandated replan, the
+            # mirror image of the loss the replan-ordering refusal closes.  A
+            # still-open IV is retained either by its exact ref or by its own ID
+            # re-emitted under this report, which is how a fresh head carries a
+            # persisting finding forward and the only shape a later direct-only
+            # replan can be rooted in.
+            reemitted_ids = {finding.rpartition("#")[2] for finding in target_open_ivs}
+            dropped_target_ivs = frozenset(
+                finding
+                for finding in entry_target_ivs
+                if finding not in target_open_ivs
+                and finding.rpartition("#")[2] not in reemitted_ids
+            )
+            if dropped_target_ivs:
+                raise EvidenceViolation(
+                    "a repair verification must carry every target IV open on entry, "
+                    "by its exact ref or by that ID re-emitted under this report; "
+                    f"missing {sorted(dropped_target_ivs)}"
                 )
         downgraded = {
             card

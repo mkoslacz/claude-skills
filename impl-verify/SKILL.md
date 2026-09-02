@@ -522,9 +522,9 @@ originating card's Definition of Done, which `## Card verification` already cove
   open, and all global checks are green.
 - ⚠️ **Selective repair required** — exact repair set `{IMPL-nn,...}` remains on `{same guide}`.
   Run `/start-impl {same-guide} {comma-separated-repair-card-IDs} {this exact report path}`.
-- ⚠️ **New target IV planning required** — this report emitted `{IV-nn,...}`. Run
-  `/impl-guide {this exact report path} {floor}{PROFILE}` in-package; otherwise run
-  `/impl-guide {this exact report path} low`; do not use this route for dirty card rows alone.
+- ⚠️ **New target IV planning required** — emits `{IV-nn,...}`; run `/impl-guide {this exact report path} low`
+  (`{floor}{PROFILE}` in-package); do not use this route for dirty card rows alone:
+  repair before the replan (`references/review-lifecycle.md`).
 - ❌ **Blocked** — name the exact operator, lineage, recurrence, round, or global-check gate and
   stop with a complete handover.
 
