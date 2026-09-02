@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -448,6 +449,137 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
             )
             self.assertEqual(resolved["skills_root"], str(ROOT))
             self.assertEqual(resolved["unrelated"], {"keep": True})
+
+    # --- namespaceless shared config -------------------------------------
+    #
+    # `~/.config/plumbrule/config.json` is shared: `session-learnings` keeps
+    # `skills_root` there. So on a host that never migrated brain-memory the
+    # file still exists, and a guard keyed on *existence* skipped the legacy
+    # fallback and handed a namespaceless file to `profile.py resolve`, which
+    # correctly refused - aborting the doctor before a single check printed.
+    # These tests drive isolated fixture homes only; nothing reads or writes
+    # the operator's real `$HOME/.config`.
+
+    def build_home(
+        self,
+        base: Path,
+        *,
+        shared: dict[str, object] | str | None,
+        legacy: bool,
+    ) -> Path:
+        home = base / "home"
+        home.mkdir()
+        if shared is not None:
+            shared_dir = home / ".config" / "plumbrule"
+            shared_dir.mkdir(parents=True)
+            text = shared if isinstance(shared, str) else json.dumps(shared)
+            (shared_dir / "config.json").write_text(text, encoding="utf-8")
+        if legacy:
+            legacy_dir = home / ".config" / "brain-memory"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str((FIXTURES / "setup-vault").resolve()),
+                        "installed_agents": [],
+                        "mcp_configured": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        return home
+
+    def doctor_on_home(
+        self, home: Path, decoy: Path
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"BRAIN_MEMORY_TARGET_HOME", "XDG_CONFIG_HOME"}
+        }
+        env["HOME"] = str(decoy)
+        return subprocess.run(
+            ["bash", str(DOCTOR), "--target-home", str(home)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    @staticmethod
+    def tree_of(root: Path) -> dict[str, bytes | None]:
+        return {
+            str(path.relative_to(root)): (path.read_bytes() if path.is_file() else None)
+            for path in sorted(root.rglob("*"))
+        }
+
+    def test_doctor_falls_back_to_legacy_when_the_shared_config_has_no_namespace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            decoy = base / "decoy"
+            decoy.mkdir()
+            home = self.build_home(base, shared={"skills_root": str(ROOT)}, legacy=True)
+            before = self.tree_of(decoy)
+            result = self.doctor_on_home(home, decoy)
+            vault = str((FIXTURES / "setup-vault").resolve())
+            self.assertIn(f"vault: {vault}", result.stdout, result.stdout)
+            self.assertIn("szablon sesji", result.stdout, result.stdout)
+            self.assertNotIn("niepoprawny profil", result.stdout + result.stderr)
+            self.assertEqual(self.tree_of(decoy), before)
+
+    def test_doctor_names_the_shared_config_state_it_actually_found(self) -> None:
+        vault = str((FIXTURES / "setup-vault").resolve())
+        cases: dict[str, dict[str, object] | str | None] = {
+            "absent": None,
+            "namespaceless": {"skills_root": str(ROOT)},
+            "corrupt": "{ this is not json",
+        }
+        messages: dict[str, str] = {}
+        for state, shared in cases.items():
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                decoy = base / "decoy"
+                decoy.mkdir()
+                home = self.build_home(base, shared=shared, legacy=False)
+                before = self.tree_of(decoy)
+                result = self.doctor_on_home(home, decoy)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn(vault, result.stdout)
+                messages[state] = result.stdout
+                self.assertEqual(self.tree_of(decoy), before)
+
+        shared_path = "/.config/plumbrule/config.json"
+        # The namespaceless message must name the shared file as *present*; the
+        # single old message asserted it was missing when it was not.
+        self.assertIn(shared_path, messages["namespaceless"])
+        self.assertIn("istnieje", messages["namespaceless"])
+        self.assertIn("brak pliku konfiguracji", messages["absent"])
+        self.assertNotIn("brak pliku konfiguracji", messages["namespaceless"])
+        self.assertNotIn("istnieje", messages["absent"])
+        # Each state is distinguishable from the other two: no message text is
+        # reused for a state it does not describe. Paths differ per temp dir,
+        # so compare the wording around them.
+        for state, text in messages.items():
+            for other, other_text in messages.items():
+                if other == state:
+                    continue
+                with self.subTest(state=state, other=other):
+                    line = text.splitlines()[0].split(shared_path)[-1]
+                    other_line = other_text.splitlines()[0].split(shared_path)[-1]
+                    self.assertNotEqual(line, other_line)
+
+    def test_the_fallback_guard_no_longer_keys_on_file_existence(self) -> None:
+        # The source finding's own observable, read against the working tree.
+        doctor = DOCTOR.read_text(encoding="utf-8")
+        self.assertEqual(
+            len(re.findall(r"if \[ ! -f ..CONFIG. \]", doctor)),
+            0,
+            "the legacy fallback must not key on the shared file's existence",
+        )
+        self.assertIn(".brain_memory != null", doctor)
 
     def test_setup_merges_only_namespace_and_dry_run_isolated_home(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

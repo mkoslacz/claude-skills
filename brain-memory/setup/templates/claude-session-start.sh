@@ -4,10 +4,26 @@
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/plumbrule"
 CONFIG_FILE="$CONFIG_DIR/config.json"
+LEGACY_CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/config.json"
+
+# Sekwencja, nie albo-albo. Wspólny config.json należy też do innych skilli, więc
+# istnieje także na hoście bez namespace'u brain_memory; gałąź "albo-albo" nigdy
+# nie sięgała wtedy po legacy config i hook umierał bez słowa.
+VAULT=""
 if [ -f "$CONFIG_FILE" ]; then
-  VAULT="$(jq -er '.brain_memory.vault_root | strings | select(length > 0)' "$CONFIG_FILE" 2>/dev/null)" || exit 0
-else
-  VAULT="$(jq -er '.vault_root | strings | select(length > 0)' "${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/config.json" 2>/dev/null)" || exit 0
+  VAULT="$(jq -er '.brain_memory.vault_root | strings | select(length > 0)' "$CONFIG_FILE" 2>/dev/null)" || VAULT=""
+fi
+if [ -z "$VAULT" ] && [ -f "$LEGACY_CONFIG_FILE" ]; then
+  VAULT="$(jq -er '.vault_root | strings | select(length > 0)' "$LEGACY_CONFIG_FILE" 2>/dev/null)" || VAULT=""
+fi
+if [ -z "$VAULT" ]; then
+  # Host bez żadnego pliku konfiguracji to host bez instalacji: cisza. Plik
+  # obecny bez vaulta to niepełna migracja i musi być widoczna — jedna linia na
+  # stderr, żeby stdout pozostał czystym kanałem hooka.
+  if [ -f "$CONFIG_FILE" ] || [ -f "$LEGACY_CONFIG_FILE" ]; then
+    printf 'brain-memory: brak brain_memory.vault_root w %s (ani vault_root w %s) — pamięć pozostaje wyłączona; uruchom brain-memory/setup/setup.sh\n' "$CONFIG_FILE" "$LEGACY_CONFIG_FILE" >&2
+  fi
+  exit 0
 fi
 [ -d "$VAULT/AI" ] || exit 0
 

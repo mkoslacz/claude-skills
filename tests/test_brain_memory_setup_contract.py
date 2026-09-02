@@ -560,6 +560,176 @@ class BrainMemorySetupContractTests(unittest.TestCase):
             tree_state(self.decoy_home), {}, "uninstall must only touch --target-home"
         )
 
+    # --- partial migration ------------------------------------------------
+    #
+    # Both hooks used to resolve the vault with an either/or: read the shared
+    # `plumbrule/config.json` if the FILE exists, otherwise the legacy one.
+    # That file belongs to other skills too, so on a host carrying it without
+    # the `brain_memory` namespace the legacy branch was never reached and the
+    # hook died silently - memory switched off with no message anywhere.
+
+    TEMPLATE_DIR = ROOT / "brain-memory" / "setup" / "templates"
+    TEMPLATES = ("claude-session-start.sh", "codex-session-start.sh")
+
+    def hook_home(self, *, shared: dict[str, object] | None, legacy: bool) -> Path:
+        home = self.base / "hook-home"
+        home.mkdir()
+        if shared is not None:
+            shared_dir = home / ".config" / "plumbrule"
+            shared_dir.mkdir(parents=True)
+            (shared_dir / "config.json").write_text(
+                json.dumps(shared), encoding="utf-8"
+            )
+        if legacy:
+            legacy_dir = home / ".config" / "brain-memory"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "config.json").write_text(
+                json.dumps({"schema_version": 1, "vault_root": str(VAULT)}),
+                encoding="utf-8",
+            )
+        return home
+
+    def run_template(
+        self, template: str, home: Path
+    ) -> subprocess.CompletedProcess[str]:
+        env = dict(self.env)
+        env["HOME"] = str(home)
+        env.pop("XDG_CONFIG_HOME", None)
+        return subprocess.run(
+            ["bash", str(self.TEMPLATE_DIR / template)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
+    def test_hooks_fall_back_to_the_legacy_config_when_the_namespace_is_absent(
+        self,
+    ) -> None:
+        home = self.hook_home(shared={"skills_root": str(ROOT)}, legacy=True)
+        before_home = tree_state(home)
+        before_vault = tree_state(VAULT)
+        before_decoy = tree_state(self.decoy_home)
+        for template in self.TEMPLATES:
+            with self.subTest(template=template):
+                result = self.run_template(template, home)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(
+                    payload["hookSpecificOutput"]["hookEventName"], "SessionStart"
+                )
+                self.assertIn(str(VAULT), result.stdout)
+        # No hook ever writes: not to the vault, not to either config file.
+        self.assertEqual(tree_state(home), before_home)
+        self.assertEqual(tree_state(VAULT), before_vault)
+        self.assertEqual(tree_state(self.decoy_home), before_decoy)
+
+    def test_hooks_report_an_unresolvable_vault_on_stderr_and_keep_stdout_empty(
+        self,
+    ) -> None:
+        home = self.hook_home(shared={"skills_root": str(ROOT)}, legacy=False)
+        shared_path = str(home / ".config" / "plumbrule" / "config.json")
+        before_home = tree_state(home)
+        for template in self.TEMPLATES:
+            with self.subTest(template=template):
+                result = self.run_template(template, home)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                lines = [line for line in result.stderr.splitlines() if line.strip()]
+                self.assertEqual(len(lines), 1, result.stderr)
+                self.assertIn(shared_path, lines[0])
+                self.assertIn("brain_memory.vault_root", lines[0])
+        self.assertEqual(tree_state(home), before_home)
+
+    def test_hooks_stay_silent_on_a_host_with_no_config_file_at_all(self) -> None:
+        # An uninstalled host is not a partial migration: no diagnostic.
+        home = self.hook_home(shared=None, legacy=False)
+        for template in self.TEMPLATES:
+            with self.subTest(template=template):
+                result = self.run_template(template, home)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "")
+
+    def test_hooks_emit_no_diagnostic_after_a_real_migration(self) -> None:
+        # A real migration is the one that writes the `brain_memory` namespace,
+        # which needs an explicit --profile; `run_setup` deliberately does not
+        # choose a transport, so this test spells the invocation out.
+        setup = subprocess.run(
+            [
+                "bash",
+                str(SETUP),
+                "--vault",
+                str(VAULT),
+                "--agents",
+                "claude",
+                "--profile",
+                "local_stdio",
+                "--local-server",
+                "/Users/example/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py",
+                "--skip-mcp",
+                "--target-home",
+                str(self.home),
+                "--apply",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=self.env,
+        )
+        self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
+        self.assertIsNotNone(
+            json.loads(
+                (self.home / ".config/plumbrule/config.json").read_text(
+                    encoding="utf-8"
+                )
+            ).get("brain_memory"),
+            "the migration must write the namespace this test depends on",
+        )
+        doctor = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "brain-memory" / "setup" / "doctor.sh"),
+                "--target-home",
+                str(self.home),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=self.env,
+        )
+        # A migrated home takes the namespaced path: the legacy nudge, which is
+        # the fallback's own marker, must not appear.
+        self.assertNotIn("legacy config nie wybiera transportu", doctor.stdout)
+        self.assertIn(f"vault: {VAULT}", doctor.stdout, doctor.stdout)
+        before_decoy = tree_state(self.decoy_home)
+        for template in self.TEMPLATES:
+            with self.subTest(template=template):
+                result = self.run_template(template, self.home)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                payload = json.loads(result.stdout)
+                self.assertEqual(
+                    payload["hookSpecificOutput"]["hookEventName"], "SessionStart"
+                )
+        self.assertEqual(tree_state(self.decoy_home), before_decoy)
+
+    def test_no_template_resolves_the_vault_with_an_either_or_branch(self) -> None:
+        # The defect's exact shape: an `else` arm reached only when the shared
+        # config FILE is missing. Resolution must be a sequence instead.
+        for template in self.TEMPLATES:
+            text = (self.TEMPLATE_DIR / template).read_text(encoding="utf-8")
+            with self.subTest(template=template):
+                self.assertNotIn('"$CONFIG_FILE" 2>/dev/null)" || exit 0', text)
+                self.assertIn("LEGACY_CONFIG_FILE", text)
+        codex = (self.TEMPLATE_DIR / "codex-session-start.sh").read_text(
+            encoding="utf-8"
+        )
+        # POSIX only: the Codex hook runs under /bin/sh.
+        self.assertTrue(codex.startswith("#!/bin/sh\n"), codex[:20])
+        self.assertNotIn("[[", codex)
+
 
 if __name__ == "__main__":
     unittest.main()

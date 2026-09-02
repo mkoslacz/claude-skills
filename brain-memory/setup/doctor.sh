@@ -57,15 +57,47 @@ CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
 CONFIG="$CONFIG_BASE/plumbrule/config.json"
 LEGACY_CONFIG="$CONFIG_BASE/brain-memory/config.json"
 PROFILE_CONFIG=false
-if [ ! -f "$CONFIG" ]; then
-  if [ ! -f "$LEGACY_CONFIG" ]; then
-    fail "brak $CONFIG (wymagana namespaced konfiguracja brain_memory)"
+# Klucz jest obecność namespace'u brain_memory, nie istnienie pliku. $CONFIG jest
+# współdzielony (np. session-learnings trzyma tam skills_root), więc na hoście,
+# który nigdy nie przeszedł migracji brain-memory, plik i tak istnieje. Test na
+# istnienie pomijał wtedy fallback i wysyłał plik bez namespace'u do
+# profile.py resolve, które słusznie odmawiało — i doctor kończył się, zanim
+# wypisał cokolwiek. setup.sh:141 od zawsze robi to poprawnie (jq -e
+# '.brain_memory != null'); to jest ten sam test.
+if [ -f "$CONFIG" ] && jq -e . "$CONFIG" >/dev/null 2>&1; then
+  if jq -e '.brain_memory != null' "$CONFIG" >/dev/null 2>&1; then
+    SHARED_STATE=namespaced
+  else
+    SHARED_STATE=namespaceless
+  fi
+elif [ -f "$CONFIG" ]; then
+  SHARED_STATE=unreadable
+else
+  SHARED_STATE=absent
+fi
+
+if [ "$SHARED_STATE" != namespaced ]; then
+  if [ -f "$LEGACY_CONFIG" ]; then
+    if [ "$CHECK_SESSION_QUALITY" != true ]; then
+      fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
+    fi
+    CONFIG="$LEGACY_CONFIG"
+  else
+    # Trzy rozróżnialne stany. Jeden komunikat „brak $CONFIG” twierdziłby, że
+    # pliku nie ma, także wtedy, gdy on jest — a to jest teraz osiągalne.
+    case "$SHARED_STATE" in
+      absent)
+        fail "brak pliku konfiguracji: nie ma ani $CONFIG, ani $LEGACY_CONFIG (wymagana namespaced konfiguracja brain_memory)"
+        ;;
+      namespaceless)
+        fail "plik $CONFIG istnieje, ale nie ma w nim namespace'u brain_memory, a $LEGACY_CONFIG nie istnieje — migracja jest niepełna, uruchom setup.sh z jawnym --profile"
+        ;;
+      *)
+        fail "plik $CONFIG istnieje, ale jest nieczytelny albo nie jest poprawnym JSON-em — napraw go, to nie jest stan sprzed migracji"
+        ;;
+    esac
     exit 1
   fi
-  if [ "$CHECK_SESSION_QUALITY" != true ]; then
-    fail "brak namespaced brain_memory w $CONFIG — uruchom setup.sh z jawnym --profile (legacy config nie wybiera transportu)"
-  fi
-  CONFIG="$LEGACY_CONFIG"
 fi
 
 if [ "$CONFIG" = "$CONFIG_BASE/plumbrule/config.json" ]; then
