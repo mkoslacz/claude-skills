@@ -295,6 +295,45 @@ EXECUTOR_STEP_ONE_SENTENCE = (
 REPORT_RECORD_HEADING = (
     "## What the implementation report and verification report must record"
 )
+# IMPL-15 / OP-04 (…-1449). The admission contract already demanded a launch receipt and
+# a terminal writer record, and the runtime record map already named both halves for
+# Codex — what was missing is the binding that makes a delegated card's own report cite
+# them. Each fragment is asserted separately because the load-bearing half is the last
+# one: a bullet that demands the receipt but lets the report name the model the plan
+# asked for proves nothing about what actually ran.
+DELEGATED_REPORT_FRAGMENTS = (
+    "for a **delegated card**",
+    "an implementation card whose execution owner is another runtime",
+    "the exact launch receipt and writer terminal record",
+    "the `Runtime record map` above names for that execution runtime",
+    "cited by that map's row for the runtime",
+    "the model and effort **that record actually carries**",
+    "never the pair the plan requested",
+)
+# The map is cited, not copied. A literal rollout path inside the report-record list
+# would be a second copy of the map's Codex row, free to age away from the row itself.
+DELEGATED_REPORT_FORBIDDEN_LITERALS = (
+    "rollout-",
+    "$CODEX_HOME",
+    ".jsonl",
+    "session_meta",
+    "task_complete",
+)
+# The wave half. One constant per clause, because the rule has three independent ways of
+# being hollowed out: dropping the split-or-refuse resolution, dropping the demotion
+# prohibition, and dropping the promotion prohibition.
+DELEGATED_WAVE_RESOLUTION = (
+    "A guide execution wave that mixes a `high` card with **delegated cards** is that "
+    "plan defect at wave scale, and it splits into separate waves or refuses."
+)
+DELEGATED_WAVE_NO_DEMOTION = (
+    "Demoting the `high` card into the delegated executor is forbidden."
+)
+DELEGATED_WAVE_NO_PROMOTION = (
+    "Promoting a delegated card to `high` to keep the bundle together is forbidden too."
+)
+DELEGATED_WAVE_NOT_MAX = "The `max()` uplift above cannot resolve it"
+DELEGATED_WAVE_INERT = "A wave carrying no delegated card reaches none of this rule"
 RUNTIME_REFERENCE_SECTIONS = (
     EXECUTOR_AXIS_HEADING,
     STEP_ONE_HEADING,
@@ -5016,6 +5055,53 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_WORKSPACE_CLAUSE, axis)
         self.assertIn("works in the workspace the orchestrating runtime gives it", axis)
         self.assertIn("never runs in a managed mutation probe checkout", axis)
+
+    def test_a_delegated_card_report_cites_the_records_that_prove_its_rung(
+        self,
+    ) -> None:
+        # IMPL-15 / OP-04. The receipt and the terminal writer record both already
+        # existed and were already named by the runtime record map; nothing obliged a
+        # delegated card's report to cite them, and nothing stopped that report from
+        # naming the model the plan asked for rather than the one the record carries.
+        # The fragments are asserted one by one: substituting "the model the card
+        # requested" for "that record actually carries" reddens here, which is the
+        # mutation the whole bullet exists to catch.
+        record = " ".join(
+            section_body(self.runtime_reference(), REPORT_RECORD_HEADING).split()
+        )
+        self.assertNotEqual(record, "", "the report-record section is missing")
+        for fragment in DELEGATED_REPORT_FRAGMENTS:
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, record)
+        # Cited, not duplicated. A path copied out of the map here would be a second
+        # copy of it, free to age independently of the row it was copied from.
+        for literal in DELEGATED_REPORT_FORBIDDEN_LITERALS:
+            with self.subTest(literal=literal):
+                self.assertNotIn(
+                    literal,
+                    record,
+                    "the report-record list restates the runtime record map instead of "
+                    f"citing it: {literal}",
+                )
+
+    def test_a_wave_mixing_high_with_delegated_cards_splits_or_refuses(self) -> None:
+        # IMPL-15 / OP-04. Step 2's mixed-tier bullet resolves a knowingly-kept bundle
+        # by `max()` uplift *within one executor*. Applied to a wave pairing a `high`
+        # card with delegated ones that resolution is meaningless — the two cannot share
+        # an executor — and left alone it silently demotes the `high` card, which is
+        # exactly the boundary the operator set. One assertion per clause: a variant
+        # text that resolves the mixed wave by uplift carries none of these three.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(DELEGATED_WAVE_RESOLUTION, step_two)
+        self.assertIn(DELEGATED_WAVE_NOT_MAX, step_two)
+        self.assertIn(DELEGATED_WAVE_NO_DEMOTION, step_two)
+        self.assertIn(DELEGATED_WAVE_NO_PROMOTION, step_two)
+        # An all-in-session wave reaches none of it: the rule's condition is a delegated
+        # card being present, and saying so is what keeps it from reading as a new
+        # constraint on every wave.
+        self.assertIn(DELEGATED_WAVE_INERT, step_two)
 
     def test_the_detection_escape_hatch_fires_on_a_concluded_absence(self) -> None:
         # IMPL-80. The shipped hatch fired only on ambiguity, and a session that

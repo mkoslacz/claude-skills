@@ -394,6 +394,13 @@ Rules:
   combination. Default and `promoted` standard cards are distinct pairs. With per-agent model and
   reasoning-effort selectors, those pairs use separate agents in the same guide execution wave.
   Only a call with one session-wide tier puts them in separate guide execution waves.
+- A guide execution wave that mixes a `high` card with **delegated cards** is that plan defect at
+  wave scale, and it splits into separate waves or refuses. The `max()` uplift above cannot resolve
+  it: that rule uplifts a bundle *within one executor*, and a `high` card and a delegated card
+  cannot share an executor at all — `## Orchestrating runtime and execution runtime` forbids the
+  pairing. Demoting the `high` card into the delegated executor is forbidden. Promoting a delegated
+  card to `high` to keep the bundle together is forbidden too. A wave carrying no delegated card
+  reaches none of this rule and behaves exactly as the two bullets above.
 - **Choosing between launch calls is part of the mapping.** Where the session offers both a call
   that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
   one that does not: the turn already carries the opt-in → use the finer call and resolve effort per
@@ -625,6 +632,12 @@ a clean tree and finished. A stale base produces plausible work against the wron
 - any tier that degraded, any card that resolved off-table, and the cards uplifted by a
   knowingly-kept mixed bundle, each with what it resolved to;
 - the HEAD each agent reported, and any mismatch and its resolution;
+- for a **delegated card** — an implementation card whose execution owner is another runtime — the
+  exact launch receipt and writer terminal record the `Runtime record map` above names for that
+  execution runtime, cited by that map's row for the runtime, and the model and effort **that record
+  actually carries**, never the pair the plan requested. A report naming the requested pair where
+  the record carries another is a defect of the report, not of the implementation. Cite the row; do
+  not restate the path it holds, which would become a second copy of the map ageing independently;
 - a verification report additionally records the final implementing rung it read from the
   implementation report — tier, start profile, named model, and named effort — with `not stated`
   for each missing component; an unreadable rung is an abstention, not a failure.
