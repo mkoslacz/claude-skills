@@ -2890,7 +2890,16 @@ def verification_report_names_guide(head_path: str):
         return None
     source = _first_field_value(text, VERIFICATION_SOURCE_FIELD)
     if source is None:
-        return None
+        # `references/review-lifecycle.md` names TWO carriers of lineage — `**Source:**`
+        # and `## Handoff` `Source:` — and a `pre-admission-blocked-v1` report carries only
+        # the second, because a verifier blocked before admission writes no standalone
+        # header row. Reading one carrier and falling through to the filename proxy made
+        # every stem-minted blocked report unciteable as a chain head, which is the same
+        # class of gap this predicate was written to close.
+        handoff = _section_field_values(text, "## Handoff", HANDOFF_SOURCE_FIELD)
+        if len(handoff) != 1:
+            return None
+        source = handoff[0]
     named = set(_BACKTICK_TOKEN.findall(source))
     if not named:
         return None
@@ -3154,6 +3163,33 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
         self.assertTrue(
             chain_head_violates(guide, foreign),
             "a head whose scope stem belongs to another guide must still be refused",
+        )
+
+    def test_a_pre_admission_blocked_head_is_reachable_through_its_handoff(
+        self,
+    ) -> None:
+        """`references/review-lifecycle.md` names two carriers of lineage — `**Source:**`
+        and `## Handoff` `Source:` — and a `pre-admission-blocked-v1` report carries only
+        the second, because a verifier blocked before admission writes no standalone
+        header row. Reading one carrier and falling through to the filename proxy made
+        every stem-minted blocked report unciteable as a chain head.
+
+        Both directions, so the widening cannot become "any verification report".
+        """
+        guide = "docs/impl-guides/stranded-work-recovery-impl-guide-20260902-0939.md"
+        blocked = (
+            "docs/impl-guides/stranded-work-recovery-verify-report-20260902-1857.md"
+        )
+        foreign = "docs/impl-guides/merged-review-v5-verify-report-20260902-1555.md"
+        if not (ROOT / blocked).exists():
+            self.skipTest(f"{blocked} is not present in this tree")
+        self.assertFalse(
+            chain_head_violates(guide, blocked),
+            "a blocked report naming its guide only in `## Handoff` must be admitted",
+        )
+        self.assertTrue(
+            chain_head_violates(guide, foreign),
+            "reading the second carrier must not admit a head of another guide",
         )
 
     def test_the_chain_head_refusal_arms_still_bite(self) -> None:
