@@ -1579,5 +1579,97 @@ class RoutingPolicyProbeContractTests(unittest.TestCase):
         )
 
 
+class RemeasureTaskClassCitationTests(unittest.TestCase):
+    """IMPL-8: the re-measure procedure's two stages resolve against the policy.
+
+    Cross-reference resolution, the module's first recurring shape: the task-class
+    names are extracted from `### Re-measuring an aged ref` itself, never listed
+    here, and each is resolved against the rows `## Task-class routing policy` in
+    `references/runtime-execution.md` actually carries. Deleting the citation from
+    the lifecycle file or the row from the routing table reddens.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    RUNTIME = ROOT / "references" / "runtime-execution.md"
+    POLICY_HEADING = "## Task-class routing policy"
+
+    @staticmethod
+    def remeasure_section(text: str) -> str:
+        start = text.index("### Re-measuring an aged ref")
+        rest = text[start:]
+        return rest[: rest.index("\n## ")]
+
+    @classmethod
+    def policy_rows(cls, runtime: str) -> set[str]:
+        section = runtime[runtime.index(cls.POLICY_HEADING) :]
+        section = section[len(cls.POLICY_HEADING) :]
+        end = re.search(r"^## ", section, re.MULTILINE)
+        if end:
+            section = section[: end.start()]
+        rows: set[str] = set()
+        for line in section.splitlines():
+            if not line.startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 2 or set(cells[0]) <= set("- "):
+                continue
+            if cells[0].lower() == "task class":
+                continue
+            rows.add(cells[0])
+        return rows
+
+    def cited_classes(self, section: str, rows: set[str]) -> set[str]:
+        flat = normalized(section)
+        return {row for row in rows if f"`{row}`" in flat}
+
+    def test_the_remeasure_section_cites_two_resolvable_task_classes(self) -> None:
+        section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
+        rows = self.policy_rows(self.RUNTIME.read_text(encoding="utf-8"))
+        self.assertIn("mechanical evidence gathering", rows)
+        self.assertIn("outcome measurement", rows)
+        cited = self.cited_classes(section, rows)
+        unresolved = {
+            name
+            for name in ("mechanical evidence gathering", "outcome measurement")
+            if name not in cited
+        }
+        self.assertEqual(
+            set(),
+            unresolved,
+            "unresolved task class cited by the re-measure procedure: "
+            f"{sorted(unresolved)}",
+        )
+        self.assertIn(
+            self.POLICY_HEADING,
+            normalized(section),
+            "the re-measure section must point at the owning policy heading",
+        )
+
+    def test_a_removed_policy_row_leaves_the_citation_unresolved(self) -> None:
+        runtime = self.RUNTIME.read_text(encoding="utf-8")
+        section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
+        for removed in ("mechanical evidence gathering", "outcome measurement"):
+            with self.subTest(removed=removed):
+                mutated = "\n".join(
+                    line
+                    for line in runtime.splitlines()
+                    if not line.startswith(f"| {removed} ")
+                )
+                rows = self.policy_rows(mutated)
+                self.assertNotIn(removed, rows)
+                self.assertNotIn(removed, self.cited_classes(section, rows))
+
+    def test_the_lifecycle_file_does_not_answer_the_route_itself(self) -> None:
+        section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
+        flat = normalized(section)
+        for leaked in ("`economy`", "`evidence-only`", "`final`", "`advisory`"):
+            self.assertNotIn(
+                leaked,
+                flat,
+                f"route vocabulary {leaked} belongs to the routing policy only",
+            )
+        self.assertNotRegex(section, r"(?m)^\|\s*Task class\s*\|")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

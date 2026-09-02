@@ -412,6 +412,12 @@ Nothing closes on age, and neither does this step: it yields evidence, and closu
 `## Expected effects` rules inadmissible, is a defect of the finding — report it as `outcome-review`
 already does, and guess nothing.
 
+A re-measure is **two stages**, and each is a different task class. Running the finding's
+published `Read how` and preserving its exact command, output and exit is `mechanical evidence
+gathering`. Comparing what came back with `Value at emission` to reach a verdict is `outcome
+measurement`. `references/runtime-execution.md` `## Task-class routing policy` owns the route,
+authority and capability of both classes; read them there, and copy no cell of that table into this
+file.
 ## Selection and cost boundary
 
 - Prefer paths. Auto-select complete five-field artifacts with one unambiguous candidate; `latest` and file time are never authority.
