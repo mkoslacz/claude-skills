@@ -266,9 +266,43 @@ block_field_value() {
   done <<< "$block"
 }
 
+receipt_profile_budget() {
+  case "$1" in
+    thin) printf '2500' ;;
+    durable) printf '12000' ;;
+  esac
+}
+
+# A backlog dump is four or more consecutive table rows whose first cell is a
+# bare lifecycle finding ref and nothing else. Three refs is exactly what a thin
+# receipt is allowed to carry, so the fourth row is the signal. Interval
+# quantifiers are avoided on purpose: not every awk on the supported hosts
+# implements them, and a silently non-matching regular expression here would
+# turn this warning off without saying so.
+has_backlog_dump() {
+  awk '
+    {
+      if ($0 ~ /^\|/) {
+        cell = $0
+        sub(/^\|[[:space:]]*/, "", cell)
+        sub(/[[:space:]]*\|.*$/, "", cell)
+        gsub(/`/, "", cell)
+        if (cell ~ /^([A-Za-z0-9_.\/-]+#)?[A-Z][A-Z]+-[0-9]+$/) {
+          run++
+          if (run >= 4) found = 1
+          next
+        }
+      }
+      run = 0
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$1"
+}
+
 validate_session() {
   local note="$1" base="$2" contract="$3"
   local pattern routing_rows record_type delivery_state artifacts allowed
+  local profile budget size
   local block
   block="$(frontmatter_block "$note")"
 
@@ -317,6 +351,26 @@ validate_session() {
       has_section "$note" '## Co powstało' ||
         fail "sesja $base: niepuste artifacts wymaga ## Co powstało"
     fi
+  fi
+
+  # Proportionality, not structure: both of these WARN and never fail, so a
+  # disproportionate receipt is reported without a vault ever being rejected for
+  # it. The profile is a discipline over sections and size; it adds no value to
+  # the manifest-owned record_type / delivery_state vocabulary.
+  profile="$(block_field_value "$block" 'receipt_profile')"
+  if [ -n "$profile" ]; then
+    budget="$(receipt_profile_budget "$profile")"
+    if [ -z "$budget" ]; then
+      warn "sesja $base: nieznany receipt_profile: $profile; pomijam budżet"
+    else
+      size="$(wc -c < "$note" | tr -d '[:space:]')"
+      if [ "$size" -gt "$budget" ]; then
+        warn "sesja $base: profil $profile ma budżet $budget B, a wpis ma $size B"
+      fi
+    fi
+  fi
+  if has_backlog_dump "$note"; then
+    warn "sesja $base: zrzut backlogu — zacytuj raport i identyfikatory zamiast kopiować tabelę findingów"
   fi
 
   if grep -Eqi 'preferencj|korekt' "$note" && ! grep -Fq 'AI/Working-Agreement' "$note"; then

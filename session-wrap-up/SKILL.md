@@ -202,6 +202,37 @@ from another host.
 
 **Routing stays conditional; the note does not.** Deciding that an item belongs in `AI/Working-Agreement.md`, `AI/Owner-Profile.md` or nowhere is still a judgment, and a note whose `## Routing pamięci` table routes nothing is a legitimate outcome — it is not a reason to withhold the note.
 
+**Receipt profiles: `thin` and `durable`.** Exactly one receipt per top-level task, always. The
+profile decides how much that one receipt says — never whether it exists. Declare it in the
+frontmatter as `receipt_profile: thin` or `receipt_profile: durable`. It is a discipline over
+sections and size, **not** a `record_type`: that vocabulary and its `delivery_state` pairs are
+enumerated by the vault's own `AI/Sessions/__manifest.md`, which this repository does not own and
+this field never extends.
+
+Selection is keyed on the work, not on how the session felt. Take `durable` when *any* of the
+following holds, and `thin` otherwise:
+
+- `artifacts:` is non-empty — something exists at a path that did not before;
+- a decision was settled, so `decision_ids:` is non-empty and `## Decyzje` is warranted;
+- `record_type` is one that carries a delivery state (`implementation-guide`, `implementation-report`, `implementation`, `verification`, `release`, `configuration`);
+- the routing table routes at least one item to a canonical home;
+- something failed for a reason the next session would otherwise re-discover.
+
+A checkpoint, a retry that changed nothing, or routine execution that routed nothing is `thin`.
+
+| Profile | Sections | Refs | Budget |
+|---|---|---|---|
+| `thin` | frontmatter, `## Cel`, `## Co ustalono`, `## Routing pamięci` | at most three, the strongest | 2,500 B |
+| `durable` | the full contract shape, each conditional section on its own condition | as many as the provenance needs | 12,000 B |
+
+Both budgets bound the whole file from above and neither is a floor: a short `durable` note is
+correct and is never warned about. `## Routing pamięci` is never dropped on either profile. A
+profile never removes a section the vault's contract requires; where the two disagree, the contract
+wins and the note is `durable`. **Never copy a lifecycle backlog or an open-finding dump into a
+receipt** — cite the report path and the few IDs that matter; four or more consecutive table rows
+whose first cell is a bare finding ref is a backlog dump. The linter in step 4 below warns on an
+over-budget profile and on a backlog dump, and a warning is not a failure.
+
 **The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
 
 **Procedure — distil, route, then record. In that order.**

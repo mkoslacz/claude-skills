@@ -875,3 +875,396 @@ class StartupRoutingContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReceiptProfileContractTests(unittest.TestCase):
+    """The thin/durable receipt profile, executed rather than merely asserted.
+
+    Nothing here reads the operator's vault: every case writes a synthetic vault
+    into a throwaway directory, points a throwaway home at it, and runs the real
+    `doctor.sh --session-quality` against it. The budgets are parsed out of
+    `brain-memory/SKILL.md`, `session-wrap-up/SKILL.md` and `doctor.sh` rather
+    than restated here, so the two writers and the linter cannot drift apart
+    without reddening a test.
+    """
+
+    MANIFEST = """---
+type: ai-memory
+scope: sessions-index
+updated: 2026-07-24
+maintainer: fixture
+audience: llm
+session_contract: 3
+session_contract_cutover: 2026-07-24-1720
+---
+
+# AI/Sessions/ — fixture profilowy
+"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("jq") is None:
+            raise unittest.SkipTest("doctor.sh needs jq")
+        if shutil.which("bash") is None:
+            raise unittest.SkipTest("doctor.sh needs bash")
+
+    @staticmethod
+    def skill_text(skill: str) -> str:
+        return (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+
+    @staticmethod
+    def doctor_text() -> str:
+        return DOCTOR.read_text(encoding="utf-8")
+
+    def documented_budgets(self, text: str) -> dict[str, int]:
+        """Parse the profile budget rows out of a skill's own table."""
+        budgets: dict[str, int] = {}
+        for line in text.splitlines():
+            if not line.startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) != 4:
+                continue
+            name = cells[0].strip("`")
+            match = re.fullmatch(r"([\d,]+) B", cells[3])
+            if name in {"thin", "durable"} and match is not None:
+                budgets[name] = int(match.group(1).replace(",", ""))
+        return budgets
+
+    def selection_rule(self, text: str) -> list[str]:
+        """The `durable` selection bullets, in order, exactly as written."""
+        rule: list[str] = []
+        inside = False
+        for line in text.splitlines():
+            if "and `thin` otherwise:" in line:
+                inside = True
+                continue
+            if inside:
+                if line.startswith("- "):
+                    rule.append(line[2:].strip())
+                elif rule:
+                    break
+        return rule
+
+    def note(
+        self,
+        *,
+        profile: str | None,
+        padding: int = 0,
+        extra_body: str = "",
+    ) -> str:
+        """A contract-3 note that the structural half of the linter accepts."""
+        head = [
+            "---",
+            "type: ai-session",
+            "session_contract: 3",
+            "date: 2026-07-26",
+            "occurred_at: 2026-07-26T09:00:00+02:00",
+            "recorded_at: 2026-07-26T09:00:00+02:00",
+            "tool: claude",
+            "capture: manual",
+            "topic: fixture profilowy",
+            "outcome: done",
+            "record_type: audit",
+            "delivery_state: not-applicable",
+            'semantic_summary: "fixture; dowod: linter; granica: dane testowe"',
+            "retrieval: [fixture, profil, budzet]",
+            "artifacts: []",
+            "source_refs: [vault:AI/Sessions/__manifest.md]",
+            "provenance_refs: []",
+            "canonical_files: []",
+            "decision_ids: []",
+        ]
+        if profile is not None:
+            head.insert(3, f"receipt_profile: {profile}")
+        body = [
+            "---",
+            "",
+            "# Fixture profilowy",
+            "",
+            "## Cel",
+            "Dac linterowi wpis o znanym profilu i znanym rozmiarze.",
+            "",
+            "## Co ustalono",
+            "- Profil jest dyscyplina nad sekcjami i rozmiarem.",
+            "",
+            "## Routing pamięci",
+            "",
+            "| Element | Typ | Miejsce kanoniczne | Akcja |",
+            "|---|---|---|---|",
+            "| nic nie wyroutowano | sesja | session-only: checkpoint | brak |",
+        ]
+        text = "\n".join([*head, *body]) + "\n"
+        if extra_body:
+            text += extra_body
+        if padding > 0:
+            text += "\n" + ("p" * padding) + "\n"
+        return text
+
+    def lint(self, notes: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        """Write a synthetic vault holding `notes`, then run the real linter."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            sessions = base / "brain" / "AI" / "Sessions"
+            sessions.mkdir(parents=True)
+            (base / "brain" / "AI" / "__manifest.md").write_text(
+                "# AI/ — fixture profilowy\n", encoding="utf-8"
+            )
+            (sessions / "__manifest.md").write_text(self.MANIFEST, encoding="utf-8")
+            for name, text in notes.items():
+                (sessions / name).write_text(text, encoding="utf-8")
+            home = base / "home"
+            config_dir = home / ".config" / "brain-memory"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str(base / "brain"),
+                        "installed_agents": [],
+                        "mcp_configured": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return subprocess.run(
+                ["bash", str(DOCTOR), "--target-home", str(home), "--session-quality"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    @staticmethod
+    def warnings_about(output: str, note_name: str) -> list[str]:
+        return [
+            line
+            for line in output.splitlines()
+            if line.startswith("WARN") and note_name in line
+        ]
+
+    # --- the proportionality warning ----------------------------------------
+
+    def test_over_budget_thin_receipt_warns_and_names_the_note_and_the_budget(
+        self,
+    ) -> None:
+        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        name = "2026-07-26-0900-claude-gruby-thin.md"
+        result = self.lint({name: self.note(profile="thin", padding=2 * budget)})
+        warnings = [
+            line
+            for line in self.warnings_about(result.stdout, name)
+            if str(budget) in line
+        ]
+        self.assertTrue(
+            warnings,
+            f"expected a budget WARN naming {name} and {budget}; got:\n{result.stdout}",
+        )
+
+    def test_thin_receipt_within_budget_draws_no_proportionality_warning(self) -> None:
+        name = "2026-07-26-0900-claude-chudy.md"
+        note = self.note(profile="thin")
+        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        self.assertLessEqual(
+            len(note.encode("utf-8")),
+            budget,
+            "the thin budget must be reachable by a contract-complete receipt",
+        )
+        result = self.lint({name: note})
+        self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+
+    def test_a_short_durable_receipt_is_never_warned_about(self) -> None:
+        name = "2026-07-26-0900-claude-krotki-durable.md"
+        result = self.lint({name: self.note(profile="durable")})
+        self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+
+    def test_a_backlog_dump_warns_and_removing_the_table_clears_it(self) -> None:
+        backlog = "\n".join(
+            [
+                "",
+                "## Otwarte findingi",
+                "",
+                "| Ref | Severity |",
+                "|---|---|",
+                "| `OP-01` | medium |",
+                "| `OP-02` | medium |",
+                "| `IV-03` | low |",
+                "| `docs/audits/vault-review-report-v1.md#VAULT-03` | medium |",
+                "",
+            ]
+        )
+        name = "2026-07-26-0900-claude-backlog.md"
+        with_dump = self.lint({name: self.note(profile="durable", extra_body=backlog)})
+        self.assertTrue(
+            [
+                line
+                for line in self.warnings_about(with_dump.stdout, name)
+                if "backlog" in line
+            ],
+            with_dump.stdout,
+        )
+        without = self.lint({name: self.note(profile="durable")})
+        self.assertEqual(self.warnings_about(without.stdout, name), [], without.stdout)
+
+    def test_three_refs_are_not_a_backlog_dump(self) -> None:
+        """A thin receipt may carry up to three refs, so three rows must pass."""
+        refs = "\n".join(
+            [
+                "",
+                "## Referencje",
+                "",
+                "| Ref | Rola |",
+                "|---|---|",
+                "| `OP-01` | zrodlo |",
+                "| `OP-02` | zrodlo |",
+                "| `IV-03` | zrodlo |",
+                "",
+            ]
+        )
+        name = "2026-07-26-0900-claude-trzy-refy.md"
+        result = self.lint({name: self.note(profile="thin", extra_body=refs)})
+        self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+
+    def test_an_unknown_profile_warns_instead_of_silently_skipping_the_budget(
+        self,
+    ) -> None:
+        name = "2026-07-26-0900-claude-nieznany-profil.md"
+        result = self.lint({name: self.note(profile="routine", padding=40_000)})
+        self.assertTrue(
+            [
+                line
+                for line in self.warnings_about(result.stdout, name)
+                if "routine" in line
+            ],
+            result.stdout,
+        )
+
+    def test_a_note_declaring_no_profile_is_not_measured_against_one(self) -> None:
+        name = "2026-07-26-0900-claude-bez-profilu.md"
+        result = self.lint({name: self.note(profile=None, padding=40_000)})
+        self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+
+    def test_a_thin_and_a_durable_note_keep_the_pre_existing_exit_status(self) -> None:
+        budget = self.documented_budgets(self.skill_text("brain-memory"))["thin"]
+        thin = "2026-07-26-0900-claude-gruby-thin.md"
+        durable = "2026-07-26-1000-claude-durable.md"
+        result = self.lint(
+            {
+                thin: self.note(profile="thin", padding=2 * budget),
+                durable: self.note(profile="durable"),
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if line.startswith("FAIL")],
+            [],
+            result.stdout,
+        )
+        self.assertEqual(len(self.warnings_about(result.stdout, thin)), 1)
+        self.assertEqual(self.warnings_about(result.stdout, durable), [])
+
+    def test_a_pre_cutover_note_is_never_measured_against_a_profile(self) -> None:
+        """The contract binds only notes from the cutover; so does the profile."""
+        name = "2026-07-01-0900-claude-historyczny-thin.md"
+        result = self.lint({name: self.note(profile="thin", padding=40_000)})
+        self.assertEqual(self.warnings_about(result.stdout, name), [], result.stdout)
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if line.startswith("FAIL")],
+            [],
+            result.stdout,
+        )
+
+    def failures_about(self, output: str, note_name: str) -> list[str]:
+        return [
+            line
+            for line in output.splitlines()
+            if line.startswith("FAIL") and note_name in line
+        ]
+
+    # Two independent mechanisms guard this bullet — the heading must be there
+    # and the table under it must carry a row — and each one is asserted through
+    # the message only it emits. A single "Routing pamięci appears in some FAIL"
+    # assertion passes on a mutant that deletes either check, because the other
+    # one then produces a FAIL naming the same section: measured, both arms of
+    # the card walk left it green.
+
+    def test_a_thin_receipt_still_owes_its_routing_section(self) -> None:
+        """No profile drops a section the vault's own contract requires."""
+        name = "2026-07-26-0900-claude-thin-bez-routingu.md"
+        stripped = self.note(profile="thin").split("## Routing pamięci")[0]
+        result = self.lint({name: stripped})
+        self.assertTrue(
+            [
+                line
+                for line in self.failures_about(result.stdout, name)
+                if line.endswith("brak ## Routing pamięci")
+            ],
+            result.stdout,
+        )
+
+    def test_a_thin_receipt_owes_a_non_empty_routing_table(self) -> None:
+        """The section may route nothing, but it is never an empty heading."""
+        name = "2026-07-26-0900-claude-thin-pusty-routing.md"
+        emptied = (
+            self.note(profile="thin").split("## Routing pamięci")[0]
+            + "## Routing pamięci\n\nBrak wyroutowanych elementów.\n"
+        )
+        result = self.lint({name: emptied})
+        self.assertTrue(
+            [
+                line
+                for line in self.failures_about(result.stdout, name)
+                if "nie ma tabeli" in line
+            ],
+            result.stdout,
+        )
+
+    # --- the two writers and the linter cannot disagree ---------------------
+
+    def test_both_skills_state_the_same_profiles_selection_rule_and_budgets(
+        self,
+    ) -> None:
+        brain = self.skill_text("brain-memory")
+        wrapup = self.skill_text("session-wrap-up")
+        budgets = self.documented_budgets(brain)
+        self.assertEqual(set(budgets), {"thin", "durable"}, budgets)
+        self.assertLess(budgets["thin"], budgets["durable"])
+        self.assertEqual(self.documented_budgets(wrapup), budgets)
+        rule = self.selection_rule(brain)
+        self.assertGreaterEqual(len(rule), 3, rule)
+        self.assertEqual(self.selection_rule(wrapup), rule)
+        for text in (brain, wrapup):
+            self.assertIn("receipt_profile: thin", text)
+            self.assertIn("receipt_profile: durable", text)
+
+    def test_the_linter_budgets_match_the_budgets_both_skills_publish(self) -> None:
+        documented = self.documented_budgets(self.skill_text("brain-memory"))
+        block = re.search(
+            r"receipt_profile_budget\(\) \{(.+?)\n\}", self.doctor_text(), re.S
+        )
+        self.assertIsNotNone(block, "doctor.sh no longer carries a per-profile budget")
+        assert block is not None
+        implemented = {
+            name: int(value)
+            for name, value in re.findall(r"(\w+)\) printf '(\d+)'", block.group(1))
+        }
+        self.assertEqual(implemented, documented)
+
+    def test_the_profile_adds_no_record_type_or_delivery_state_value(self) -> None:
+        doctor = self.doctor_text()
+        for vocabulary in ("record_type", "delivery_state"):
+            with self.subTest(vocabulary=vocabulary):
+                pattern = re.search(rf"\^{vocabulary}: \(([^)]+)\)\$", doctor)
+                self.assertIsNotNone(pattern, vocabulary)
+                assert pattern is not None
+                values = set(pattern.group(1).split("|"))
+                self.assertNotIn("thin", values)
+                self.assertNotIn("durable", values)
+
+    def test_both_skills_still_state_the_always_write_rule(self) -> None:
+        self.assertIn("**Always write the note.**", self.skill_text("brain-memory"))
+        self.assertIn(
+            "**A note is always written.**", self.skill_text("session-wrap-up")
+        )
+        for skill in ("brain-memory", "session-wrap-up"):
+            with self.subTest(skill=skill):
+                self.assertIn("never whether it exists", self.skill_text(skill))
