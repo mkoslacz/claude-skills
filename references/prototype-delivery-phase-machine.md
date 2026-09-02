@@ -49,7 +49,7 @@ verification_chain_head: {exact verification-report path | none}
 repair_cards: [{exact card refs}]
 invocation_interface_cards: [{exact card refs}]
 target_open_refs: [{exact target OP/IV/EFF refs}]
-O(n): [{all exact globally open refs}]
+O(n): {sha256 digest of the canonically ordered globally open refs}, cardinality {n}
 left(n): [{all exact globally departed refs}]
 entered(n): [{all exact globally entering refs}]
 target_subset: [{exact open refs in this cycle's fixed lineage}]
@@ -57,6 +57,17 @@ entering_ref_accounting: [{ref, subject, prior_cycle_count, current_cycle_cost}]
 severity_floor: {critical | medium | low | none outside `full`}
 delivery_round: {n}/{N}
 ```
+
+`O(n)` is printed as a bounded stand-in — one SHA-256 digest over the canonically ordered
+(sorted) open refs, plus that set's cardinality — while `left(n)` and `entered(n)` stay full
+literal enumerations: they are the deltas the reconstruction needs and are bounded by the round's
+own work. The equivalence the bounded form owes is exact. The oracle's stored `O(n-1)` minus the
+printed `left(n)` plus the printed `entered(n)` re-derives `O(n)` exactly, and the printed digest
+must equal the digest of that reconstruction; a mismatch is an `EvidenceViolation`. Cardinality
+alone never satisfies the check, because two different sets of the same size carry different
+digests, and the digest is order-independent because the ordering is canonical. The stored ledger
+is unchanged: the machine still carries the full open set forward as the next `O(n-1)`. Only the
+printed field is bounded, and no cache, registry, sidecar, or second state store holds the digest.
 
 `O(n)`, `left(n)`, and `entered(n)` are always global. The target subset and repair selection may
 be narrow; the global sets, regression, quality gates, and consistency audit may not. Account for

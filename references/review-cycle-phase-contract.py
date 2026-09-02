@@ -342,6 +342,19 @@ def _exact_sha256(value: object, *, label: str) -> str:
     return value
 
 
+def _open_set_digest(refs: frozenset[str]) -> str:
+    """Digest one open set canonically, so iteration order never changes it.
+
+    The mandatory phase printout carries ``O(n)`` as this digest plus the set's
+    cardinality instead of a full literal enumeration, while the ledger keeps
+    storing the whole set forward.  Sorting first is what makes the printed
+    value reproducible from the reconstruction the oracle recomputes.
+    """
+
+    payload = "\n".join(sorted(refs)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def _exact_terminal_label(value: object, *, label: str) -> str:
     if type(value) is not str or not value or value != value.strip():
         raise EvidenceViolation(f"{label} must be one exact non-empty string")
@@ -2848,6 +2861,7 @@ class IterationSnapshot:
     left: frozenset[str]
     entered: frozenset[str]
     target_subset: frozenset[str]
+    open_set_digest: str
 
     @classmethod
     def derive(
@@ -2865,12 +2879,16 @@ class IterationSnapshot:
         previous = frozenset() if previous_open is None else previous_open
         if not target_subset <= current_open:
             raise ScopeViolation("target subset must be a subset of O(n)")
+        open_set = frozenset(current_open)
         return cls(
             iteration=iteration,
-            open_set=frozenset(current_open),
+            open_set=open_set,
             left=frozenset(previous - current_open),
             entered=frozenset(current_open - previous) if iteration else frozenset(),
             target_subset=frozenset(target_subset),
+            # Derived here from the set this snapshot stores; ``derive`` takes no
+            # digest argument, so a caller can never supply one.
+            open_set_digest=_open_set_digest(open_set),
         )
 
     def reject_entered_legacy(self, legacy_open: frozenset[str]) -> None:
@@ -2887,7 +2905,8 @@ class IterationSnapshot:
 
         return "; ".join(
             (
-                shown(f"O({self.iteration})", self.open_set),
+                f"O({self.iteration})=sha256:{self.open_set_digest}"
+                f"|{len(self.open_set)}",
                 shown(f"left({self.iteration})", self.left),
                 shown(f"entered({self.iteration})", self.entered),
                 shown("target", self.target_subset),
@@ -2914,6 +2933,7 @@ def _normalise_iteration_snapshot(
     left = snapshot.left
     entered = snapshot.entered
     target_subset = snapshot.target_subset
+    open_set_digest = snapshot.open_set_digest
     if type(iteration) is not int or iteration < 0:
         raise EvidenceViolation(
             f"{boundary} snapshot iteration must be a non-negative int"
@@ -2937,12 +2957,19 @@ def _normalise_iteration_snapshot(
     exact_target_subset = exact_refs(target_subset, label="target_subset")
     if not exact_target_subset <= exact_open_set:
         raise ScopeViolation("target subset must be a subset of O(n)")
+    # The digest is copied, never recomputed: a hand-edited one has to survive
+    # this boundary so the ledger check below can reject it against the stored
+    # O(n-1) reconstruction.
+    exact_digest = _exact_sha256(
+        open_set_digest, label=f"{boundary} snapshot open-set digest"
+    )
     return IterationSnapshot(
         iteration=iteration,
         open_set=exact_open_set,
         left=exact_left,
         entered=exact_entered,
         target_subset=exact_target_subset,
+        open_set_digest=exact_digest,
     )
 
 
@@ -3803,6 +3830,15 @@ class DeliveryPhaseMachine:
                 "ledger snapshot deltas must derive from stored O(n-1); "
                 f"expected left={sorted(expected_left)} and "
                 f"entered={sorted(expected_entered)}"
+            )
+        # Independent of the delta check above: the printed O(n) is a bounded
+        # stand-in, so the digest must re-derive from O(n-1) - left + entered.
+        reconstructed = (stored_open - exact_snapshot.left) | exact_snapshot.entered
+        expected_digest = _open_set_digest(reconstructed)
+        if exact_snapshot.open_set_digest != expected_digest:
+            raise EvidenceViolation(
+                "ledger snapshot digest must equal the digest of "
+                f"O(n-1) - left(n) + entered(n); expected {expected_digest}"
             )
         if enforce_target_lineage:
             # A new ledger row may introduce a fresh target only when the

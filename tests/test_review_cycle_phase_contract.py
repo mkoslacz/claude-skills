@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
 import importlib.util
 import inspect
 import re
@@ -3120,6 +3121,43 @@ class ContractShapeTests(unittest.TestCase):
         self.assertIn("every terminal transition", collapsed)
         self.assertIn("Legacy refs remain visible", collapsed)
         self.assertIn("never become target cards", collapsed)
+
+    def test_the_printout_bounds_o_n_and_states_its_equivalence(self) -> None:
+        text = REFERENCE.read_text(encoding="utf-8")
+        start = text.index("## Mandatory phase printout")
+        end = text.index("## Conformance phases", start)
+        printout = text[start:end]
+        block = printout.split("```text", 1)[1].split("```", 1)[0]
+        fields = {
+            line.split(":", 1)[0].strip(): line.split(":", 1)[1].strip()
+            for line in block.splitlines()
+            if ":" in line
+        }
+        self.assertEqual(len(fields), len(MANDATORY_PHASE_FIELDS))
+        open_set_field = fields["O(n)"]
+        self.assertFalse(open_set_field.startswith("["))
+        self.assertRegex(open_set_field, r"(?i)\bdigest\b")
+        self.assertRegex(open_set_field, r"(?i)\bcardinality\b")
+        self.assertRegex(open_set_field, r"(?i)global")
+        # The two deltas stay full literal enumerations; the reconstruction needs them.
+        for delta in ("left(n)", "entered(n)"):
+            with self.subTest(field=delta):
+                self.assertTrue(fields[delta].startswith("["))
+                self.assertRegex(fields[delta], r"(?i)\ball\b")
+
+        collapsed = " ".join(printout.split())
+        self.assertIn("bounded stand-in", collapsed)
+        self.assertIn(
+            "stored `O(n-1)` minus the printed `left(n)` plus the printed "
+            "`entered(n)` re-derives `O(n)` exactly",
+            collapsed,
+        )
+        self.assertIn("printed digest", collapsed)
+        self.assertIn("Cardinality alone never satisfies the check", collapsed)
+        self.assertIn(
+            "no cache, registry, sidecar, or second state store holds the digest",
+            collapsed,
+        )
 
     def test_the_opened_interface_gate_retires_both_preludes(self) -> None:
         text = REFERENCE.read_text(encoding="utf-8")
@@ -7068,15 +7106,129 @@ class OpenSetAndLineageTests(unittest.TestCase):
         )
         self.assertEqual(snapshot.left, frozenset({closed}))
         self.assertEqual(snapshot.entered, frozenset({entered}))
+        digest = hashlib.sha256(
+            "\n".join(sorted((SOURCE_OP_01, entered))).encode("utf-8")
+        ).hexdigest()
         self.assertEqual(
             snapshot.render(),
-            "O(2)={docs/audits/source.md#OP-01, "
-            "docs/impl-guides/verify-report-20260808-1200.md#IV-01}; "
+            f"O(2)=sha256:{digest}|2; "
             "left(2)={docs/audits/source.md#OP-00}; "
             "entered(2)={docs/impl-guides/verify-report-20260808-1200.md#IV-01}; "
             "target={docs/audits/source.md#OP-01, "
             "docs/impl-guides/verify-report-20260808-1200.md#IV-01}",
         )
+        # The bounded stand-in replaces the enumeration; the two deltas stay literal.
+        self.assertNotIn(f"O(2)={{{SOURCE_OP_01}", snapshot.render())
+
+    def test_open_set_digest_is_canonical_and_never_caller_supplied(self) -> None:
+        refs = (
+            SOURCE_OP_01,
+            "docs/audits/source.md#OP-02",
+            "docs/impl-guides/verify-report-20260808-1200.md#IV-01",
+        )
+        expected = hashlib.sha256("\n".join(sorted(refs)).encode("utf-8")).hexdigest()
+        forward = CONTRACT.IterationSnapshot.derive(
+            iteration=0,
+            previous_open=None,
+            current_open=frozenset(refs),
+            target_subset=frozenset(),
+        )
+        backward = CONTRACT.IterationSnapshot.derive(
+            iteration=0,
+            previous_open=None,
+            current_open=frozenset(reversed(refs)),
+            target_subset=frozenset(),
+        )
+        self.assertEqual(forward.open_set_digest, expected)
+        self.assertEqual(backward.open_set_digest, expected)
+        # Cardinality alone never satisfies the reconstruction: a same-size set
+        # with one ref swapped carries a different digest.
+        same_size = CONTRACT.IterationSnapshot.derive(
+            iteration=0,
+            previous_open=None,
+            current_open=frozenset((*refs[:2], "docs/audits/source.md#OP-03")),
+            target_subset=frozenset(),
+        )
+        self.assertEqual(len(same_size.open_set), len(forward.open_set))
+        self.assertNotEqual(same_size.open_set_digest, forward.open_set_digest)
+        with self.assertRaises(TypeError):
+            CONTRACT.IterationSnapshot.derive(
+                iteration=0,
+                previous_open=None,
+                current_open=frozenset(refs),
+                target_subset=frozenset(),
+                open_set_digest="0" * 64,
+            )
+
+    def test_ledger_rejects_a_hand_edited_open_set_digest(self) -> None:
+        subject = machine()
+        entered = f"{VERIFY_1}#IV-01"
+        current = frozenset({SOURCE_OP_01, entered})
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=current,
+            target_subset=current,
+        )
+        # The digest of a set carrying one extra ref: the printed deltas stay
+        # correct, so only the reconstruction check can catch this.
+        object.__setattr__(
+            snapshot,
+            "open_set_digest",
+            hashlib.sha256(
+                "\n".join(sorted({*current, "docs/audits/source.md#OP-09"})).encode(
+                    "utf-8"
+                )
+            ).hexdigest(),
+        )
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, r"digest must equal the digest of"
+        ):
+            subject.record_iteration(
+                snapshot,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
+        corrected = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=current,
+            target_subset=current,
+        )
+        self.assertIsNone(
+            subject.record_iteration(
+                corrected,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        )
+        # record_iteration still stores the whole set forward as the next O(n-1).
+        self.assertEqual(subject.pointers.global_open_set, current)
+
+    def test_a_correct_digest_never_rescues_a_wrong_delta(self) -> None:
+        """The two ledger checks are independent, not one subsuming the other."""
+
+        subject = machine()
+        entered = f"{VERIFY_1}#IV-01"
+        current = frozenset({SOURCE_OP_01, entered})
+        forged = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=frozenset(),
+            current_open=current,
+            target_subset=current,
+        )
+        self.assertEqual(
+            forged.open_set_digest,
+            hashlib.sha256("\n".join(sorted(current)).encode("utf-8")).hexdigest(),
+        )
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, "derive from stored O.n-1."
+        ):
+            subject.record_iteration(
+                forged,
+                entering_ref_accounting=entering_accounting(SOURCE_OP_01, entered),
+            )
 
     def test_newly_entered_legacy_ref_fires_scope_gate(self) -> None:
         legacy = "docs/audits/legacy.md#CR-09"
