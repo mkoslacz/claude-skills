@@ -2,9 +2,9 @@
 name: review-cycle
 description: >
   Runs the toolkit's bounded review-to-delivery cycle. A target plus checkable outcomes defaults to
-  execution: create the source, guide, and Goal package, invoke the required skills through outcome
-  review, and continue IV/EFF work to a terminator. Explicit `plan-only` builds the package and
-  stops before implementation. Entries: `delivery` from an artifact, reference-backed `capability`,
+  execution: create the source, guide, and Goal package, implement and verify through outcome
+  review, and continue IV/EFF work to a terminator. Explicit `plan-only` will emit the package and
+  stop before implementation. Entries: `delivery` from an artifact, reference-backed `capability`,
   reference-free `direct-change`, or a longer code-review route ending in fresh re-review. Trigger for
   "review cycle", "run/orchestrate the cycle", "drive it until nothing is open", "zaplanuj
   dorobienie przez review cycle", "cykl przeglądu", "odpal cały cykl", and "poprowadź pętlę".
