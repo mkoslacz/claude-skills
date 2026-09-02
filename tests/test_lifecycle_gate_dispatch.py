@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -901,6 +902,186 @@ class RetiredRouteFlagTests(unittest.TestCase):
         for retired in ("full-staged-v2", "candidate-role-aware-v3"):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, source)
+
+
+# Tracked skills and references that still reach a toolkit executable through the
+# target checkout. Entries are exact `(path, module)` pairs, so a *new*
+# target-relative recipe in the same file still reddens: this pins the residue of
+# OP-13 rather than exempting a file. The three `skill_payload_budget.py` rows and
+# `references/baseline-allowlist.md` are illustrative report cells rather than
+# instructions to the reader; the rest is open work no card of
+# `merged-review-v5-impl-guide-20260901-1818.md` claims.
+UNRESOLVED_TOOLKIT_RECIPES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("ingest-learnings/SKILL.md", "references/finding_guard.py"),
+        ("ingest-learnings/SKILL.md", "references/learning_report_guard.py"),
+        ("operator-brief/SKILL.md", "references/finding_guard.py"),
+        ("outcome-review/SKILL.md", "tools/skill_payload_budget.py"),
+        ("progress-status/SKILL.md", "references/finding_guard.py"),
+        ("references/baseline-allowlist.md", "tools/probe_runner.py"),
+        ("references/review-areas.md", "tools/skill_payload_budget.py"),
+        ("references/review-lifecycle.md", "tools/skill_payload_budget.py"),
+        ("references/worker-execution-protocol.md", "tools/concurrent_test_run.py"),
+        ("start-impl/SKILL.md", "tools/concurrent_test_run.py"),
+    }
+)
+
+# A recipe is resolved when the executable is reached through a placeholder that
+# stands for the installed toolkit rather than through the target checkout.
+RESOLVED_PREFIXES = ("<resolved-toolkit>/", "<skill-dir>/", "<skills-root>/")
+
+# `python3 .../<dir>/<module>.py` -- the shape that launches an interpreter --
+# plus the bare backticked mention the three protected-actor recipes used instead
+# of a full command line.
+_RECIPE_RE = re.compile(
+    r"(?:(?P<py>python3\s+)|`)(?P<prefix>[^\s`]*?)"
+    r"(?P<module>(?:tools|references)/[a-z_]+\.py)"
+)
+# A bare backticked path is a recipe only when its own line tells the reader to
+# run it. Without this the sweep also reports the many descriptive mentions
+# ("`finding_guard.py` derives its graph"), which name no target at all.
+_EXECUTION_VERB_RE = re.compile(
+    r"\b(run|runs|invoke|invokes|execute|executes|use|uses)\b", re.IGNORECASE
+)
+
+
+def _git_paths(*patterns: str) -> tuple[str, ...]:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", *patterns],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
+    return tuple(path for path in listed if path)
+
+
+def toolkit_executables() -> frozenset[str]:
+    """Every tracked toolkit-internal Python entry point, derived from Git."""
+
+    return frozenset(_git_paths("tools/*.py", "references/*.py"))
+
+
+def tracked_recipe_carriers() -> tuple[str, ...]:
+    """Tracked skills and references -- never README.md or AGENTS.md.
+
+    Those two carry the toolkit's own self-targeted gate block, which runs
+    against *this* repository and is correct exactly as written.
+    """
+
+    return _git_paths("*/SKILL.md", "references/*.md")
+
+
+def unresolved_recipes(text: str, executables: frozenset[str]) -> tuple[str, ...]:
+    """Toolkit executables this text reaches through the target checkout."""
+
+    found: list[str] = []
+    for match in _RECIPE_RE.finditer(text):
+        module = match.group("module")
+        if module not in executables:
+            continue
+        prefix = match.group("prefix")
+        if prefix.startswith(RESOLVED_PREFIXES) or prefix.endswith("/"):
+            continue
+        if not match.group("py"):
+            line_start = text.rfind("\n", 0, match.start()) + 1
+            if not _EXECUTION_VERB_RE.search(text[line_start : match.start()]):
+                continue
+        found.append(module)
+    return tuple(dict.fromkeys(found))
+
+
+class InstalledToolkitRecipeSweepTests(unittest.TestCase):
+    """OP-13's recipe half, measured over the tracked corpus, not a literal list."""
+
+    def setUp(self) -> None:
+        self.executables = toolkit_executables()
+        self.carriers = tracked_recipe_carriers()
+
+    def test_the_sweep_is_not_vacuous(self) -> None:
+        # A sweep that reads nothing passes for the wrong reason, and a relative
+        # toolkit root would make every recipe look resolved. Both are asserted
+        # before any verdict below is trusted.
+        self.assertTrue(ROOT.is_absolute())
+        self.assertGreater(len(self.carriers), 20)
+        self.assertIn("impl-verify/SKILL.md", self.carriers)
+        self.assertIn("tools/protected_runtime_record.py", self.executables)
+        # The toolkit's own self-targeted gate block lives in these two and runs
+        # against *this* repository; it is correct exactly as written.
+        self.assertNotIn("README.md", self.carriers)
+        self.assertNotIn("AGENTS.md", self.carriers)
+
+    def test_tracked_recipes_resolve_toolkit_executables_from_the_toolkit(
+        self,
+    ) -> None:
+        residue: set[tuple[str, str]] = set()
+        for carrier in self.carriers:
+            text = (ROOT / carrier).read_text(encoding="utf-8")
+            for module in unresolved_recipes(text, self.executables):
+                residue.add((carrier, module))
+
+        self.assertEqual(
+            residue,
+            set(UNRESOLVED_TOOLKIT_RECIPES),
+            "a tracked skill or reference reaches a toolkit executable through "
+            "the target checkout; prefix it with <resolved-toolkit>/",
+        )
+
+    def test_the_three_protected_actor_recipes_are_resolved(self) -> None:
+        for carrier in (
+            "impl-verify/SKILL.md",
+            "outcome-review/SKILL.md",
+            "redo-code-review/SKILL.md",
+        ):
+            with self.subTest(carrier=carrier):
+                text = (ROOT / carrier).read_text(encoding="utf-8")
+                self.assertIn(
+                    "<resolved-toolkit>/tools/protected_runtime_record.py", text
+                )
+                self.assertNotIn(
+                    "tools/protected_runtime_record.py",
+                    unresolved_recipes(text, self.executables),
+                )
+
+    def test_the_sweep_reddens_on_an_inserted_target_relative_recipe(self) -> None:
+        # Measured, not predicted: the same line is fed to the sweep twice and
+        # only the unprefixed form is reported.
+        planted = "Use `python3 tools/protected_runtime_record.py` before launch.\n"
+        resolved = planted.replace("tools/", "<resolved-toolkit>/tools/")
+
+        self.assertEqual(
+            unresolved_recipes(planted, self.executables),
+            ("tools/protected_runtime_record.py",),
+        )
+        self.assertEqual(unresolved_recipes(resolved, self.executables), ())
+
+    def test_a_bare_backticked_run_instruction_reddens_too(self) -> None:
+        # The form the three protected-actor recipes actually used: no `python3`
+        # prefix, just a backticked path the sentence tells the reader to run.
+        self.assertEqual(
+            unresolved_recipes(
+                "Use the code-owned `tools/protected_runtime_record.py` preflight",
+                self.executables,
+            ),
+            ("tools/protected_runtime_record.py",),
+        )
+
+    def test_a_descriptive_mention_is_not_a_recipe(self) -> None:
+        self.assertEqual(
+            unresolved_recipes(
+                "`references/finding_guard.py` derives the graph in memory.",
+                self.executables,
+            ),
+            (),
+        )
+
+    def test_an_untracked_lookalike_module_is_not_swept(self) -> None:
+        self.assertEqual(
+            unresolved_recipes(
+                "run python3 tools/not_a_tracked_module.py", self.executables
+            ),
+            (),
+        )
 
 
 if __name__ == "__main__":

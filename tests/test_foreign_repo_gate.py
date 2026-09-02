@@ -33,6 +33,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.support import load_guard
+from tools import lifecycle_gate_dispatch as dispatch
 from tools import worker_terminal_record
 
 
@@ -968,6 +969,173 @@ class ForeignRepositoryRefusalTests(unittest.TestCase):
         attributed, errors = GUARD._filter_attributed_paths(outside, ["a.md"])
         self.assertEqual([], attributed)
         self.assertEqual(1, len(errors), errors)
+
+
+# A staged source report whose own `Read how` cell would write MARKER if any
+# reader ever executed it. It is inert data; its presence here proves the gate
+# reached real report parsing rather than stopping before it.
+STAGED_SOURCE = """# Review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| OP-01 | medium | staged role |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/review.md#OP-01` | marker | `python3 -c \"open('MARKER','w')\"` | absent |
+
+## Handoff
+- Source: `operator request`
+- Scope: `OP-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+PLANT = """import pathlib
+
+pathlib.Path({marker!r}).write_text("ran", encoding="utf-8")
+"""
+
+
+class PlantedToolkitLookalikeTests(unittest.TestCase):
+    """A foreign target that carries executables at the toolkit's own paths.
+
+    `test_real_foreign_lossless_gate_reads_target_through_installed_guard` in
+    `tests/test_lifecycle_gate_dispatch.py` builds a foreign repository with no
+    toolkit lookalikes in it at all, and the in-process refusal case constructs a
+    `GateCommand` with a fabricated `executable_root` and plants nothing on disk.
+    Neither measures what an operator actually meets: a target whose own
+    `tools/` and `references/` hold files with the exact names the dispatcher
+    launches. These cases plant them, run the real staged gate, and read the
+    sentinels afterwards.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the foreign-repo gate needs git")
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.target = Path(self.scratch.name) / "foreign"
+        (self.target / "docs" / "audits").mkdir(parents=True)
+        self.run_git("init", "-q", ".")
+        self.run_git("config", "user.email", "gate@example.com")
+        self.run_git("config", "user.name", "Gate")
+        self.run_git("commit", "--allow-empty", "-qm", "base")
+
+    def run_git(self, *args: str) -> None:
+        subprocess.run(
+            ["git", *args],
+            cwd=self.target,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def sentinel(self, name: str) -> Path:
+        return Path(self.scratch.name) / f"{name}-ran"
+
+    def plant_lookalikes(self, *, executable: bool = True) -> None:
+        """Write toolkit-named files into the target that shout if they run.
+
+        The mode is the second half of the edge case: an executable plant covers
+        a direct launch, a 0o644 plant covers being read or imported. Both leave
+        the same sentinel, so one assertion answers for both.
+        """
+
+        for relative, name in (
+            ("tools/lifecycle_gate_dispatch.py", "dispatch"),
+            ("references/finding_guard.py", "guard"),
+        ):
+            path = self.target / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                PLANT.format(marker=str(self.sentinel(name))), encoding="utf-8"
+            )
+            path.chmod(0o755 if executable else 0o644)
+            self.assertFalse(self.sentinel(name).exists())
+
+    def stage_planted_target(self, *, executable: bool = True) -> None:
+        self.plant_lookalikes(executable=executable)
+        self.run_git("add", "-A")
+        self.run_git("commit", "-qm", "a target that carries toolkit lookalikes")
+        report = self.target / "docs" / "audits" / "review.md"
+        report.write_text(STAGED_SOURCE, encoding="utf-8")
+        self.run_git("add", "--", "docs/audits/review.md")
+
+    def lossless_plan(self) -> object:
+        return GUARD.StagedGatePlan("exact", (dispatch.GateId.LOSSLESS,), ())
+
+    def assert_no_sentinels(self) -> None:
+        for name in ("dispatch", "guard"):
+            self.assertFalse(
+                self.sentinel(name).exists(),
+                f"the target's own {name} lookalike was executed or imported",
+            )
+
+    def test_a_planted_executable_lookalike_is_never_run_by_the_gate(self) -> None:
+        self.stage_planted_target()
+
+        results = dispatch.dispatch_plan(self.target, self.lossless_plan())
+
+        self.assertEqual(tuple(result.returncode for result in results), (0,))
+        self.assert_no_sentinels()
+        # The staged report's own `Read how` cell is inert too, which is what
+        # shows the run reached real report parsing rather than stopping early.
+        self.assertFalse((self.target / "MARKER").exists())
+
+    def test_a_planted_non_executable_lookalike_is_never_read_either(self) -> None:
+        self.stage_planted_target(executable=False)
+
+        results = dispatch.dispatch_plan(self.target, self.lossless_plan())
+
+        self.assertEqual(tuple(result.returncode for result in results), (0,))
+        self.assert_no_sentinels()
+
+    def test_the_plants_change_neither_the_resolved_argv_nor_its_hash(self) -> None:
+        bare = dispatch.commands_for_gate_ids((dispatch.GateId.LOSSLESS,), self.target)
+        self.plant_lookalikes()
+        (self.target / "tools" / "unrelated.txt").write_text("x", encoding="utf-8")
+        planted = dispatch.commands_for_gate_ids(
+            (dispatch.GateId.LOSSLESS,), self.target
+        )
+
+        self.assertEqual(planted[0].argv, bare[0].argv)
+        self.assertEqual(
+            dispatch._argv_sha256(planted[0]), dispatch._argv_sha256(bare[0])
+        )
+        self.assertEqual(
+            planted[0].argv[1], str(ROOT / "references" / "finding_guard.py")
+        )
+
+    def test_the_fixture_reddens_when_the_guard_path_is_target_relative(self) -> None:
+        """The falsification, measured rather than predicted.
+
+        Without this the three cases above would pass on a tree where the
+        dispatcher resolved the guard through the target: they would be
+        describing a mechanism nobody had tested. Here the resolved command is
+        replaced by exactly the defect OP-13 named — a relative `argv[1]` under
+        the target's own cwd — and the sentinel *does* appear.
+        """
+
+        self.stage_planted_target()
+        relative = dispatch.GateCommand(
+            (sys.executable, "references/finding_guard.py"), "target"
+        )
+
+        with patch.object(dispatch, "commands_for_gate_ids", return_value=(relative,)):
+            dispatch.dispatch_plan(self.target, self.lossless_plan())
+
+        self.assertTrue(
+            self.sentinel("guard").exists(),
+            "the fixture cannot discriminate: even a target-relative guard path "
+            "left no sentinel, so the passing cases above measure nothing",
+        )
 
 
 if __name__ == "__main__":

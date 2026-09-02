@@ -42,10 +42,10 @@ bias; an active Review Cycle `run` refuses it because independence is required.
 Before reading implementation meaning, report `references/runtime-execution.md` →
 `## Protected independent admission`; any missing fact is `BLOCKED`.
 
-The protected admission is an executable producer-to-consumer transition: run
-`python3 tools/protected_runtime_record.py`'s code-owned preflight against the current runtime
-inventory before launching the fresh verifier, then consume the exact canonical bytes emitted by
-the selected Claude or Codex native-record adapter. Do not reconstruct or paste a direct receipt.
+Protected admission is an executable producer-to-consumer step: run
+`python3 <resolved-toolkit>/tools/protected_runtime_record.py`'s code-owned preflight against the
+runtime inventory before launching the fresh verifier, then consume the exact canonical bytes the
+selected Claude or Codex native-record adapter emits. Do not reconstruct or paste a direct receipt.
 
 ## MUTATION-PROBE WORKSPACE
 

@@ -34,10 +34,10 @@ Before reading implementation meaning, recompute and report
 capability, freshness, checkout, terminal-writer, no-history, authority, or rung evidence is
 `BLOCKED`, never a weaker closing or comparison route.
 
-Use the code-owned `tools/protected_runtime_record.py` preflight before launching the fresh audit and
-read the canonical receipt from the selected native Claude or Codex record. Do not accept a pasted,
-reconstructed, or previously issued direct receipt; a missing coordinate stops the launch with the
-canonical pre-admission handoff and a non-closing `not checked` Card outcome.
+Use the code-owned `<resolved-toolkit>/tools/protected_runtime_record.py` preflight before launching
+the fresh audit and read the canonical receipt from the selected native Claude or Codex record. Do
+not accept a pasted, reconstructed, or previously issued direct receipt; a missing coordinate stops
+the launch with the canonical pre-admission handoff and a non-closing `not checked` Card outcome.
 
 ## PROCEDURE
 
