@@ -153,6 +153,23 @@ guide begins attempt 7 of 12 without changing source scope. Only its `6/12` snap
    any agent launch. A returned `BOUND` ends the run with its blocked handover; do not create an
    implementation report for attempt `N + 1` to test the limit.
 
+### Think Before Coding and Goal-Driven Execution — the orchestrator's half
+
+The worker's half of these two rules lives in `references/worker-execution-protocol.md`, which every
+launched agent transports, digests and reads in full; do not restate that procedure here.
+
+**Think Before Coding — the orchestrator.** Before a wave launches, read the selected cards for
+competing interpretations and surface them. Where a card admits more than one reading, name the
+readings and put them to the operator at an operator gate. The worker is forbidden to escalate, so
+an ambiguity you launch is an ambiguity that ships as a deviation instead of a decision.
+
+**Goal-Driven Execution — the orchestrator.** Launch no agent whose success criteria you could not
+verify: the card's DoD, its exact test command, and the reading it records. A wave launched on weak
+criteria ("make it work") returns work no verification can close, and the cost lands one round
+later.
+
+These two rules bias toward caution over speed; for a trivial single-card run, use judgment.
+
 ## PARALLEL EXECUTION
 
 **Follow the execution plan from the impl-guide.** If it says guide execution wave 1 has 3 parallel

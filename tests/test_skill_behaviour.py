@@ -8846,6 +8846,125 @@ class StableWorkerProtocolTests(unittest.TestCase):
                 self.assertNotIn(forbidden, self.start)
 
 
+BEHAVIOURAL_RULE_PLACEMENT = {
+    "Think Before Coding": 2,
+    "Simplicity First": 1,
+    "Surgical Changes": 1,
+    "Goal-Driven Execution": 2,
+}
+
+
+class BehaviouralRulePlacementTests(unittest.TestCase):
+    """IMPL-18: four behavioural rules, each stated where its addressee reads."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.protocol = (REFERENCES / "worker-execution-protocol.md").read_text(
+            encoding="utf-8"
+        )
+        cls.start = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        cls.files = {
+            "references/worker-execution-protocol.md": cls.protocol,
+            "start-impl/SKILL.md": cls.start,
+        }
+
+    @staticmethod
+    def _counts(files: dict[str, str]) -> dict[str, int]:
+        return {
+            rule: sum(1 for text in files.values() if rule in text)
+            for rule in BEHAVIOURAL_RULE_PLACEMENT
+        }
+
+    @staticmethod
+    def _paragraph(text: str, opener: str) -> str:
+        start = text.index(opener)
+        end = text.find("\n\n", start)
+        return text[start:] if end == -1 else text[start:end]
+
+    @staticmethod
+    def _worker_think_is_admissible(paragraph: str) -> bool:
+        collapsed = " ".join(paragraph.split()).lower()
+        if "deviation" not in collapsed:
+            return False
+        escalations = ("stop. ask", "stop and ask", "stop to ask", "stop, name")
+        return not any(phrase in collapsed for phrase in escalations)
+
+    def test_each_rule_reaches_exactly_its_declared_file_count(self) -> None:
+        counts = self._counts(self.files)
+        for rule, expected in BEHAVIOURAL_RULE_PLACEMENT.items():
+            with self.subTest(rule=rule):
+                self.assertEqual(counts[rule], expected)
+
+    def test_dropping_any_single_rule_from_any_file_reddens_the_count(self) -> None:
+        for rule, expected in BEHAVIOURAL_RULE_PLACEMENT.items():
+            for path, text in self.files.items():
+                if rule not in text:
+                    continue
+                mutated = dict(self.files)
+                mutated[path] = text.replace(rule, "REMOVED")
+                with self.subTest(rule=rule, path=path):
+                    self.assertNotEqual(self._counts(mutated)[rule], expected)
+
+    def test_a_dual_layer_rule_in_only_one_file_reddens(self) -> None:
+        mutated = dict(self.files)
+        mutated["start-impl/SKILL.md"] = self.start.replace(
+            "Goal-Driven Execution", "REMOVED"
+        )
+        self.assertEqual(self._counts(mutated)["Goal-Driven Execution"], 1)
+        self.assertNotEqual(
+            self._counts(mutated)["Goal-Driven Execution"],
+            BEHAVIOURAL_RULE_PLACEMENT["Goal-Driven Execution"],
+        )
+
+    def test_every_rule_names_its_addressee(self) -> None:
+        for rule in ("Think Before Coding", "Goal-Driven Execution"):
+            with self.subTest(rule=rule):
+                self.assertIn(f"**{rule} — the worker.**", self.protocol)
+                self.assertNotIn(f"**{rule} — the orchestrator.**", self.protocol)
+                self.assertIn(f"**{rule} — the orchestrator.**", self.start)
+                self.assertNotIn(f"**{rule} — the worker.**", self.start)
+        for rule in ("Simplicity First", "Surgical Changes"):
+            with self.subTest(rule=rule):
+                self.assertIn(f"**{rule} — the worker.**", self.protocol)
+
+    def test_worker_think_before_coding_records_instead_of_escalating(self) -> None:
+        paragraph = self._paragraph(
+            self.protocol, "**Think Before Coding — the worker.**"
+        )
+        self.assertTrue(self._worker_think_is_admissible(paragraph))
+        self.assertFalse(
+            self._worker_think_is_admissible(
+                paragraph + " If something is unclear, stop. Ask."
+            )
+        )
+        self.assertFalse(
+            self._worker_think_is_admissible(
+                re.sub("deviation", "note", paragraph, flags=re.IGNORECASE)
+            )
+        )
+
+    def test_orchestrator_half_carries_the_operator_gate(self) -> None:
+        paragraph = " ".join(
+            self._paragraph(
+                self.start, "**Think Before Coding — the orchestrator.**"
+            ).split()
+        )
+        self.assertIn("operator gate", paragraph)
+        self.assertIn("Before a wave launches", paragraph)
+
+    def test_the_tradeoff_line_survives_in_both_files(self) -> None:
+        for path, text in self.files.items():
+            with self.subTest(path=path):
+                self.assertIn("bias toward caution over speed", " ".join(text.split()))
+                self.assertIn("use judgment", text)
+
+    def test_the_worker_procedure_is_not_reproduced_in_the_skill(self) -> None:
+        self.assertNotIn("## HOW TO IMPLEMENT A CARD", self.start)
+        for step in range(1, 8):
+            with self.subTest(step=step):
+                self.assertNotIn(f"### Step {step}:", self.start)
+
+
 class HandoverIntentPrecedenceTests(unittest.TestCase):
     """IMPL-07: a future-cycle prompt remains a handover, before any intake exists."""
 

@@ -116,6 +116,39 @@ is refused before launch. The canonical receipts and the ownership result are
 required evidence in the implementation report; prose cannot substitute for
 them.
 
+## Behavioural rules for every card
+
+These four rules bias toward caution over speed; for trivial work, use judgment. They are the
+worker's own discipline — `start-impl/SKILL.md` carries the orchestrator's half of the first and
+the last, and nothing here is restated there.
+
+**Think Before Coding — the worker.** State your assumptions explicitly in the workstream report
+before implementing. Where several interpretations of the card compete, name them, take the reading
+the card's own source report supports, record the ambiguity as a deviation in `## Deviations from
+plan`, and proceed. You never escalate: `### When you're stuck` forbids it, and the orchestrator
+— not you — raises an ambiguity at an operator gate before the wave launches. A recorded deviation is how the
+ambiguity reaches a human; a halted agent is not.
+
+**Simplicity First — the worker.** Write the minimum code that satisfies the card's DoD, and nothing
+speculative: no feature beyond what the card asked for, no abstraction for single-use code, no
+"flexibility" or configurability nobody requested, no error handling for impossible scenarios. If
+you write 200 lines and it could be 50, rewrite it. Ask yourself whether a senior engineer would
+call this overcomplicated; if yes, simplify.
+
+**Surgical Changes — the worker.** Touch only what you must, and clean up only your own mess. Don't
+"improve" adjacent code, comments, or formatting; don't refactor what isn't broken; match the
+existing style even where you would do it differently; if you notice unrelated dead code, mention it
+in the workstream report instead of deleting it. Remove only the imports, variables and functions
+your own change orphaned, never pre-existing dead code. The test: every changed line traces directly
+to the card's own scope, which is this worker's request.
+
+**Goal-Driven Execution — the worker.** Turn the card into verifiable goals before coding, and loop
+until each is verified. "Add validation" becomes "write tests for the invalid inputs, then make them
+pass"; "fix the bug" becomes "write a test that reproduces it, then make it pass"; "refactor X"
+becomes "tests pass before and after". For a multi-step card, state a brief plan in which every step
+carries its own verify check. Strong criteria are what let you loop without clarification; weak ones
+("make it work") are what force the ambiguity deviation above.
+
 ## HOW TO IMPLEMENT A CARD
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.
