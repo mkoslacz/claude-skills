@@ -85,6 +85,21 @@ payload inert in the bytes on disk rather than in the decoded text
 before the mutation (`baseline-uncollected:`) or under it
 (`probed-uncollected:`).
 
+One more shape cannot be told from a wrong prediction and so is refused rather
+than scored: an **empty** reddened set produced while the effective temporary
+root (`TMPDIR`, else `TMP`/`TEMP`, else `tempfile.gettempdir()`) resolves inside
+the probe root (`temp-root-contained:`). `references/scratch_workspace.py`'s
+child environment points all three of those variables at
+`<worktree>/.scratch-child-tmp`, because the checkout is the only root the
+sandbox profile makes writable, so an assertion about behaviour at a filesystem
+root *outside* a work tree cannot observe its own subject in there. It then
+reddens nothing, and an empty difference read as `mismatch` is indistinguishable
+from a mispredicted one. A prediction-free green control keeps its
+`green-control` verdict and carries the same sentence in its own `caveat` field
+instead — never in the `Reddened` cell, which the report contract requires to be
+exactly `—`. A run that reddens anything, and any run whose temporary root is
+outside the probe root, is untouched.
+
 Grouping is selected by the evidence plan itself: a top-level ``evidence_plan``
 selects grouped execution and its absence measures every Probe singly. There is
 no route key and no arm to pick — ``grouping_route`` is retired and supplying it
@@ -519,6 +534,12 @@ class Result:
     # anything. The one signal `_carry_forward` reads to decide whether the
     # *next* probe may inherit this probe's baseline.
     restore_verified: bool = False
+    # A named qualification that is not a refusal: today only
+    # `temp-root-contained:` on a declared green control, whose empty difference
+    # was produced with the effective temporary root inside the probe root. It
+    # rides here rather than in `reddened`, which the report contract requires to
+    # print as exactly `—` for a green control with nothing beside it.
+    caveat: str = ""
     # Ephemeral economics evidence. One action is one invocation of the Probe's
     # complete command; an inherited baseline therefore contributes zero here.
     baseline_actions: int = 0
@@ -1344,6 +1365,40 @@ def ran_count(output: str) -> str:
     return "?" if count is None else str(count)
 
 
+def temp_root_containment(root: Path) -> str:
+    """The `temp-root-contained:` sentence, or empty when the temp root is outside.
+
+    Read from the environment this process will hand the probe command, in the
+    same order Python itself reads it: `TMPDIR`, then `TMP`/`TEMP`, then
+    `tempfile.gettempdir()`. `references/scratch_workspace.py`'s
+    `_child_environment` sets all three to `<worktree>/.scratch-child-tmp`,
+    because the checkout is the only root the macOS sandbox profile makes
+    writable — so inside the managed child every `TemporaryDirectory()` a probed
+    test creates lands *within* a Git work tree, and an assertion about
+    behaviour outside one cannot observe its own subject.
+
+    Both sides are resolved before they are compared, for the same reason
+    `containment_refusal` resolves them: a temporary root that is a symlink into
+    the worktree is inside it, whatever the path reads like. A path that cannot
+    be resolved names nothing, so nothing is claimed about it.
+    """
+    raw = os.environ.get("TMPDIR") or os.environ.get("TMP") or os.environ.get("TEMP")
+    candidate = Path(raw) if raw else Path(tempfile.gettempdir())
+    try:
+        temp_root = candidate.resolve()
+        probe_root = root.resolve()
+    except OSError:
+        return ""
+    if temp_root != probe_root and probe_root not in temp_root.parents:
+        return ""
+    return (
+        f"temp-root-contained: the effective temporary root {os.fspath(temp_root)} "
+        f"resolves inside the probe root {os.fspath(probe_root)}, so a test "
+        "asserting behaviour outside a Git work tree cannot observe its own "
+        "subject and an empty difference cannot be told from a suppressed one"
+    )
+
+
 def containment_refusal(target: Path, root: Path) -> str:
     """Empty when `target` resolves under `root`, the refusal reason otherwise.
 
@@ -2099,6 +2154,7 @@ def measure(
     baseline_source = windowed.baseline_source
     return _measured(
         probe,
+        root,
         run,
         baseline,
         baseline_count,
@@ -2227,6 +2283,7 @@ def _inside_the_window(
 
 def _measured(
     probe: Probe,
+    root: Path,
     run: Run,
     baseline: frozenset[str],
     baseline_count: int,
@@ -2315,7 +2372,28 @@ def _measured(
         else {method_name(name) for name in probe.predicted}
     )
     reasons: tuple[str, ...] = ()
+    # `IV-04`: an empty difference measured with the temporary root inside the
+    # probe root is unobservability, not a reading. Only the empty case is
+    # touched — anything that reddened was plainly observable.
+    contained = temp_root_containment(root) if not reddened else ""
+    caveat = ""
     if predicted:
+        if contained:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (f"{contained}; {probe.target_path} was restored byte-for-byte",),
+                ran=ran_count(run.output),
+                healed=healed,
+                baseline=baseline_tuple,
+                baseline_ran=baseline_ran_str,
+                baseline_source=baseline_source,
+                restore_verified=True,
+                baseline_actions=baseline_actions,
+                mutation_actions=mutation_actions,
+                baseline_duration_seconds=baseline_duration_seconds,
+                mutation_duration_seconds=mutation_duration_seconds,
+            )
         verdict = "match" if set(reddened) == predicted else "mismatch"
         # An overshoot — every predicted test reddened and more with it — is the
         # incomplete prediction `references/review-lifecycle.md` amends and
@@ -2331,10 +2409,12 @@ def _measured(
             )
     else:
         verdict = "green-control" if not reddened else "mismatch"
+        caveat = contained
     return Result(
         probe_id=probe.probe_id,
         verdict=verdict,
         reasons=reasons,
+        caveat=caveat,
         reddened=reddened,
         healed=healed,
         baseline=baseline_tuple,
@@ -2689,6 +2769,7 @@ def _result_payload(result: Result) -> dict[str, Any]:
         "baseline_ran": result.baseline_ran,
         "baseline_source": result.baseline_source,
         "restore_verified": result.restore_verified,
+        "caveat": result.caveat,
         "actions": {
             "baseline": result.baseline_actions,
             "mutation": result.mutation_actions,
@@ -2936,6 +3017,10 @@ def report(results: list[Result], spec: Spec) -> None:
         # refusal reason — so a mutation that shrank the collected set (`LCR-12`)
         # shows the drop in the evidence table instead of only in prose.
         parts = list(result.reasons)
+        # The caveat rides in the detail column, never beside the `—` the report
+        # contract requires of a green control's `Reddened` cell (`IV-04`).
+        if result.caveat:
+            parts.append(result.caveat)
         if result.ran:
             parts.append(
                 f"ran={result.ran}/{result.baseline_ran}"

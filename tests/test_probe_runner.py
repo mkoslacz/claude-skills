@@ -4309,5 +4309,219 @@ print("Ran 2 tests")
             )
 
 
+class TempRootContainmentTests(unittest.TestCase):
+    """`IV-04`: an empty difference measured with nowhere outside to look.
+
+    `references/scratch_workspace.py` points the managed child's `TMPDIR`, `TMP`
+    and `TEMP` at `<worktree>/.scratch-child-tmp`, because the checkout is the
+    only root the sandbox profile makes writable. A probed test whose subject is
+    behaviour at a filesystem root *outside* a Git work tree therefore cannot
+    observe itself in there: it reddens nothing, and the empty difference used to
+    be scored `mismatch` — indistinguishable from a wrong prediction, and read by
+    a verifier as an inert assertion.
+
+    The fixture below mutates the one line of `TARGET` that `FAKE_SUITE` does not
+    read, so the mutation is real in the bytes and invisible to the suite. That
+    is the empty difference, reproduced without needing a sandbox: what decides
+    the verdict is only where the temporary root resolves.
+
+    Both directions are asserted every time, because a check that fired
+    unconditionally would satisfy the containment half alone.
+    """
+
+    def tree(self, root: Path) -> Path:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
+        return target
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "NOTE: nothing reads this line\n",
+            "payload_new": "NOTE: still nothing reads this line\n",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def temp_root(self, path: Path) -> contextlib.AbstractContextManager[object]:
+        """Point all three variables the runner reads at `path`."""
+        value = os.fspath(path)
+        return mock.patch.dict(
+            os.environ, {"TMPDIR": value, "TMP": value, "TEMP": value}
+        )
+
+    def test_a_temp_root_inside_the_probe_root_refuses_the_empty_difference(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root)
+            before = target.read_bytes()
+            inside = root / "child-tmp"
+            inside.mkdir()
+
+            with self.temp_root(inside):
+                result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("temp-root-contained", result.reasons[0])
+            self.assertIn(os.fspath(inside.resolve()), result.reasons[0])
+            self.assertIn("restored byte-for-byte", result.reasons[0])
+            self.assertEqual(result.reddened, ())
+            self.assertEqual(result.caveat, "")
+            self.assertTrue(result.restore_verified)
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_the_same_probe_with_the_temp_root_outside_still_mismatches(self) -> None:
+        """The control. Without it the refusal above could fire on every probe."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            with (
+                tempfile.TemporaryDirectory() as outside,
+                self.temp_root(Path(outside)),
+            ):
+                result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "mismatch", result.reasons)
+            self.assertEqual(result.reddened, ())
+            self.assertEqual(result.caveat, "")
+
+    def test_a_green_control_inside_keeps_its_verdict_and_carries_the_caveat(
+        self,
+    ) -> None:
+        """A declared green control is still a reading — a weaker one, and it says so.
+
+        The caveat may never reach the `Reddened` cell, which the report contract
+        requires to be exactly `—` with nothing beside it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            inside = root / "child-tmp"
+            inside.mkdir()
+
+            with self.temp_root(inside):
+                result = probe_runner.measure(self.probe(predicted=()), root)
+
+            self.assertEqual(result.verdict, "green-control", result.reasons)
+            self.assertEqual(result.reddened, ())
+            self.assertIn("temp-root-contained", result.caveat)
+            self.assertEqual(result.reasons, ())
+
+    def test_a_green_control_outside_carries_no_caveat(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            with (
+                tempfile.TemporaryDirectory() as outside,
+                self.temp_root(Path(outside)),
+            ):
+                result = probe_runner.measure(self.probe(predicted=()), root)
+
+            self.assertEqual(result.verdict, "green-control", result.reasons)
+            self.assertEqual(result.caveat, "")
+
+    def test_a_probe_that_reddens_is_unaffected_by_a_contained_temp_root(self) -> None:
+        """Only the empty difference is unobservable; anything red was observed."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root)
+            inside = root / "child-tmp"
+            inside.mkdir()
+
+            with self.temp_root(inside):
+                result = probe_runner.measure(
+                    self.probe(payload_old="GUARD\n", payload_new=""), root
+                )
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.reddened, ("test_guard_present",))
+            self.assertEqual(result.caveat, "")
+
+    def test_a_symlinked_temp_root_into_the_tree_counts_as_inside(self) -> None:
+        """The edge case the card names: both sides resolve before comparing."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "real-tmp").mkdir()
+            with tempfile.TemporaryDirectory() as elsewhere:
+                link = Path(elsewhere) / "looks-outside"
+                link.symlink_to(root / "real-tmp")
+
+                with self.temp_root(link):
+                    contained = probe_runner.temp_root_containment(root)
+                with self.temp_root(Path(elsewhere)):
+                    free = probe_runner.temp_root_containment(root)
+
+            self.assertIn("temp-root-contained", contained)
+            self.assertEqual(free, "")
+
+    def test_the_probe_root_itself_counts_as_inside(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.temp_root(root):
+                self.assertIn(
+                    "temp-root-contained", probe_runner.temp_root_containment(root)
+                )
+
+    def test_an_unset_tmpdir_falls_back_to_the_interpreter_default(self) -> None:
+        """`TMPDIR` unset is the ordinary host, whose default decides alone."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.dict(os.environ, clear=False):
+                for name in ("TMPDIR", "TMP", "TEMP"):
+                    os.environ.pop(name, None)
+                with mock.patch.object(
+                    probe_runner.tempfile, "gettempdir", return_value=os.fspath(root)
+                ):
+                    self.assertIn(
+                        "temp-root-contained", probe_runner.temp_root_containment(root)
+                    )
+                with mock.patch.object(
+                    probe_runner.tempfile, "gettempdir", return_value=os.fspath(ROOT)
+                ):
+                    self.assertEqual(probe_runner.temp_root_containment(root), "")
+
+    def test_a_temp_root_that_cannot_be_resolved_claims_nothing(self) -> None:
+        """No answer is not the answer `inside`: an unresolvable path names nothing."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                self.temp_root(root),
+                mock.patch.object(
+                    Path, "resolve", side_effect=OSError("too many levels")
+                ),
+            ):
+                self.assertEqual(probe_runner.temp_root_containment(root), "")
+
+    def test_the_refusal_and_the_caveat_reach_the_json_and_the_table(self) -> None:
+        """The reason must be readable by a verifier who never opens the module."""
+        reason = "temp-root-contained: nowhere outside to look"
+        refused = probe_runner.Result("P-REFUSED", "refused", (reason,))
+        control = probe_runner.Result("P-GREEN", "green-control", caveat=reason)
+
+        self.assertEqual(probe_runner._result_payload(refused)["reasons"], [reason])
+        self.assertEqual(probe_runner._result_payload(control)["caveat"], reason)
+        self.assertEqual(probe_runner._result_payload(refused)["caveat"], "")
+
+        spec = probe_runner.Spec(
+            probes=[
+                self.probe(probe_id="P-REFUSED"),
+                self.probe(probe_id="P-GREEN"),
+            ]
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            probe_runner.report([refused, control], spec)
+        printed = out.getvalue()
+
+        self.assertIn(f"| `P-GREEN` | green-control | — | {reason}", printed)
+        self.assertIn(f"| `P-REFUSED` | refused | — | {reason}", printed)
+
+
 if __name__ == "__main__":
     unittest.main()

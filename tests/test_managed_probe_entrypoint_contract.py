@@ -2177,6 +2177,12 @@ class ManagedSpecPackingTests(unittest.TestCase):
             "        self.assertTrue(True)\n",
             encoding="utf-8",
         )
+        # A tracked line no test reads. Mutating it is a real change in the bytes
+        # that the suite cannot see, which is how `IV-04`'s unobservable empty
+        # difference is reproduced against the real managed child.
+        (self.repository / "note.py").write_text(
+            "NOTE = 'nothing reads this line'\n", encoding="utf-8"
+        )
         self.command = f"{sys.executable} -m unittest -v test_target"
         self._write_spec("legacy-a.json", grouped=False)
         self._write_spec("legacy-b.json", grouped=False)
@@ -2323,6 +2329,43 @@ class ManagedSpecPackingTests(unittest.TestCase):
         self.assertGreaterEqual(batch["duration_seconds"], 0.0)
         self.assertGreaterEqual(batch["reset_duration_seconds"], 0.0)
         self.assertEqual((self.repository / "target.py").read_bytes(), before)
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_an_unobservable_empty_difference_is_refused_inside_the_child(self) -> None:
+        """`IV-04`, measured through the real managed entry point.
+
+        The child's `TMPDIR`, `TMP` and `TEMP` all point at
+        `<worktree>/.scratch-child-tmp`, so a probe whose only observer cannot
+        see its subject reddens nothing. That empty difference used to be
+        published as a `mismatch` a verifier read as an inert assertion; it is
+        now a named refusal, and the name reaches the run's JSON.
+        """
+        payload = {
+            "probes": [
+                {
+                    "probe_id": "P1",
+                    "target_path": "note.py",
+                    "payload_old": "NOTE = 'nothing reads this line'\n",
+                    "payload_new": "NOTE = 'still nothing reads this line'\n",
+                    "command": self.command,
+                    "predicted_reddened_tests": ["test_value"],
+                }
+            ]
+        }
+        (self.repository / "unobservable.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+        status, evidence = self._run(("unobservable.json",))
+
+        self.assertEqual(status, 1, evidence)
+        child = json.loads(evidence["results"][0]["stdout"])
+        result = child["results"][0]
+        self.assertEqual(result["verdict"], "refused", result)
+        self.assertIn("temp-root-contained", result["reasons"][0])
+        self.assertIn(".scratch-child-tmp", result["reasons"][0])
+        self.assertEqual(result["reddened"], [])
+        self.assertEqual(result["caveat"], "")
         self.assertTrue(evidence["owner_closeout"]["clean"])
 
     def test_a_static_invalid_plan_refuses_before_allocation(self) -> None:

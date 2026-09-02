@@ -3723,6 +3723,12 @@ class ScratchWorkspace:
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["HOME"] = os.fspath(child_home)
+        # These three point every child `tempfile` call inside the checkout, which is the only
+        # root the sandbox profile makes writable (see the shim comment below). A probed test
+        # whose subject is behaviour at a filesystem root *outside* a work tree therefore cannot
+        # observe itself here, and reddens nothing. `tools/probe_runner.py` reads the same three
+        # variables in the same order and refuses that empty difference by name
+        # (`temp-root-contained:`) rather than scoring it as a `mismatch`.
         env["TMPDIR"] = os.fspath(child_temp)
         env["TMP"] = os.fspath(child_temp)
         env["TEMP"] = os.fspath(child_temp)
