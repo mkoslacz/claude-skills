@@ -3871,6 +3871,122 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
     return rows
 
 
+def closed_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
+    """One row per closed finding: its closing date, its ref, and what closed it.
+
+    The exact complement of `open_findings` over `analysis.findings`, derived from
+    the same `card_evidence` maps and the same `decided` set, so membership in the
+    two listings is mutually exclusive and jointly exhaustive by construction rather
+    than by a second reading of what closure means.
+
+    The closing artifact was always in hand and never dated: a decided finding is
+    dated from the deciding report's own path stamp, a fully verified one from the
+    earliest-stamped verification artifact that assigns `verified` — never from a
+    report carrying a worse outcome for the same card. Like `open`, this closes and
+    expires nothing, and reads no clock, no `mtime`, and no Git call, so the same
+    tree prints the same rows on any day.
+    """
+
+    derived = card_evidence(analysis)
+    by_finding = derived.by_finding
+    verifications = derived.verifications
+    verification_evidence = derived.verification_evidence
+    decided = analysis.decided
+    deciding: dict[str, list[str]] = defaultdict(list)
+    for artifact in analysis.artifacts:
+        if not artifact.active:
+            continue
+        for ref in artifact.decisions:
+            deciding[ref].append(artifact.path)
+    rows: list[tuple[str, str, str]] = []
+    for finding in sorted(analysis.findings):
+        if finding in decided:
+            closers = sorted(set(deciding.get(finding, [])))
+        else:
+            groups = by_finding.get(finding, {})
+            landed = [
+                cards
+                for cards in groups.values()
+                if cards
+                and all("verified" in verifications.get(card, set()) for card in cards)
+            ]
+            if not landed:
+                continue
+            closers = sorted(
+                {
+                    item.rpartition(":")[0]
+                    for cards in landed
+                    for card in cards
+                    for item in verification_evidence.get(card, [])
+                    if item.rpartition(":")[2] == "verified"
+                }
+            )
+        if not closers:
+            continue
+        closed_by = min(closers, key=lambda path: (finding_dated(path), path))
+        rows.append((finding_dated(closed_by), finding, closed_by))
+    return rows
+
+
+def _closure_dates(analysis: Analysis) -> list[str]:
+    return [date for date, _, _ in closed_findings(analysis) if date != UNKNOWN_CELL]
+
+
+def _emission_dates(analysis: Analysis) -> list[str]:
+    return [
+        date
+        for date in (
+            finding_dated(finding) for _, finding, _ in open_findings(analysis)
+        )
+        if date != UNKNOWN_CELL
+    ]
+
+
+def _print_closed(analysis: Analysis) -> None:
+    rows = closed_findings(analysis)
+    print(f"closed findings: {len(rows)} / {len(analysis.findings)}")
+    print("| Emitted | Closed | Severity | Finding | Closed by |")
+    print("|---|---|---|---|---|")
+    dated: list[str] = []
+    for date, finding, closed_by in rows:
+        emitted = finding_dated(finding)
+        if date != UNKNOWN_CELL:
+            dated.append(date)
+        severity = finding_severity(analysis, finding)
+        print(f"| {emitted} | {date} | {severity} | `{finding}` | {closed_by} |")
+    # The closure-side triage line, under the same constraints its emission-side
+    # sibling records for itself: no clock, no `mtime`, no Git call, no ordering of
+    # severities, and no closure or expiry of anything it prints.
+    if dated:
+        print(
+            f"oldest closed: {min(dated)}; newest: {max(dated)}; "
+            f"closed on {len(set(dated))} distinct days"
+        )
+    _print_emission_pair(analysis)
+
+
+def _print_emission_pair(analysis: Analysis) -> None:
+    """The emission half, printed beside a closure listing."""
+
+    emitted = _emission_dates(analysis)
+    if emitted:
+        print(
+            f"still open: oldest emitted {min(emitted)}; newest: {max(emitted)}; "
+            f"emitted on {len(set(emitted))} distinct days"
+        )
+
+
+def _print_closure_pair(analysis: Analysis) -> None:
+    """The closure half, printed beside an emission listing."""
+
+    dates = _closure_dates(analysis)
+    if dates:
+        print(
+            f"already closed: oldest closed {min(dates)}; newest: {max(dates)}; "
+            f"closed on {len(set(dates))} distinct days"
+        )
+
+
 def _print_open(analysis: Analysis) -> None:
     rows = open_findings(analysis)
     print(f"open findings: {len(rows)} / {len(analysis.findings)}")
@@ -3891,6 +4007,7 @@ def _print_open(analysis: Analysis) -> None:
             f"oldest open: {min(dated)}; newest: {max(dated)}; "
             f"emitted on {len(set(dated))} distinct days"
         )
+    _print_closure_pair(analysis)
 
 
 def _print_gate_plan(plan: StagedGatePlan) -> None:
@@ -3920,7 +4037,9 @@ def _print_gate_plan(plan: StagedGatePlan) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "open", "cards", "gate-plan"))
+    parser.add_argument(
+        "command", choices=("check", "open", "closed", "cards", "gate-plan")
+    )
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--path",
@@ -4040,6 +4159,10 @@ def main() -> int:
             return 1
         if args.command == "open":
             _print_open(analysis)
+        elif args.command == "closed":
+            # Base-free like `open`, and its exact complement: the closed side of the
+            # same tracked set, so a severity floor can be picked against a rate.
+            _print_closed(analysis)
         elif args.command == "cards":
             # Base-free, like `open`: this is a derivation of what the artifacts say,
             # never a comparison against a commit.

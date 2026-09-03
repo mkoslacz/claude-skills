@@ -62,7 +62,7 @@ resolver, fallback/escalation, vendor/model matrix, or routing state.
 | target artifact | exact local path or URL | none | change entries: artifact or codebase to change |
 | requested outcomes | one or more independently checkable changes | none | both change entries |
 | reference evidence | local paths, URLs, screenshots, or specifications | `capability`: required; `direct-change`: none | never infer route from proximity |
-| severity floor | `critical`, `medium`, or `low` | `medium` | the success terminator |
+| severity floor | `critical`, `medium`, or `low` | `medium` | success terminator; set from `finding_guard.py closed` |
 | runtime profile | `default` or `promoted` | entry value, else `default` | explicit, standard-only, kept on re-plan |
 | round bound | a positive integer | 5 | cycle-wide `/start-impl` → fresh-verify attempts; frozen in the plan |
 | stall window `K` | an integer | 2 | consecutive open-set observations with nothing leaving it |
@@ -88,8 +88,7 @@ The lists below are both persisted plan and executable procedure.
 5. At drained `outcome`, run fresh `/redo-code-review`; `accept_full_reaudit` either closes a clean
    report or admits its target CRs through a new
    `/impl-guide {fresh report} {floor}{PROFILE}`.
-   `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`; planner is
-   vendor-neutral.
+   `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`.
 
 ### `delivery` — the loop alone
 
@@ -252,7 +251,7 @@ stall window never fires, and the floor and bound still hold as budgets, not con
 ID.**
 
 Measured in `docs/impl-guides/review-cycle-delivery-20260804-1057.md`: `left(n)` never emptied, yet
-one tier-row subject re-entered under new IDs and took roughly three and a half hours across ~15
+one tier-row subject re-entered under new IDs and took three and a half hours across ~15
 sessions. Record each entering ref's subject and consumed cycles beside `left(n)`/`entered(n)`; the
 count, threshold, and accounting belong to `impl-guide/SKILL.md` Step 1 and are not restated here.
 
@@ -302,7 +301,7 @@ sessions(full) = sessions + 2 # opening review and fresh re-review
 bytes(guide) = wc -c on the current guide # printed; no ceiling, see below
 ```
 
-`guide_sessions` counts initial and IV/EFF replans; `outcome_sessions` counts clean outcomes. All
+`guide_sessions` counts initial and IV/EFF replans; `outcome_sessions` clean outcomes. All
 waves stay in one attempt; dirty repair gets another. Defer a change entry's first agent
 count, and `bytes(guide)` with it, until its guide exists.
 No byte ceiling: the floor and round bound already bound scope; a cap would reject a large

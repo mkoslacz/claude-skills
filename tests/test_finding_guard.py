@@ -9927,5 +9927,240 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             )
 
 
+STAMPED_SOURCE = "docs/audits/review-20260731-0800.md"
+
+CLOSED_GUIDE = """# Guide planning one finding
+
+### IMPL-01: The card that carries CR-02
+**Source:** `{source}#CR-02`
+
+## Handoff
+- Source: `{source}`
+- Scope: `{source}#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl {guide}`
+"""
+
+CLOSED_VERIFICATION = """# Verification of the guide
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `{guide}#IMPL-01` | {outcome} | test:substance |
+
+## Handoff
+- Source: `{guide}`
+- Scope: `{guide}#{{IMPL-01}}`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+CLOSED_DECISION = """# Operator decision
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `{source}#CR-01` | rejected | operator, session 2026-08-03 | no third \
+party runs this workflow | a third-party action enters the workflow |
+
+## Handoff
+- Source: `{source}`
+- Scope: `{source}#CR-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+
+class ClosedSideListingTests(unittest.TestCase):
+    """IMPL-43: the closed half of the workload, dated from its own closing artifact.
+
+    `open` dated only the emitting side, and every closing artifact carried a minute
+    stamp the module never read. These tests pin what `closed` reads, that it reads
+    it from the closing artifact rather than from a clock, and that the two listings
+    partition the tracked finding set.
+    """
+
+    GUIDE = "docs/impl-guides/closed-guide-20260801-0900.md"
+
+    # The three helpers this class needs, held locally: subclassing
+    # `FindingGuardTests` would inherit its whole suite and re-run ~250 tests
+    # under a second name.
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def run_guard(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "references" / "finding_guard.py"),
+                *args,
+                "--root",
+                str(root),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def open_refs(self, analysis: object) -> list[str]:
+        return [finding for _, finding, _ in GUARD.open_findings(analysis)]
+
+    def closable_tree(
+        self,
+        root: Path,
+        *,
+        source: str = "docs/audits/review.md",
+        decided_at: str = "20260803-1000",
+        verified_at: str = "20260805-1200",
+        earlier: str | None = None,
+    ) -> tuple[str, str]:
+        """CR-01 decided, CR-02 verified, CR-03 left open.
+
+        `earlier` optionally adds a stamped verification that assigns `partial` to
+        the same card before the one that assigns `verified`.
+        """
+
+        self.write(root, source, DECIDABLE_SOURCE)
+        self.write(
+            root, self.GUIDE, CLOSED_GUIDE.format(source=source, guide=self.GUIDE)
+        )
+        if earlier is not None:
+            self.write(
+                root,
+                f"docs/impl-guides/closed-verify-report-{earlier}.md",
+                CLOSED_VERIFICATION.format(guide=self.GUIDE, outcome="partial"),
+            )
+        verify = f"docs/impl-guides/closed-verify-report-{verified_at}.md"
+        self.write(
+            root,
+            verify,
+            CLOSED_VERIFICATION.format(guide=self.GUIDE, outcome="verified"),
+        )
+        decision = f"docs/audits/operator-decisions-{decided_at}.md"
+        self.write(root, decision, CLOSED_DECISION.format(source=source))
+        return decision, verify
+
+    def test_each_closing_artifact_dates_its_own_finding(self) -> None:
+        """One decided finding and one verified finding, each carrying its stamp.
+
+        The emitted column is the module's existing unknown cell because
+        `docs/audits/review.md` carries no stamp of its own; the closed column is
+        read all the same, so an undated emitter is never dropped from the listing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            decision, verify = self.closable_tree(root)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                GUARD.closed_findings(analysis),
+                [
+                    ("2026-08-03", "docs/audits/review.md#CR-01", decision),
+                    ("2026-08-05", "docs/audits/review.md#CR-02", verify),
+                ],
+            )
+            result = self.run_guard(root, "closed")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("closed findings: 2 / 3", result.stdout)
+            self.assertIn(
+                f"| — | 2026-08-03 | critical | `docs/audits/review.md#CR-01` | "
+                f"{decision} |",
+                result.stdout,
+            )
+            self.assertIn(
+                "oldest closed: 2026-08-03; newest: 2026-08-05; "
+                "closed on 2 distinct days",
+                result.stdout,
+            )
+
+    def test_restamping_the_deciding_report_moves_only_its_own_row(self) -> None:
+        """The date comes from the closing artifact, not from anything shared."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.closable_tree(root)
+            before = GUARD.closed_findings(GUARD.analyze(root))
+            (root / "docs/audits/operator-decisions-20260803-1000.md").unlink()
+
+            decision, _ = self.closable_tree(root, decided_at="20260702-0800")
+            after = GUARD.closed_findings(GUARD.analyze(root))
+
+            self.assertEqual(
+                after,
+                [
+                    ("2026-07-02", "docs/audits/review.md#CR-01", decision),
+                    before[1],
+                ],
+            )
+
+    def test_a_card_repaired_by_a_later_report_is_dated_from_that_report(self) -> None:
+        """The optimistic union closes it; the earliest `verified` report dates it.
+
+        The report carrying `partial` is stamped earlier and never dates the row —
+        a worse outcome is not a closure and so is not a closing artifact.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, verify = self.closable_tree(root, earlier="20260804-0900")
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertIn(
+                ("2026-08-05", "docs/audits/review.md#CR-02", verify),
+                GUARD.closed_findings(analysis),
+            )
+            self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_the_two_listings_partition_the_tracked_findings(self) -> None:
+        """Neither open nor closed cannot exist, and neither can both."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.closable_tree(root)
+            analysis = GUARD.analyze(root)
+
+            closed = {ref for _, ref, _ in GUARD.closed_findings(analysis)}
+            still_open = set(self.open_refs(analysis))
+
+            self.assertEqual(closed & still_open, set())
+            self.assertEqual(closed | still_open, set(analysis.findings))
+            self.assertEqual(still_open, {"docs/audits/review.md#CR-03"})
+
+    def test_both_listings_print_the_emitted_and_closed_pair(self) -> None:
+        """One invocation shows both halves; neither listing changes the other."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.closable_tree(root, source=STAMPED_SOURCE)
+            open_before = GUARD.open_findings(GUARD.analyze(root))
+
+            open_result = self.run_guard(root, "open")
+            closed_result = self.run_guard(root, "closed")
+
+            self.assertEqual(open_result.returncode, 0, open_result.stderr)
+            self.assertIn(
+                "already closed: oldest closed 2026-08-03; newest: 2026-08-05; "
+                "closed on 2 distinct days",
+                open_result.stdout,
+            )
+            self.assertIn("still open:", closed_result.stdout)
+            self.assertEqual(GUARD.open_findings(GUARD.analyze(root)), open_before)
+
+    def test_the_listing_is_byte_identical_on_an_unchanged_tree(self) -> None:
+        """No clock, no `mtime`, no Git call: two runs cannot differ."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.closable_tree(root)
+
+            first = self.run_guard(root, "closed")
+            second = self.run_guard(root, "closed")
+
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout, second.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
