@@ -407,8 +407,6 @@ ownership result; a prose-only worker completion or path list is not evidence.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a
 report never reconstructs identity.
 
-A `## Card results` DoD figure may not exceed the bullets evidenced.
-
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
 ## Card walk
@@ -443,8 +441,6 @@ Uncommitted work reaches the checkout only as an overlay; `--overlay-from-diff` 
 Name staged inputs: they alter the index.
 A declared green control writes `—` alone: an empty set has none; a count is not one.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
-Each probe-naming DoD bullet owns one `## Probe results` row or a stated no-probe
-reason; a missing row is a skipped probe.
 
 ## Architectural changes
 [shared mechanisms and rationale]
