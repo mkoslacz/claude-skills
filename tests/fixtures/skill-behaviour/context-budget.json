@@ -129,7 +129,22 @@
         "trim_action": "none",
         "component_deltas": {}
       },
-      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): review 115,828 -> 115,828 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): review 115,828 -> 115,828 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "flow_speed_remeasurement": {
+        "previous_ceiling_bytes": 115000,
+        "previous_measured_max_bytes": 115828,
+        "current_measured_max_bytes": 142103,
+        "delta_bytes": 26275,
+        "trim_action": "none",
+        "component_deltas": {
+          "redo-code-review/SKILL.md": 19,
+          "references/memory-schema.md": 1247,
+          "references/review-areas.md": 226,
+          "references/review-lifecycle.md": 8850,
+          "references/runtime-execution.md": 15933
+        }
+      },
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root): review 115,828 -> 142,103 B (+26,275 B); components: redo-code-review/SKILL.md +19 B; references/memory-schema.md +1,247 B; references/review-areas.md +226 B; references/review-lifecycle.md +8,850 B; references/runtime-execution.md +15,933 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "delivery": {
       "ceiling_bytes": 255000,
@@ -326,7 +341,26 @@
           "impl-verify/SKILL.md": 2
         }
       },
-      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): delivery 127,589 -> 127,591 B (+2 B); components: impl-verify/SKILL.md +2 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): delivery 127,589 -> 127,591 B (+2 B); components: impl-verify/SKILL.md +2 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "flow_speed_remeasurement": {
+        "previous_ceiling_bytes": 128000,
+        "previous_measured_max_bytes": 127591,
+        "current_measured_max_bytes": 163109,
+        "delta_bytes": 35518,
+        "trim_action": "none",
+        "previous_measured_max_skill": "impl-verify",
+        "current_measured_max_skill": "start-impl",
+        "component_deltas": {
+          "start-impl/SKILL.md": 5467,
+          "references/gate-depth.md": 2988,
+          "references/memory-schema.md": 1247,
+          "references/review-lifecycle.md": 8850,
+          "references/runtime-execution.md": 15933,
+          "references/worker-execution-protocol.md": 5804,
+          "the delivery maximum changing hands from impl-verify to start-impl": -4771
+        }
+      },
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root): delivery 127,591 -> 163,109 B (+35,518 B); components: start-impl/SKILL.md +5,467 B; references/gate-depth.md +2,988 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +8,850 B; references/runtime-execution.md +15,933 B; references/worker-execution-protocol.md +5,804 B; the delivery maximum changing hands from impl-verify to start-impl -4,771 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "experience": {
       "ceiling_bytes": 154000,
@@ -429,7 +463,18 @@
         "trim_action": "none",
         "component_deltas": {}
       },
-      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): experience 124,856 -> 124,856 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): experience 124,856 -> 124,856 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "flow_speed_remeasurement": {
+        "previous_ceiling_bytes": 130000,
+        "previous_measured_max_bytes": 124856,
+        "current_measured_max_bytes": 133706,
+        "delta_bytes": 8850,
+        "trim_action": "none",
+        "component_deltas": {
+          "references/review-lifecycle.md": 8850
+        }
+      },
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root): experience 124,856 -> 133,706 B (+8,850 B); components: references/review-lifecycle.md +8,850 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "design": {
       "ceiling_bytes": 57000,
@@ -521,7 +566,16 @@
         "component_deltas": {}
       },
       "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): design 51,416 -> 51,416 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
-      "headroom_acknowledgement": "5,584 B — design-prototype is payload-exempt and its mandatory context has not moved this cycle, but 9.80% is already under the fraction, so any addition is expected to re-floor it."
+      "headroom_acknowledgement": "5,584 B — design-prototype is payload-exempt and its mandatory context has not moved this cycle, but 9.80% is already under the fraction, so any addition is expected to re-floor it.",
+      "flow_speed_remeasurement": {
+        "previous_ceiling_bytes": 57000,
+        "previous_measured_max_bytes": 51416,
+        "current_measured_max_bytes": 51416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {}
+      },
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root): design 51,416 -> 51,416 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "memory": {
       "ceiling_bytes": 123000,
@@ -628,7 +682,20 @@
         "trim_action": "none",
         "component_deltas": {}
       },
-      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): memory 76,195 -> 76,195 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "v4_contracts_remeasurement_rationale": "Toolkit-contract repair remeasurement (merged-review-v4 IMPL-01..IMPL-03, measured against wave base 3f535f2a): memory 76,195 -> 76,195 B (+0 B); components: none; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
+      "flow_speed_remeasurement": {
+        "previous_ceiling_bytes": 85000,
+        "previous_measured_max_bytes": 76195,
+        "current_measured_max_bytes": 89347,
+        "delta_bytes": 13152,
+        "trim_action": "none",
+        "component_deltas": {
+          "vault-review/SKILL.md": 3055,
+          "references/memory-schema.md": 1247,
+          "references/review-lifecycle.md": 8850
+        }
+      },
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root): memory 76,195 -> 89,347 B (+13,152 B); components: vault-review/SKILL.md +3,055 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +8,850 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     }
   },
   "headroom_rule_fraction": 0.1

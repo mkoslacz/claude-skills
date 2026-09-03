@@ -885,30 +885,33 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 115_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 140_208,
-        "delta_bytes": 24_380,
+        "current_measured_max_bytes": 142_103,
+        "delta_bytes": 26_275,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 19,
             "references/memory-schema.md": 1_247,
+            "references/review-areas.md": 226,
             "references/review-lifecycle.md": 8_850,
-            "references/runtime-execution.md": 14_264,
+            "references/runtime-execution.md": 15_933,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 128_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 157_975,
-        "delta_bytes": 30_384,
+        "current_measured_max_bytes": 163_109,
+        "delta_bytes": 35_518,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-verify",
         "current_measured_max_skill": "start-impl",
         "component_deltas": {
-            "impl-verify/SKILL.md": 28,
+            "start-impl/SKILL.md": 5_467,
+            "references/gate-depth.md": 2_988,
             "references/memory-schema.md": 1_247,
             "references/review-lifecycle.md": 8_850,
-            "references/runtime-execution.md": 14_264,
-            "the delivery maximum changing hands from impl-verify to start-impl": 5_995,
+            "references/runtime-execution.md": 15_933,
+            "references/worker-execution-protocol.md": 5_804,
+            "the delivery maximum changing hands from impl-verify to start-impl": -4_771,
         },
     },
     "experience": {
@@ -930,10 +933,11 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_195,
-        "current_measured_max_bytes": 86_292,
-        "delta_bytes": 10_097,
+        "current_measured_max_bytes": 89_347,
+        "delta_bytes": 13_152,
         "trim_action": "none",
         "component_deltas": {
+            "vault-review/SKILL.md": 3_055,
             "references/memory-schema.md": 1_247,
             "references/review-lifecycle.md": 8_850,
         },
@@ -3042,6 +3046,55 @@ class ContextCostTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     sum(record["component_deltas"].values()), record["delta_bytes"]
+                )
+
+    def test_the_flow_speed_receipt_is_the_fixture_receipt_for_every_family(
+        self,
+    ) -> None:
+        """OP-01/OP-02: the module record and the fixture record are one receipt.
+
+        Nothing bound them before. The fixture carried no `flow_speed_remeasurement`
+        at all while this constant carried a delivery figure eight re-records out of
+        date, so `measured_max_bytes` moved 157,975 -> 163,109 B with the receipt that
+        is supposed to explain it never following. An equality here is what makes a
+        future drift fail on the round that opens it rather than nineteen waves later.
+        """
+        for family, record in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY.items():
+            with self.subTest(family=family):
+                spec = self.budget["families"][family]
+                self.assertEqual(spec["flow_speed_remeasurement"], record)
+                self.assertEqual(
+                    spec["flow_speed_remeasurement_rationale"],
+                    canonical_flow_speed_context_rationale(family, record),
+                )
+                self.assertEqual(
+                    record["current_measured_max_bytes"], spec["measured_max_bytes"]
+                )
+
+    def test_flow_speed_receipts_are_mutation_sensitive(self) -> None:
+        """The live receipt must redden on a broken transition, component or handover."""
+        mutations = (
+            lambda budget: budget["families"]["delivery"][
+                "flow_speed_remeasurement"
+            ].__setitem__("delta_bytes", 30_384),
+            lambda budget: budget["families"]["review"]["flow_speed_remeasurement"][
+                "component_deltas"
+            ].pop("references/review-areas.md"),
+            lambda budget: budget["families"]["memory"]["flow_speed_remeasurement"][
+                "component_deltas"
+            ].__setitem__("vault-review/SKILL.md", 0),
+            lambda budget: budget["families"]["delivery"][
+                "flow_speed_remeasurement"
+            ].__setitem__("current_measured_max_skill", "impl-verify"),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                mutated = copy.deepcopy(self.budget)
+                mutation(mutated)
+                self.assertTrue(
+                    green_control_context_remeasurement_defects(mutated),
+                    "a broken flow-speed transition, component or handover must "
+                    "invalidate the live receipt",
                 )
 
     def test_delivery_remeasurement_delta_matches_structured_component_arithmetic(
