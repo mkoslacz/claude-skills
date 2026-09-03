@@ -395,10 +395,10 @@ def git_bytes(*args: str, root: Path = ROOT) -> bytes | None:
     return None if done.returncode else done.stdout
 
 
-def paths_added_before(
-    boundary: str, subtree: str = "docs/impl-guides", *, root: Path = ROOT
+def _derive_paths_added_before(
+    boundary: str, subtree: str, root: Path
 ) -> set[str] | None:
-    """Paths under `subtree` whose adding commit is `boundary` or an ancestor.
+    """The uncached derivation `paths_added_before` memoises.
 
     Two Git calls, not one per path: `git log --diff-filter=A -- <path>` costs ~120 ms
     here and the corpus grows every round, so a per-path loop would put seconds into the
@@ -409,10 +409,6 @@ def paths_added_before(
     answer. A tracked report with no adding commit at all — written and staged but not
     yet committed — is not in the returned set and is therefore in scope, which is the
     one moment the defect is still cheap to fix.
-
-    `subtree` defaults to `docs/impl-guides` for the two existing callers below.
-    `AbsoluteLineRangeInExpectedEffectsTests` passes `docs` instead, because its
-    subject — an `## Expected effects` table — lives in `docs/audits/` reports too.
     """
     ancestors = git_output("rev-list", boundary, root=root)
     log = git_output(
@@ -440,6 +436,63 @@ def paths_added_before(
             # Newest commit first, so the last write for a path is its earliest add.
             added[record] = commit
     return {record for record, sha in added.items() if sha in ancestor_commits}
+
+
+@functools.lru_cache(maxsize=64)
+def _paths_added_at_head(
+    boundary: str, subtree: str, root: str, head: str
+) -> tuple[str, ...] | None:
+    """`_derive_paths_added_before` keyed on everything its answer depends on.
+
+    `head` is deliberately unread in the body: it is the freshness token, not an input
+    to the derivation. The value is a frozen tuple rather than a set so that no caller
+    can mutate what the next caller receives.
+    """
+    derived = _derive_paths_added_before(boundary, subtree, Path(root))
+    return None if derived is None else tuple(sorted(derived))
+
+
+def paths_added_before(
+    boundary: str, subtree: str = "docs/impl-guides", *, root: Path = ROOT
+) -> set[str] | None:
+    """Paths under `subtree` whose adding commit is `boundary` or an ancestor.
+
+    Memoised on `(boundary, subtree, root, HEAD)` — OP-01
+    (`docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-01`). The
+    derivation is a `git log --diff-filter=A` history walk measured at 1.96 s of the
+    2.04 s the function costs; it is reached from the 42 `tracked_report_corpus` call
+    sites below and from `settled_report_paths`, while the module declares only 14
+    distinct `*_RULE_COMMIT` boundaries, so the same walk was repeated dozens of times
+    per run to produce at most 14 answers.
+
+    The key is exact rather than a guess at freshness. This function reads history and
+    only history — `git rev-list <boundary>` and `git log -- <subtree>` — never the
+    index and never the work tree, so its answer is a pure function of the boundary,
+    the subtree and the HEAD commit. A commit ID is content-addressed, so an identical
+    HEAD is an identical history, and any commit, amend, rebase or checkout moves it
+    and misses the cache. That is also why the index state `_indexed_text_snapshot`
+    keys on is absent here: staging a report cannot change which commit added a path.
+
+    Revalidating costs one `git rev-parse HEAD` — 0.072 s here — in place of a 2.04 s
+    walk, and that ratio is the whole reason this cache is worth having. A Git
+    subprocess costs ~72 ms on this host, so a freshness check needing more than one of
+    them would cost more than the derivation it guards. `indexed_report_inventory` is
+    left uncached for exactly that reason: 0.116 s of its 0.127 s warm cost is the two
+    authoritative Git reads it must perform to know the index and HEAD state, so a
+    memo keyed on that state would save the 0.011 s that remains.
+
+    When HEAD does not resolve there is no token to key on, so the memo is bypassed and
+    the degenerate cases stay byte-identical to the uncached behaviour.
+
+    `subtree` defaults to `docs/impl-guides` for the two existing callers below.
+    `AbsoluteLineRangeInExpectedEffectsTests` passes `docs` instead, because its
+    subject — an `## Expected effects` table — lives in `docs/audits/` reports too.
+    """
+    head = git_output("rev-parse", "HEAD", root=root)
+    if head is None or not head.strip():
+        return _derive_paths_added_before(boundary, subtree, root)
+    cached = _paths_added_at_head(boundary, subtree, str(root), head.strip())
+    return None if cached is None else set(cached)
 
 
 def partition_report_corpus(
@@ -13672,6 +13725,135 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
         )
+
+
+# --- OP-01/OP-02: what one sweep costs, and why it still runs three times -------------
+#
+# `docs/audits/operator-findings-20260903-1355-report-sweep-cost.md`.
+
+
+class CorpusDerivationIsMemoisedTests(unittest.TestCase):
+    """`paths_added_before` walks history once per `(boundary, subtree, root, HEAD)`.
+
+    OP-01 (`…-1355-report-sweep-cost.md#OP-01`) measured that walk at 2.04 s against 42
+    call sites and 14 distinct boundaries. Each test below passes a `subtree` no other
+    caller in this module uses, so it observes its own cache entry: none of them
+    depends on what an earlier test warmed, or on the order the suite runs in, and none
+    clears the shared cache and makes the rest of the run re-derive.
+    """
+
+    BOUNDARY = "HEAD"
+
+    def _count_derivations(self) -> list[tuple[str, str]]:
+        """Patch the derivation by name — the way this module's sibling suites already
+        patch `tracked_report_corpus` — so the memo above it resolves the counter."""
+        calls: list[tuple[str, str]] = []
+        original = globals()["_derive_paths_added_before"]
+
+        def counting(boundary: str, subtree: str, root: Path) -> set[str] | None:
+            calls.append((boundary, subtree))
+            return original(boundary, subtree, root)
+
+        globals()["_derive_paths_added_before"] = counting
+        self.addCleanup(
+            lambda: globals().__setitem__("_derive_paths_added_before", original)
+        )
+        return calls
+
+    def test_repeated_calls_walk_history_once(self) -> None:
+        calls = self._count_derivations()
+        first = paths_added_before(self.BOUNDARY, subtree="version.txt")
+        second = paths_added_before(self.BOUNDARY, subtree="version.txt")
+        # Without a resolvable HEAD there is no freshness token, and the documented
+        # behaviour is to bypass the memo rather than key on a token that is not there.
+        expected = 2 if git_output("rev-parse", "HEAD") is None else 1
+        self.assertEqual(
+            len(calls),
+            expected,
+            "the corpus history walk repeated, so every one of OP-01's 42 call sites "
+            f"pays the full derivation again: {calls}",
+        )
+        self.assertEqual(first, second)
+
+    def test_a_moved_head_is_a_different_key(self) -> None:
+        calls = self._count_derivations()
+        _paths_added_at_head(self.BOUNDARY, "install.sh", str(ROOT), "a" * 40)
+        _paths_added_at_head(self.BOUNDARY, "install.sh", str(ROOT), "b" * 40)
+        self.assertEqual(
+            len(calls),
+            2,
+            "two different HEADs shared one cached walk, so the key is not honest "
+            "about what the answer depends on and a new commit could go unseen",
+        )
+
+    def test_a_different_subtree_is_a_different_key(self) -> None:
+        calls = self._count_derivations()
+        paths_added_before(self.BOUNDARY, subtree="README.md")
+        paths_added_before(self.BOUNDARY, subtree="AGENTS.md")
+        self.assertEqual(
+            len(calls),
+            2,
+            f"two subtrees shared one cached walk, so the memo narrows a rule: {calls}",
+        )
+
+    def test_the_caller_cannot_mutate_the_cached_answer(self) -> None:
+        intruder = "docs/impl-guides/not-a-real-report.md"
+        first = paths_added_before(self.BOUNDARY, subtree="docs/impl-guides")
+        second = paths_added_before(self.BOUNDARY, subtree="docs/impl-guides")
+        self.assertEqual(first, second)
+        if first is None:
+            # No work tree: the derivation is None and there is no cached set for a
+            # caller to reach through, so there is nothing to isolate.
+            self.assertIsNone(second)
+            return
+        self.assertIsNot(
+            first, second, "two callers received one shared set object from the memo"
+        )
+        first.add(intruder)
+        self.assertNotIn(
+            intruder,
+            paths_added_before(self.BOUNDARY, subtree="docs/impl-guides") or set(),
+            "a caller's mutation reached the memo, so the cache hands out shared state "
+            "and one test could silently narrow another's corpus",
+        )
+
+
+class ReportReaderDuplicationIsJustifiedTests(unittest.TestCase):
+    """The staged-role gate records why its own pass is independent.
+
+    OP-02 (`…-1355-report-sweep-cost.md#OP-02`): three commands run this module for one
+    staged artifact and all three are kept, so the dispatcher carries the justification
+    at the invocation that pays for it rather than in a report nobody opens while
+    editing that file.
+    """
+
+    def test_the_report_reader_invocation_carries_its_justification(self) -> None:
+        lines = (
+            (ROOT / "tools" / "lifecycle_gate_dispatch.py")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        anchors = [i for i, line in enumerate(lines) if "GateId.REPORT_READER:" in line]
+        self.assertEqual(
+            len(anchors), 1, "the dispatcher must name this gate exactly once"
+        )
+        comment: list[str] = []
+        cursor = anchors[0] - 1
+        while cursor >= 0 and lines[cursor].lstrip().startswith("#"):
+            comment.append(lines[cursor].lstrip().lstrip("#").strip())
+            cursor -= 1
+        block = " ".join(reversed(comment))
+        for required in (
+            "references/protected-delivery-evidence.md",
+            "that gate is never reused",
+            "operator-findings-20260903-1355-report-sweep-cost.md#OP-02",
+        ):
+            self.assertIn(
+                required,
+                block,
+                "the duplicate pass must be recorded as deliberate beside the "
+                f"invocation that runs it, naming {required!r}",
+            )
 
 
 if __name__ == "__main__":

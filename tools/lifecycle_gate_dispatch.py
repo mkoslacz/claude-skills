@@ -122,6 +122,31 @@ GATE_COMMANDS = MappingProxyType(
             (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract"),
             "toolkit",
         ),
+        # OP-02, decided as "keep all three, and say why" — the reason is recorded
+        # here, beside the invocation that pays for it.
+        # `docs/audits/operator-findings-20260903-1355-report-sweep-cost.md#OP-02`
+        # measured this module running three times for one staged artifact (864 s,
+        # 1,508 s and 1,711 s): the authoring agent's self-check, this staged-role
+        # gate, and the whole-tree gate in `tools/concurrent_test_run.py`.
+        #
+        # This gate reads neither of the other two verdicts, and no cache is added
+        # here, because the reuse is forbidden rather than merely unattractive.
+        # `references/protected-delivery-evidence.md` `## Whole-block evidence reuse`
+        # closes with the exact exception this gate is: "Each verifier still stages
+        # only its own report and independently runs that report's derived reader;
+        # that gate is never reused." The same section reruns a block on any "live or
+        # time-sensitive input", and the index this gate reads is one of those.
+        #
+        # The three passes do not share a subject either. The self-check reads the
+        # report while it is still editable and usually unstaged; this gate reads the
+        # exact stage-0 blob, the only state in which a staged-but-uncommitted report
+        # is visible at all; the whole-tree gate runs after the wave integrates every
+        # other worker's commits, over a tree this gate never saw. The measured "same
+        # verdict on one unchanged tree" was a round in which nothing moved between
+        # the three — not a property this dispatcher may assume in general.
+        #
+        # What was cut is the cost of a pass, not the number of passes: OP-01 memoises
+        # the corpus history walk in `tests/test_report_content_contract.py`.
         GateId.REPORT_READER: GateCommand(
             (_PYTHON, "-m", "unittest", "tests.test_report_content_contract"),
             "toolkit",
