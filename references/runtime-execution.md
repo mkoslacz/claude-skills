@@ -266,6 +266,14 @@ HEAD, but no admitted writer row can then satisfy the required HEAD equality. Re
 implementation report from a writer, restoring an implementation writer as the terminal producer
 of that HEAD; never edit a committed report.
 
+That barrier is a precondition its caller checks, not only a prohibition the verifier discovers
+once it is too late. The caller is the session about to commit — the orchestrator integrating a
+wave, or any other session committing into the same checkout while a protected verification is
+pending. Before committing, that caller checks whether a protected verification is pending on this
+checkout and whether its writers have already reached their terminal state; when both hold it
+refuses the commit and waits for admission to finish, rather than committing and forcing the repair
+above. The precondition stands beside that repair and does not replace it.
+
 Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
 
 ```text

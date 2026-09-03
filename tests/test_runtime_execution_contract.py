@@ -4571,6 +4571,41 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             body,
         )
 
+    def test_no_intervening_commit_barrier_is_a_caller_checked_precondition(
+        self,
+    ) -> None:
+        body = " ".join(
+            section_body(self.runtime_reference(), PROTECTED_ADMISSION_HEADING).split()
+        )
+        for fragment in (
+            "That barrier is a precondition its caller checks",
+            "The caller is the session about to commit",
+            "Before committing, that caller checks whether a protected verification is pending",
+            "refuses the commit and waits for admission to finish",
+        ):
+            self.assertIn(
+                fragment,
+                body,
+                f"`{PROTECTED_ADMISSION_HEADING}` must state the no-intervening-commit "
+                f"barrier as a precondition its caller checks before committing: {fragment!r}",
+            )
+        for caller in (
+            "the orchestrator integrating a wave",
+            "any other session committing into the same checkout",
+        ):
+            self.assertIn(
+                caller,
+                body,
+                f"`{PROTECTED_ADMISSION_HEADING}` precondition must name who performs "
+                f"the check, not merely that one exists: {caller!r}",
+            )
+        self.assertIn(
+            "Recover with a fresh implementation report from a writer",
+            body,
+            f"`{PROTECTED_ADMISSION_HEADING}` must keep the recovery sentence beside "
+            "the precondition, not replace it",
+        )
+
     def test_standard_start_profile_is_explicit_runtime_neutral_and_bounded(
         self,
     ) -> None:
