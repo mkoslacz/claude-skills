@@ -12,6 +12,11 @@ the exact key paths those files carry -- ``message.model`` and top-level
 ``event_msg`` whose ``payload.type`` is ``task_complete`` -- and only their
 identifiers and payload volume are synthetic.  The ``legacy_*`` fixtures keep the
 older shapes an earlier harness emitted, so widening never drops one.
+
+``CapturedNativeRecordTests`` closes the gap those literals cannot: it reads two
+records this host actually emitted, committed under
+``tests/fixtures/protected-runtime-record/`` and redacted to the structural keys
+alone.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import io
 import json
 import tempfile
 import unittest
+from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -959,6 +965,368 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                             full_envelope=self.envelope(run_id),
                         )
                     )
+
+
+class CapturedNativeRecordTests(unittest.TestCase):
+    """Measure both adapters against records a runtime actually emitted.
+
+    Every other fixture in this module is a dict literal typed in a test body,
+    so it can only ever assert the shape its author already believed.  The two
+    files read here were captured on this host on 2026-09-02 -- a Claude Code
+    sub-agent transcript and a Codex rollout -- and redacted to the structural
+    keys the adapters read: every message text body, tool result and filesystem
+    path is gone, and nothing was added.  The producer was run end to end
+    against the unredacted originals in the same session.
+    """
+
+    FIXTURES = Path(__file__).resolve().parent / "fixtures" / "protected-runtime-record"
+    CLAUDE_NATIVE = FIXTURES / "claude-subagent-transcript.jsonl"
+    CODEX_NATIVE = FIXTURES / "codex-rollout.jsonl"
+
+    HEAD = "b" * 40
+    EFFORT = "xhigh"
+    CLAUDE_AGENT_ID = "a866eb2d5045ef0b9"
+    CLAUDE_SESSION_ID = "06484282-62cb-47cc-91ef-23d807bb2592"
+    CLAUDE_MODEL = "claude-sonnet-5"
+    CLAUDE_JOINED = "2026-08-17T20:50:18.367Z"
+    CLAUDE_ISSUED = "2026-08-17T20:50:21.100Z"
+    CODEX_SESSION_ID = "01a061a4-bf96-7a21-a18e-71619100210a"
+    CODEX_MODEL = "gpt-5.6-luna"
+    CODEX_JOINED = "2026-09-02T10:23:03.302Z"
+    CODEX_ISSUED = "2026-09-02T10:23:04.960Z"
+
+    def records(self, path: Path) -> list[dict[str, Any]]:
+        return [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def state(
+        self, *, model: str, started: str, run_id: str, owner: str
+    ) -> dict[str, Any]:
+        return {
+            "admission_started_at": started,
+            "expected_base": self.HEAD,
+            "execution_owner": "execution:worker",
+            "verdict_owner": "verdict:verifier",
+            "verifier_resolved_model": model,
+            "verifier_resolved_effort": self.EFFORT,
+            "no_history_run_id": run_id,
+            "writers": [
+                {
+                    "owner": owner,
+                    "final_head": self.HEAD,
+                    "workspace_closeout": "clean",
+                }
+            ],
+        }
+
+    def envelope(self, *, model: str, run_id: str) -> dict[str, str]:
+        return {
+            "resolved_model": model,
+            "resolved_effort": self.EFFORT,
+            "expected_base": self.HEAD,
+            "no_history_run_id": run_id,
+            "execution_owner": "execution:worker",
+            "verdict_owner": "verdict:verifier",
+        }
+
+    def run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = _cli(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def test_captured_claude_transcript_yields_agent_id_not_parent_session(
+        self,
+    ) -> None:
+        records = self.records(self.CLAUDE_NATIVE)
+        # A fixture whose two identities agree cannot demonstrate the precedence.
+        self.assertNotEqual(self.CLAUDE_AGENT_ID, self.CLAUDE_SESSION_ID)
+        self.assertEqual(
+            {str(record["type"]) for record in records},
+            {"assistant", "attachment", "user"},
+        )
+        self.assertTrue(
+            all(
+                record.get("agentId") == self.CLAUDE_AGENT_ID
+                and record.get("sessionId") == self.CLAUDE_SESSION_ID
+                for record in records
+            )
+        )
+        # No record states a run ID outright, so ``agentId`` is what is read.
+        self.assertTrue(
+            all("runId" not in record and "run_id" not in record for record in records)
+        )
+        native = ClaudeNativeRecordAdapter().read(self.CLAUDE_NATIVE)
+        self.assertEqual(native["no_history_run_id"], self.CLAUDE_AGENT_ID)
+        self.assertEqual(native["accepted_model"], self.CLAUDE_MODEL)
+        self.assertEqual(native["accepted_effort"], self.EFFORT)
+        self.assertEqual(native["issued_at"], self.CLAUDE_ISSUED)
+        self.assertEqual(
+            native["writers"],
+            [
+                {
+                    "joined_at": self.CLAUDE_JOINED,
+                    "owner": self.CLAUDE_AGENT_ID,
+                    "terminal_state": "complete",
+                }
+            ],
+        )
+        state = self.state(
+            model=self.CLAUDE_MODEL,
+            started=self.CLAUDE_ISSUED,
+            run_id=self.CLAUDE_AGENT_ID,
+            owner=self.CLAUDE_AGENT_ID,
+        )
+        record = json.loads(produce_record("claude", self.CLAUDE_NATIVE, state))
+        self.assertEqual(
+            validate_record(
+                record,
+                admitted_head=self.HEAD,
+                full_envelope=self.envelope(
+                    model=self.CLAUDE_MODEL, run_id=self.CLAUDE_AGENT_ID
+                ),
+            ),
+            [],
+        )
+        self.assertEqual(
+            record["direct_launch_receipt"]["no_history_run_id"], self.CLAUDE_AGENT_ID
+        )
+
+    def test_captured_claude_transcript_cut_at_a_tool_use_reads_blocked(self) -> None:
+        records = self.records(self.CLAUDE_NATIVE)
+        cut = next(
+            index
+            for index, record in enumerate(records)
+            if record["type"] == "assistant"
+            and record["message"]["stop_reason"] == "tool_use"
+        )
+        # The capture really does carry a mid-transcript ``tool_use`` tail, so
+        # this is the shape an interrupted sub-agent leaves behind.
+        self.assertGreater(cut, 0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cut.jsonl"
+            path.write_text(
+                "".join(json.dumps(record) + "\n" for record in records[: cut + 1]),
+                encoding="utf-8",
+            )
+            native = ClaudeNativeRecordAdapter().read(path)
+            self.assertEqual(native["accepted_model"], self.CLAUDE_MODEL)
+            self.assertEqual(
+                native["writers"],
+                [
+                    {
+                        "joined_at": self.CLAUDE_JOINED,
+                        "owner": self.CLAUDE_AGENT_ID,
+                        "terminal_state": "blocked",
+                    }
+                ],
+            )
+            # This capture never pairs a ``text`` block with ``tool_use``, so
+            # the block type alone would read the tail as returned.  Deriving
+            # that pairing from the captured final record is what isolates the
+            # ``stop_reason`` half of the rule.
+            self.assertEqual(
+                [block["type"] for block in records[-1]["message"]["content"]], ["text"]
+            )
+            paired = records[:-1] + [
+                {
+                    **records[-1],
+                    "message": {**records[-1]["message"], "stop_reason": "tool_use"},
+                }
+            ]
+            interrupted = Path(directory) / "interrupted.jsonl"
+            interrupted.write_text(
+                "".join(json.dumps(record) + "\n" for record in paired),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                ClaudeNativeRecordAdapter().read(interrupted)["writers"][0][
+                    "terminal_state"
+                ],
+                "blocked",
+            )
+
+    def test_captured_codex_rollout_reads_model_and_effort_from_payload(self) -> None:
+        records = self.records(self.CODEX_NATIVE)
+        # Nothing outside ``payload`` states either coordinate, so a reader
+        # narrowed back to the top level or to ``message``/``session_meta``/
+        # ``turn_context`` sub-objects finds neither.
+        self.assertTrue(
+            all(
+                "model" not in record
+                and "effort" not in record
+                and not {"message", "session_meta", "turn_context"} & set(record)
+                for record in records
+            )
+        )
+        self.assertIn(
+            self.CODEX_MODEL,
+            [
+                record["payload"]["collaboration_mode"]["settings"]["model"]
+                for record in records
+                if record["type"] == "turn_context"
+            ],
+        )
+        native = CodexNativeRecordAdapter().read(self.CODEX_NATIVE)
+        self.assertEqual(native["accepted_model"], self.CODEX_MODEL)
+        self.assertEqual(native["accepted_effort"], self.EFFORT)
+        self.assertEqual(native["no_history_run_id"], self.CODEX_SESSION_ID)
+        self.assertEqual(native["issued_at"], self.CODEX_ISSUED)
+        self.assertEqual(
+            native["writers"],
+            [
+                {
+                    "joined_at": self.CODEX_JOINED,
+                    "owner": self.CODEX_SESSION_ID,
+                    "terminal_state": "complete",
+                }
+            ],
+        )
+        state = self.state(
+            model=self.CODEX_MODEL,
+            started=self.CODEX_ISSUED,
+            run_id=self.CODEX_SESSION_ID,
+            owner=self.CODEX_SESSION_ID,
+        )
+        payload = produce_record("codex", self.CODEX_NATIVE, state)
+        record = json.loads(payload)
+        self.assertEqual(canonical_json(record) + "\n", payload)
+        self.assertEqual(
+            validate_record(
+                record,
+                admitted_head=self.HEAD,
+                full_envelope=self.envelope(
+                    model=self.CODEX_MODEL, run_id=self.CODEX_SESSION_ID
+                ),
+            ),
+            [],
+        )
+
+    def test_captured_fixtures_carry_no_text_tool_output_or_filesystem_path(
+        self,
+    ) -> None:
+        forbidden = {
+            "attachment",
+            "base_instructions",
+            "content",
+            "cwd",
+            "encrypted_content",
+            "git",
+            "gitBranch",
+            "input",
+            "last_agent_message",
+            "output",
+            "summary",
+            "text",
+            "workspace_roots",
+        }
+
+        def strings(value: object, key: str | None = None) -> list[str]:
+            if isinstance(value, Mapping):
+                found: list[str] = []
+                for name, child in value.items():
+                    # ``message.content`` survives as a list of block-type
+                    # markers, which is the only shape the adapter reads.
+                    if name in forbidden and (name, key) != ("content", "message"):
+                        self.fail(f"redaction kept a content key: {name}")
+                    found.extend(strings(child, str(name)))
+                return found
+            if isinstance(value, list):
+                return [text for item in value for text in strings(item, key)]
+            return [value] if isinstance(value, str) else []
+
+        for path in (self.CLAUDE_NATIVE, self.CODEX_NATIVE):
+            with self.subTest(fixture=path.name):
+                records = self.records(path)
+                texts = strings(records)
+                self.assertTrue(texts)
+                # No filesystem path can survive when no string holds a
+                # separator at all, which is also what forbids prose.
+                self.assertEqual([text for text in texts if "/" in text], [])
+                for record in records:
+                    message = record.get("message")
+                    if isinstance(message, Mapping):
+                        self.assertEqual(
+                            [sorted(block) for block in message.get("content", [])],
+                            [["type"] for _ in message.get("content", [])],
+                        )
+
+    def test_cli_hands_the_captured_fixtures_across_runtimes_and_blocks_on_a_gap(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            state_path.write_text(
+                json.dumps(
+                    self.state(
+                        model=self.CODEX_MODEL,
+                        started=self.CODEX_ISSUED,
+                        run_id=self.CODEX_SESSION_ID,
+                        owner=self.CLAUDE_AGENT_ID,
+                    )
+                ),
+                encoding="utf-8",
+            )
+            argv = [
+                "--runtime",
+                "codex",
+                "--native",
+                str(self.CODEX_NATIVE),
+                "--writer-runtime",
+                "claude",
+                "--writer-native",
+                str(self.CLAUDE_NATIVE),
+                "--state",
+                str(state_path),
+            ]
+            status, out, err = self.run_cli(argv)
+            self.assertEqual((status, err), (0, ""))
+            record = json.loads(out)
+            self.assertEqual(
+                record["direct_launch_receipt"]["admitted_writer_owners"],
+                [self.CLAUDE_AGENT_ID],
+            )
+            self.assertEqual(
+                record["admitted_writer_rows"][0]["joined_at"], self.CLAUDE_JOINED
+            )
+            self.assertEqual(record["verifier_resolved_model"], self.CODEX_MODEL)
+            gaps = (
+                (
+                    "--native",
+                    "codex-without-turn-context",
+                    [
+                        line
+                        for line in self.records(self.CODEX_NATIVE)
+                        if line["type"] != "turn_context"
+                    ],
+                    "BLOCKED: Codex native record is missing accepted_model",
+                ),
+                (
+                    "--writer-native",
+                    "claude-without-agent-id",
+                    [
+                        {key: value for key, value in line.items() if key != "agentId"}
+                        for line in self.records(self.CLAUDE_NATIVE)
+                    ],
+                    "BLOCKED: Claude native record is missing writer_terminal_evidence",
+                ),
+            )
+            for flag, name, lines, expected in gaps:
+                with self.subTest(missing=name):
+                    stripped = root / f"{name}.jsonl"
+                    stripped.write_text(
+                        "".join(json.dumps(line) + "\n" for line in lines),
+                        encoding="utf-8",
+                    )
+                    mutated = list(argv)
+                    mutated[mutated.index(flag) + 1] = str(stripped)
+                    status, _, err = self.run_cli(mutated)
+                    self.assertEqual(status, 1)
+                    self.assertEqual(err.strip(), expected)
 
 
 if __name__ == "__main__":
