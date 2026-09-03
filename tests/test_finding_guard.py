@@ -115,6 +115,16 @@ SOURCE = """# Review
 - Next: `/impl-guide docs/audits/review.md`
 """
 
+# IMPL-64 (`…-1818.md#IMPL-64`, source `…-learning-ingest.md#OP-18`): the same
+# canonical `pre-admission-blocked-v1` body `tests/test_report_content_contract.py`
+# admits, read from the one tracked fixture rather than rebuilt here. Two builders
+# would let the admission validator and this guard drift apart silently, which is
+# exactly the gap that finding names.
+CANONICAL_PRE_ADMISSION_FIXTURE = (
+    ROOT / "tests" / "fixtures" / "pre-admission" / "canonical-block.md"
+)
+
+
 GUIDE = """# Guide
 
 ### IMPL-01: First
@@ -6464,6 +6474,68 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_the_canonical_pre_admission_report_clears_both_guards_in_one_run(
+        self,
+    ) -> None:
+        """`OP-18`, end to end on the real report body rather than an `Artifact`.
+
+        The design half already admits `not checked` in the outcome vocabulary and
+        excludes it from `_silent_downgrades`. What no test ran was the whole
+        canonical form — marker, missing coordinate, launch call, empty
+        `## Probe results`, canonical samples, `blocked` Handoff — through the
+        admission validator and this guard in one run, with the closure a committed
+        `verified` round already recorded still standing afterwards. Adding
+        `"not checked"` to `_silent_downgrades`' downgrade set reddens this test, not
+        only the unit above.
+        """
+        from tests.test_report_content_contract import (
+            pre_admission_blocked_report_errors,
+            verification_admission_report_errors,
+        )
+
+        text = CANONICAL_PRE_ADMISSION_FIXTURE.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "verified round")
+            self.assertEqual(GUARD.open_findings(GUARD.analyze(root)), [])
+
+            self.write(root, "docs/impl-guides/reverify.md", text)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(pre_admission_blocked_report_errors(text), [])
+            self.assertEqual(verification_admission_report_errors(text), [])
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+            # The abstention closes nothing and reopens nothing: the two findings the
+            # committed round verified stay out of the open set.
+            self.assertEqual(GUARD.open_findings(analysis), [])
+
+            blocked = text.replace("| not checked |", "| blocked |")
+            self.write(root, "docs/impl-guides/reverify.md", blocked)
+            downgraded = GUARD.analyze(root)
+
+            self.assertEqual(downgraded.errors, [])
+            self.assertEqual(
+                GUARD.guard_changes(root, "HEAD", downgraded),
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    f"docs/impl-guides/guide.md#{card}; reopening a verified card "
+                    "requires an IV finding row naming it"
+                    for card in ("IMPL-01", "IMPL-02")
+                ],
+            )
+            self.assertIn(
+                "pre-admission blocked Card verification outcomes are not all "
+                "`not checked`",
+                pre_admission_blocked_report_errors(blocked),
+            )
 
     def test_accepts_a_new_verification_repairing_a_committed_partial(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

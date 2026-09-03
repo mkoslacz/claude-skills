@@ -9281,6 +9281,70 @@ class PreAdmissionBlockedVerificationReportsTests(unittest.TestCase):
             )
 
 
+# IMPL-64 (`…-1818.md#IMPL-64`, source `…-learning-ingest.md#OP-18`): one canonical
+# `pre-admission-blocked-v1` body on disk, read by this module and by
+# `tests/test_finding_guard.py`. A tracked file rather than a builder is what lets the
+# lossless guard analyse the same bytes this validator admits: a constructed `Artifact`
+# proves nothing about the report a verifier actually writes.
+CANONICAL_PRE_ADMISSION_FIXTURE = (
+    ROOT / "tests" / "fixtures" / "pre-admission" / "canonical-block.md"
+)
+
+
+def canonical_pre_admission_report() -> str:
+    """The shared canonical pre-admission report body."""
+    return CANONICAL_PRE_ADMISSION_FIXTURE.read_text(encoding="utf-8")
+
+
+class CanonicalPreAdmissionFixtureTests(unittest.TestCase):
+    """The fixture both guards read is itself the canonical form."""
+
+    def test_the_shared_fixture_validates_with_zero_errors(self) -> None:
+        text = canonical_pre_admission_report()
+        self.assertTrue(selects_pre_admission_blocked_form(text))
+        self.assertEqual(pre_admission_blocked_report_errors(text), [])
+        self.assertEqual(verification_admission_report_errors(text), [])
+
+    def test_an_ordinary_blocked_card_outcome_is_a_report_content_error(self) -> None:
+        # The negative half of the same fixture, and the half `tests.test_finding_guard`
+        # measures the IV-required downgrade on. The pre-admission form abstains; it
+        # never borrows the ordinary `blocked` outcome.
+        text = canonical_pre_admission_report().replace(
+            "| not checked |", "| blocked |"
+        )
+        self.assertIn("| blocked |", text)
+        self.assertIn(
+            "pre-admission blocked Card verification outcomes are not all "
+            "`not checked`",
+            pre_admission_blocked_report_errors(text),
+        )
+
+    def test_an_iv_row_or_a_non_blocked_handoff_state_is_rejected(self) -> None:
+        # The canonical form forbids findings, and the abstention cannot be borrowed by
+        # a report whose Handoff State is anything but `blocked`.
+        with_finding = canonical_pre_admission_report().replace(
+            "## Handoff",
+            "## Findings\n\n| ID | Severity | Card | Problem |\n"
+            "|----|----------|------|---------|\n"
+            "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |\n\n"
+            "## Handoff",
+            1,
+        )
+        errors = pre_admission_blocked_report_errors(with_finding)
+        self.assertIn("pre-admission blocked report emits IV", errors)
+        self.assertIn(
+            "pre-admission blocked report contains a disallowed heading", errors
+        )
+
+        unblocked = canonical_pre_admission_report().replace(
+            "- State: `blocked`", "- State: `verified`", 1
+        )
+        self.assertIn(
+            "pre-admission blocked Handoff State is not exactly blocked",
+            pre_admission_blocked_report_errors(unblocked),
+        )
+
+
 def report_commit_error(record: str, commit: str, *, root: Path = ROOT) -> str | None:
     """Why a report result commit is not legitimate for that report's history."""
     object_type = git_output("cat-file", "-t", commit, root=root)
