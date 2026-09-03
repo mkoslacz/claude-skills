@@ -879,48 +879,52 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
     "flow_speed_remeasurement",
 )
 
-FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL = "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root)"
+FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL = (
+    "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by "
+    "7060814 resolve staged gate commands from toolkit root), carried through "
+    "merged-review-v6 waves 1-4 at 710ceca"
+)
 
 FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
         "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
-        "current_measured_max_bytes": 142_103,
-        "delta_bytes": 26_275,
+        "current_measured_max_bytes": 144_350,
+        "delta_bytes": 28_522,
         "trim_action": "none",
         "component_deltas": {
             "redo-code-review/SKILL.md": 19,
             "references/memory-schema.md": 1_247,
             "references/review-areas.md": 226,
-            "references/review-lifecycle.md": 8_850,
-            "references/runtime-execution.md": 15_933,
+            "references/review-lifecycle.md": 9_866,
+            "references/runtime-execution.md": 17_164,
         },
     },
     "delivery": {
         "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
-        "current_measured_max_bytes": 164_038,
-        "delta_bytes": 36_447,
+        "current_measured_max_bytes": 169_069,
+        "delta_bytes": 41_478,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-verify",
         "current_measured_max_skill": "start-impl",
         "component_deltas": {
-            "start-impl/SKILL.md": 6_396,
+            "start-impl/SKILL.md": 8_169,
             "references/gate-depth.md": 2_988,
             "references/memory-schema.md": 1_247,
-            "references/review-lifecycle.md": 8_850,
-            "references/runtime-execution.md": 15_933,
-            "references/worker-execution-protocol.md": 5_804,
+            "references/review-lifecycle.md": 9_866,
+            "references/runtime-execution.md": 17_164,
+            "references/worker-execution-protocol.md": 6_815,
             "the delivery maximum changing hands from impl-verify to start-impl": -4_771,
         },
     },
     "experience": {
         "previous_ceiling_bytes": 144_000,
         "previous_measured_max_bytes": 124_856,
-        "current_measured_max_bytes": 133_706,
-        "delta_bytes": 8_850,
+        "current_measured_max_bytes": 134_722,
+        "delta_bytes": 9_866,
         "trim_action": "none",
-        "component_deltas": {"references/review-lifecycle.md": 8_850},
+        "component_deltas": {"references/review-lifecycle.md": 9_866},
     },
     "design": {
         "previous_ceiling_bytes": 57_000,
@@ -933,13 +937,13 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_195,
-        "current_measured_max_bytes": 89_347,
-        "delta_bytes": 13_152,
+        "current_measured_max_bytes": 90_363,
+        "delta_bytes": 14_168,
         "trim_action": "none",
         "component_deltas": {
             "vault-review/SKILL.md": 3_055,
             "references/memory-schema.md": 1_247,
-            "references/review-lifecycle.md": 8_850,
+            "references/review-lifecycle.md": 9_866,
         },
     },
 }
