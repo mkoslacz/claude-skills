@@ -109,6 +109,22 @@ def has_step_four_bulk_contract(text: str) -> bool:
     )
 
 
+OPTIONS_TABLE_HEADER = "| Code | Option | What happens | What it costs or forecloses |"
+
+RECOMMENDATION_FIELDS = ("Recommendation:", "Recommendation reason:")
+
+
+def recommendation_below_options(section: str) -> bool:
+    """The recommendation is read after the options it ranks, never before them."""
+    if OPTIONS_TABLE_HEADER not in section:
+        return False
+    header_index = section.index(OPTIONS_TABLE_HEADER)
+    return all(
+        field in section and section.index(field) > header_index
+        for field in RECOMMENDATION_FIELDS
+    )
+
+
 ELI5_RESTATEMENT_CLAUSE = "restatement, not a replacement"
 
 ELI5_PRECISE_COMPANIONS = (
@@ -224,6 +240,26 @@ class GuideMeContractTests(unittest.TestCase):
         self.assertIn("Recommendation:", relocated)
         self.assertIn("Recommendation reason:", relocated)
         self.assertFalse(has_step_four_recommendation(relocated))
+
+    def test_recommendation_is_emitted_below_the_options_table(self) -> None:
+        self.assertTrue(recommendation_below_options(step_four_slice(SKILL)))
+
+        old_order = step_four_slice(SKILL)
+        for field in RECOMMENDATION_FIELDS:
+            line = next(
+                candidate
+                for candidate in old_order.splitlines()
+                if candidate.startswith(field)
+            )
+            old_order = old_order.replace(line + "\n", "", 1).replace(
+                "ELI5:", line + "\nELI5:", 1
+            )
+        self.assertIn("Recommendation:", old_order)
+        self.assertIn("Recommendation reason:", old_order)
+        self.assertFalse(
+            recommendation_below_options(old_order),
+            "the pre-move order must redden this assertion",
+        )
 
     def test_single_exact_code_resolves_one_option_and_rejects_ambiguity(self) -> None:
         decisions = (

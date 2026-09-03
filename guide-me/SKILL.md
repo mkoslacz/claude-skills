@@ -96,8 +96,6 @@ Evidence: the exact evidence already gathered, with its source or command
 Why not decided here: evidence missing | product choice | irreversible act | authority — the specific reason
 Affects: files, artifacts, refs, cost, and what continues or stops either way
 Asked by: the exact producer — gate name, handover field, card ref, or the conversation
-Recommendation: A — only when evidence leaves a real choice and this option has the best evidenced cost/benefit
-Recommendation reason: the evidence-based cost/benefit reason, including any uncertainty
 ELI5: the same question and trade-off in short, plain language; this is a restatement, not a replacement
 Code: the full codes this block displays, in order — D1-A, D1-B, D1-C — one of which is the whole reply
 
@@ -106,6 +104,9 @@ Code: the full codes this block displays, in order — D1-A, D1-B, D1-C — one 
 | D1-A | ... | ... | ... |
 | D1-B | ... | ... | ... |
 | D1-C | leave it | ... | ... |
+
+Recommendation: A — only when evidence leaves a real choice and this option has the best evidenced cost/benefit
+Recommendation reason: the evidence-based cost/benefit reason, including any uncertainty
 ```
 
 Every option gets its own row, including doing nothing where that is genuinely on the table. An
