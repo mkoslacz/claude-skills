@@ -203,8 +203,11 @@ Local vault availability never implies MCP/network health.
   retain a full-clone backend or modify shared Git administration from a probe child.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
-  the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
-  because a round can close as much work as it opens; a stall condition (K consecutive iterations
+  the progress measure is two reads, not one — the open **set** `finding_guard.py open` returns,
+  not just its count, because a round can close as much work as it opens, and beside it the
+  read-only parked-delivery read (`git branch --no-merged HEAD` plus `git rev-list --count
+  HEAD..<branch>`), because delivery parked on an unmerged branch is invisible to the working-tree
+  guard and would otherwise be re-planned; a stall condition (K consecutive iterations
   with no ref leaving the open set) ends the loop rather than iterating on a set that will not
   move; a hard round bound stops it regardless; and an optional severity floor makes the loop
   reachable at all. "Until zero" is not the default terminator because it is unreachable by

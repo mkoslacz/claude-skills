@@ -1069,6 +1069,28 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("visibility only", text)
         self.assertIn("write `none` in place of", text)
 
+    def test_review_cycle_loop_measure_reads_parked_delivery(self) -> None:
+        # OP-05: the loop's progress measure took `O(0)` from a working-tree-only
+        # reader, so delivery parked on an unmerged branch was invisible to it and
+        # visible to `open-threads` next door — and got re-planned rather than
+        # reported. Step 3 now runs the same branch-aware read beside `open`.
+        text = (ROOT / "review-cycle" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("git branch --no-merged HEAD", text)
+        self.assertIn("rev-list --count", text)
+        step = " ".join(
+            text.split("3. Run `finding_guard.py open --root .`", 1)[1]
+            .split("\n4. ", 1)[0]
+            .split()
+        )
+        self.assertIn("read-only", step)
+        self.assertIn("checking nothing out", step)
+        self.assertIn("not re-planned", step)
+        self.assertRegex(
+            step,
+            r"(?i)parked ref is reported",
+            "step 3 must say a parked ref is reported, not silently re-planned",
+        )
+
     def test_all_literal_markdown_references_exist(self) -> None:
         for skill_file in self.skill_files():
             text = skill_file.read_text(encoding="utf-8")

@@ -96,8 +96,7 @@ The lists below are both persisted plan and executable procedure.
 `/impl-guide` → `/start-impl` → gate-appropriate `/impl-verify` with a newer exact implementation
 report → `/outcome-review`, looped under the same terminators. The initial guide prepares the first
 attempt; every dirty result repairs only its exact selection in another `/start-impl` → fresh verify
-attempt. Outcome is legal only after cumulative clean. It runs no opening review or `/redo-code-review`;
-this is a delivery already in flight.
+attempt. Outcome is legal only after cumulative clean. It runs no opening review or `/redo-code-review`.
 
 Before every `/start-impl`, run the phase machine's `begin_implementation_attempt` preflight and
 print its admission. It checks phase, exact cards, and the round bound before agents run; only an
@@ -130,8 +129,7 @@ emits none. Carry the phase reference's printout and blocked ledger.
 `partial`, `failed`, or `blocked` card: repair the phase reference's exact selection, emit a new
 implementation report, then use `/impl-verify {guide} {newer-impl-report}`.
 
-This is selective re-measurement, not a verify-only pass. A finding no card plans, and a
-card that `failed` on a blocker, still need a new guide. Every open target IV also needs its own IV
+A finding no card plans, and a card that `failed` on a blocker, still need a new guide. Every open target IV also needs its own IV
 guide, admitted before any further repair attempt. Re-measure a card when it is not `verified`
 in the most recently committed verification report, or when any file in its declared scope changed
 since the commit that report names; every other card abstains, and its row records `not checked` —
@@ -144,9 +142,8 @@ very repair made for a `partial` one.
 ### Verification gate reuse
 
 If a verifier is offered whole-block evidence for reuse, apply
-`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; it is the sole
-detailed contract. A protected verifier admits only
-a current-batch complete pre-report log after recomputing every binding fact. Every verifier still
+`references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`, the sole detailed
+contract. A protected verifier admits only a current-batch complete pre-report log after recomputing every binding fact. Every verifier still
 stages only its own report and independently runs its report-staged Markdown-reader gate.
 
 ### `capability` — reference-backed change to a standard delivery entry
@@ -274,12 +271,11 @@ target-lineage and drained-queue rules.
 | bound | an attempt to begin `/start-impl` round `bound + 1` after `bound` fresh verifications | `BLOCKED`, with the whole open set |
 | gate | an operator gate fired | `BLOCKED`, with the exact question and complete handover |
 
-No terminator ends silently — a loop that stops without a report has lost its only artifact.
+No terminator ends silently.
 **`stall`, `bound` and `gate` are each a `BLOCKED` terminal state; only `floor met` is not**, and
 each of the three ends the driven turn by **producing the `guide-me` walkthrough in the reply**: the
 exact question, why it cannot be answered without the operator, one row per option with what it
-costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path. Restating the block is not
-ending the turn — the operator is the blocker and nothing else tells him.
+costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 
 ## Operator gates — the loop stops and asks; it never decides
 
@@ -322,9 +318,12 @@ legitimate guide, not just a wasteful one.
 2. Read the delivery entry; `full` runs fresh `/extended-code-review` in **both** modes and captures
    its report; change entry writes OP. For guide/verification resume, resolve the guide/sources and
    replay committed evidence through the oracle to derive clean, dirty, or IV phase.
-3. Run `finding_guard.py open --root .`, record `O(0)` and source-row severities, then compose
-   exact invocations, terminators, gates, legacy boundary, attempt costs, and the mandatory
-   `begin_implementation_attempt` preflight before each `/start-impl`.
+3. Run `finding_guard.py open --root .`, record `O(0)` and source-row severities. Beside it run the
+   read-only parked read, checking nothing out: `git branch --no-merged HEAD
+   --format='%(refname:short)'`, then `git rev-list --count HEAD..<branch>`. Record each parked
+   branch and its lifecycle-commit count beside `O(0)`, empty explicitly; a parked ref is reported,
+   not re-planned. Then compose exact invocations, terminators, gates, legacy boundary, attempt
+   costs, and the mandatory `begin_implementation_attempt` preflight before each `/start-impl`.
 4. Validate the baseline with `git cat-file -t {SHA}` = `commit`; lossless-check and commit any new
    change-entry source before planning.
 5. Invoke `/impl-guide ... --goal` in both modes and on every host, supplying Parent cycle. Source
