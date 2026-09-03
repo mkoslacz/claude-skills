@@ -16,6 +16,53 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "session-learnings" / "SKILL.md"
 
+# IV-22: the published observable for the launch-rung lens used to slice the skill on the
+# literal bytes `## The five lenses`. Renaming that heading turned the recorded reader into
+# a `ValueError` — an observable nobody can read any more, and the immutable source report
+# cannot be repaired in place. The reader is re-anchored on the symbol below instead: the
+# section is located by structure (the level-2 heading that carries the word "lenses", up to
+# the next level-2 heading), so any future rewording of the heading leaves the reading an
+# integer. `PINNED_LENS_SECTION_HEADING` is what turns red on a rename now.
+READER_SYMBOL = "lens_section_metrics"
+PINNED_LENS_SECTION_HEADING = "## The eight lenses and the holistic pass"
+LENS_SECTION_HEADING_RE = re.compile(r"(?m)^## .*\blenses\b.*$")
+LENS_SECTION_END_RE = re.compile(r"(?m)^## ")
+LENS_ITEM_RE = re.compile(r"(?m)^\d+\. \*\*")
+LAUNCH_RUNG_VOCABULARY_RE = re.compile(r"model|rung|tier|economy|effort", re.IGNORECASE)
+
+
+def lens_section_heading(text: str | None = None) -> str:
+    """The lens section's own heading line, located without knowing its wording."""
+    body = SKILL.read_text(encoding="utf-8") if text is None else text
+    heading = LENS_SECTION_HEADING_RE.search(body)
+    if heading is None:
+        raise AssertionError(
+            "session-learnings/SKILL.md carries no '## ... lenses' heading"
+        )
+    return heading.group(0)
+
+
+def lens_section(text: str | None = None) -> str:
+    """The lens section body, from its heading to the next level-2 heading."""
+    body = SKILL.read_text(encoding="utf-8") if text is None else text
+    heading = LENS_SECTION_HEADING_RE.search(body)
+    if heading is None:
+        raise AssertionError(
+            "session-learnings/SKILL.md carries no '## ... lenses' heading"
+        )
+    rest = body[heading.end() :]
+    end = LENS_SECTION_END_RE.search(rest)
+    return rest if end is None else rest[: end.start()]
+
+
+def lens_section_metrics(text: str | None = None) -> dict[str, int]:
+    """The re-anchored IMPL-12 observable: two integers, never a raise on a rename."""
+    section = lens_section(text)
+    return {
+        "lenses": len(LENS_ITEM_RE.findall(section)),
+        "launch_rung_vocabulary": len(LAUNCH_RUNG_VOCABULARY_RE.findall(section)),
+    }
+
 
 @dataclass(frozen=True)
 class Invocation:
@@ -282,6 +329,59 @@ class HolisticPassContractTests(unittest.TestCase):
             )
         ]
         self.assertIn("| holistic pass |", lens_table)
+
+
+class PublishedObservableAnchorTests(unittest.TestCase):
+    """IV-22: the IMPL-12 observable survives a heading rename, and a rename is still seen.
+
+    Two obligations that pull in opposite directions and therefore need two mechanisms.
+    The reader must keep returning a comparable number across a rewording, so it anchors on
+    `lens_section_metrics` and locates the section structurally. A rename must nonetheless
+    be visible to somebody, so `test_the_located_lens_heading_is_the_pinned_one` pins the
+    exact heading — that is the assertion commit `09cab31` should have turned red instead of
+    rewriting.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def test_the_published_reader_symbol_is_exported_and_returns_integers(self) -> None:
+        # Renaming the symbol reddens here: the published `Read how` imports this exact
+        # name, so a rename would make the observable unreadable the way the heading did.
+        reader = globals().get(READER_SYMBOL)
+        self.assertTrue(
+            callable(reader),
+            f"the IMPL-12 reader imports {READER_SYMBOL!r}; this module no longer exports it",
+        )
+        assert reader is not None
+        reading = reader()
+        self.assertEqual({"lenses", "launch_rung_vocabulary"}, set(reading))
+        for key, value in reading.items():
+            with self.subTest(key=key):
+                self.assertIsInstance(value, int)
+        # Non-vacuity in both directions: the slice really holds the numbered lenses, and
+        # the launch-rung vocabulary the finding was emitted about is present.
+        self.assertEqual(
+            reading["lenses"],
+            len(LENS_ITEM_RE.findall(self.skill)),
+            "the located section must hold every numbered lens",
+        )
+        self.assertGreater(reading["launch_rung_vocabulary"], 0)
+
+    def test_a_renamed_heading_leaves_the_reading_unchanged(self) -> None:
+        # The heading to replace is located, never restated: an in-tree rename probe must
+        # not invalidate this test's own fixture, which is the failure mode IV-22 names.
+        renamed = self.skill.replace(
+            lens_section_heading(self.skill),
+            "## A differently worded set of lenses",
+            1,
+        )
+        self.assertNotEqual(renamed, self.skill, "the rename probe changed nothing")
+        self.assertEqual(lens_section_metrics(), lens_section_metrics(renamed))
+
+    def test_the_located_lens_heading_is_the_pinned_one(self) -> None:
+        self.assertEqual(PINNED_LENS_SECTION_HEADING, lens_section_heading(self.skill))
 
 
 if __name__ == "__main__":

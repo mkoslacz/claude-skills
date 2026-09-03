@@ -19,6 +19,7 @@ path still refuses — rather than a literal repeated from the constants they re
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -62,12 +63,41 @@ ENGINES_FLOOR = re.compile(r">=\s*(\d+)")
 UNSUPPORTED_BELOW_FLOOR = 20
 UNSUPPORTED_EOL_ABOVE_FLOOR = 25
 
+# The suffix every named supported-major constant in `tests/node_runtime.py` carries.
+NAMED_MAJOR_SUFFIX = "_REQUIRED_NODE_MAJOR"
+
 
 def declared_engines_floor() -> int:
     declared = json.loads(TOOLS_MANIFEST.read_text(encoding="utf-8"))["engines"]["node"]
     match = ENGINES_FLOOR.search(declared)
     assert match is not None, f"engines.node {declared!r} declares no floor"
     return int(match.group(1))
+
+
+def named_supported_majors() -> dict[str, int]:
+    """Every module-level `*_REQUIRED_NODE_MAJOR = <int>` constant the resolver defines.
+
+    IV-24(A): the resolver's own comment claims that building `SUPPORTED_NODE_MAJORS` from
+    the named constants "keeps the two from ever disagreeing" — but nothing checked it, so
+    dropping a constant from the set display narrowed the resolver while every test stayed
+    green and the published reader, which matched the *definitions*, kept reporting the
+    wider set. Read by AST rather than by regular expression so a reformatted assignment
+    still resolves.
+    """
+    source = Path(node_runtime.__file__).read_text(encoding="utf-8")
+    named: dict[str, int] = {}
+    for statement in ast.parse(source).body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        value = statement.value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, int):
+            continue
+        if isinstance(value.value, bool):
+            continue
+        for target in statement.targets:
+            if isinstance(target, ast.Name) and target.id.endswith(NAMED_MAJOR_SUFFIX):
+                named[target.id] = value.value
+    return named
 
 
 def coverage_measurement_major() -> int:
@@ -149,6 +179,29 @@ class ResolveSupportedNodeTests(unittest.TestCase):
             resolve_supported_node(version_output="not a version")
         self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(raised.exception))
         self.assertIn("None", str(raised.exception))
+
+    def test_the_unsupported_major_path_fails_rather_than_skips(self) -> None:
+        # IV-24(B): converting the resolver's `AssertionError` to `unittest.SkipTest` left
+        # this module printing `OK (skipped=3)` — every test that reached the unsupported
+        # branch became a skip, so nothing falsified the fail-not-skip rule the module
+        # docstring states. This test is deliberately outside that set: it catches
+        # `SkipTest` itself and turns it into a failure, so the mutation reddens the module
+        # instead of silencing it.
+        with mock.patch(
+            "tests.node_runtime.shutil.which", return_value="/usr/bin/node"
+        ):
+            try:
+                resolve_supported_node(
+                    version_output=f"v{UNSUPPORTED_EOL_ABOVE_FLOOR}.0.0"
+                )
+            except unittest.SkipTest as skipped:
+                self.fail(
+                    f"the unsupported-major path skipped instead of failing: {skipped}"
+                )
+            except AssertionError as failure:
+                self.assertIn("NODE_RUNTIME_WRONG_MAJOR", str(failure))
+            else:
+                self.fail("the resolver admitted an unsupported major")
 
     def test_returns_the_executable_on_every_supported_major(self) -> None:
         for major in sorted(SUPPORTED_NODE_MAJORS):
@@ -326,6 +379,24 @@ class SupportedSetAndMeasurementMajorTests(unittest.TestCase):
         self.assertTrue(SUPPORTED_NODE_MAJORS)
         for major in SUPPORTED_NODE_MAJORS:
             self.assertIsInstance(major, int)
+
+    def test_the_supported_set_equals_the_named_constants_it_is_built_from(
+        self,
+    ) -> None:
+        # IV-24(A): this is the assertion that reddens when a named constant is dropped
+        # from the `frozenset` display. `sorted(SUPPORTED_NODE_MAJORS)` — the resolver's
+        # own object, which the re-anchored published reader prints — is the left side, so
+        # the reading and the assertion cannot disagree about what the gate accepts.
+        named = named_supported_majors()
+        self.assertGreater(
+            len(named), 1, "the resolver must name each supported major separately"
+        )
+        self.assertEqual(
+            sorted(SUPPORTED_NODE_MAJORS),
+            sorted(set(named.values())),
+            "a named major is defined but not admitted (or vice versa): "
+            f"constants {named}",
+        )
 
     def test_the_measurement_major_is_a_member_of_the_supported_set(self) -> None:
         self.assertIn(coverage_measurement_major(), SUPPORTED_NODE_MAJORS)
