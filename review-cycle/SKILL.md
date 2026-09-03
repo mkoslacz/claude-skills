@@ -88,7 +88,8 @@ The lists below are both persisted plan and executable procedure.
 5. At drained `outcome`, run fresh `/redo-code-review`; `accept_full_reaudit` either closes a clean
    report or admits its target CRs through a new
    `/impl-guide {fresh report} {floor}{PROFILE}`.
-   `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`.
+   `{PROFILE}`: empty for `default`; exact ` --runtime-profile promoted` for `promoted`; planner is
+   vendor-neutral.
 
 ### `delivery` — the loop alone
 

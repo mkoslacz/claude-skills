@@ -299,7 +299,7 @@ Summarize these in the output (format below) so implementing agents know what ar
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
 IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
-5. When the plan declares more than one admission, replay that sequence against the phase machine
+5. When the plan declares more than one admission, replay the proposed sequence against the phase machine
    first (`references/prototype-delivery-phase-machine.md` `## Plan dry run`); a refused sequence
    is a plan defect.
 6. Save, run the lossless check, and display to the user.
