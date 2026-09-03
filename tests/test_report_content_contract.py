@@ -3773,6 +3773,9 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Attempted card subset": "measurable",
     "Worker terminal receipts": "measurable",
     "Ownership result": "measurable",
+    # Per-machine state no committed artifact records: the counts cannot be
+    # re-derived later on another host, which is the very reason IV-02 exists.
+    "Installation": "narrative",
     "Result commit": "measurable",
     "Toolkit version": "measurable",
     "Runtime and workspace mode": "narrative",
@@ -12488,6 +12491,186 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
             record: errors
             for record, text in post
             if (errors := reported_artifact_errors(text, guides=guides))
+        }
+        self.assertEqual(
+            offenders, {}, f"post-rule reports break the rule: {offenders}"
+        )
+
+
+# --- IV-02: installation is part of the delivery's final check and its report ---------
+#
+# `IV-02` measured a round that shipped seven tracked skills invocable in neither agent:
+# `./install.sh` was never run, and nothing in the delivery path asked. The counts are
+# per-machine state no committed artifact records, so nothing keeps them equal and
+# nothing notices when they diverge. `start-impl/SKILL.md`'s `### Final check` now states
+# the obligation and its `## Summary` template carries the field;
+# `tests/test_falsifiable_card_contract.py` resolves the sentence against the field. This
+# is the content half: the field has to be there, and when it records counts they have to
+# agree.
+#
+# Boundary, exactly as `pre_admission_coordinate_report_corpus` scopes the pre-admission
+# fields and `REPORTED_ARTIFACT_RULE_COMMIT` scopes the sibling rule: reports whose adding
+# commit is this round's own base or later. A committed report written before the field
+# existed is not retroactively invalidated, while a report staged in this or any later
+# round is post-rule the moment it is staged.
+INSTALLATION_RULE_COMMIT = "8306a85"  # this round's own base — the wave's commit
+
+# Measured at that base over `tracked_report_corpus(INSTALLATION_RULE_COMMIT,
+# role=IMPLEMENTATION_REPORT_ROLE)`. A floor rather than an equality, for the reason the
+# sibling pre-rule floors record: the pre-rule set is frozen, so what the floor still
+# catches is a parser that quietly stops matching.
+PRE_RULE_INSTALLATION_REPORT_FLOOR = 112
+PRE_RULE_INSTALLATION_VIOLATION_FLOOR = 112
+
+INSTALLATION_FIELD = "Installation"
+INSTALLATION_FIELD_LINE = re.compile(rf"^- \*\*{INSTALLATION_FIELD}:\*\*(?P<value>.*)$")
+INSTALLATION_TRACKED = re.compile(r"(?i)^tracked\s+(?P<count>\d+)$")
+
+
+def _installation_value(text: str) -> str | None:
+    """The report's reader-visible `Installation` field value, or None when absent."""
+    for line in reader_visible_markdown(text).visible:
+        if match := INSTALLATION_FIELD_LINE.match(line.strip()):
+            return match.group("value").strip()
+    return None
+
+
+def installation_field_errors(text: str) -> list[str]:
+    """Errors for the `Installation` evidence field of one implementation report.
+
+    Three admissible shapes, and nothing else: `not applicable` for a round that changed
+    no skill directory; a tracked count paired with one entry per agent whose installed
+    count equals it; and, for an agent deliberately skipped (`SKIP_CODEX=1`), that
+    agent's skip reason in place of its count. A blank value is not a skip reason — it is
+    the unfalsifiable form the field exists to replace — so it errors.
+    """
+    value = _installation_value(text)
+    if value is None:
+        return [f"the implementation report carries no `{INSTALLATION_FIELD}` field"]
+    stripped = value.strip("` ")
+    if not stripped:
+        return [f"`{INSTALLATION_FIELD}` records a blank value"]
+    if stripped.lower() == "not applicable":
+        return []
+    items = [item.strip().strip("`").strip() for item in stripped.split(";")]
+    tracked_match = INSTALLATION_TRACKED.match(items[0]) if items else None
+    if tracked_match is None:
+        return [
+            f"`{INSTALLATION_FIELD}` records no `tracked N` count, so no agent's "
+            "installed count is comparable to anything"
+        ]
+    tracked = tracked_match.group("count")
+    agents = items[1:]
+    if not agents:
+        return [
+            f"`{INSTALLATION_FIELD}` records `tracked {tracked}` and no agent, so the "
+            "count it records is compared against nothing"
+        ]
+    errors: list[str] = []
+    for entry in agents:
+        agent, _, reading = entry.partition(" ")
+        agent = agent.rstrip(":")
+        reading = reading.strip()
+        if not agent or not reading:
+            errors.append(
+                f"`{INSTALLATION_FIELD}` entry `{entry}` records no agent and reading"
+            )
+            continue
+        if reading.isdigit() and reading != tracked:
+            errors.append(
+                f"`{INSTALLATION_FIELD}`: agent `{agent}` reports {reading} installed "
+                f"against {tracked} tracked"
+            )
+    return errors
+
+
+class InstallationEvidenceFieldTests(unittest.TestCase):
+    """IV-02: a post-boundary implementation report records installation, and unequal
+    counts error naming the agent. See the module comment above
+    `INSTALLATION_RULE_COMMIT` for the subject set and the boundary."""
+
+    def report(self, field: str | None) -> str:
+        line = "" if field is None else f"- **{INSTALLATION_FIELD}:** {field}\n"
+        return (
+            "# Implementation Report\n\n"
+            "## Summary\n"
+            "- **Result commit:** `abc1234`\n"
+            f"{line}"
+            "\n## Card results\n\nnone\n"
+        )
+
+    def test_unequal_counts_error_once_naming_the_agent(self) -> None:
+        errors = installation_field_errors(
+            self.report("tracked 29; claude 29; codex 20")
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`codex`", errors[0])
+        self.assertIn("20", errors[0])
+        self.assertIn("29", errors[0])
+
+    def test_equal_counts_produce_no_error(self) -> None:
+        self.assertEqual(
+            installation_field_errors(self.report("tracked 29; claude 29; codex 29")),
+            [],
+        )
+
+    def test_not_applicable_produces_no_error(self) -> None:
+        self.assertEqual(installation_field_errors(self.report("not applicable")), [])
+
+    def test_an_omitted_field_is_exactly_one_error(self) -> None:
+        errors = installation_field_errors(self.report(None))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(INSTALLATION_FIELD, errors[0])
+
+    def test_a_deliberately_skipped_agent_records_its_reason(self) -> None:
+        self.assertEqual(
+            installation_field_errors(
+                self.report("tracked 29; claude 29; codex skipped (SKIP_CODEX=1)")
+            ),
+            [],
+        )
+
+    def test_a_blank_value_fails(self) -> None:
+        errors = installation_field_errors(self.report(""))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("blank", errors[0])
+
+    def test_a_count_with_no_agent_is_compared_against_nothing(self) -> None:
+        errors = installation_field_errors(self.report("tracked 29"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no agent", errors[0])
+
+    def test_a_value_that_records_no_tracked_count_errors(self) -> None:
+        errors = installation_field_errors(self.report("ran ./install.sh"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("tracked N", errors[0])
+
+    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self) -> None:
+        corpus = tracked_report_corpus(
+            INSTALLATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {INSTALLATION_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_INSTALLATION_REPORT_FLOOR,
+            "the pre-boundary implementation-report corpus collapsed, so this sweep "
+            "is reading a set it no longer recognises",
+        )
+        self.assertGreaterEqual(
+            sum(1 for _record, text in pre if installation_field_errors(text)),
+            PRE_RULE_INSTALLATION_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the omissions measured at the "
+            "boundary, so the reader has stopped matching rather than the corpus "
+            "having improved",
+        )
+        offenders = {
+            record: errors
+            for record, text in post
+            if (errors := installation_field_errors(text))
         }
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"
