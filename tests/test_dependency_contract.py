@@ -45,6 +45,7 @@ import re
 import tomllib
 import unittest
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -304,6 +305,58 @@ def installed_version(distribution: str, module_name: str) -> str:
         return str(importlib.import_module(module_name).__version__)
 
 
+def installed_distribution_version(name: str) -> str | None:
+    """The installed version of `name`, or `None` when it is not installed."""
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def classify_dev_pins(
+    requirements: list[str],
+    installed: Callable[[str], str | None],
+) -> tuple[list[str], list[str]]:
+    """Split declared `==` dev pins into drifted ones and absent ones.
+
+    Pure and host-independent by construction: the only source of installed
+    versions is the injected `installed` lookup, which returns `None` for a
+    package that is not present. That is the whole point of the extraction
+    (`EFF-01`). The comparison used to live inline in the live-host test, where
+    both of its branches were host state: on a host whose pins all match, the
+    test passed without exercising the comparison at all, so inverting the
+    comparison left the suite green and no third party could decide from the
+    tree that the check existed. Driven through a stub lookup below, the same
+    inversion reddens a named test on any host.
+
+    A requirement that is not a single `==` clause, and an empty subject set,
+    are rejected by name rather than classified: neither is a drift, and
+    silently reporting one as a mismatch would fabricate host state that does
+    not exist.
+    """
+    if not requirements:
+        raise ValueError(
+            "DEV_DEPENDENCY_SUBJECT_EMPTY: the manifest-derived dev dependency "
+            "subject set is empty; there is no toolchain contract to check"
+        )
+    mismatches: list[str] = []
+    missing: list[str] = []
+    for requirement in requirements:
+        name, clauses = split_requirement(requirement)
+        if len(clauses) != 1 or clauses[0][0] != "==":
+            raise ValueError(
+                f"DEV_DEPENDENCY_NOT_EXACT: {name} must use one == pin, "
+                f"got {list(clauses)}"
+            )
+        pin = clauses[0][1]
+        found = installed(name)
+        if found is None:
+            missing.append(f"{name}=={pin}")
+        elif found != pin:
+            mismatches.append(f"{name} is pinned to {pin} but {found} is installed")
+    return mismatches, missing
+
+
 def readme_install_block() -> list[str]:
     """The fenced block under README's `## Installation` heading."""
     lines = README.read_text(encoding="utf-8").splitlines()
@@ -499,36 +552,84 @@ class DeclaredDependencyTests(unittest.TestCase):
         )
 
     def test_the_installed_dev_tools_match_the_declared_exact_pins(self) -> None:
-        """The gate must use the exact dev toolchain declared by the manifest."""
+        """The gate must use the exact dev toolchain declared by the manifest.
+
+        Host-dependent by nature and unchanged in behaviour: it fails on a real
+        drift and skips when the toolchain is absent. What decides whether the
+        comparison itself is right is `DevPinClassificationTests` below, which
+        drives the same `classify_dev_pins` with a stub lookup.
+        """
         requirements = declared_dev_dependencies()
         self.assertTrue(
             requirements,
             "the manifest-derived dev dependency subject set is empty; "
             "there is no toolchain contract to check",
         )
-        missing: list[str] = []
-        mismatches: list[str] = []
-        for requirement in requirements:
-            name, clauses = split_requirement(requirement)
-            self.assertEqual(
-                (("==", clauses[0][1]),) if len(clauses) == 1 else None,
-                clauses,
-                f"DEV_DEPENDENCY_NOT_EXACT: {name} must use one == pin, got {clauses}",
-            )
-            pin = clauses[0][1]
-            try:
-                installed = importlib.metadata.version(name)
-            except importlib.metadata.PackageNotFoundError:
-                missing.append(f"{name}=={pin}")
-                continue
-            if installed != pin:
-                mismatches.append(
-                    f"{name} is pinned to {pin} but {installed} is installed"
-                )
+        mismatches, missing = classify_dev_pins(
+            requirements, installed_distribution_version
+        )
         if mismatches:
             self.fail("DEV_DEPENDENCY_MISMATCH: " + "; ".join(mismatches))
         if missing:
             self.skipTest("DEV_DEPENDENCY_MISSING: " + ", ".join(sorted(missing)))
+
+
+class DevPinClassificationTests(unittest.TestCase):
+    """`EFF-01`: the dev-pin comparison, decidable from the tree on any host.
+
+    Every assertion here drives `classify_dev_pins` with a stub lookup, so none
+    of them consults the host and none of them can skip. Inverting the
+    comparison inside `classify_dev_pins` reddens this class whether or not the
+    declared toolchain is installed, which is the reading the live-host test
+    above cannot give.
+    """
+
+    def test_a_matching_pin_is_neither_a_mismatch_nor_missing(self) -> None:
+        self.assertEqual(
+            ([], []),
+            classify_dev_pins(["ruff==0.16.0"], {"ruff": "0.16.0"}.get),
+        )
+
+    def test_a_drifted_pin_is_one_mismatch_naming_both_versions(self) -> None:
+        mismatches, missing = classify_dev_pins(
+            ["ruff==0.16.0"], {"ruff": "0.16.2"}.get
+        )
+        self.assertEqual([], missing)
+        self.assertEqual(1, len(mismatches), mismatches)
+        for subject in ("ruff", "0.16.0", "0.16.2"):
+            with self.subTest(subject=subject):
+                self.assertIn(subject, mismatches[0])
+
+    def test_an_absent_package_is_missing_and_never_a_mismatch(self) -> None:
+        """A host without the toolchain must not report a fabricated drift."""
+        self.assertEqual(
+            ([], ["ruff==0.16.0"]),
+            classify_dev_pins(["ruff==0.16.0"], lambda name: None),
+        )
+
+    def test_absent_and_drifted_packages_stay_in_their_own_lists(self) -> None:
+        mismatches, missing = classify_dev_pins(
+            ["ruff==0.16.0", "mypy==2.3.0"],
+            {"ruff": "0.16.2"}.get,
+        )
+        self.assertEqual(["mypy==2.3.0"], missing)
+        self.assertEqual(1, len(mismatches), mismatches)
+        self.assertIn("ruff", mismatches[0])
+
+    def test_a_requirement_with_two_clauses_is_rejected_by_name(self) -> None:
+        """Not exact, so not classifiable: naming it beats calling it a drift."""
+        with self.assertRaises(ValueError) as rejected:
+            classify_dev_pins(["ruff>=0.16,<0.17"], {"ruff": "0.16.2"}.get)
+        self.assertIn("DEV_DEPENDENCY_NOT_EXACT", str(rejected.exception))
+        self.assertIn("ruff", str(rejected.exception))
+
+    def test_an_empty_subject_set_is_rejected_rather_than_vacuously_clean(
+        self,
+    ) -> None:
+        """An empty `dev` list would otherwise return `([], [])` and read clean."""
+        with self.assertRaises(ValueError) as rejected:
+            classify_dev_pins([], {"ruff": "0.16.0"}.get)
+        self.assertIn("empty", str(rejected.exception))
 
 
 class InstallInstructionTests(unittest.TestCase):
