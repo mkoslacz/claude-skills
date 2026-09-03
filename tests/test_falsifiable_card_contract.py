@@ -2828,5 +2828,108 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             self.rule(without)
 
 
+LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+
+# A DoD bullet only makes the "stays open" claim when it names a ref *and* says the
+# ref survives the card. Both halves are required: a bullet that merely cites a ref
+# as context asserts nothing about the open set, and a bullet saying "stays open"
+# with no ref names nothing a reader could check.
+DOD_REF = re.compile(r"`?(docs/[A-Za-z0-9._/-]+\.md#[A-Za-z0-9-]+)`?")
+STAYS_OPEN = re.compile(
+    r"(?i)still (?:listed|open|appears)|stays open|remains open|is still (?:in|listed)"
+)
+
+
+def open_set_dod_defects(dod: str, open_refs: set[str]) -> list[str]:
+    """IV-32: refuse a DoD bullet that requires a ref already closed at the base.
+
+    `merged-review-v5-impl-guide-20260901-1818.md#IMPL-9` bullet 4 required
+    `docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01`
+    to still be listed by `finding_guard.py open` after the card, but the
+    `…-1244` round's `IMPL-1` had already closed that ref `verified` before this
+    guide's base commit. The condition was false for the whole round, so no
+    reading of it could have been evidence of anything. `open_refs` is the open
+    set derived **at the guide's base commit**, which is the only moment at which
+    the claim is about the plan rather than about whatever the card just did.
+    """
+    defects = []
+    for bullet in joined_bullets(dod):
+        line = normalized(bullet)
+        if not STAYS_OPEN.search(line):
+            continue
+        defects.extend(
+            f"DoD bullet requires {ref} to stay open, but it is already closed in "
+            "the open set derived at the guide's base commit; the condition is "
+            "unsatisfiable for the whole round"
+            for ref in DOD_REF.findall(line)
+            if ref not in open_refs
+        )
+    return defects
+
+
+class OpenSetDoDBulletTests(unittest.TestCase):
+    """IV-32 — the base-commit check for a DoD bullet that asserts a ref stays open."""
+
+    OPEN_REF = "docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md#OP-01"
+    CLOSED_REF = (
+        "docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.lifecycle = normalized(LIFECYCLE.read_text(encoding="utf-8"))
+
+    def test_the_lifecycle_states_the_base_commit_check(self) -> None:
+        self.assertIn(
+            "A DoD bullet asserting that a ref **stays open** is checked against the "
+            "open set derived at the guide's own base commit",
+            self.lifecycle,
+        )
+        self.assertIn(
+            "`impl-guide` must not emit one",
+            self.lifecycle,
+            "the rule states the check but not the obligation it puts on the planner",
+        )
+        self.assertIn(
+            "asserting that a ref **closes** is unaffected",
+            self.lifecycle,
+            "the rule must scope itself to the stays-open shape",
+        )
+
+    def test_a_bullet_naming_an_already_closed_ref_is_refused_by_name(self) -> None:
+        dod = (
+            f"- [ ] `{self.CLOSED_REF}` is still listed by "
+            "`python3 references/finding_guard.py open --root .` after this card.\n"
+        )
+        (defect,) = open_set_dod_defects(dod, {self.OPEN_REF})
+        self.assertIn(self.CLOSED_REF, defect)
+
+    def test_a_bullet_naming_a_ref_open_at_the_base_is_admitted(self) -> None:
+        dod = f"- [ ] `{self.OPEN_REF}` stays open after this card.\n"
+        self.assertEqual(open_set_dod_defects(dod, {self.OPEN_REF}), [])
+
+    def test_the_closes_shape_and_a_bare_citation_assert_nothing(self) -> None:
+        for dod in (
+            f"- [ ] `{self.CLOSED_REF}` is closed `verified` by this card.\n",
+            f"- [ ] The card cites `{self.CLOSED_REF}` as its source.\n",
+        ):
+            with self.subTest(dod=dod):
+                self.assertEqual(open_set_dod_defects(dod, {self.OPEN_REF}), [])
+
+    def test_deleting_the_rule_from_the_lifecycle_reddens_this_class(self) -> None:
+        without = normalized(
+            "\n".join(
+                line
+                for line in LIFECYCLE.read_text(encoding="utf-8").splitlines()
+                if "stays open" not in line
+            )
+        )
+        self.assertNotIn(
+            "A DoD bullet asserting that a ref **stays open** is checked against the "
+            "open set derived at the guide's own base commit",
+            without,
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -18,6 +18,31 @@ DISCOVERY_RECORD = ROOT / "references" / "discovery-record.md"
 LEARN_PROJECT = ROOT / "learn-project" / "SKILL.md"
 CLAUDE_MD_TEMPLATE = ROOT / "references" / "claude-md-template.md"
 
+# IV-04. The 60,292 B this assertion carried was a bare literal: no derivation, no
+# round, no recorded measurement — it entered with the discovery fan-out at 4bf8248
+# and nothing has ever said what produced it. It broke without `learn-project` being
+# touched at all: the skill's own SKILL.md is byte-identical to base 4836089, and the
+# whole 3,130 B of growth is three shared references it reads on its mandatory path
+# and does not own — references/memory-schema.md +1,247 B,
+# references/quality-feedback-loop.md +1,104 B, references/baseline-allowlist.md
+# +779 B, every byte of it rule text other cards of this round were commissioned to
+# add.
+#
+# Trimming was ranked first and is unavailable for exactly that reason: the material
+# is other cards' delivered work. Making one of the three citations conditional was
+# ranked second and rejected as a lie about the invocation — `learn-project` really
+# does read all three unconditionally, and the fixture's own `what_is_measured`
+# records that an over-count is the useful error direction for a budget.
+#
+# So the number is re-recorded, under this repository's own published rule rather
+# than by eye. `tests/fixtures/skill-behaviour/context-budget.json` `headroom_rule`:
+# ceiling >= measured_max * (1 + headroom_rule_fraction), rounded up to the next
+# 1,000 B. Measured 61,110 B at 5f8e597950f7dd275e2d274f749d9b787c01de72 (this card's
+# base; `learn-project` is in no context family, so this line is the only budget it
+# has). 61,110 x 1.10 = 67,221.0, rounded up to 68,000 B. The decision is recorded in
+# docs/audits/operator-decisions-20260904-0055.md.
+LEARN_PROJECT_INVOCATION_BUDGET = 68_000
+
 SECTION_HEADING = re.compile(
     r"^## `((?:facts|gotchas|gaps|injection_attempts)\[\])`$", re.MULTILINE
 )
@@ -241,7 +266,16 @@ class LearnProjectFanoutContractTests(unittest.TestCase):
 
     def test_frontmatter_description_and_memory_budget_are_unchanged(self) -> None:
         self.assertIn(ORIGINAL_DESCRIPTION, self.skill)
-        self.assertLess(invocation_bytes("learn-project"), 60_292)
+        measured = invocation_bytes("learn-project")
+        self.assertLess(
+            measured,
+            LEARN_PROJECT_INVOCATION_BUDGET,
+            f"learn-project reads {measured:,} B on its mandatory path "
+            f"({[path.name for path in invocation_files('learn-project')]}) against a "
+            f"{LEARN_PROJECT_INVOCATION_BUDGET:,} B budget. The derivation of that "
+            "number is beside it; move detail off the mandatory path, or re-record it "
+            "the same way — with a measurement, a commit and a decision row",
+        )
 
 
 class LearnProjectProcedureTests(unittest.TestCase):

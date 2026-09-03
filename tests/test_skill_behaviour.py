@@ -883,7 +883,7 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL = "Flow-speed recovery remeasurement (mer
 
 FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
     "review": {
-        "previous_ceiling_bytes": 115_000,
+        "previous_ceiling_bytes": 124_000,
         "previous_measured_max_bytes": 115_828,
         "current_measured_max_bytes": 142_103,
         "delta_bytes": 26_275,
@@ -897,7 +897,7 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         },
     },
     "delivery": {
-        "previous_ceiling_bytes": 128_000,
+        "previous_ceiling_bytes": 137_000,
         "previous_measured_max_bytes": 127_591,
         "current_measured_max_bytes": 164_038,
         "delta_bytes": 36_447,
@@ -915,7 +915,7 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         },
     },
     "experience": {
-        "previous_ceiling_bytes": 130_000,
+        "previous_ceiling_bytes": 144_000,
         "previous_measured_max_bytes": 124_856,
         "current_measured_max_bytes": 133_706,
         "delta_bytes": 8_850,
@@ -1008,14 +1008,62 @@ def canonical_flow_speed_context_rationale(family: str, record: dict[str, Any]) 
     )
 
 
+# The commit the flow-speed receipt measures from: its own `previous_measured_max_bytes`
+# are exactly this tree's recorded maxima, which is what makes it this receipt's base
+# rather than a commit chosen for the story. Its ceilings are read through Git, so the
+# number the receipt records as "the ceiling before me" cannot drift with the chain.
+FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT = (
+    "dc65288b0b74ebec82b4111d2c9256b99dd17fd0"
+)
+
+_FIXTURE_CEILING_CACHE: dict[str, dict[str, int]] = {}
+
+
+def fixture_ceilings_at_commit(commit: str) -> dict[str, int]:
+    """Each family's `ceiling_bytes` as the fixture recorded it at `commit`."""
+    cached = _FIXTURE_CEILING_CACHE.get(commit)
+    if cached is not None:
+        return cached
+    result = subprocess.run(
+        [
+            "git",
+            "show",
+            f"{commit}:tests/fixtures/skill-behaviour/context-budget.json",
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    ceilings = {
+        family: spec["ceiling_bytes"]
+        for family, spec in json.loads(result.stdout)["families"].items()
+    }
+    _FIXTURE_CEILING_CACHE[commit] = ceilings
+    return ceilings
+
+
 def context_remeasurement_defects(
     budget: dict[str, Any],
     *,
     keys: dict[str, str],
     require_live_maximum: bool,
     successor_keys: dict[str, str] | None = None,
+    successor_ceiling_commit: str | None = None,
 ) -> list[str]:
-    """Validate a context receipt and, when requested, its live continuation."""
+    """Validate a context receipt and, when requested, its live continuation.
+
+    `successor_ceiling_commit` is IV-13's repair. Without it, a successor's
+    `previous_ceiling_bytes` is checked against the *predecessor's copy* of that
+    number, so once one link records a ceiling that is not the one in force, every
+    later link copies the error forward and the suite stays green over it: the
+    flow-speed receipt carried 115,000 / 128,000 / 130,000 B for `review`,
+    `delivery` and `experience` while the ceilings at its own base commit were
+    124,000 / 137,000 / 144,000 B. Given a commit, the successor is compared against
+    the ceilings that commit's own fixture records, read through Git, which is the
+    only source that cannot drift with the chain.
+    """
     defects: list[str] = []
     for family, spec in budget.get("families", {}).items():
         key = keys.get(family)
@@ -1074,13 +1122,28 @@ def context_remeasurement_defects(
             successor = spec.get(successor_key) if successor_key else None
             if not isinstance(successor, dict):
                 defects.append(f"{family}: missing successor receipt {successor_key}")
-            elif (
-                successor.get("previous_measured_max_bytes") != current
-                or successor.get("previous_ceiling_bytes") != previous_ceiling
-            ):
+            elif successor.get("previous_measured_max_bytes") != current:
                 defects.append(
                     f"{family}: successor receipt does not continue this receipt"
                 )
+            elif successor_ceiling_commit is None:
+                if successor.get("previous_ceiling_bytes") != previous_ceiling:
+                    defects.append(
+                        f"{family}: successor receipt does not continue this receipt"
+                    )
+            else:
+                in_force = fixture_ceilings_at_commit(successor_ceiling_commit).get(
+                    family
+                )
+                if successor.get("previous_ceiling_bytes") != in_force:
+                    defects.append(
+                        f"{family}: successor records "
+                        f"{successor.get('previous_ceiling_bytes')!r} as the ceiling "
+                        f"before it, but the fixture at {successor_ceiling_commit[:7]} "
+                        f"records {in_force!r}. Read the ceiling in force at the "
+                        "receipt's own base commit, never the previous receipt's copy "
+                        "of it"
+                    )
     return defects
 
 
@@ -1466,6 +1529,7 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
             keys=V4_CONTRACTS_CONTEXT_REMEASUREMENT_KEYS,
             require_live_maximum=False,
             successor_keys=FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS,
+            successor_ceiling_commit=FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT,
         )
     )
     defects.extend(
@@ -2768,6 +2832,139 @@ def headroom_acknowledgement_defects(budget: dict[str, Any]) -> list[str]:
     return defects
 
 
+MEASURED_AT_COMMIT = "measured_at_commit"
+CURRENT_REMEASURE = "current_remeasure"
+PROVENANCE_COMMIT = re.compile(r"\b[0-9a-f]{40}\b")
+INSTALLED_SKILL_COUNT = re.compile(r"(\d+) installed skills")
+
+
+def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
+    """IV-13's third half: the fixture's own provenance had gone stale unread.
+
+    `measured_at_commit` named a 2026-08-26 commit and "29 installed skills" while
+    thirty were installed, and `current_remeasure` was dated a week earlier still.
+    Nothing read either, so a receipt could be re-recorded without its provenance
+    following. Three things are checked, and each is a fact about the tree rather
+    than a claim: the commit resolves, its recorded skill count equals the live one,
+    and the ceilings the fixture recorded at that commit are still the ceilings in
+    force. The third is the coupling — a ceiling that moved after the commit named
+    here makes this provenance describe a different fixture, so it must be refreshed
+    with the move. `current_remeasure` is required to name the same commit, which is
+    what stops one of the pair from being refreshed alone.
+    """
+    defects: list[str] = []
+    recorded = str(budget.get(MEASURED_AT_COMMIT) or "")
+    commits = set(PROVENANCE_COMMIT.findall(recorded))
+    if len(commits) != 1:
+        return [
+            f"{MEASURED_AT_COMMIT} must name exactly one full 40-character commit "
+            f"SHA so a reader can resolve it; it names {len(commits)}"
+        ]
+    commit = commits.pop()
+    resolved = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    if resolved.returncode != 0:
+        return [
+            f"{MEASURED_AT_COMMIT} names {commit[:7]}, which does not resolve in this "
+            "repository; a commit typed from memory is not provenance"
+        ]
+    match = INSTALLED_SKILL_COUNT.search(recorded)
+    live_skills = len(list(ROOT.glob("*/SKILL.md")))
+    if match is None:
+        defects.append(
+            f"{MEASURED_AT_COMMIT} must record how many skills were installed when it "
+            f"was measured, in the shape 'NN installed skills'; {live_skills} are"
+        )
+    elif int(match.group(1)) != live_skills:
+        defects.append(
+            f"{MEASURED_AT_COMMIT} records {match.group(1)} installed skills; "
+            f"{live_skills} are installed. Re-measure and re-record the provenance"
+        )
+    live_ceilings = {
+        family: spec["ceiling_bytes"]
+        for family, spec in budget.get("families", {}).items()
+    }
+    try:
+        at_commit = fixture_ceilings_at_commit(commit)
+    except subprocess.CalledProcessError:
+        return defects + [
+            f"{MEASURED_AT_COMMIT} names {commit[:7]}, which carries no "
+            "context-budget.json to compare against"
+        ]
+    moved = sorted(
+        family
+        for family, ceiling in live_ceilings.items()
+        if at_commit.get(family) != ceiling
+    )
+    if moved:
+        defects.append(
+            f"{MEASURED_AT_COMMIT} names {commit[:7]}, but {', '.join(moved)} moved "
+            f"ceiling since it. Refresh {MEASURED_AT_COMMIT} and {CURRENT_REMEASURE} "
+            "with the move; a ceiling that changed under a provenance line makes that "
+            "line describe a different fixture"
+        )
+    if commit not in str(budget.get(CURRENT_REMEASURE) or ""):
+        defects.append(
+            f"{CURRENT_REMEASURE} does not name {commit[:7]}, the commit "
+            f"{MEASURED_AT_COMMIT} was measured at; the pair is refreshed together or "
+            "one of them silently describes an older tree"
+        )
+    return defects
+
+
+HEADROOM_RULE = "headroom_rule"
+
+
+def headroom_rule_floor(measured_max: int, fraction: float) -> int:
+    """The smallest ceiling `headroom_rule` admits for a family at `measured_max`."""
+    scaled = -(-round(measured_max * (1 + fraction) * 1000) // 1000)
+    return -(-scaled // 1_000) * 1_000
+
+
+def headroom_rule_defects(budget: dict[str, Any]) -> list[str]:
+    """IV-12: `headroom_rule` stated an equality nothing read and four ceilings broke.
+
+    The prose said `ceiling = measured_max * 1.10, rounded up to the next 1,000 B`
+    while `review`, `delivery`, `experience` and `memory` stood 1.15x to 1.56x above
+    their maxima, raised deliberately at `3d8e8bf` by a second derivation the fixture
+    never carried. Nothing read the rule, so the divergence was invisible. The rule is
+    now a floor and this reads it: a ceiling below `measured_max * (1 + fraction)`
+    rounded up to the next 1,000 B is a defect naming its family. It still derives no
+    ceiling — a raise above the floor is an operator decision, and this says nothing
+    about how far above it may sit.
+    """
+    fraction = budget.get(HEADROOM_RULE_FRACTION)
+    if not isinstance(fraction, (int, float)) or not 0 < float(fraction) < 1:
+        return [
+            f"context-budget.json must carry a numeric {HEADROOM_RULE_FRACTION} "
+            f"for {HEADROOM_RULE} to be readable; it reads {fraction!r}"
+        ]
+    rule = str(budget.get(HEADROOM_RULE) or "")
+    defects = []
+    if "ceiling >= measured_max" not in rule:
+        defects.append(
+            f"{HEADROOM_RULE} must state the floor it is read as "
+            "(`ceiling >= measured_max * (1 + headroom_rule_fraction)`); an equality "
+            "there is the IV-12 defect, because four recorded ceilings do not meet one"
+        )
+    for family, spec in sorted(budget["families"].items()):
+        floor = headroom_rule_floor(spec["measured_max_bytes"], float(fraction))
+        if spec["ceiling_bytes"] < floor:
+            defects.append(
+                f"{family}: ceiling {spec['ceiling_bytes']:,} B is below the "
+                f"{floor:,} B floor {HEADROOM_RULE} states for a "
+                f"{spec['measured_max_bytes']:,} B maximum. Re-floor the family or "
+                "restate the rule; do not leave the fixture stating a rule it breaks"
+            )
+    return defects
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -2787,6 +2984,77 @@ class ContextCostTests(unittest.TestCase):
         self,
     ) -> None:
         self.assertEqual(headroom_acknowledgement_defects(self.budget), [])
+
+    def test_the_fixture_provenance_resolves_and_tracks_its_own_ceilings(self) -> None:
+        """IV-13: the provenance pair, read rather than recited."""
+        self.assertEqual(fixture_provenance_defects(self.budget), [])
+
+    def test_a_moved_ceiling_or_a_stale_skill_count_reddens_the_provenance(
+        self,
+    ) -> None:
+        moved = copy.deepcopy(self.budget)
+        moved["families"]["design"]["ceiling_bytes"] += 1_000
+        defects = fixture_provenance_defects(moved)
+        self.assertTrue(any("moved ceiling" in defect for defect in defects), defects)
+
+        counted = copy.deepcopy(self.budget)
+        live_skills = len(list(ROOT.glob("*/SKILL.md")))
+        counted[MEASURED_AT_COMMIT] = re.sub(
+            INSTALLED_SKILL_COUNT,
+            f"{live_skills + 1} installed skills",
+            counted[MEASURED_AT_COMMIT],
+            count=1,
+        )
+        self.assertTrue(
+            any(
+                "installed skills" in defect
+                for defect in fixture_provenance_defects(counted)
+            )
+        )
+
+        unnamed = copy.deepcopy(self.budget)
+        unnamed[CURRENT_REMEASURE] = "no commit here"
+        self.assertTrue(
+            any(
+                CURRENT_REMEASURE in defect
+                for defect in fixture_provenance_defects(unnamed)
+            )
+        )
+
+        typed = copy.deepcopy(self.budget)
+        typed[MEASURED_AT_COMMIT] = "measured at 0" + "0" * 39
+        (defect,) = fixture_provenance_defects(typed)
+        self.assertIn("does not resolve", defect)
+
+    def test_every_ceiling_clears_the_floor_its_own_headroom_rule_states(self) -> None:
+        """IV-12: the fixture's stated rule, read against the fixture's own numbers."""
+        self.assertEqual(headroom_rule_defects(self.budget), [])
+
+    def test_a_ceiling_below_the_stated_floor_names_its_family(self) -> None:
+        for family in sorted(self.budget["families"]):
+            with self.subTest(family=family):
+                mutated = copy.deepcopy(self.budget)
+                spec = mutated["families"][family]
+                spec["ceiling_bytes"] = (
+                    headroom_rule_floor(
+                        spec["measured_max_bytes"],
+                        float(self.budget[HEADROOM_RULE_FRACTION]),
+                    )
+                    - 1_000
+                )
+                defects = [
+                    defect
+                    for defect in headroom_rule_defects(mutated)
+                    if defect.startswith(f"{family}:")
+                ]
+                self.assertEqual(len(defects), 1, defects)
+
+    def test_restating_the_rule_as_an_equality_reddens_the_reader(self) -> None:
+        """The prose half: a rule the recorded ceilings cannot meet is the defect."""
+        mutated = copy.deepcopy(self.budget)
+        mutated[HEADROOM_RULE] = "ceiling = measured_max * 1.10, rounded up to 1,000 B"
+        (defect,) = headroom_rule_defects(mutated)
+        self.assertIn(HEADROOM_RULE, defect)
 
     def test_the_headroom_gate_names_a_family_that_lost_headroom_silently(self) -> None:
         budget = {
@@ -3027,7 +3295,18 @@ class ContextCostTests(unittest.TestCase):
                 )
 
     def test_the_flow_speed_receipt_continues_the_v4_contracts_receipt(self) -> None:
-        """Each new record carries the retained receipt forward instead of rewriting it."""
+        """Each new record carries the retained receipt forward instead of rewriting it.
+
+        IV-13: the maximum is carried forward from the predecessor, because a
+        transition is by definition measured from where the last one ended. The
+        ceiling is not, and reading it from the predecessor's copy is what let three
+        families record a ceiling nine to fourteen thousand bytes below the one
+        actually in force for as long as the chain ran. It is read from the fixture at
+        this receipt's own base commit instead, through Git.
+        """
+        in_force = fixture_ceilings_at_commit(
+            FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT
+        )
         for family, record in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY.items():
             with self.subTest(family=family):
                 retained = V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY[family]
@@ -3037,7 +3316,12 @@ class ContextCostTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     record["previous_ceiling_bytes"],
-                    retained["previous_ceiling_bytes"],
+                    in_force[family],
+                    f"{family}'s flow-speed receipt records "
+                    f"{record['previous_ceiling_bytes']:,} B as the ceiling before it; "
+                    f"the fixture at "
+                    f"{FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT[:7]} records "
+                    f"{in_force[family]:,} B",
                 )
                 self.assertEqual(
                     record["current_measured_max_bytes"]
@@ -3046,6 +3330,32 @@ class ContextCostTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     sum(record["component_deltas"].values()), record["delta_bytes"]
+                )
+
+    def test_the_previous_receipts_stale_ceiling_copy_reddens_the_live_receipt(
+        self,
+    ) -> None:
+        """The falsifying case: the exact number the chain used to carry forward."""
+        in_force = fixture_ceilings_at_commit(
+            FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT
+        )
+        for family in ("review", "delivery", "experience"):
+            with self.subTest(family=family):
+                stale = V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY[family][
+                    "previous_ceiling_bytes"
+                ]
+                self.assertNotEqual(stale, in_force[family])
+                mutated = copy.deepcopy(self.budget)
+                mutated["families"][family]["flow_speed_remeasurement"][
+                    "previous_ceiling_bytes"
+                ] = stale
+                defects = green_control_context_remeasurement_defects(mutated)
+                self.assertTrue(
+                    any(
+                        family in defect and "base commit" in defect
+                        for defect in defects
+                    ),
+                    defects,
                 )
 
     def test_the_flow_speed_receipt_is_the_fixture_receipt_for_every_family(

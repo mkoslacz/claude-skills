@@ -477,6 +477,12 @@ The command scans only active Markdown artifacts under `docs/audits/` and `docs/
 Legacy documents without the five-field Handoff remain readable but are outside automatic state;
 when needed, import their actionable rows into a new `OP-nn` Findings report first.
 
+A DoD bullet asserting that a ref **stays open** is checked against the open set derived at the
+guide's own base commit, not at the moment someone reads it: a ref already closed there makes the
+bullet unsatisfiable for the whole round, so `impl-guide` must not emit one and a card carrying one
+is a defect of the plan rather than of the implementation. The bullet shape asserting that a ref
+**closes** is unaffected.
+
 ### Re-measuring an aged ref
 
 `open` derives what is still open, never whether it is still true: a ref decays when other work
