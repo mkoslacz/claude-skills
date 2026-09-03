@@ -6278,10 +6278,24 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         ):
             with self.subTest(recovery_command=command):
                 self.assertIn(command, recovery)
+        # IV-23: a bare `\bproceed\b` over the whole block was satisfied by the
+        # HEAD-already-equal branch's own `proceed`, so flipping the clean-ancestor
+        # branch to `halt` reddened nothing.  Anchor on the sentence that carries
+        # `merge --ff-only`: that branch must tell the agent to proceed itself.
+        sentences = re.split(r"(?<=\.)\s+", " ".join(recovery.split()))
+        ff_only = [s for s in sentences if "merge --ff-only" in s]
+        self.assertEqual(
+            1,
+            len(ff_only),
+            "the recovery must state the fast-forward in exactly one sentence; "
+            f"found {len(ff_only)} in {sentences}",
+        )
         self.assertRegex(
-            recovery,
+            ff_only[0],
             r"\bproceed\b",
-            "a clean ancestor must be told to proceed, not merely to stop",
+            "the clean-ancestor branch must itself tell the agent to proceed, not "
+            "merely to stop; a `proceed` elsewhere in the block does not discharge "
+            f"it. Got: {ff_only[0]}",
         )
         for refusal in ("divergent", "dirty"):
             with self.subTest(refusal=refusal):

@@ -34,6 +34,16 @@ NAMING_DOCUMENTS = {
 
 POST_HOC_GUARD = "test_no_tracked_path_component_exceeds_the_write_path_ceiling"
 
+# IV-30: a bare `assertIn(str(n), text)` is satisfied by any second occurrence of
+# the digits anywhere in the document — `review-lifecycle.md` states the ceiling
+# again inside `(229 - 209) // 25`, and `25` matches inside `255` — so the claim
+# each document exists to carry could be deleted without reddening anything.  Each
+# reading below is anchored on the claim's own phrasing instead of the numeral.
+CEILING_CLAIM = r"\*\*{n} (?:bytes|B)\*\*"
+NAME_MAX_CLAIM = r"`NAME_MAX`\s+{n}(?!\d)"
+SIBLING_CLAIM = r"\b{n}-(?:byte|B)\b"
+HOP_CLAIM = r"suffix costs {n}(?!\d)"
+
 
 def _constant(name: str) -> int:
     """Read one integer constant out of the module that owns the ceiling."""
@@ -56,13 +66,14 @@ class NamingCeilingDocumentationTests(unittest.TestCase):
         for path in NAMING_DOCUMENTS:
             with self.subTest(document=str(path.relative_to(ROOT))):
                 text = path.read_text(encoding="utf-8")
-                self.assertIn(
-                    str(self.ceiling),
+                self.assertRegex(
                     text,
+                    CEILING_CLAIM.format(n=self.ceiling),
                     f"{path.relative_to(ROOT)} does not state the "
                     f"{self.ceiling}-byte write ceiling "
                     f"({self.name_max} NAME_MAX minus the {self.sibling}-byte "
-                    "editor sibling)",
+                    "editor sibling) as its own claim; the digits appearing "
+                    "elsewhere in the document do not state it",
                 )
 
     def test_every_naming_document_states_the_derivation(self) -> None:
@@ -70,8 +81,8 @@ class NamingCeilingDocumentationTests(unittest.TestCase):
         for path in NAMING_DOCUMENTS:
             with self.subTest(document=str(path.relative_to(ROOT))):
                 text = path.read_text(encoding="utf-8")
-                self.assertIn(str(self.name_max), text)
-                self.assertIn(str(self.sibling), text)
+                self.assertRegex(text, NAME_MAX_CLAIM.format(n=self.name_max))
+                self.assertRegex(text, SIBLING_CLAIM.format(n=self.sibling))
 
     def test_each_minting_skill_states_its_own_hop_cost(self) -> None:
         for path, hop in NAMING_DOCUMENTS.items():
@@ -79,9 +90,9 @@ class NamingCeilingDocumentationTests(unittest.TestCase):
                 continue
             with self.subTest(document=str(path.relative_to(ROOT))):
                 text = path.read_text(encoding="utf-8")
-                self.assertIn(
-                    str(hop),
+                self.assertRegex(
                     text,
+                    HOP_CLAIM.format(n=hop),
                     f"{path.relative_to(ROOT)} does not state the {hop}-byte "
                     "suffix it appends, so the hop arithmetic is unavailable "
                     "where the name is minted",

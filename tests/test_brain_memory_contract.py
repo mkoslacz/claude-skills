@@ -844,7 +844,18 @@ class StartupRoutingContractTests(unittest.TestCase):
         directive = self.over_bound_directive()
         self.assertTrue(directive, "the schema states no over-bound behaviour")
         self.assertTrue(self.schema_selects_sections(), directive)
-        self.assertIn("skipped", directive)
+        # IV-29: `skipped` anywhere in the paragraph was satisfied by the em-dash
+        # rationale that explains why naming skipped sections matters, so the
+        # obligation itself could be deleted without reddening.  Assert inside the
+        # imperative clause that precedes that rationale.
+        imperative = directive.split("—")[0]
+        self.assertIn(
+            "skipped",
+            imperative,
+            "the directive's own imperative clause must require naming the skipped "
+            "sections; the rationale that follows the em dash does not discharge "
+            f"that obligation. Got: {imperative}",
+        )
         self.assertNotIn("headings only", self.schema_text())
 
     def test_the_schema_states_one_bound_and_the_minimum_headroom_rule(self) -> None:
