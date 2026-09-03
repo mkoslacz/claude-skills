@@ -3820,6 +3820,24 @@ class DeliveryPhaseMachine:
                 f"got {exact_snapshot.iteration}"
             )
         stored_open = self.pointers.global_open_set
+        # The digest comparison runs **first**, and that order is the contract.
+        # The printed O(n) is a bounded stand-in, so the digest must re-derive
+        # from O(n-1) - left + entered — a reconstruction, never the snapshot's
+        # own open set. Downstream of the delta check it could not be either:
+        # once the deltas are known to derive from O(n-1), the reconstruction
+        # *equals* `open_set` by algebra, so `reconstructed` and
+        # `exact_snapshot.open_set` were interchangeable and the comparison
+        # asserted nothing about the printed digest that the delta check had not
+        # already settled. Ahead of it, a snapshot whose deltas do not
+        # reconstruct its own open set is caught here, by digest, and the two
+        # checks are genuinely independent rather than one subsuming the other.
+        reconstructed = (stored_open - exact_snapshot.left) | exact_snapshot.entered
+        expected_digest = _open_set_digest(reconstructed)
+        if exact_snapshot.open_set_digest != expected_digest:
+            raise EvidenceViolation(
+                "ledger snapshot digest must equal the digest of "
+                f"O(n-1) - left(n) + entered(n); expected {expected_digest}"
+            )
         expected_left = stored_open - exact_snapshot.open_set
         expected_entered = exact_snapshot.open_set - stored_open
         if (
@@ -3830,15 +3848,6 @@ class DeliveryPhaseMachine:
                 "ledger snapshot deltas must derive from stored O(n-1); "
                 f"expected left={sorted(expected_left)} and "
                 f"entered={sorted(expected_entered)}"
-            )
-        # Independent of the delta check above: the printed O(n) is a bounded
-        # stand-in, so the digest must re-derive from O(n-1) - left + entered.
-        reconstructed = (stored_open - exact_snapshot.left) | exact_snapshot.entered
-        expected_digest = _open_set_digest(reconstructed)
-        if exact_snapshot.open_set_digest != expected_digest:
-            raise EvidenceViolation(
-                "ledger snapshot digest must equal the digest of "
-                f"O(n-1) - left(n) + entered(n); expected {expected_digest}"
             )
         if enforce_target_lineage:
             # A new ledger row may introduce a fresh target only when the

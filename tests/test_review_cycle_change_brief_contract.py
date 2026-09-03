@@ -732,8 +732,11 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertRegex(
             progress, re.compile(r"entered\(n\)\s*=\s*O\(n\)\s*\\\s*O\(n-1\)")
         )
+        # `O(n)` alone is bounded to a digest plus cardinality, the form
+        # `references/prototype-delivery-phase-machine.md` pins; the three
+        # remaining set columns keep their exact identities.
         self.assertIn(
-            "| Iter | Delivery round | Phase | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |",
+            "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |",
             skill,
         )
 

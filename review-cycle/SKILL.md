@@ -205,11 +205,13 @@ Each observation (the `n` in `O(n)`, never a delivery round) runs
 - `entered(n) = O(n) \ O(n-1)` — emitted refs, never netted against `left(n)`.
 - `|O(n)|` — printed, never a terminator.
 
-Print exact identities in `O(n)`, `left(n)`, `entered(n)`, and the target subset; counts never
-replace them. Derive the subset from source rows and card-linked `IV-nn`; only
-`accept_full_reaudit` may add `full`'s at-or-above-floor CRs. Every other entered ref fires the
-scope gate before carding. A verdict is a measurement with a timestamp: re-confirm each open ref
-before carding it — one backlog decayed 66% over two weeks, another 29%.
+Print `O(n)` as one SHA-256 digest over its canonically ordered refs plus that set's cardinality —
+the bounded form `references/prototype-delivery-phase-machine.md` pins, where cardinality alone
+never satisfies the check. Print exact identities in `left(n)`, `entered(n)`, and the target
+subset; counts never replace them there. Derive the subset from source rows and card-linked
+`IV-nn`; only `accept_full_reaudit` may add `full`'s at-or-above-floor CRs. Every other entered
+ref fires the scope gate before carding. A verdict is a measurement with a timestamp: re-confirm
+each open ref before carding it — one backlog decayed 66% over two weeks, another 29%.
 
 ### 2. Stall condition
 
@@ -453,7 +455,7 @@ agent counts.
 
 ## Iteration ledger — one row per open-set observation, accumulated for one terminal artifact
 `Iter` is the `O(n)` observation, never the delivery-round counter.
-| Iter | Delivery round | Phase | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
+| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 
 ```

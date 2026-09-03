@@ -184,14 +184,6 @@ LIFECYCLE_HEADINGS = frozenset(
 )
 
 
-# The one path part that puts a lifecycle artifact on the far side of the
-# retention boundary. It is a *path* predicate on purpose: the boundary has to
-# be decidable before anything is read, or it saves nothing, and it has to be
-# reproducible in a fresh clone, which rules out age, mtime and any stored
-# decision. `references/review-lifecycle.md` owns what crossing it costs.
-RETENTION_PART = "archive"
-
-
 @dataclass(frozen=True)
 class Card:
     key: str
@@ -1838,8 +1830,8 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     return artifact
 
 
-def _discover(root: Path) -> tuple[list[Path], list[Path], list[str]]:
-    """Split lifecycle artifacts across the retention boundary, refusing symlinks.
+def _discover(root: Path) -> tuple[list[Path], list[str]]:
+    """Enumerate every lifecycle artifact, refusing symlinks.
 
     A committed file→symlink typechange (the `T` this module's `_changed_paths`
     now tracks) makes a guarded artifact's effective content the symlink's
@@ -1849,21 +1841,19 @@ def _discover(root: Path) -> tuple[list[Path], list[Path], list[str]]:
     all; a target byte-identical to legitimate content is rejected too, since
     the guard cannot tell a benign symlink from a mutable escape hatch.
 
-    **The symlink refusal is tested first, and that order is the contract.**
-    `RETENTION_PART` used to be tested first, which made a symlinked artifact
-    under a retained-out path a silent skip rather than the refusal every other
-    symlink gets — a boundary is a skip, a symlink is a refusal, and the two
-    must stay distinguishable in this guard's output.
-
-    The second return value is the *deferred* side: paths a `RETENTION_PART`
-    part excludes from the whole-corpus parse. They are handed back rather than
-    dropped on the floor, because `analyze` still parses the ones the retained
-    graph names — see `_admit_deferred`. Nothing here reads content, so the
-    split costs one string comparison per path and stays derivable from a fresh
-    clone with no stored decision, no manifest and no age input.
+    There is no second, retained-out side. A path-part retention boundary
+    (`archive`) and its fixpoint re-admission pass lived here and were removed:
+    every route into it is refused by this module's own immutability guard. An
+    artifact only reaches an `archive` path by being moved there, and
+    `guard_changes` rejects a committed rename of a committed artifact with
+    `committed lifecycle artifact is immutable; write a new file` — so the
+    boundary's operator instruction ("move a chain across when it is closed")
+    could never be carried out, `find docs -type d -name archive` returned
+    nothing, and the deferral it bounded could not happen. Nothing here reads
+    content, so discovery stays derivable from a fresh clone with no stored
+    decision, no manifest and no age input.
     """
     paths: list[Path] = []
-    deferred: list[Path] = []
     errors: list[str] = []
     for directory in (root / "docs/audits", root / "docs/impl-guides"):
         if not directory.is_dir():
@@ -1876,79 +1866,8 @@ def _discover(root: Path) -> tuple[list[Path], list[Path], list[str]]:
                     "guarded lifecycle document"
                 )
                 continue
-            if RETENTION_PART in relative.parts:
-                deferred.append(path)
-                continue
             paths.append(path)
-    return sorted(paths), sorted(deferred), sorted(errors)
-
-
-def _outbound_refs(artifact: Artifact) -> set[str]:
-    """Every `path#ID` ref this artifact names in another artifact.
-
-    One place, deliberately: a ref-bearing field added to `Artifact` and not
-    added here silently narrows the retention boundary's re-admission, which
-    would turn a resolvable ref into `missing source finding` for no reason a
-    reader could see. `downgrade_refs` also carries bare card IDs, which name
-    nothing outside their own guide, so the `#` test drops them.
-    """
-    refs = {
-        *artifact.scope_open_refs,
-        *artifact.projections,
-        *artifact.decisions,
-        *artifact.discharges,
-        *artifact.landed,
-        *artifact.effects,
-        *artifact.results,
-        *artifact.verifications,
-        *artifact.downgrade_refs,
-        *(source for card in artifact.cards for source in card.sources),
-        *(ref for cited in artifact.discharges.values() for ref in cited),
-        *(artifact.attempted_card_subset or ()),
-    }
-    return {ref for ref in refs if "#" in ref}
-
-
-def _admit_deferred(
-    root: Path,
-    deferred: Sequence[Path],
-    retained: Sequence[Artifact],
-    errors: list[str],
-) -> list[Artifact]:
-    """Parse the deferred artifacts the retained graph still names, and no others.
-
-    This is the half of the retention boundary that keeps it from breaking
-    references. `_discover` excludes a `RETENTION_PART` path from the
-    whole-corpus parse; if that were the whole story, every downstream ref into
-    a retired artifact would start reporting `missing source finding`, and the
-    boundary would be a way to manufacture dangling references rather than a
-    way to bound cost. So a deferred path named by any ref the retained graph
-    carries is parsed after all — and one it then names in turn, which is why
-    this walks to a fixpoint instead of stopping after one hop.
-
-    What it does **not** do, and cannot: prove that an unnamed deferred
-    artifact carries no open finding of its own. Nothing outside that file
-    references it, by construction, so the only way to find out is to read it —
-    which is the cost the boundary exists to avoid.
-    `references/review-lifecycle.md` states that loss, and it is why retiring a
-    lifecycle chain is retiring it whole rather than one downstream report at a
-    time.
-    """
-    pending = {path.relative_to(root).as_posix(): path for path in deferred}
-    admitted: list[Artifact] = []
-    frontier = list(retained)
-    while pending and frontier:
-        wanted = sorted(
-            {
-                ref.rsplit("#", 1)[0]
-                for artifact in frontier
-                for ref in _outbound_refs(artifact)
-            }
-            & pending.keys()
-        )
-        frontier = [parse_artifact(root, pending.pop(name), errors) for name in wanted]
-        admitted.extend(frontier)
-    return admitted
+    return sorted(paths), sorted(errors)
 
 
 def _card_ids_by_source(artifact: Artifact) -> dict[str, list[str]]:
@@ -2244,26 +2163,17 @@ def analyze(root: Path) -> Analysis:
     exactly one place now; it used to happen at three, each restating the same
     rule in its own inline comment, buried in the module's longest function.
 
-    It also parses **less than the corpus**: `_discover` splits off the
-    retention boundary's deferred side and `_admit_deferred` parses back only
-    the deferred artifacts the retained graph names. That is the one place the
-    derivation is not over every committed artifact, and
-    `references/review-lifecycle.md` states what an unnamed deferred artifact
-    stops contributing.
+    It parses the **whole corpus**: every artifact `_discover` enumerates, with
+    no retained-out side. A path-part retention boundary was tried here and
+    removed — see `_discover` — so there is no subset of the committed corpus
+    this derivation silently drops.
 
     Returns the artifacts as parsed-and-adjusted, plus every error found. It
     writes nothing to disk and no state anywhere else.
     """
-    retained, deferred, discover_errors = _discover(root)
+    discovered, discover_errors = _discover(root)
     parse_errors: list[str] = []
-    artifacts = [parse_artifact(root, path, parse_errors) for path in retained]
-    # The retention boundary's re-admission pass. It runs before anything reads
-    # `artifacts`, and the list is re-sorted afterwards so a readmitted artifact
-    # occupies its path-ordered place rather than a tail nobody expects — every
-    # first-match reader over this list (`finding_severity`) would otherwise
-    # depend on which side of the boundary an artifact happened to sit.
-    artifacts.extend(_admit_deferred(root, deferred, artifacts, parse_errors))
-    artifacts.sort(key=lambda artifact: artifact.path)
+    artifacts = [parse_artifact(root, path, parse_errors) for path in discovered]
     active = [artifact for artifact in artifacts if artifact.active]
     errors = (
         list(discover_errors)

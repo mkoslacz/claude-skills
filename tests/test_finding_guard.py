@@ -215,57 +215,11 @@ IMPLEMENTATION = """# Implementation
 - Next: `/impl-verify docs/impl-guides/guide.md`
 """
 
-# The retention boundary's fixtures. `RETIRED_SOURCE` sits under an `archive`
-# part, so `_discover` defers it; `RETIRED_GUIDE` is retained and names it, so
-# `_admit_deferred` parses it back. `ORPHAN_RETIRED_SOURCE` is the other side:
-# nothing names it, so the boundary drops it from the graph entirely.
-RETIRED_SOURCE = """# Retired review
-
-## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| CR-09 | medium | retired |
-
-## Handoff
-- Source: `operator request`
-- Scope: `CR-09`
-- State: `reviewed`
-- Evidence: `committed`
-- Next: `/impl-guide docs/audits/archive/retired-review.md`
-"""
-
-RETIRED_GUIDE = """# Guide naming a retired source
-
-### IMPL-09: Retired
-**Source:** `docs/audits/archive/retired-review.md#CR-09`
-
-## Handoff
-- Source: `docs/audits/archive/retired-review.md`
-- Scope: `docs/audits/archive/retired-review.md#{CR-09}`
-- State: `planned`
-- Evidence: `uncommitted`
-- Next: `/start-impl docs/impl-guides/retired-guide.md`
-"""
-
-# Deferred, named by nothing, and yet closing nothing either: an `implemented`
-# row moves a card's *state*, never its membership in the open set, so dropping
-# this from the graph shrinks the parse without moving a single open ref.
-RETIRED_IMPLEMENTATION = """# Retired implementation
-
-## Card results
-| Card | Outcome | Evidence |
-|---|---|---|
-| `docs/impl-guides/retired-guide.md#IMPL-09` | implemented | abc123 |
-
-## Handoff
-- Source: `docs/impl-guides/retired-guide.md`
-- Scope: `docs/impl-guides/retired-guide.md#{IMPL-09}`
-- State: `implemented`
-- Evidence: `abc123`
-- Next: `/impl-verify docs/impl-guides/retired-guide.md`
-"""
-
-ORPHAN_RETIRED_SOURCE = """# Orphan retired review
+# A source report living in a nested subdirectory. It was the retention
+# boundary's orphan fixture; the boundary is gone (`IMPL-8`) and the fixture
+# stays, because `archive/` is now an ordinary path and the two tests that keep
+# it are the ones that assert exactly that.
+NESTED_SOURCE = """# Nested review
 
 ## Findings
 | ID | Severity | Problem |
@@ -278,51 +232,6 @@ ORPHAN_RETIRED_SOURCE = """# Orphan retired review
 - State: `reviewed`
 - Evidence: `committed`
 - Next: `none`
-"""
-
-# Two hops away from anything retained: the retained implementation report
-# names the deferred guide, and only that guide names the deferred review.
-DEFERRED_GUIDE = """# Retired guide
-
-### IMPL-07: Retired card
-**Source:** `docs/audits/archive/old-review.md#CR-07`
-
-## Handoff
-- Source: `docs/audits/archive/old-review.md`
-- Scope: `docs/audits/archive/old-review.md#{CR-07}`
-- State: `planned`
-- Evidence: `committed`
-- Next: `/start-impl docs/impl-guides/archive/old-guide.md`
-"""
-
-DEFERRED_SOURCE = """# Retired review two hops out
-
-## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| CR-07 | medium | two hops out |
-
-## Handoff
-- Source: `operator request`
-- Scope: `CR-07`
-- State: `reviewed`
-- Evidence: `committed`
-- Next: `/impl-guide docs/audits/archive/old-review.md`
-"""
-
-RETAINED_IMPLEMENTATION_OF_DEFERRED_GUIDE = """# Implementation of a retired guide
-
-## Card results
-| Card | Outcome | Evidence |
-|---|---|---|
-| `docs/impl-guides/archive/old-guide.md#IMPL-07` | implemented | abc123 |
-
-## Handoff
-- Source: `docs/impl-guides/archive/old-guide.md`
-- Scope: `docs/impl-guides/archive/old-guide.md#{IMPL-07}`
-- State: `implemented`
-- Evidence: `abc123`
-- Next: `/impl-verify docs/impl-guides/archive/old-guide.md`
 """
 
 VERIFICATION = """# Verification
@@ -2880,148 +2789,91 @@ class FindingGuardTests(unittest.TestCase):
             analysis = GUARD.analyze(root)
         return seen, analysis
 
-    def test_the_retention_boundary_leaves_an_unnamed_artifact_unparsed(self) -> None:
-        """`OP-10`'s two sides stop being equal: present 5, parsed 4.
+    def test_the_retention_boundary_is_gone_and_nothing_is_deferred(self) -> None:
+        """`IMPL-8`: no path part removes an artifact from the graph any more.
 
-        The whole point of the boundary is that the mandatory gate stops
-        decoding a corpus that is immutable by contract and can only grow. This
-        is that reading, on a fixture: the archived report is present on disk
-        and is never read, so parsed is strictly below present on both counts.
+        The boundary bounded a cost by deferring every artifact whose path
+        carried an `archive` part. Its subject never existed — see the sibling
+        test below for why it could not — so the machinery is removed and this
+        assertion is what keeps it removed: an artifact under `archive/` is an
+        ordinary artifact, parsed like any other, and its findings reach `open`.
         """
+        self.assertFalse(hasattr(GUARD, "RETENTION_PART"))
+        self.assertFalse(hasattr(GUARD, "_admit_deferred"))
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.complete_fixture(root)
-            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
+            self.write(root, "docs/audits/archive/nested.md", NESTED_SOURCE)
 
-            parsed, _ = self.parsed_artifact_paths(root)
+            parsed, analysis = self.parsed_artifact_paths(root)
 
             present = {
                 str(path.relative_to(root))
                 for name in ("docs/audits", "docs/impl-guides")
                 for path in (root / name).rglob("*.md")
             }
-            self.assertEqual(len(present), 5)
-            self.assertEqual(len(parsed), 4)
-            self.assertLess(len(parsed), len(present))
-            self.assertLess(
-                sum((root / name).stat().st_size for name in parsed),
-                sum((root / name).stat().st_size for name in present),
-            )
-            self.assertNotIn("docs/audits/archive/orphan.md", parsed)
-
-    def test_an_unnamed_deferred_artifact_leaves_the_graph(self) -> None:
-        """The boundary's stated cost, asserted rather than discovered later.
-
-        Nothing outside the archived report references it, so the only way to
-        learn that `CR-77` is open is to read the file — which is the cost the
-        boundary exists to avoid. `references/review-lifecycle.md` states this,
-        and it is why a chain is retired whole and only once it is closed.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.complete_fixture(root)
-            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
-
-            analysis = GUARD.analyze(root)
-
+            self.assertEqual(parsed, present)
             self.assertEqual(analysis.errors, [])
-            self.assertNotIn("docs/audits/archive/orphan.md#CR-77", analysis.findings)
-            self.assertNotIn(
-                "docs/audits/archive/orphan.md",
+            self.assertIn("docs/audits/archive/nested.md#CR-77", analysis.findings)
+            self.assertIn(
+                "docs/audits/archive/nested.md",
                 [artifact.path for artifact in analysis.artifacts],
             )
 
-    def test_a_ref_into_a_deferred_artifact_still_resolves(self) -> None:
-        """A retained card's `**Source:**` into an archived report is not dangling.
+    def test_moving_a_committed_artifact_under_archive_is_refused(self) -> None:
+        """The measured reason the boundary had no subject, and could not get one.
 
-        Without `_admit_deferred` the boundary would be a way to manufacture
-        `missing source finding` on every downstream ref into a retired
-        artifact, which is a louder failure than the cost it saves.
+        The boundary's operator instruction was to move a closed chain across
+        it. This module's own immutability guard refuses exactly that: a
+        committed `git mv` of a committed artifact is an addition plus a
+        deletion under `--no-renames`, and the vanished source is reported as
+        immutable. So the only artifact that could ever have been deferred is
+        one written under `archive/` from birth, which no route in this toolkit
+        produces — `find docs -type d -name archive` returned nothing for as
+        long as the boundary shipped.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write(root, "docs/audits/archive/retired-review.md", RETIRED_SOURCE)
-            self.write(root, "docs/impl-guides/retired-guide.md", RETIRED_GUIDE)
-
-            parsed, analysis = self.parsed_artifact_paths(root)
-
-            self.assertEqual(analysis.errors, [])
-            self.assertIn("docs/audits/archive/retired-review.md", parsed)
-            self.assertIn(
-                "docs/audits/archive/retired-review.md#CR-09", analysis.findings
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            (root / "docs/audits/archive").mkdir(parents=True)
+            self.git(
+                root, "mv", "docs/audits/review.md", "docs/audits/archive/review.md"
             )
+            self.git(root, "commit", "-qm", "retire review")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
 
-    def test_the_boundary_admits_a_deferred_artifact_two_hops_out(self) -> None:
-        """Re-admission walks to a fixpoint, not one hop.
-
-        The retained implementation report names the archived guide; only that
-        guide names the archived review. Stopping after one hop would resolve
-        the first ref and break the second.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.write(root, "docs/audits/archive/old-review.md", DEFERRED_SOURCE)
-            self.write(root, "docs/impl-guides/archive/old-guide.md", DEFERRED_GUIDE)
-            self.write(
-                root,
-                "docs/impl-guides/old-impl.md",
-                RETAINED_IMPLEMENTATION_OF_DEFERRED_GUIDE,
-            )
-
-            parsed, analysis = self.parsed_artifact_paths(root)
-
-            self.assertEqual(analysis.errors, [])
-            self.assertIn("docs/impl-guides/archive/old-guide.md", parsed)
-            self.assertIn("docs/audits/archive/old-review.md", parsed)
-            self.assertIn(
-                "docs/impl-guides/archive/old-guide.md#IMPL-07", analysis.cards
-            )
-
-    def test_the_boundary_returns_the_identical_open_ref_set(self) -> None:
-        """`open`'s refs are unchanged by the boundary, measured both ways.
-
-        The same tree is analysed twice: once with `RETENTION_PART` set to a
-        part no path carries — the pre-boundary behaviour, every artifact
-        parsed — and once as shipped. The open ref sets must be equal while the
-        parsed set strictly shrinks, which is the pair the finding asks for.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self.complete_fixture(root)
-            self.write(root, "docs/audits/archive/retired-review.md", RETIRED_SOURCE)
-            self.write(root, "docs/impl-guides/retired-guide.md", RETIRED_GUIDE)
-            self.write(
-                root, "docs/impl-guides/archive/retired-impl.md", RETIRED_IMPLEMENTATION
-            )
-
-            with patch.object(GUARD, "RETENTION_PART", "no-path-carries-this"):
-                unbounded_parsed, unbounded = self.parsed_artifact_paths(root)
-            bounded_parsed, bounded = self.parsed_artifact_paths(root)
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
 
             self.assertEqual(
-                {ref for _, ref, _ in GUARD.open_findings(unbounded)},
-                {ref for _, ref, _ in GUARD.open_findings(bounded)},
+                errors,
+                [
+                    "docs/audits/review.md: committed lifecycle artifact is "
+                    "immutable; write a new file"
+                ],
             )
-            self.assertEqual(unbounded.errors, bounded.errors)
-            self.assertLess(len(bounded_parsed), len(unbounded_parsed))
 
-    def test_a_symlinked_artifact_under_the_boundary_is_still_refused(self) -> None:
-        """A skip and a refusal stay distinguishable in the guard's output.
+    def test_a_symlinked_artifact_in_a_subdirectory_is_refused(self) -> None:
+        """Discovery recurses, and a symlink anywhere under it is a refusal.
 
-        The symlink test runs before the `RETENTION_PART` test in `_discover`,
-        so an archived symlink gets the refusal every other symlink gets rather
-        than being quietly deferred — a boundary bounds cost, it does not
-        launder a mutable escape hatch into silence.
+        `_discover` used to test the retention part after the symlink test, and
+        that order was the contract because a boundary is a skip while a
+        symlink is a refusal. With the boundary gone there is one rule left,
+        and this fixture — a symlink beside its target, both nested — is what
+        proves the refusal still reaches every depth `rglob` reaches.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.write(root, "docs/audits/archive/target.md", ORPHAN_RETIRED_SOURCE)
+            self.write(root, "docs/audits/archive/target.md", NESTED_SOURCE)
             (root / "docs/audits/archive/link.md").symlink_to("target.md")
 
-            retained, deferred, errors = GUARD._discover(root)
+            discovered, errors = GUARD._discover(root)
 
-            self.assertEqual(retained, [])
-            self.assertEqual(deferred, [root / "docs/audits/archive/target.md"])
+            self.assertEqual(discovered, [root / "docs/audits/archive/target.md"])
             self.assertEqual(
                 errors,
                 [
@@ -3030,27 +2882,25 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
-    def test_rewriting_a_committed_deferred_artifact_is_still_refused(self) -> None:
-        """The immutability guard is not what the boundary gives up.
+    def test_rewriting_a_committed_nested_artifact_is_refused(self) -> None:
+        """Immutability reaches every discovered depth, not just the two roots.
 
-        Measured, against the finding's own expectation: the immutability loop
-        walks the paths `git diff` reports against the base and asks
-        `_active_at_ref` what the base blob was, and neither reads `_discover`.
-        So a rewrite of a committed archived artifact is still refused, and the
-        boundary's cost is graph participation alone.
+        The immutability loop walks the paths `git diff` reports against the
+        base and asks `_active_at_ref` what the base blob was; neither reads
+        `_discover`, so nesting an artifact changes nothing about its guard.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.init_git(root)
             self.complete_fixture(root)
-            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
+            self.write(root, "docs/audits/archive/nested.md", NESTED_SOURCE)
             self.git(root, "add", ".")
             self.git(root, "commit", "-qm", "corpus")
             base = self.git(root, "rev-parse", "HEAD").stdout.strip()
             self.write(
                 root,
-                "docs/audits/archive/orphan.md",
-                ORPHAN_RETIRED_SOURCE.replace("named by nothing", "rewritten"),
+                "docs/audits/archive/nested.md",
+                NESTED_SOURCE.replace("named by nothing", "rewritten"),
             )
 
             errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
@@ -3058,24 +2908,22 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(
                 errors,
                 [
-                    "docs/audits/archive/orphan.md: committed lifecycle artifact "
+                    "docs/audits/archive/nested.md: committed lifecycle artifact "
                     "is immutable; write a new file"
                 ],
             )
 
-    def test_the_boundary_defers_nothing_in_this_repository(self) -> None:
+    def test_discovery_reaches_the_whole_corpus_in_this_repository(self) -> None:
         """`d2-fixtures` is not swept up, and neither is anything else here.
 
-        The boundary is a path predicate, so the set it excludes is readable
-        without parsing anything: today it is empty, and both `d2-fixtures`
-        directories stay on the retained side where every parser test that
-        sweeps the corpus still reaches them.
+        With no path predicate left, discovery is the corpus: both
+        `d2-fixtures` directories are reached, as every parser test that sweeps
+        the corpus assumes.
         """
-        retained, deferred, errors = GUARD._discover(ROOT)
+        discovered, errors = GUARD._discover(ROOT)
 
-        self.assertEqual(deferred, [])
         self.assertEqual(errors, [])
-        fixtures = [path for path in retained if "d2-fixtures" in path.parts]
+        fixtures = [path for path in discovered if "d2-fixtures" in path.parts]
         self.assertEqual(len(fixtures), 6, fixtures)
 
     def test_a_quoted_card_verification_closes_nothing(self) -> None:
@@ -9395,6 +9243,73 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.git(root, "add", "--", *files)
         return GUARD.derive_staged_gate_plan(root, requested)
 
+    def test_the_staged_blob_parser_admits_every_verification_outcome_word(
+        self,
+    ) -> None:
+        """`IV-38`: the row *count* is what a dropped abstention moves.
+
+        The staged-blob parser carries its own `## Card verification` outcome
+        vocabulary, a second copy of the one `parse_artifact` uses. Deleting
+        `not checked` from it turns an abstaining row into `invalid outcome` —
+        it records nothing — and every assertion the suite had read the error
+        count and the open set, which a discarded row and an admitted one leave
+        identical. Asserting the parsed rows themselves is what separates them:
+        three rows in, three outcomes out, `not checked` among them by name.
+        """
+
+        report = """# Verification carrying an abstention
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | test:one |
+| `docs/impl-guides/guide.md#IMPL-02` | partial | test:two |
+| `docs/impl-guides/guide.md#IMPL-03` | not checked | out of scope |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01, IMPL-02, IMPL-03}`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+        path = "docs/impl-guides/guide-verify-report-20260903-1200.md"
+        artifact, shape = GUARD._artifact_from_text(path, report)
+
+        self.assertEqual(artifact.errors, [])
+        self.assertEqual(
+            artifact.verifications,
+            {
+                "docs/impl-guides/guide.md#IMPL-01": "verified",
+                "docs/impl-guides/guide.md#IMPL-02": "partial",
+                "docs/impl-guides/guide.md#IMPL-03": "not checked",
+            },
+        )
+        self.assertIn("verifications", shape)
+
+        # The role the plan derives from that blob depends on the parse, so the
+        # discarded row would move this too once it was the only row.
+        role, _, reason = GUARD._classify_lifecycle(path, report)
+        self.assertEqual(role, GUARD.StagedRole.VERIFICATION)
+        self.assertIn("Card verification shape", reason)
+
+        # An abstention on its own is still a verification shape, not an empty
+        # one: this is the blob a dropped `not checked` would reclassify.
+        abstention_only = report.replace(
+            "| `docs/impl-guides/guide.md#IMPL-01` | verified | test:one |\n", ""
+        ).replace("| `docs/impl-guides/guide.md#IMPL-02` | partial | test:two |\n", "")
+        lone, lone_shape = GUARD._artifact_from_text(path, abstention_only)
+        self.assertEqual(lone.errors, [])
+        self.assertEqual(
+            lone.verifications,
+            {"docs/impl-guides/guide.md#IMPL-03": "not checked"},
+        )
+        self.assertIn("verifications", lone_shape)
+        self.assertEqual(
+            GUARD._classify_lifecycle(path, abstention_only)[0],
+            GUARD.StagedRole.VERIFICATION,
+        )
+
     def test_gate_plan_main_prints_the_plan_in_process_and_returns_its_status(
         self,
     ) -> None:
@@ -10045,6 +9960,30 @@ party runs this workflow | a third-party action enters the workflow |
 - Next: `none`
 """
 
+# `IV-27`'s fixture. The shipped corpus put every closure on a distinct day, so
+# `len(set(dated))` and `len(dated)` agreed on every input the suite ever
+# supplied and the distinct-day count was unfalsifiable. Two closures land on
+# 2026-08-03 here, and the fourth finding row is what puts two *open* findings
+# on one emission day — the emission-side triage line has the same shape and
+# the same gap, and this one row closes both sites.
+SAME_DAY_SOURCE = """# Review with four findings
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | low | second |
+| CR-03 | low | third |
+| CR-04 | low | fourth |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02, CR-03, CR-04`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review-20260731-0800.md`
+"""
+
 
 class ClosedSideListingTests(unittest.TestCase):
     """IMPL-43: the closed half of the workload, dated from its own closing artifact.
@@ -10220,6 +10159,90 @@ class ClosedSideListingTests(unittest.TestCase):
             )
             self.assertIn("still open:", closed_result.stdout)
             self.assertEqual(GUARD.open_findings(GUARD.analyze(root)), open_before)
+
+    def guard_stdout(self, root: Path, *args: str) -> tuple[int, str]:
+        """Drive `main()` in this process and return `(exit code, stdout)`.
+
+        The class's own `run_guard` is a real subprocess, which is right for
+        what it tests and wrong here: a subprocess's execution never reaches
+        this process's coverage dataset, so the printer bodies these assertions
+        exercise would still read as unexecuted. `sys.argv` and `sys.stdout`
+        are restored by the context managers.
+        """
+        stdout = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["finding_guard.py", *args, "--root", str(root)]),
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            code = GUARD.main()
+        return code, stdout.getvalue()
+
+    def same_day_tree(self, root: Path) -> None:
+        """Two closures on 2026-08-03; two findings still open, both emitted 2026-07-31."""
+        self.write(root, STAMPED_SOURCE, SAME_DAY_SOURCE)
+        self.write(
+            root,
+            self.GUIDE,
+            CLOSED_GUIDE.format(source=STAMPED_SOURCE, guide=self.GUIDE),
+        )
+        self.write(
+            root,
+            "docs/impl-guides/closed-verify-report-20260803-1600.md",
+            CLOSED_VERIFICATION.format(guide=self.GUIDE, outcome="verified"),
+        )
+        self.write(
+            root,
+            "docs/audits/operator-decisions-20260803-1000.md",
+            CLOSED_DECISION.format(source=STAMPED_SOURCE),
+        )
+
+    def test_two_closures_on_one_day_count_one_day_and_two_rows(self) -> None:
+        """`IV-27`: the distinct-day count stops agreeing with the row count.
+
+        Every closure in the shipped fixtures fell on its own day, so
+        `len(set(dated))` and `len(dated)` were the same number on every input
+        and replacing one with the other reddened nothing. Here CR-01 is decided
+        at 20260803-1000 and CR-02 verified at 20260803-1600 — two rows, one
+        day — and CR-03 and CR-04 stay open on one shared emission day, so the
+        emission-side line carries the same distinction. Both lines are asserted
+        against the day count *and* the row count, because an assertion that
+        reads only one of the two is still unfalsifiable.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.same_day_tree(root)
+
+            closed_code, closed_out = self.guard_stdout(root, "closed")
+            open_code, open_out = self.guard_stdout(root, "open")
+
+            self.assertEqual(closed_code, 0)
+            self.assertEqual(open_code, 0)
+            # Two closed rows, one closed day: the pair the mutation collapses.
+            self.assertIn("closed findings: 2 / 4", closed_out)
+            self.assertIn(
+                "oldest closed: 2026-08-03; newest: 2026-08-03; "
+                "closed on 1 distinct days",
+                closed_out,
+            )
+            # Two open rows, one emission day, on the same tree.
+            self.assertIn("open findings: 2 / 4", open_out)
+            self.assertIn(
+                "oldest open: 2026-07-31; newest: 2026-07-31; "
+                "emitted on 1 distinct days",
+                open_out,
+            )
+            # The two paired halves carry the same distinction.
+            self.assertIn(
+                "still open: oldest emitted 2026-07-31; newest: 2026-07-31; "
+                "emitted on 1 distinct days",
+                closed_out,
+            )
+            self.assertIn(
+                "already closed: oldest closed 2026-08-03; newest: 2026-08-03; "
+                "closed on 1 distinct days",
+                open_out,
+            )
 
     def test_the_listing_is_byte_identical_on_an_unchanged_tree(self) -> None:
         """No clock, no `mtime`, no Git call: two runs cannot differ."""

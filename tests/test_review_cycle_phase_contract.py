@@ -3159,6 +3159,135 @@ class ContractShapeTests(unittest.TestCase):
             collapsed,
         )
 
+    def test_the_emitting_skill_prints_the_same_bounded_o_n_as_the_machine(
+        self,
+    ) -> None:
+        """`review-cycle` emits the printout; the phase machine only defines it.
+
+        The two drifted once already: the machine bounded `O(n)` to a digest plus
+        cardinality while the skill still told its agent to print exact identities
+        in `O(n)`, and only the machine's side was pinned. This assertion is paired
+        deliberately — it reads both documents and fails when either one moves
+        without the other, so neither side can be changed alone again.
+        """
+
+        skill = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        machine = REFERENCE.read_text(encoding="utf-8")
+
+        # The skill's own instruction for `O(n)`, sliced out of the surrounding
+        # prose. Reading the whole document instead would find "digest" and
+        # "cardinality" somewhere on the page whatever the instruction says,
+        # which is a control that cannot fail.
+        skill_open_set_marker = "Print `O(n)` as "
+        skill_exact_marker = "Print exact identities in "
+        ledger_heading = "| O(n) digest + cardinality |"
+
+        def machine_open_set_field(document: str) -> str:
+            printout = document[
+                document.index("## Mandatory phase printout") : document.index(
+                    "## Conformance phases"
+                )
+            ]
+            block = printout.split("```text", 1)[1].split("```", 1)[0]
+            for line in block.splitlines():
+                if line.startswith("O(n):"):
+                    return line.split(":", 1)[1].strip()
+            return ""
+
+        def skill_field(document: str, marker: str) -> str:
+            collapsed = " ".join(document.split())
+            if marker not in collapsed:
+                return ""
+            tail = collapsed[collapsed.index(marker) + len(marker) :]
+            return tail.split(". ", 1)[0]
+
+        def pins_the_bounded_form(skill_text: str, machine_text: str) -> bool:
+            """The whole two-document contract, as one predicate every mutation feeds."""
+
+            machine_field = machine_open_set_field(machine_text)
+            if machine_field.startswith("[") or not (
+                "digest" in machine_field and "cardinality" in machine_field
+            ):
+                return False
+            skill_open_set = skill_field(skill_text, skill_open_set_marker)
+            if not (
+                "SHA-256 digest" in skill_open_set and "cardinality" in skill_open_set
+            ):
+                return False
+            skill_exact = skill_field(skill_text, skill_exact_marker)
+            if "`O(n)`" in skill_exact:
+                return False
+            if not all(
+                field in skill_exact
+                for field in ("`left(n)`", "`entered(n)`", "target subset")
+            ):
+                return False
+            return ledger_heading in skill_text and "exact O(n)" not in skill_text
+
+        self.assertTrue(pins_the_bounded_form(skill, machine))
+
+        # Every mutation must break that one predicate. Each is applied to the
+        # document it belongs to; the other document is passed unchanged, so a
+        # mutation is only ever credited for the side it actually moved.
+        for mutation, skill_text, machine_text in (
+            (
+                "skill-reverts-o-n-to-exact-identities",
+                skill.replace(
+                    "Print `O(n)` as one SHA-256 digest over its canonically "
+                    "ordered refs plus that set's cardinality —\nthe bounded form "
+                    "`references/prototype-delivery-phase-machine.md` pins, where "
+                    "cardinality alone\nnever satisfies the check. Print exact "
+                    "identities in `left(n)`, `entered(n)`, and the target\n"
+                    "subset; counts never replace them there.",
+                    "Print exact identities in `O(n)`, `left(n)`, `entered(n)`, "
+                    "and the target subset; counts never\nreplace them.",
+                    1,
+                ),
+                machine,
+            ),
+            (
+                "skill-ledger-heading-reverts",
+                skill.replace(ledger_heading, "| exact O(n) |", 1),
+                machine,
+            ),
+            (
+                "machine-drops-the-bound",
+                skill,
+                machine.replace(
+                    "O(n): {sha256 digest of the canonically ordered globally open "
+                    "refs}, cardinality {n}",
+                    "O(n): [{all exact globally open refs}]",
+                    1,
+                ),
+            ),
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertNotEqual(
+                    (skill_text, machine_text),
+                    (skill, machine),
+                    f"mutation {mutation} changed nothing",
+                )
+                self.assertFalse(pins_the_bounded_form(skill_text, machine_text))
+
+        # Turning any of the three exact fields into a digest breaks the same
+        # predicate. The replacement is scoped to the exact-identity sentence,
+        # not to the first occurrence in the file — `left(n)` appears five lines
+        # earlier in the definition list, and mutating that one proves nothing.
+        exact_sentence = (
+            "Print exact identities in `left(n)`, `entered(n)`, and the target\n"
+            "subset; counts never replace them there."
+        )
+        self.assertEqual(skill.count(exact_sentence), 1)
+        for field in ("`left(n)`", "`entered(n)`", "the target\nsubset"):
+            with self.subTest(digested=field):
+                mutated = skill.replace(
+                    exact_sentence,
+                    exact_sentence.replace(field, "a digest of them"),
+                    1,
+                )
+                self.assertNotEqual(mutated, skill)
+                self.assertFalse(pins_the_bounded_form(mutated, machine))
+
     def test_the_opened_interface_gate_retires_both_preludes(self) -> None:
         text = REFERENCE.read_text(encoding="utf-8")
         start = text.index("## Invocation-interface gate")
@@ -7230,6 +7359,57 @@ class OpenSetAndLineageTests(unittest.TestCase):
                 entering_ref_accounting=entering_accounting(SOURCE_OP_01, entered),
             )
 
+    def test_the_digest_is_compared_against_a_reconstruction_not_the_open_set(
+        self,
+    ) -> None:
+        """`IV-31`: replacing the reconstruction with `open_set` must redden.
+
+        Downstream of the delta check the two are equal by algebra — once
+        `left` and `entered` are known to derive from O(n-1),
+        `(O(n-1) - left) | entered` *is* `open_set` — so the comparison was a
+        tautology no snapshot could distinguish, and the sibling test above
+        never reached it because the delta check raised first. The digest
+        comparison now runs ahead of the delta check, and this snapshot is what
+        separates the two expressions: its printed deltas do not reconstruct its
+        own open set, so the reconstruction digests `{IV-01}` while the snapshot
+        carries the digest of `{OP-01, IV-01}`. The assertion is on the digest
+        message specifically — with the reconstruction replaced by `open_set`
+        the digest check passes and the delta check raises its own, different
+        message instead.
+        """
+
+        subject = machine()
+        entered = f"{VERIFY_1}#IV-01"
+        current = frozenset({SOURCE_OP_01, entered})
+        snapshot = CONTRACT.IterationSnapshot.derive(
+            iteration=1,
+            previous_open=subject.pointers.global_open_set,
+            current_open=current,
+            target_subset=current,
+        )
+        # Self-consistent as a printed row — a departed ref and an entering one —
+        # while `(O(n-1) - left) | entered` is `{IV-01}`, not `current`.
+        object.__setattr__(snapshot, "left", frozenset({SOURCE_OP_01}))
+        object.__setattr__(snapshot, "entered", frozenset({entered}))
+        self.assertEqual(
+            snapshot.open_set_digest,
+            hashlib.sha256("\n".join(sorted(current)).encode("utf-8")).hexdigest(),
+        )
+        self.assertNotEqual(
+            (subject.pointers.global_open_set - snapshot.left) | snapshot.entered,
+            snapshot.open_set,
+        )
+
+        state_before = copy.deepcopy(subject.__dict__)
+        with self.assertRaisesRegex(
+            CONTRACT.EvidenceViolation, r"digest must equal the digest of"
+        ):
+            subject.record_iteration(
+                snapshot,
+                entering_ref_accounting=entering_accounting(entered),
+            )
+        self.assertEqual(subject.__dict__, state_before)
+
     def test_newly_entered_legacy_ref_fires_scope_gate(self) -> None:
         legacy = "docs/audits/legacy.md#CR-09"
         snapshot = CONTRACT.IterationSnapshot.derive(
@@ -8801,9 +8981,16 @@ class OutcomeAndTerminalTests(unittest.TestCase):
         card = f"{guide}#IMPL-01"
         forged = CONTRACT.IterationSnapshot.derive(
             iteration=2,
-            previous_open=frozenset(),
+            previous_open=frozenset({prior}),
             current_open=frozenset({target}),
             target_subset=frozenset({target}),
+        )
+        # A phantom departure: `left` names a ref O(n-1) never held. The
+        # reconstruction absorbs it — `(O(n-1) - left) | entered` is still
+        # `{target}` — so the digest check is satisfied and this snapshot
+        # reaches the delta check, which is the one this test is about.
+        object.__setattr__(
+            forged, "left", frozenset({prior, "docs/audits/phantom.md#CR-99"})
         )
         target_accounting = (
             CONTRACT.EnteringRefAccounting(
