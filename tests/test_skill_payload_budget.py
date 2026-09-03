@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from tools import skill_payload_budget as budget
 from tools.skill_payload_budget import (
     HARD_CAP_BYTES,
     TARGET_BYTES,
@@ -21,6 +23,128 @@ from tools.skill_payload_budget import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# `discover` excludes exactly these directory names; the directory-side set below is
+# derived with the same exclusions so an installed dependency shipping a SKILL.md
+# cannot redden the run from one side only.
+EXCLUDED_DIRECTORY_NAMES = {"node_modules", ".git"}
+
+
+def directory_skill_names(root: Path) -> set[str]:
+    """Names of the directories at `root` that hold a SKILL.md.
+
+    Derived from `iterdir`, independently of `discover`'s glob, so the equality
+    below compares two separately produced sets rather than a set with itself.
+    """
+    return {
+        child.name
+        for child in root.iterdir()
+        if child.is_dir()
+        and child.name not in EXCLUDED_DIRECTORY_NAMES
+        and (child / "SKILL.md").is_file()
+    }
+
+
+class SkillDiscoveryCompletenessTests(unittest.TestCase):
+    """EFF-01/IMPL-46: discovery must be provably complete, not merely non-empty.
+
+    `OP-01`'s published reading proved only that a skill existed, because its
+    discovery half ended in `head -1` and returned the first payload-budget row
+    whatever discovery did. Both halves are readable without truncation, but
+    nothing asserted that the discovery pass was complete: a `discover` that
+    silently omitted a directory would ship green and every reading built on it
+    would keep truncating unnoticed. These assertions are an equality between two
+    independently derived sets — an omission and a phantom are both failures, and
+    each failure names the difference.
+    """
+
+    def assert_discovery_matches_directories(self, root: Path) -> None:
+        measured = {measure(path).skill for path in budget.discover(root)}
+        on_disk = directory_skill_names(root)
+        self.assertEqual(
+            set(),
+            on_disk - measured,
+            f"discovery omitted: {sorted(on_disk - measured)}",
+        )
+        self.assertEqual(
+            set(),
+            measured - on_disk,
+            f"discovery invented: {sorted(measured - on_disk)}",
+        )
+
+    def test_measured_skills_equal_the_directories_holding_a_skill_md(self) -> None:
+        self.assert_discovery_matches_directories(ROOT)
+
+    def test_an_omitted_skill_directory_fails_and_is_named(self) -> None:
+        live = budget.discover(ROOT)
+        kept = [path for path in live if path.parent.name != "session-learnings"]
+        self.assertEqual(len(live) - 1, len(kept), "session-learnings must be live")
+        with (
+            mock.patch.object(budget, "discover", lambda root: kept),
+            self.assertRaises(self.failureException) as caught,
+        ):
+            self.assert_discovery_matches_directories(ROOT)
+        self.assertIn("session-learnings", str(caught.exception))
+
+    def test_a_phantom_measured_skill_fails_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            phantom_dir = Path(scratch) / "phantom-skill"
+            phantom_dir.mkdir()
+            phantom = phantom_dir / "SKILL.md"
+            phantom.write_bytes(b"x")
+            inflated = [*budget.discover(ROOT), phantom]
+            with (
+                mock.patch.object(budget, "discover", lambda root: inflated),
+                self.assertRaises(self.failureException) as caught,
+            ):
+                self.assert_discovery_matches_directories(ROOT)
+        self.assertIn("phantom-skill", str(caught.exception))
+
+    def test_a_directory_without_a_skill_md_is_in_neither_set(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "empty-skill").mkdir()
+            real = root / "real-skill"
+            real.mkdir()
+            (real / "SKILL.md").write_bytes(b"x")
+            self.assertEqual({"real-skill"}, directory_skill_names(root))
+            self.assert_discovery_matches_directories(root)
+
+    def json_records(self) -> list[dict[str, object]]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch(
+                "sys.argv",
+                ["skill_payload_budget.py", "--root", str(ROOT), "--json"],
+            ),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            exit_code = main()
+        self.assertEqual(0, exit_code, err.getvalue())
+        records: list[dict[str, object]] = json.loads(out.getvalue())
+        return records
+
+    def test_the_json_rendering_emits_one_record_per_discovered_skill(self) -> None:
+        """The machine-readable half cannot drop rows the printed half shows."""
+        records = self.json_records()
+        self.assertEqual(len(budget.discover(ROOT)), len(records))
+        names = [record["skill"] for record in records]
+        self.assertEqual(len(names), len(set(names)), f"duplicate records: {names}")
+        self.assertEqual(directory_skill_names(ROOT), set(names))
+
+    def test_session_learnings_is_discovered_exactly_once(self) -> None:
+        """The corrected reading's discovery half, with no pipe to truncate it.
+
+        The existence half is a separate command (`ls -d session-learnings`);
+        asserted here as the directory check below, because two halves sharing one
+        pipeline is exactly the defect this card exists to remove.
+        """
+        records = self.json_records()
+        self.assertEqual(
+            1, len([r for r in records if r["skill"] == "session-learnings"])
+        )
+        self.assertTrue((ROOT / "session-learnings" / "SKILL.md").is_file())
 
 
 class SkillPayloadBudgetTests(unittest.TestCase):
