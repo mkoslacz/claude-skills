@@ -34,6 +34,19 @@ and a name stays bounded by `len(stem) + 28` however many rounds that lineage ta
 from the predecessor's whole name instead grows 25 to 28 bytes per round toward the filesystem's
 255-byte ceiling, which two lineages here have already reached.
 
+The ceiling a write actually gets is **229 bytes** per basename, not 255: an editor writes through
+a `.tmp.<pid>.<hash>` sibling measured 26 bytes longer than the name it is writing, so `NAME_MAX`
+255 minus that 26-byte sibling is the real limit and a 237-byte name already failed with
+`ENAMETOOLONG` before reaching the filesystem. Before minting a chained name, subtract the hop it
+is about to append from the room left: `-impl-guide-YYYYMMDD-HHMM.md` costs 25 bytes,
+`-impl-report-YYYYMMDD-HHMM.md` 26, `-verify-report-YYYYMMDD-HHMM.md` 28. An agent whose stem
+leaves less room than its own hop refuses to mint the name — the write would fail, and a name that
+cannot be stored is not a shorter problem than a name that was never chosen. The deepest writable
+tracked basename is 209 bytes, so `(229 - 209) // 25` leaves **0** further hops on that lineage:
+the room is already gone, and the stem rule above is what recovers it. The two committed
+components already past the ceiling stay exempt by Git ancestry; they are not a precedent for any
+new name.
+
 Nothing reads ancestry out of a name: a path yields a role marker and a minute stamp, never a
 lineage. Lineage is carried by `**Source:**` and `## Handoff` `Source:`, which is what the checker
 parses, and those fields have no length limit. Committed names are never renamed; this rule is

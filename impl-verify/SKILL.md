@@ -302,7 +302,7 @@ Save as `docs/impl-guides/{scope-stem}-verify-report-YYYYMMDD-HHMM.md` and displ
 minute stamp identifies the round: re-verification writes a **new** file, never editing/overwriting a
 committed one. `Source:` names exact guide, implementation-report, and `Previous verification-chain
 head` paths (`none` first pass). Same-minute rounds collide; immutability guard fails closed. Write
-the next minute.
+the next minute. Cap **229 B** = `NAME_MAX` 255 - the 26-B `.tmp` sibling; this suffix costs 28.
 On every repeat, that head is the previous attempt's exact path, never discovered/latest.
 
 **No short form:** the per-card narrative is the audit trail a reader checks without re-running.

@@ -206,7 +206,7 @@ as lifecycle/routing authority.
 1. Read README, CLAUDE.md, directory structure.
 2. Understand patterns and conventions — new changes must respect them.
 3. Identify existing tests, CI/CD, linting — new code must pass through them.
-4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that should influence how cards are written and grouped.
+4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that shape how cards are written and grouped.
 
 ### Step 3: Generate implementation cards
 
@@ -274,11 +274,14 @@ Summarize these in the output (format below) so implementing agents know what ar
 ### Step 6: Save and display
 
 1. Create `docs/impl-guides/` if needed.
-2. File name: `{scope-stem}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the
-   run's identity — every run writes a **new** file and never edits or overwrites a committed one.
-3. `## Handoff` `Source:` names the exact predecessor path: the report this guide plans from, plus
-   the previous attempt's exact path when this is a re-plan of the same scope. A second attempt is a
-   new file linked to the first, never an edit of it.
+2. File name: `{scope-stem}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the run's
+   identity: every run writes a **new** file, never editing a committed one. Cap
+   **229 bytes** = `NAME_MAX` 255 minus the 26-byte `.tmp.<pid>.<hash>` editor sibling; this
+   suffix costs 25. Less room left: refuse to mint. Two same-minute runs collide and fail
+   closed on the immutability guard; write the second in the next minute, never a counter.
+3. `## Handoff` `Source:` names exact predecessor paths: the report this guide plans from, plus
+   the previous attempt's path on a re-plan of the same scope. A second attempt is a new file
+   linked to the first, never an edit of it.
 4. Before the first card, write these exact guide-level rows:
    - `**Toolkit version:** {version}`
    - `**Source:** {exact predecessor path or paths}`
@@ -292,13 +295,10 @@ Summarize these in the output (format below) so implementing agents know what ar
 Start profile is mandatory, even with no standard card. Emit all three in-loop identity fields or
 none. Goal mode resolves roots before save; Review Cycle supplies Parent cycle, standalone `none`.
 IV/EFF/full re-plans copy all five values without `--goal` or a new goal-doc.
-5. When the plan declares more than one admission, replay the proposed sequence against the
-   phase machine first (`references/prototype-delivery-phase-machine.md` `## Plan dry run`);
-   a refused sequence is a plan defect.
+5. When the plan declares more than one admission, replay that sequence against the phase machine
+   first (`references/prototype-delivery-phase-machine.md` `## Plan dry run`); a refused sequence
+   is a plan defect.
 6. Save, run the lossless check, and display to the user.
-
-Two runs inside the same minute collide and fail closed on the immutability guard. That is the
-accepted residual: write the second one in the next minute rather than adding a counter.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 

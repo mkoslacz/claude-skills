@@ -328,7 +328,11 @@ Classify major/minor/patch and ask approval. If approved, update manifest/displa
 
 ### Implementation report
 
-Save as `docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md`. The minute stamp is the
+Save as `docs/impl-guides/{scope-stem}-impl-report-YYYYMMDD-HHMM.md`. A basename is capped at
+**229 bytes** (`NAME_MAX` 255 minus the 26-byte `.tmp.<pid>.<hash>` editor sibling the write goes
+through) and this suffix costs 26 of them; when the stem leaves less room than that, refuse to mint
+the name rather than attempt a write the filesystem cannot store
+(`references/review-lifecycle.md` `## Artifact names`). The minute stamp is the
 attempt's identity — a retry, a partial reimplementation, or a second pass over the same guide writes
 a **new** file and never edits or overwrites a committed one. `Source:` names the exact guide path
 plus the previous attempt's exact path (the exact previous verification-chain head), or `none` on an initial/full attempt. Two runs inside
