@@ -8,6 +8,7 @@ and when unrelated temporary data sits beside the toolkit's exact managed prefix
 
 from __future__ import annotations
 
+import argparse
 import ast
 import contextlib
 from collections.abc import Callable, Sequence
@@ -4419,6 +4420,610 @@ with ScratchWorkspace(
                 ref="HEAD",
                 temporary_root=self.platform_temp,
             )
+
+
+class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
+    """Outcome assertions for the module's least-covered classification helpers.
+
+    Every case here names the value a helper returns or the refusal it raises.  A
+    coverage floor answers whether a line ran; these answer what the line decided,
+    which is the only reading a later round can compare against.
+    """
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(
+            prefix="scratch-workspace-helpers-"
+        )
+        self.temp_root = Path(self.temporary.name)
+        self.repository = self.temp_root / "helper repo"
+        self.repository.mkdir()
+        self._git("init", "-q", self.repository)
+        self._git(
+            "-C", self.repository, "config", "user.email", "tests@example.invalid"
+        )
+        self._git("-C", self.repository, "config", "user.name", "Helper Tests")
+        (self.repository / "tracked.txt").write_text("base\n", encoding="utf-8")
+        (self.repository / "sparse.txt").write_text("sparse\n", encoding="utf-8")
+        (self.repository / "nested").mkdir()
+        (self.repository / "nested" / "leaf.txt").write_text("leaf\n", encoding="utf-8")
+        os.symlink("tracked.txt", self.repository / "link.txt")
+        self._git("-C", self.repository, "add", ".")
+        self._git("-C", self.repository, "commit", "-qm", "base")
+        self.base_sha = self._git(
+            "-C", self.repository, "rev-parse", "HEAD"
+        ).stdout.strip()
+        self.identity = scratch_workspace.resolve_repository(self.repository)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    @staticmethod
+    def _git(*args: str | Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *(os.fspath(arg) for arg in args)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    def _lease(self, owner: str = "worker:helper", pid: int = 4242) -> Lease:
+        return Lease(
+            repository=self.identity.value,
+            owner=owner,
+            pid=pid,
+            process_start="darwin-proc:1:2",
+            nonce="0123456789abcdef",
+            base_sha=self.base_sha,
+        )
+
+    def _foreign_lease(self) -> Lease:
+        return Lease(
+            repository="sha256:" + "1" * 64,
+            owner="worker:foreign",
+            pid=4243,
+            process_start="darwin-proc:1:3",
+            nonce="0123456789abcdef",
+            base_sha=self.base_sha,
+        )
+
+    def test_argparse_scalars_name_the_value_they_refuse(self) -> None:
+        """Both CLI scalar readers return the parsed value or name their bound."""
+        self.assertEqual(scratch_workspace._positive_integer("7"), 7)
+        for rejected in ("not-a-number", "0", "-3"):
+            with self.assertRaises(argparse.ArgumentTypeError) as raised:
+                scratch_workspace._positive_integer(rejected)
+            self.assertEqual(str(raised.exception), "must be a positive integer")
+        self.assertEqual(scratch_workspace._positive_number("1.5"), 1.5)
+        for rejected in ("not-a-number", "0", "-1.5", "nan", "inf"):
+            with self.assertRaises(argparse.ArgumentTypeError) as raised:
+                scratch_workspace._positive_number(rejected)
+            self.assertEqual(str(raised.exception), "must be a positive number")
+
+    def test_lexical_containment_excludes_the_root_and_every_escape(self) -> None:
+        """A root is not below itself, and a sibling prefix is not containment."""
+        root = self.temp_root / "root"
+        root.mkdir()
+        self.assertFalse(scratch_workspace._lexically_below(root, root))
+        self.assertTrue(scratch_workspace._lexically_below(root / "child", root))
+        self.assertFalse(
+            scratch_workspace._lexically_below(self.temp_root / "root-sibling", root)
+        )
+        self.assertFalse(scratch_workspace._lexically_below(self.temp_root, root))
+
+    def test_symlink_component_check_refuses_missing_escaping_and_linked(self) -> None:
+        """Each rejected shape answers True; only a real nested leaf answers False."""
+        root = self.temp_root / "walk"
+        (root / "real").mkdir(parents=True)
+        (root / "real" / "leaf.txt").write_text("leaf\n", encoding="utf-8")
+        os.symlink(root / "real", root / "linked")
+        self.assertFalse(
+            scratch_workspace._path_has_symlink_component(
+                root / "real" / "leaf.txt", root
+            )
+        )
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(
+                root / "linked" / "leaf.txt", root
+            )
+        )
+        self.assertTrue(scratch_workspace._path_has_symlink_component(root, root))
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(
+                self.temp_root / "elsewhere", root
+            )
+        )
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(
+                root / "absent" / "leaf.txt", root
+            )
+        )
+        linked_root = self.temp_root / "linked-root"
+        os.symlink(root, linked_root)
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(
+                linked_root / "real", linked_root
+            )
+        )
+        file_root = self.temp_root / "file-root"
+        file_root.write_text("not a directory\n", encoding="utf-8")
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(file_root / "leaf", file_root)
+        )
+        self.assertTrue(
+            scratch_workspace._path_has_symlink_component(
+                self.temp_root / "absent-root" / "leaf",
+                self.temp_root / "absent-root",
+            )
+        )
+
+    def test_managed_root_issue_names_each_hostile_prefix(self) -> None:
+        """The classifier returns one exact word per hostile shape, else None."""
+        directory = self.temp_root / "prefix"
+        directory.mkdir()
+        self.assertIsNone(scratch_workspace._managed_root_issue(directory))
+        self.assertIsNone(
+            scratch_workspace._managed_root_issue(self.temp_root / "absent")
+        )
+        link = self.temp_root / "prefix-link"
+        os.symlink(directory, link)
+        self.assertEqual(
+            scratch_workspace._managed_root_issue(link), "managed-root-symlink"
+        )
+        regular = self.temp_root / "prefix-file"
+        regular.write_text("not a directory\n", encoding="utf-8")
+        self.assertEqual(
+            scratch_workspace._managed_root_issue(regular),
+            "managed-root-not-directory",
+        )
+        with mock.patch.object(
+            scratch_workspace.os, "lstat", side_effect=PermissionError(13)
+        ):
+            self.assertEqual(
+                scratch_workspace._managed_root_issue(directory),
+                "managed-root-unreadable",
+            )
+
+    def test_direct_paths_reads_one_prefix_and_never_follows_it(self) -> None:
+        """A sorted child tuple for a real prefix; an empty tuple for every other shape."""
+        root = self.temp_root / "direct"
+        root.mkdir()
+        (root / "b").mkdir()
+        (root / "a").write_text("a\n", encoding="utf-8")
+        self.assertEqual(
+            [path.name for path in scratch_workspace._direct_paths(root)], ["a", "b"]
+        )
+        self.assertEqual(scratch_workspace._direct_paths(self.temp_root / "gone"), ())
+        link = self.temp_root / "direct-link"
+        os.symlink(root, link)
+        self.assertEqual(scratch_workspace._direct_paths(link), ())
+        regular = self.temp_root / "direct-file"
+        regular.write_text("x\n", encoding="utf-8")
+        self.assertEqual(scratch_workspace._direct_paths(regular), ())
+        with mock.patch.object(
+            scratch_workspace.os, "scandir", side_effect=PermissionError(13)
+        ):
+            self.assertEqual(scratch_workspace._direct_paths(root), ())
+
+    def test_path_metadata_counts_bytes_and_flags_an_unreadable_subtree(self) -> None:
+        """A vanished entry counts zero; an unreadable one sets the failure flag."""
+        root = self.temp_root / "measure"
+        root.mkdir()
+        (root / "leaf.txt").write_bytes(b"0123456789")
+        logical, allocated, failed = scratch_workspace._path_metadata(root)
+        self.assertGreaterEqual(logical, 10)
+        self.assertIsNotNone(allocated)
+        self.assertFalse(failed)
+        with mock.patch.object(
+            scratch_workspace.os, "scandir", side_effect=PermissionError(13)
+        ):
+            _, _, scandir_failed = scratch_workspace._path_metadata(root)
+        self.assertTrue(scandir_failed)
+        with mock.patch.object(
+            scratch_workspace.os, "lstat", side_effect=PermissionError(13)
+        ):
+            unreadable_logical, _, lstat_failed = scratch_workspace._path_metadata(root)
+        self.assertEqual(unreadable_logical, 0)
+        self.assertTrue(lstat_failed)
+        with mock.patch.object(
+            scratch_workspace.os, "lstat", side_effect=FileNotFoundError(2)
+        ):
+            vanished_logical, _, vanished_failed = scratch_workspace._path_metadata(
+                root
+            )
+        self.assertEqual(vanished_logical, 0)
+        self.assertFalse(vanished_failed)
+
+    def test_free_bytes_refuses_every_reader_that_cannot_prove_a_count(self) -> None:
+        """A usable reader returns its integer; each unusable one names its refusal."""
+        self.assertEqual(
+            scratch_workspace._free_bytes(self.temp_root, lambda _p: (1, 2, 3)), 3
+        )
+
+        def raising(_path: Path) -> tuple[int, int, int]:
+            raise OSError(5, "device is gone")
+
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "free-space measurement failed"
+        ):
+            scratch_workspace._free_bytes(self.temp_root, raising)
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "free-space measurement failed"
+        ):
+            scratch_workspace._free_bytes(self.temp_root, lambda _p: (1, 2))
+        for unusable in ((1, 2, True), (1, 2, -1), (1, 2, "3")):
+            with self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "non-negative integer"
+            ):
+                scratch_workspace._free_bytes(
+                    self.temp_root, lambda _p, value=unusable: value
+                )
+
+    def test_child_argv_validation_names_each_refused_shape(self) -> None:
+        """An admitted argv comes back as a tuple; every refusal names its reason."""
+        self.assertEqual(
+            _ScratchWorkspace._validate_child_command(["python3", "-c", "pass"]),
+            ("python3", "-c", "pass"),
+        )
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "non-empty argv"):
+            _ScratchWorkspace._validate_child_command([])
+        with self.assertRaisesRegex(ScratchWorkspaceSafetyError, "may not contain NUL"):
+            _ScratchWorkspace._validate_child_command(["python3", "-c", "pa\x00ss"])
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "shell child execution"
+        ):
+            _ScratchWorkspace._validate_child_command(["/bin/sh", "-c", "true"])
+
+    def test_registry_lock_holders_names_leases_or_refuses_to_claim(self) -> None:
+        """The refusal hint reports live leases, no lease, or an unreadable registry."""
+        self.assertEqual(
+            scratch_workspace._registry_lock_holders(self.identity),
+            "no live managed lease for this repository holds it",
+        )
+        lease = self._lease()
+        records = (
+            scratch_workspace.WorktreeRecord(
+                path=self.temp_root / "held",
+                head=self.base_sha,
+                locked_reason=lease.to_reason(),
+                fields={},
+            ),
+            scratch_workspace.WorktreeRecord(
+                path=self.temp_root / "foreign",
+                head=self.base_sha,
+                locked_reason=self._foreign_lease().to_reason(),
+                fields={},
+            ),
+            scratch_workspace.WorktreeRecord(
+                path=self.temp_root / "unlocked",
+                head=self.base_sha,
+                locked_reason=None,
+                fields={},
+            ),
+        )
+        with mock.patch.object(
+            scratch_workspace, "list_worktree_records", return_value=records
+        ):
+            reported = scratch_workspace._registry_lock_holders(self.identity)
+        self.assertTrue(
+            reported.startswith("live managed leases: worker:helper (pid 4242, "),
+            reported,
+        )
+        self.assertNotIn("worker:foreign", reported)
+        with mock.patch.object(
+            scratch_workspace,
+            "list_worktree_records",
+            side_effect=ScratchWorkspaceError("registry unreadable"),
+        ):
+            self.assertEqual(
+                scratch_workspace._registry_lock_holders(self.identity),
+                "the live managed leases could not be read (registry unreadable)",
+            )
+
+    def test_same_repository_lease_keeps_only_this_repository(self) -> None:
+        """A foreign or unparsable reason yields None; this repository's yields the lease."""
+        lease = self._lease()
+        mine = scratch_workspace.WorktreeRecord(
+            path=self.temp_root / "mine",
+            head=self.base_sha,
+            locked_reason=lease.to_reason(),
+            fields={},
+        )
+        self.assertEqual(
+            scratch_workspace._same_repository_lease(mine, self.identity), lease
+        )
+        unparsable = scratch_workspace.WorktreeRecord(
+            path=self.temp_root / "other",
+            head=self.base_sha,
+            locked_reason="not json",
+            fields={},
+        )
+        self.assertIsNone(
+            scratch_workspace._same_repository_lease(unparsable, self.identity)
+        )
+        foreign = scratch_workspace.WorktreeRecord(
+            path=self.temp_root / "foreign",
+            head=self.base_sha,
+            locked_reason=self._foreign_lease().to_reason(),
+            fields={},
+        )
+        self.assertIsNone(
+            scratch_workspace._same_repository_lease(foreign, self.identity)
+        )
+
+    def test_lease_state_reports_unprovable_rather_than_reclaimable(self) -> None:
+        """A PID this process may not signal is never classified as stale."""
+        lease = self._lease(pid=os.getpid())
+        with mock.patch.object(
+            scratch_workspace.os, "kill", side_effect=PermissionError(1)
+        ):
+            self.assertEqual(scratch_workspace._lease_state(lease), "unprovable")
+        with mock.patch.object(
+            scratch_workspace.os, "kill", side_effect=ProcessLookupError(3)
+        ):
+            self.assertEqual(scratch_workspace._lease_state(lease), "stale")
+        with mock.patch.object(scratch_workspace.os, "kill", return_value=None):
+            self.assertEqual(scratch_workspace._lease_state(lease), "unprovable")
+
+    def test_non_darwin_start_identity_falls_back_to_the_process_table(self) -> None:
+        """Without a readable proc record the reader answers from `ps`, or not at all."""
+        stat_fields = ["S", *(str(index) for index in range(1, 19)), "991122"]
+        with mock.patch.object(scratch_workspace.sys, "platform", "linux"):
+            observed = scratch_workspace._process_start_identity(os.getpid())
+            self.assertIsNotNone(observed)
+            assert observed is not None
+            self.assertTrue(
+                observed.startswith(("proc-start:", "ps-lstart:")), observed
+            )
+            with mock.patch.object(
+                scratch_workspace.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(["ps"], 1.0),
+            ):
+                self.assertIsNone(
+                    scratch_workspace._process_start_identity(os.getpid())
+                )
+            with mock.patch.object(
+                scratch_workspace.Path,
+                "read_text",
+                return_value="17 (a b) " + " ".join(stat_fields) + "\n",
+            ):
+                self.assertEqual(
+                    scratch_workspace._process_start_identity(17),
+                    "proc-start:991122",
+                )
+
+    def test_missing_overlay_index_state_separates_sparse_from_absent(self) -> None:
+        """Skip-worktree answers True, an ordinary path False, an ambiguous row refuses."""
+        self.assertFalse(
+            scratch_workspace._missing_path_is_skip_worktree(
+                self.identity.source_root, Path("untracked.txt")
+            )
+        )
+        self.assertFalse(
+            scratch_workspace._missing_path_is_skip_worktree(
+                self.identity.source_root, Path("tracked.txt")
+            )
+        )
+        self._git(
+            "-C", self.repository, "update-index", "--skip-worktree", "sparse.txt"
+        )
+        self.assertTrue(
+            scratch_workspace._missing_path_is_skip_worktree(
+                self.identity.source_root, Path("sparse.txt")
+            )
+        )
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                return_value=subprocess.CompletedProcess(
+                    ["git"], 0, stdout=b"H one\x00H two\x00", stderr=b""
+                ),
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "cannot prove index state"
+            ),
+        ):
+            scratch_workspace._missing_path_is_skip_worktree(
+                self.identity.source_root, Path("sparse.txt")
+            )
+
+    def test_virtual_input_topology_names_every_unreproducible_structure(self) -> None:
+        """Safe targets come back; each collision or pinned-parent clash refuses."""
+        entries = {
+            Path("nested/leaf.txt"): scratch_workspace._PinnedTreeEntry(
+                kind="blob", object_sha="0" * 40, mode="100644"
+            )
+        }
+        self.assertEqual(
+            scratch_workspace._validate_virtual_input_topology(
+                (Path("spec.json"),),
+                ["target.txt", "../escape"],
+                {},
+                frozenset(),
+            ),
+            (Path("target.txt"),),
+        )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "declared spec/overlay paths"
+        ):
+            scratch_workspace._validate_virtual_input_topology(
+                (Path("a"), Path("a/b")), [], {}, frozenset()
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "probe target and declared input paths"
+        ):
+            scratch_workspace._validate_virtual_input_topology(
+                (Path("a/b"),), ["a"], {}, frozenset()
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "would replace a pinned directory"
+        ):
+            scratch_workspace._validate_virtual_input_topology(
+                (Path("nested"),), [], {}, frozenset({Path("nested")})
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "crosses a pinned non-directory parent"
+        ):
+            scratch_workspace._validate_virtual_input_topology(
+                (Path("nested/leaf.txt/deeper"),), [], entries, frozenset()
+            )
+
+    def test_overlay_snapshot_materialization_reproduces_or_refuses(self) -> None:
+        """A symlink and a deletion land exactly; a directory and a bad kind refuse."""
+        root = self.temp_root / "materialize"
+        root.mkdir()
+        link = root / "link"
+        scratch_workspace._copy_overlay_snapshot(
+            scratch_workspace._OverlaySnapshot(
+                Path("link"), "symlink", b"targets/value.txt", None, None, None
+            ),
+            link,
+        )
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), "targets/value.txt")
+        doomed = root / "doomed.txt"
+        doomed.write_text("gone\n", encoding="utf-8")
+        scratch_workspace._copy_overlay_snapshot(
+            scratch_workspace._OverlaySnapshot(
+                Path("doomed.txt"), "missing", b"", None, None, None
+            ),
+            doomed,
+        )
+        self.assertFalse(doomed.exists())
+        scratch_workspace._copy_overlay_snapshot(
+            scratch_workspace._OverlaySnapshot(
+                Path("doomed.txt"), "missing", b"", None, None, None
+            ),
+            doomed,
+        )
+        directory = root / "directory"
+        directory.mkdir()
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "recursively replace an overlay directory"
+        ):
+            scratch_workspace._copy_overlay_snapshot(
+                scratch_workspace._OverlaySnapshot(
+                    Path("directory"), "regular", b"x", 0o644, None, None
+                ),
+                directory,
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "unsupported admitted overlay snapshot kind"
+        ):
+            scratch_workspace._copy_overlay_snapshot(
+                scratch_workspace._OverlaySnapshot(
+                    Path("fifo"), "fifo", b"", None, None, None
+                ),
+                root / "fifo",
+            )
+
+    def test_declared_overlay_snapshots_carry_a_symlink_target(self) -> None:
+        """A declared symlink leaf is snapshotted as its target bytes, never followed."""
+        snapshots, estimate = scratch_workspace._snapshot_declared_overlays(
+            self.identity.source_root,
+            (Path("link.txt"), Path("tracked.txt")),
+            self.temp_root,
+        )
+        by_path = {snapshot.relative: snapshot for snapshot in snapshots}
+        self.assertEqual(by_path[Path("link.txt")].kind, "symlink")
+        self.assertEqual(by_path[Path("link.txt")].data, b"tracked.txt")
+        self.assertEqual(by_path[Path("tracked.txt")].kind, "regular")
+        self.assertGreater(estimate.logical_bytes, 0)
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "must not contain duplicates"
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("tracked.txt"), Path("tracked.txt")),
+                self.temp_root,
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "required regular inputs"
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("tracked.txt"),),
+                self.temp_root,
+                required_regular_paths=frozenset({Path("spec.json")}),
+            )
+        with self.assertRaisesRegex(
+            ScratchWorkspaceSafetyError, "must not be a symlink"
+        ):
+            scratch_workspace._snapshot_declared_overlays(
+                self.identity.source_root,
+                (Path("link.txt"),),
+                self.temp_root,
+                required_regular_paths=frozenset({Path("link.txt")}),
+            )
+
+    def test_owner_closeout_evidence_states_what_it_could_not_prove(self) -> None:
+        """An unproven closeout is never clean and carries its error verbatim."""
+        unproven = scratch_workspace._unproven_owner_closeout(
+            "worker:helper", "resolve failed"
+        )
+        self.assertFalse(unproven.clean)
+        self.assertEqual(unproven.proof_error, "resolve failed")
+        self.assertIsNone(unproven.path)
+        self.assertIs(unproven.as_dict()["clean"], False)
+        unallocated = scratch_workspace._unallocated_owner_closeout(
+            self.identity, "worker:helper", self.temp_root
+        )
+        self.assertTrue(unallocated.clean)
+        self.assertTrue(unallocated.lease_absent)
+        self.assertTrue(unallocated.path_absent)
+        self.assertIn("worker", os.fspath(unallocated.path or ""))
+
+    def test_git_input_helper_reports_the_failing_command(self) -> None:
+        """A non-zero plumbing query raises with its exit code and stderr text."""
+        completed = scratch_workspace._run_git_input(
+            self.identity.source_root, ["hash-object", "-t", "blob", "--stdin"], b"x\n"
+        )
+        self.assertEqual(len(completed.stdout.strip()), 40)
+        with self.assertRaisesRegex(ScratchWorkspaceError, "Git command failed"):
+            scratch_workspace._run_git_input(
+                self.identity.source_root,
+                ["hash-object", "-t", "not-a-type", "--stdin"],
+                b"x\n",
+            )
+
+    def test_checkout_config_values_refuses_an_ambiguous_reading(self) -> None:
+        """An empty recorded value is ambiguous rather than silently absent."""
+        self.assertEqual(
+            scratch_workspace._checkout_config_values(self.identity, "core.autocrlf"),
+            (),
+        )
+        self._git("-C", self.repository, "config", "core.eol", "lf")
+        self.assertEqual(
+            scratch_workspace._checkout_config_values(self.identity, "core.eol"),
+            (b"lf",),
+        )
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                return_value=subprocess.CompletedProcess(
+                    ["git"], 0, stdout=b"\x00", stderr=b""
+                ),
+            ),
+            self.assertRaisesRegex(ScratchWorkspaceSafetyError, "was ambiguous"),
+        ):
+            scratch_workspace._checkout_config_values(self.identity, "core.eol")
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                return_value=subprocess.CompletedProcess(
+                    ["git"], 2, stdout=b"", stderr=b"bad config line"
+                ),
+            ),
+            self.assertRaisesRegex(
+                ScratchWorkspaceSafetyError, "cannot prove checkout configuration"
+            ),
+        ):
+            scratch_workspace._checkout_config_values(self.identity, "core.eol")
 
 
 if __name__ == "__main__":
