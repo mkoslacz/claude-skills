@@ -34,7 +34,30 @@ from pathlib import Path
 # What did not move, and does not. HARD_CAP_BYTES stays 50,000 with no waivers. The largest
 # SKILL.md had 6,058 B of cap headroom at the decision, so the risk the cap bounds was not in
 # play; a refactor of the delivery family remains available as its own finding and its own round.
-TARGET_BYTES = 33_000
+# 2026-09-03: 33,000 -> 37,000, the SECOND application of the rule above, and the last one that
+# should use it. Source: docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01.
+# What forced it. Four delivery skills sat within 13 B of 33,000 and impl-verify was exactly on
+# it, and four cards of the then-open merged-review-v5 round were implemented and reverted for
+# size alone -- IMPL-45 (impl-guide, 210 B), IMPL-56 (start-impl, 194 B), IMPL-59 (start-impl,
+# 229 B), IMPL-74 (start-impl, 177 B). A fifth, IMPL-73, landed only by splitting its rule across
+# two files. The reverts name the budget, not a defect.
+# The number is derived from two independent inputs and they agree, which is why it is 37,000 and
+# not a number chosen to clear the four cards: the largest non-exempt skill at the decision
+# (impl-verify 33,000 * 1.10 = 36,300) and the largest after the four restores land (start-impl
+# 33,596 * 1.10 = 36,955.6), each rounded up to the next 1,000.
+# Affordability was re-derived, not assumed: start-impl's binding context family is `delivery`
+# with 9,224 B of headroom, and the restores consume 600 B of it.
+# Why not a refactor this time. The paragraph above already reserved that option -- "a refactor of
+# the delivery family remains available as its own finding and its own round" -- and it remains
+# the right answer for a THIRD raise. It was not taken here because the round was open with four
+# implemented cards waiting, and a refactor is its own finding and its own round by that same
+# paragraph's terms. Applying this formula a third time would turn an escape hatch into the
+# routine; the next occurrence should split the delivery family instead.
+# What did not move. HARD_CAP_BYTES stays 50,000, still with no waivers. TARGET_EXEMPTIONS keeps
+# its single entry: design-prototype is 43,942 B, which stays ABOVE 37,000, so the exemption does
+# not go stale -- checked rather than assumed, because `stale_exemptions` fails the run on an
+# entry whose skill has dropped back under the target.
+TARGET_BYTES = 37_000
 HARD_CAP_BYTES = 50_000
 
 # The one format a `TARGET_EXEMPTIONS` reason is allowed to record its figure in:
