@@ -38,10 +38,18 @@ dependencies = [
 # (`IMPL-3`) records in full: a second runtime dependency would rewrite the whole
 # install story for a test's benefit, and a text-level sweep cannot express "no
 # write permission survives, however the mapping is spelled".
+#
+# `IV-14`: these are exact pins, so they are a claim about the toolchain the
+# published gate block actually runs, not a floor. Reconciled with the delivery
+# host rather than waived: a waiver would leave the manifest declaring a
+# toolchain nothing here has ever been measured against, and `ruff` and
+# `coverage` are both steps of that block. `tests/test_dependency_contract.py`
+# reddens when a pin and its installed tool drift apart again, which is how the
+# next drift is meant to surface.
 dev = [
-  "ruff==0.16.0",
+  "ruff==0.16.2",
   "mypy==2.3.0",
-  "coverage==7.15.2",
+  "coverage==7.15.4",
   "pyyaml==6.0.3",
 ]
 
