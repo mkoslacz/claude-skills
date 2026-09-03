@@ -2471,6 +2471,110 @@ def recorded_ceiling_defects(budget: dict[str, Any]) -> list[str]:
     ]
 
 
+DELIVERY_ROUND_RECORD = "mandated_delivery_round"
+DELIVERY_ROUND_FIELDS = (
+    "chain",
+    "chain_length",
+    "mandatory_path_bytes",
+    "distinct_bytes",
+)
+
+
+def mandated_delivery_chain() -> list[str]:
+    """The skills `review-cycle`'s `### delivery` section mandates for one round.
+
+    Derived from that section's own arrow sentences rather than from a list kept here,
+    so renaming a skill in the chain cannot silently shrink the reading: an unreadable
+    chain raises instead of returning an empty sequence that would measure 0 B.
+    """
+    skills = skill_files()
+    lines = read(ROOT / "review-cycle" / "SKILL.md").splitlines()
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("### ") and "`delivery`" in line
+        ),
+        None,
+    )
+    if start is None:
+        raise ValueError("review-cycle/SKILL.md carries no `### delivery` section")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("##")),
+        len(lines),
+    )
+    section = "\n".join(lines[start:end])
+    chain = list(
+        dict.fromkeys(
+            name
+            for sentence in re.split(r"(?<=[.!?])\s+", section)
+            if "→" in sentence
+            for name in re.findall(r"/([a-z0-9-]+)", sentence)
+            if name in skills
+        )
+    )
+    if not chain:
+        raise ValueError(
+            "the `### delivery` chain is unreadable: no arrow sentence in that section "
+            "names an installed skill. Re-read review-cycle/SKILL.md before recording "
+            "a round-level figure - an empty chain would measure 0 B and read like a win"
+        )
+    return chain
+
+
+def mandated_delivery_round() -> dict[str, Any]:
+    """One mandated `delivery` round's reading, live from the tree.
+
+    `mandatory_path_bytes` counts every invocation's mandatory path separately because
+    `start-impl`, `impl-verify` and `outcome-review` each force a fresh session, so a
+    shared file is genuinely re-read; `distinct_bytes` is the same reading with each
+    file counted once, which is the floor a single session would pay.
+    """
+    chain = mandated_delivery_chain()
+    files = {skill: invocation_files(skill) for skill in chain}
+    distinct = {path for paths in files.values() for path in paths}
+    return {
+        "chain": chain,
+        "chain_length": len(chain),
+        "mandatory_path_bytes": sum(
+            len(path.read_bytes()) for paths in files.values() for path in paths
+        ),
+        "distinct_bytes": sum(len(path.read_bytes()) for path in distinct),
+    }
+
+
+def mandated_delivery_round_defects(budget: dict[str, Any]) -> list[str]:
+    """Where the fixture's recorded `delivery` round diverges from a live re-derivation.
+
+    Equality, never a bound: this figure is a recorded intent, not a ceiling. A round
+    whose reading exceeds it fails nothing - what fails is a re-record that was skipped,
+    the same reason `test_the_recorded_family_maximum_matches_a_live_remeasure` is an
+    equality. Written as a defects function so a mutated copy can redden it.
+    """
+    recorded = budget.get(DELIVERY_ROUND_RECORD)
+    if not isinstance(recorded, dict):
+        return [
+            f"{DELIVERY_ROUND_RECORD}: context-budget.json records no mandated "
+            "delivery round. Record the chain, its length, its mandatory-path total "
+            "and its distinct-byte total, with the statement that no ceiling applies"
+        ]
+    live = mandated_delivery_round()
+    defects = [
+        f"{DELIVERY_ROUND_RECORD}.{field}: recorded {recorded.get(field)!r}, live "
+        f"{live[field]!r}. Re-measure with mandated_delivery_round() and record the "
+        "new figure"
+        for field in DELIVERY_ROUND_FIELDS
+        if recorded.get(field) != live[field]
+    ]
+    if not str(recorded.get("no_ceiling_applies") or "").strip():
+        defects.append(
+            f"{DELIVERY_ROUND_RECORD}.no_ceiling_applies: the record must say in words "
+            "that no ceiling applies to the round-level figure, so a later reader "
+            "cannot mistake a recorded intent for a bound"
+        )
+    return defects
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -2532,6 +2636,79 @@ class ContextCostTests(unittest.TestCase):
                     f"still records measured_max_skill as "
                     f"{recorded['measured_max_skill']}.",
                 )
+
+    def test_the_recorded_mandated_delivery_round_matches_a_live_remeasure(
+        self,
+    ) -> None:
+        """IMPL-42: the ceiling is per invocation, and `review-cycle`'s `### delivery`
+        chain mandates four of them in four separate sessions, so the round's mandatory
+        reading is a real, larger, deliberately unbounded figure. Recorded as an intent
+        and compared by equality — the same shape as the family maximum above — so a
+        skipped re-record fails loudly rather than shipping a stale round."""
+        if DELIVERY_ROUND_RECORD not in self.budget:
+            self.skipTest(
+                f"context-budget.json records no {DELIVERY_ROUND_RECORD} yet; those "
+                "figures are byte measurements of mandatory-path files, re-recorded in "
+                f"one serial integrator step. Live now: {mandated_delivery_round()}"
+            )
+        self.assertEqual(mandated_delivery_round_defects(self.budget), [])
+
+    def test_the_mandated_delivery_round_check_reddens_on_a_stale_record(self) -> None:
+        """The equality above is only worth its line if divergence reddens it, so every
+        recorded field is mutated against a live-derived record and required to name
+        itself in exactly one defect."""
+        live = mandated_delivery_round()
+        recorded = dict(
+            live,
+            no_ceiling_applies=(
+                "No ceiling applies to this figure; it is a recorded intent."
+            ),
+        )
+        self.assertEqual(
+            mandated_delivery_round_defects({DELIVERY_ROUND_RECORD: recorded}), []
+        )
+        for field, stale in (
+            ("chain", live["chain"][:-1]),
+            ("chain_length", live["chain_length"] + 1),
+            ("mandatory_path_bytes", live["mandatory_path_bytes"] + 1),
+            ("distinct_bytes", live["distinct_bytes"] - 1),
+        ):
+            with self.subTest(field=field):
+                defects = mandated_delivery_round_defects(
+                    {DELIVERY_ROUND_RECORD: dict(recorded, **{field: stale})}
+                )
+                self.assertEqual(len(defects), 1, defects)
+                self.assertIn(f"{DELIVERY_ROUND_RECORD}.{field}", defects[0])
+        for absent in ({}, {DELIVERY_ROUND_RECORD: "recorded in prose"}):
+            with self.subTest(record=absent):
+                self.assertEqual(len(mandated_delivery_round_defects(absent)), 1)
+        blank = mandated_delivery_round_defects(
+            {DELIVERY_ROUND_RECORD: dict(recorded, no_ceiling_applies="   ")}
+        )
+        self.assertEqual(len(blank), 1, blank)
+        self.assertIn("no_ceiling_applies", blank[0])
+
+    def test_the_mandated_delivery_round_is_derived_and_bounds_nothing(self) -> None:
+        """The round-level figure is a reading, not a bound: it is derived from the
+        chain `review-cycle` actually mandates, and recording one leaves the ceiling
+        check — which iterates only `families` — exactly where it was."""
+        live = mandated_delivery_round()
+        self.assertEqual(live["chain_length"], len(live["chain"]))
+        self.assertEqual(live["chain"], mandated_delivery_chain())
+        self.assertLessEqual(live["distinct_bytes"], live["mandatory_path_bytes"])
+        for skill in live["chain"]:
+            with self.subTest(skill=skill):
+                self.assertIn(skill, self.families["delivery"]["skills"])
+                self.assertEqual(
+                    invocation_bytes(skill),
+                    sum(len(path.read_bytes()) for path in invocation_files(skill)),
+                )
+        self.assertEqual(
+            recorded_ceiling_defects(
+                dict(self.budget, **{DELIVERY_ROUND_RECORD: {"chain_length": 0}})
+            ),
+            recorded_ceiling_defects(self.budget),
+        )
 
     def test_claude_context_budget_gotcha_derives_the_live_binding_pair(self) -> None:
         text = read(CLAUDE_CONTEXT)
