@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import NamedTuple
@@ -1268,3 +1269,196 @@ session_contract_cutover: 2026-07-24-1720
         for skill in ("brain-memory", "session-wrap-up"):
             with self.subTest(skill=skill):
                 self.assertIn("never whether it exists", self.skill_text(skill))
+
+
+LOCAL_PYTHON = Path("/usr/local/bin/python3")
+
+# A stub MCP server standing in for the endpoint the profile points at. It
+# answers one newline-delimited JSON-RPC request per line and reports whatever
+# identity the fixture gives it, which is how a corpus mismatch is produced
+# without touching the config: `profile.py` validates the declared agent and
+# corpora by exact equality, so only the server's own answer can disagree.
+HEALTHY_STUB = """import json, sys
+AGENT = {agent!r}
+CORPORA = {corpora!r}
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    request = json.loads(line)
+    if request.get("method") == "initialize":
+        result = {{"protocolVersion": "2024-11-05", "serverInfo": {{"name": "stub"}}}}
+    elif request.get("params", {{}}).get("name") == "memory_status":
+        status = json.dumps({{"agent": AGENT, "corpora": CORPORA}})
+        result = {{"content": [{{"type": "text", "text": status}}]}}
+    else:
+        result = {{"content": [{{"type": "text", "text": "1 trafienie"}}]}}
+    sys.stdout.write(
+        json.dumps({{"jsonrpc": "2.0", "id": request.get("id"), "result": result}}) + "\\n"
+    )
+    sys.stdout.flush()
+"""
+
+HANGING_STUB = "import time\ntime.sleep(120)\n"
+
+MALFORMED_STUB = "import sys\nsys.stdout.write('nie-json\\n')\n"
+
+
+class BrainMemorySemanticLayerTests(unittest.TestCase):
+    """Registration, transport, readiness, corpus and query as five verdicts.
+
+    Registration and transport only ever said whether a client is configured and
+    whether the host answers. Server readiness, canonical identity and query
+    health had no verdict at all, so "registered but the index is empty" and
+    "host unreachable" read the same. Each fixture below stands the endpoint up
+    as a stub `ssh_memory_server.py` inside a throwaway home; nothing here reads
+    the operator's config, the real vault, or the network.
+    """
+
+    SERVER_NAME = "ssh_memory_server.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        for tool in ("jq", "bash"):
+            if shutil.which(tool) is None:
+                raise unittest.SkipTest(f"doctor.sh needs {tool}")
+        if not LOCAL_PYTHON.exists():
+            raise unittest.SkipTest(
+                "the local_stdio profile pins /usr/local/bin/python3 as its command"
+            )
+
+    def run_doctor(
+        self, stub: str | None, *, mcp_configured: bool = True
+    ) -> tuple[subprocess.CompletedProcess[str], float, Path]:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            server = home / self.SERVER_NAME
+            server.write_text(stub if stub is not None else "", encoding="utf-8")
+            config_dir = home / ".config" / "plumbrule"
+            config_dir.mkdir(parents=True)
+            config = {
+                "installed_agents": [],
+                "mcp_configured": mcp_configured,
+                "brain_memory": {
+                    "schema_version": 1,
+                    "vault_root": str((FIXTURES / "setup-vault").resolve()),
+                    "profile": "local_stdio",
+                    "local_stdio": {
+                        "command": str(LOCAL_PYTHON),
+                        "args": [str(server)],
+                        "env": {
+                            "OPENCLAW_MCP_REMOTE_OPENCLAW": "/usr/local/bin/openclaw",
+                            "OPENCLAW_MCP_DEFAULT_AGENT": "main",
+                            "OPENCLAW_MCP_CANONICAL_AGENT": "main",
+                            "OPENCLAW_MCP_ARTIFACT_CORPORA": "impl-guides,audits",
+                            "OPENCLAW_MCP_TIMEOUT_SEC": "150",
+                        },
+                        "timeout": 150,
+                    },
+                },
+            }
+            (config_dir / "config.json").write_text(
+                json.dumps(config), encoding="utf-8"
+            )
+            ssh_log = home / "ssh-called"
+            ssh = home / "ssh"
+            ssh.write_text(f"#!/bin/sh\ntouch '{ssh_log}'\nexit 1\n", encoding="utf-8")
+            ssh.chmod(0o700)
+            env = dict(os.environ)
+            env["PATH"] = f"{home}:{env.get('PATH', '')}"
+            started = time.monotonic()
+            result = subprocess.run(
+                ["bash", str(DOCTOR), "--target-home", str(home)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+            return result, time.monotonic() - started, ssh_log
+
+    @staticmethod
+    def verdicts(output: str, label: str) -> list[str]:
+        return [line for line in output.splitlines() if f"MCP {label}:" in line]
+
+    def assert_one_verdict(self, output: str, label: str, prefix: str) -> str:
+        lines = self.verdicts(output, label)
+        self.assertEqual(len(lines), 1, f"{label}: {output}")
+        self.assertTrue(lines[0].startswith(prefix), lines[0])
+        return lines[0]
+
+    def test_a_healthy_server_prints_one_verdict_line_per_layer(self) -> None:
+        result, _, ssh_log = self.run_doctor(
+            HEALTHY_STUB.format(agent="main", corpora="impl-guides,audits")
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for label in ("rejestracja", "transport", "gotowość", "korpus", "zapytanie"):
+            with self.subTest(layer=label):
+                self.assertEqual(len(self.verdicts(result.stdout, label)), 1)
+        for label in ("gotowość", "korpus", "zapytanie"):
+            with self.subTest(layer=label):
+                self.assert_one_verdict(result.stdout, label, "OK")
+        self.assertFalse(ssh_log.exists(), "local_stdio must never invoke SSH")
+
+    def test_a_hanging_server_is_bounded_and_warns_instead_of_hanging(self) -> None:
+        result, elapsed, _ = self.run_doctor(HANGING_STUB)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The client's own call timeout is 150 s. A diagnostic that could wait
+        # that long per layer is what this bound exists to prevent, so the whole
+        # three-layer run must finish far inside a single client timeout.
+        self.assertLess(elapsed, 60.0, result.stdout)
+        for label in ("gotowość", "korpus", "zapytanie"):
+            with self.subTest(layer=label):
+                line = self.assert_one_verdict(result.stdout, label, "WARN")
+                self.assertIn("brak odpowiedzi w ciągu", line)
+
+    def test_a_corpus_mismatch_warns_while_readiness_and_query_still_pass(
+        self,
+    ) -> None:
+        result, _, _ = self.run_doctor(
+            HEALTHY_STUB.format(agent="executor", corpora="notes")
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_one_verdict(result.stdout, "gotowość", "OK")
+        self.assert_one_verdict(result.stdout, "zapytanie", "OK")
+        line = self.assert_one_verdict(result.stdout, "korpus", "WARN")
+        self.assertIn("agent main", line)
+        self.assertIn("korpus impl-guides", line)
+
+    def test_malformed_output_is_a_parse_warning_not_a_readiness_pass(self) -> None:
+        result, _, _ = self.run_doctor(MALFORMED_STUB)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for label in ("gotowość", "korpus", "zapytanie"):
+            with self.subTest(layer=label):
+                line = self.assert_one_verdict(result.stdout, label, "WARN")
+                self.assertIn("błąd parsowania", line)
+
+    def test_every_semantic_layer_failing_still_exits_zero(self) -> None:
+        result, _, _ = self.run_doctor(HANGING_STUB)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("lokalna konfiguracja jest spójna", result.stdout)
+
+    def test_an_unconfigured_mcp_skips_each_layer_explicitly(self) -> None:
+        result, _, _ = self.run_doctor(None, mcp_configured=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for label in ("gotowość", "korpus", "zapytanie"):
+            with self.subTest(layer=label):
+                line = self.assert_one_verdict(result.stdout, label, "WARN")
+                self.assertIn("brak zadeklarowanej konfiguracji MCP", line)
+
+    def test_the_bound_is_not_gnu_timeout(self) -> None:
+        # macOS ships neither `timeout` nor `gtimeout`, so a bound spelled with
+        # either is a bound that silently does not run here.
+        for script in (DOCTOR, DOCTOR.parent / "lib.sh"):
+            with self.subTest(script=script.name):
+                text = script.read_text(encoding="utf-8")
+                code = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.lstrip().startswith("#")
+                )
+                self.assertIsNone(re.search(r"(?<![\w.-])g?timeout\b", code), script)
+
+    def test_the_client_call_timeout_constants_are_untouched(self) -> None:
+        profile = PROFILE.read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_TIMEOUT = 150", profile)
+        self.assertIn('"OPENCLAW_MCP_TIMEOUT_SEC": "150"', profile)

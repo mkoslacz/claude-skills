@@ -120,3 +120,55 @@ merge_session_handler() {
         map(select((.hooks | length) > 0))) + $own[0].hooks.SessionStart))
   ' "$1"
 }
+
+# --- bounded diagnostic probes -----------------------------------------------
+# A diagnostic gets its own short bound. It never inherits the client's call
+# timeout (OPENCLAW_MCP_TIMEOUT_SEC=150): a doctor that may wait that long per
+# layer is indistinguishable from a hang for the operator reading it. GNU
+# `timeout` does not ship on macOS and `gtimeout` is not guaranteed either, so
+# the bound is enforced here, in bash, against a background child.
+BRAIN_MEMORY_PROBE_TIMEOUT_SEC=5
+
+# Runs a command with stdin from a file and stdout captured, under a
+# whole-second bound. $1 bound, $2 stdout file, $3 stdin file, rest the command.
+# Returns the child's own status, or 124 when the bound expired.
+run_bounded() {
+  local bound="$1" outfile="$2" infile="$3"
+  shift 3
+  local pid waited=0
+  "$@" <"$infile" >"$outfile" 2>/dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$bound" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      sleep 1
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+# One bounded stdio probe against the configured MCP endpoint, whatever its
+# profile: the rendered endpoint is the single source of the command, its
+# arguments and its environment, so no diagnostic layer derives a transport of
+# its own. $1 config, $2 bound, $3 request file, $4 stdout file.
+# 125 means the profile could not be rendered at all.
+mcp_probe_run() {
+  local config="$1" bound="$2" infile="$3" outfile="$4"
+  local rendered command line
+  rendered="$(profile_render "$config" claude 2>/dev/null)" || return 125
+  command="$(printf '%s' "$rendered" | jq -r '.command')"
+  local argv=() envv=()
+  while IFS= read -r line; do
+    [ -n "$line" ] && argv+=("$line")
+  done < <(printf '%s' "$rendered" | jq -r '.args[]?')
+  while IFS= read -r line; do
+    [ -n "$line" ] && envv+=("$line")
+  done < <(printf '%s' "$rendered" | jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"')
+  run_bounded "$bound" "$outfile" "$infile" \
+    env ${envv[@]+"${envv[@]}"} "$command" ${argv[@]+"${argv[@]}"}
+}

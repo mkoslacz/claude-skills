@@ -449,40 +449,68 @@ check_session_quality() {
 check_codex_mcp() {
   if [ "$PROFILE_CONFIG" = true ] && codex_mcp_config_is_expected "$CONFIG" "$TARGET_HOME/.codex/config.toml"; then
     pass "MCP Codexa: konfiguracja"
-  else
-    fail "MCP Codexa: brak albo inna konfiguracja $MCP_NAME"
+    return 0
   fi
+  fail "MCP Codexa: brak albo inna konfiguracja $MCP_NAME"
+  return 1
 }
 
 check_claude_mcp() {
   local file="$TARGET_HOME/.claude.json"
   if [ ! -f "$file" ]; then
     fail "MCP Claude'a: brak $file"
-    return
+    return 1
   fi
   if [ "$PROFILE_CONFIG" = true ] && claude_mcp_config_is_expected "$CONFIG" "$file"; then
     pass "MCP Claude'a: konfiguracja"
-  else
-    fail "MCP Claude'a: brak albo inna konfiguracja $MCP_NAME"
+    return 0
   fi
+  fail "MCP Claude'a: brak albo inna konfiguracja $MCP_NAME"
+  return 1
 }
 
-case "$MCP_CONFIGURED" in
-  true)
-    has_agent codex && check_codex_mcp
-    has_agent claude && check_claude_mcp
-    ;;
-  false) warn "MCP: celowo pominięty podczas bootstrapu (--skip-mcp)" ;;
-  *) warn "MCP: konfiguracja nieznana (stary config — uruchom setup ponownie)" ;;
-esac
+# Registration is the first of the five layers and owns one verdict line of its
+# own. The per-client lines above are its detail: on a host with no client
+# installed they print nothing at all, and the layer would otherwise have no
+# verdict an operator could read.
+check_registration() {
+  local registered=true clients=false
+  case "$MCP_CONFIGURED" in
+    true) ;;
+    false)
+      warn "MCP rejestracja: celowo pominięta podczas bootstrapu (--skip-mcp)"
+      return
+      ;;
+    *)
+      warn "MCP rejestracja: konfiguracja nieznana (stary config — uruchom setup ponownie)"
+      return
+      ;;
+  esac
+  if has_agent codex; then
+    clients=true
+    check_codex_mcp || registered=false
+  fi
+  if has_agent claude; then
+    clients=true
+    check_claude_mcp || registered=false
+  fi
+  if [ "$clients" != true ]; then
+    warn "MCP rejestracja: konfiguracja zadeklarowana, ale żaden klient nie jest zainstalowany"
+  elif [ "$registered" = true ]; then
+    pass "MCP rejestracja: klienci mają konfigurację $MCP_NAME"
+  else
+    warn "MCP rejestracja: co najmniej jeden klient nie ma konfiguracji $MCP_NAME"
+  fi
+}
+check_registration
 
 check_network() {
   if [ "$MCP_CONFIGURED" != true ]; then
-    warn "MCP: network-unverified (brak zadeklarowanej konfiguracji MCP)"
+    warn "MCP transport: network-unverified (brak zadeklarowanej konfiguracji MCP)"
     return
   fi
   if [ "$PROFILE_CONFIG" = true ] && [ "$(jq -r '.brain_memory.profile' "$CONFIG")" = local_stdio ]; then
-    warn "MCP: local stdio (sieć/SSH nie są używane)"
+    warn "MCP transport: local stdio (sieć/SSH nie są używane)"
     return
   fi
   local host="$MCP_HOST" user="$MCP_USER"
@@ -496,15 +524,152 @@ check_network() {
   fi
   if [ "$CHECK_NETWORK" = true ]; then
     if ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$user@$host" true >/dev/null 2>&1; then
-      pass "MCP: Tailscale/SSH do OpenClaw"
+      pass "MCP transport: Tailscale/SSH do OpenClaw"
     else
-      warn "MCP: network-unverified (DNS, Tailscale, SSH lub bot nie odpowiada)"
+      warn "MCP transport: network-unverified (DNS, Tailscale, SSH lub bot nie odpowiada)"
     fi
   else
-    warn "MCP: network-unverified (uruchom z --network po weryfikacji VPN/Tailscale i klucza hosta)"
+    warn "MCP transport: network-unverified (uruchom z --network po weryfikacji VPN/Tailscale i klucza hosta)"
   fi
 }
 check_network
+
+# --- semantic layers ---------------------------------------------------------
+# Registration answers whether a client is configured and transport whether the
+# host is reachable. Neither says whether the server answers, whether it indexes
+# the corpus this machine declares, or whether a query returns — so "registered
+# but the index is empty" was indistinguishable from "host unreachable". Each
+# layer below prints its own verdict, and a failure in one never suppresses the
+# lines after it.
+#
+# Every layer warns and never fails: local lexical retrieval is the default, so
+# an unavailable or slow semantic server must never block session startup.
+INIT_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"brain-memory-doctor","version":"1"}}}'
+STATUS_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_status","arguments":{}}}'
+QUERY_REQUEST='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_memory","arguments":{"query":"brain-memory doctor health check","limit":1}}}'
+PROBE_OBJECT=""
+
+# The identity this machine declares, read from its own configuration. The
+# remote profile carries the agent inside its command line and declares no
+# corpora, so its corpus check is the agent alone.
+declared_agent() {
+  jq -r 'if .brain_memory.profile == "local_stdio"
+         then (.brain_memory.local_stdio.env.OPENCLAW_MCP_CANONICAL_AGENT // "")
+         else ((.brain_memory.remote_ssh.command // "")
+               | [scan("OPENCLAW_MCP_DEFAULT_AGENT=([^ ]+)")]
+               | if length > 0 then .[0][0] else "" end) end' "$CONFIG" 2>/dev/null || printf ''
+}
+
+declared_corpora() {
+  jq -r '.brain_memory.local_stdio.env.OPENCLAW_MCP_ARTIFACT_CORPORA // ""' "$CONFIG" 2>/dev/null || printf ''
+}
+
+# $1 response file, $2 request id. Prints the first object carrying that id.
+# 1 = no such response, 2 = the server's output is not parseable JSON.
+probe_object() {
+  local out
+  out="$(jq -c --argjson id "$2" 'select(.id == $id)' "$1" 2>/dev/null)" || return 2
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out" | head -n 1
+}
+
+# Runs one bounded layer probe and classifies everything that is not a
+# server-level result. $1 label, $2 dir, $3 name, $4 id, rest: request lines
+# appended after initialize. On 0, PROBE_OBJECT holds the server's response.
+probe_layer() {
+  local label="$1" dir="$2" name="$3" id="$4"
+  shift 4
+  local infile="$dir/$name.in" outfile="$dir/$name.out" rc=0 status=0
+  {
+    printf '%s\n' "$INIT_REQUEST"
+    [ "$#" -eq 0 ] || printf '%s\n' "$@"
+  } >"$infile"
+  mcp_probe_run "$CONFIG" "$BRAIN_MEMORY_PROBE_TIMEOUT_SEC" "$infile" "$outfile" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    warn "$label: brak odpowiedzi w ciągu ${BRAIN_MEMORY_PROBE_TIMEOUT_SEC}s (limit diagnostyki, nie limit klienta)"
+    return 1
+  fi
+  if [ "$rc" -eq 125 ]; then
+    warn "$label: nie można wyrenderować endpointu profilu"
+    return 1
+  fi
+  PROBE_OBJECT="$(probe_object "$outfile" "$id")" || status=$?
+  if [ "$status" -eq 2 ]; then
+    warn "$label: odpowiedź serwera nie jest poprawnym JSON-em (błąd parsowania)"
+    return 1
+  fi
+  if [ "$status" -ne 0 ]; then
+    warn "$label: serwer nie odpowiedział (transport zakończył się kodem $rc)"
+    return 1
+  fi
+  if ! printf '%s' "$PROBE_OBJECT" | jq -e 'has("result")' >/dev/null 2>&1; then
+    warn "$label: serwer odpowiedział błędem zamiast wyniku"
+    return 1
+  fi
+  return 0
+}
+
+check_mcp_readiness() {
+  if probe_layer "MCP gotowość" "$1" readiness 1; then
+    pass "MCP gotowość: serwer odpowiedział na initialize"
+  fi
+}
+
+check_mcp_corpus() {
+  local agent corpora item missing="" old_ifs
+  agent="$(declared_agent)"
+  corpora="$(declared_corpora)"
+  # The layer has already printed its own verdict; 0 keeps the two lines after
+  # it reachable instead of ending the run on this one's failure.
+  probe_layer "MCP korpus" "$1" corpus 2 "$STATUS_REQUEST" || return 0
+  # A containment check over the server's own answer, not a parse of a response
+  # shape this repository does not own: the declared agent and every declared
+  # corpus must appear in what the server reports about itself.
+  if [ -n "$agent" ] && ! printf '%s' "$PROBE_OBJECT" | grep -Fq "$agent"; then
+    missing="agent $agent"
+  fi
+  old_ifs="$IFS"
+  IFS=,
+  for item in $corpora; do
+    [ -n "$item" ] || continue
+    printf '%s' "$PROBE_OBJECT" | grep -Fq "$item" || missing="$missing korpus $item"
+  done
+  IFS="$old_ifs"
+  if [ -n "$missing" ]; then
+    warn "MCP korpus: serwer nie zgłasza zadeklarowanej tożsamości ($missing)"
+  else
+    pass "MCP korpus: serwer zgłasza agenta ${agent:-nieokreślonego} i korpusy ${corpora:-brak}"
+  fi
+}
+
+check_mcp_query() {
+  if probe_layer "MCP zapytanie" "$1" query 3 "$QUERY_REQUEST"; then
+    pass "MCP zapytanie: próbne wyszukanie wróciło"
+  fi
+}
+
+check_semantic_layers() {
+  local reason="" dir
+  if [ "$MCP_CONFIGURED" != true ]; then
+    reason="brak zadeklarowanej konfiguracji MCP"
+  elif [ "$PROFILE_CONFIG" != true ]; then
+    reason="konfiguracja legacy nie wybiera profilu"
+  elif [ "$(jq -r '.brain_memory.profile' "$CONFIG")" != local_stdio ] && [ "$CHECK_NETWORK" != true ]; then
+    reason="profil zdalny wymaga --network"
+  fi
+  if [ -n "$reason" ]; then
+    warn "MCP gotowość: pominięta ($reason)"
+    warn "MCP korpus: pominięty ($reason)"
+    warn "MCP zapytanie: pominięte ($reason)"
+    return
+  fi
+  dir="$(mktemp -d)"
+  check_mcp_readiness "$dir"
+  check_mcp_corpus "$dir"
+  check_mcp_query "$dir"
+  rm -rf "$dir"
+}
+check_semantic_layers
 
 if [ "$ok" = true ]; then
   pass "lokalna konfiguracja jest spójna"
