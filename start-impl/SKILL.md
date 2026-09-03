@@ -313,8 +313,6 @@ Status: ✅ implemented/tests pass; 🔄 in progress; ⏳ waiting; ❌ failed; �
 Run the **full tier**: unit/integration/e2e, lint, and configured coverage/mutation on changed files.
 Compare counts, fix regressions, and record branch coverage and mutation score. Python remains a
 current whole-tree measurement, and report-staged readers remain per report.
-When the `*/SKILL.md` set changed, run `./install.sh` and record tracked versus each
-agent's installed count in `Installation`.
 
 ### Update CLAUDE.md (mandatory)
 
@@ -361,7 +359,6 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Attempted card subset:** `{every exact guide path#IMPL-ID attempted in Card results}`
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
-- **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}
 - **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
