@@ -867,6 +867,80 @@ V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
 }
 
 
+# The v4-contracts receipt stopped being live when the flow-speed recovery rounds
+# grew the shared mandatory references. The drift was first opened by 7060814
+# "resolve staged gate commands from toolkit root" (+11 B on each of three
+# mandatory-path files) and then widened by every recovery chapter that followed,
+# including delivery's maximum changing hands from impl-verify to start-impl. The
+# v4-contracts numbers are retained above and pinned below; this round records its
+# own successor rather than rewriting them.
+FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS = dict.fromkeys(
+    B0_CONTEXT_REMEASUREMENT_KEYS,
+    "flow_speed_remeasurement",
+)
+
+FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL = "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root)"
+
+FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
+    "review": {
+        "previous_ceiling_bytes": 115_000,
+        "previous_measured_max_bytes": 115_828,
+        "current_measured_max_bytes": 140_208,
+        "delta_bytes": 24_380,
+        "trim_action": "none",
+        "component_deltas": {
+            "redo-code-review/SKILL.md": 19,
+            "references/memory-schema.md": 1_247,
+            "references/review-lifecycle.md": 8_850,
+            "references/runtime-execution.md": 14_264,
+        },
+    },
+    "delivery": {
+        "previous_ceiling_bytes": 128_000,
+        "previous_measured_max_bytes": 127_591,
+        "current_measured_max_bytes": 157_975,
+        "delta_bytes": 30_384,
+        "trim_action": "none",
+        "previous_measured_max_skill": "impl-verify",
+        "current_measured_max_skill": "start-impl",
+        "component_deltas": {
+            "impl-verify/SKILL.md": 28,
+            "references/memory-schema.md": 1_247,
+            "references/review-lifecycle.md": 8_850,
+            "references/runtime-execution.md": 14_264,
+            "the delivery maximum changing hands from impl-verify to start-impl": 5_995,
+        },
+    },
+    "experience": {
+        "previous_ceiling_bytes": 130_000,
+        "previous_measured_max_bytes": 124_856,
+        "current_measured_max_bytes": 133_706,
+        "delta_bytes": 8_850,
+        "trim_action": "none",
+        "component_deltas": {"references/review-lifecycle.md": 8_850},
+    },
+    "design": {
+        "previous_ceiling_bytes": 57_000,
+        "previous_measured_max_bytes": 51_416,
+        "current_measured_max_bytes": 51_416,
+        "delta_bytes": 0,
+        "trim_action": "none",
+        "component_deltas": {},
+    },
+    "memory": {
+        "previous_ceiling_bytes": 85_000,
+        "previous_measured_max_bytes": 76_195,
+        "current_measured_max_bytes": 86_292,
+        "delta_bytes": 10_097,
+        "trim_action": "none",
+        "component_deltas": {
+            "references/memory-schema.md": 1_247,
+            "references/review-lifecycle.md": 8_850,
+        },
+    },
+}
+
+
 def canonical_piece1_context_rationale(family: str, record: dict[str, Any]) -> str:
     """Render the current admission-and-effort receipt from its measured facts."""
     previous = record["previous_measured_max_bytes"]
@@ -918,6 +992,14 @@ def canonical_v4_contracts_context_rationale(
     return canonical_piece1_context_rationale(family, record).replace(
         PIECE1_CONTEXT_REMEASUREMENT_LABEL,
         V4_CONTRACTS_CONTEXT_REMEASUREMENT_LABEL,
+        1,
+    )
+
+
+def canonical_flow_speed_context_rationale(family: str, record: dict[str, Any]) -> str:
+    return canonical_piece1_context_rationale(family, record).replace(
+        PIECE1_CONTEXT_REMEASUREMENT_LABEL,
+        FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL,
         1,
     )
 
@@ -1378,7 +1460,16 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
         context_remeasurement_defects(
             budget,
             keys=V4_CONTRACTS_CONTEXT_REMEASUREMENT_KEYS,
-            require_live_maximum=True,
+            require_live_maximum=False,
+            successor_keys=FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS,
+        )
+    )
+    defects.extend(
+        retained_context_remeasurement_history_defects(
+            budget,
+            keys=V4_CONTRACTS_CONTEXT_REMEASUREMENT_KEYS,
+            expected_history=V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY,
+            label="v4-contracts",
         )
     )
     for family in V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY:
@@ -1399,6 +1490,32 @@ def green_control_context_remeasurement_defects(budget: dict[str, Any]) -> list[
         elif rationale != canonical_v4_contracts_context_rationale(family, record):
             defects.append(
                 f"{family}: v4-contracts rationale is not its canonical receipt"
+            )
+    defects.extend(
+        context_remeasurement_defects(
+            budget,
+            keys=FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS,
+            require_live_maximum=True,
+        )
+    )
+    for family in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY:
+        record = (
+            budget.get("families", {})
+            .get(family, {})
+            .get(FLOW_SPEED_CONTEXT_REMEASUREMENT_KEYS[family])
+        )
+        rationale = (
+            budget.get("families", {})
+            .get(family, {})
+            .get("flow_speed_remeasurement_rationale")
+        )
+        if not isinstance(rationale, str):
+            defects.append(f"{family}: missing flow-speed rationale")
+        elif not isinstance(record, dict):
+            defects.append(f"{family}: missing flow-speed receipt")
+        elif rationale != canonical_flow_speed_context_rationale(family, record):
+            defects.append(
+                f"{family}: flow-speed rationale is not its canonical receipt"
             )
     return defects
 
@@ -2749,6 +2866,48 @@ class ContextCostTests(unittest.TestCase):
             )
         )
 
+    def test_the_flow_speed_label_names_the_round_that_opened_the_drift(self) -> None:
+        """A successor label must say which round moved the floors, not just which plan.
+
+        The drift these receipts close was opened by 7060814 "resolve staged gate
+        commands from toolkit root"; a label carrying only this guide's own title
+        would leave the cause unnamed in every rendered rationale.
+        """
+        self.assertIn("7060814", FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL)
+        self.assertIn(
+            "resolve staged gate commands from toolkit root",
+            FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL,
+        )
+        for family, record in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY.items():
+            with self.subTest(family=family):
+                self.assertTrue(
+                    canonical_flow_speed_context_rationale(family, record).startswith(
+                        FLOW_SPEED_CONTEXT_REMEASUREMENT_LABEL
+                    )
+                )
+
+    def test_the_flow_speed_receipt_continues_the_v4_contracts_receipt(self) -> None:
+        """Each new record carries the retained receipt forward instead of rewriting it."""
+        for family, record in FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY.items():
+            with self.subTest(family=family):
+                retained = V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY[family]
+                self.assertEqual(
+                    record["previous_measured_max_bytes"],
+                    retained["current_measured_max_bytes"],
+                )
+                self.assertEqual(
+                    record["previous_ceiling_bytes"],
+                    retained["previous_ceiling_bytes"],
+                )
+                self.assertEqual(
+                    record["current_measured_max_bytes"]
+                    - record["previous_measured_max_bytes"],
+                    record["delta_bytes"],
+                )
+                self.assertEqual(
+                    sum(record["component_deltas"].values()), record["delta_bytes"]
+                )
+
     def test_delivery_remeasurement_delta_matches_structured_component_arithmetic(
         self,
     ) -> None:
@@ -2790,7 +2949,7 @@ class ContextCostTests(unittest.TestCase):
         # pinning this to an older receipt would rewrite dated measurement history.
         self.assertEqual(
             delivery["measured_max_bytes"],
-            V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
+            FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY["delivery"][
                 "current_measured_max_bytes"
             ],
         )
@@ -2908,9 +3067,9 @@ class ContextCostTests(unittest.TestCase):
             delivery["component_deltas"],
             {"references/runtime-execution.md": 1416, "impl-verify/SKILL.md": -87},
         )
-        current = self.budget["families"]["delivery"]["v4_contracts_remeasurement"]
+        current = self.budget["families"]["delivery"]["flow_speed_remeasurement"]
         self.assertEqual(
-            current["current_measured_max_bytes"], invocation_bytes("impl-verify")
+            current["current_measured_max_bytes"], invocation_bytes("start-impl")
         )
 
     def test_green_control_receipts_are_mutation_sensitive(self) -> None:
