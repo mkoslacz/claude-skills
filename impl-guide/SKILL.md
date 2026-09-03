@@ -277,10 +277,10 @@ Summarize these in the output (format below) so implementing agents know what ar
 2. File name: `{scope-stem}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the run's
    identity: every run writes a **new** file, never editing a committed one. Cap
    **229 bytes** = `NAME_MAX` 255 minus the 26-byte `.tmp.<pid>.<hash>` editor sibling; this
-   suffix costs 25. Less room left: refuse to mint. Two same-minute runs collide and fail
-   closed on the immutability guard; write the second in the next minute, never a counter.
+   suffix costs 25. Less room: refuse to mint. Two same-minute runs collide and fail
+   closed on the immutability guard; write the second in the next minute, not a counter.
 3. `## Handoff` `Source:` names exact predecessor paths: the report this guide plans from, plus
-   the previous attempt's path on a re-plan of the same scope. A second attempt is a new file
+   the previous attempt's exact path on a re-plan of the same scope. A second attempt is a new file
    linked to the first, never an edit of it.
 4. Before the first card, write these exact guide-level rows:
    - `**Toolkit version:** {version}`
