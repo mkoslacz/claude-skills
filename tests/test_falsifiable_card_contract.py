@@ -2091,5 +2091,89 @@ class ExecutedReadingDiscriminatesTests(unittest.TestCase):
         )
 
 
+class ReportedArtifactObligationTests(unittest.TestCase):
+    """IMPL-55 / IV-03 — a guide step naming a required report artifact is reportable.
+
+    `IV-03` measured the whole failure mode: a card's `What to do` step ordered an
+    enumeration table into the implementation report, the report carried neither the
+    table nor a deviation for it, and the card was still recorded `implemented` with
+    every DoD met. The only thing that noticed was a verifier who happened to re-read
+    the guide's prose, which is not a mechanism.
+
+    This is the module's cross-reference resolution shape (see the docstring): the
+    obligation is extracted from `start-impl/SKILL.md`'s own implementation-report
+    template, and every report section it names is resolved against that template's
+    real headings, so deleting the sentence and renaming the section each redden.
+    """
+
+    OBLIGATION = re.compile(
+        r"(?i)\bguide `What to do` step naming an artifact this report must carry "
+        r"is reportable\b"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = template_block("start-impl", "implementation-report")
+        cls.headings = block_headings(cls.report)
+        cls.sentences = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+", normalized(cls.report))
+            if sentence
+        ]
+
+    def obligation(self) -> str:
+        carrying = [
+            sentence for sentence in self.sentences if self.OBLIGATION.search(sentence)
+        ]
+        self.assertEqual(
+            len(carrying),
+            1,
+            "the implementation-report template must state the reported-artifact "
+            f"obligation exactly once, found {carrying!r}",
+        )
+        return carrying[0]
+
+    def test_the_template_carries_the_obligation(self) -> None:
+        self.assertTrue(self.obligation())
+
+    def test_the_obligation_names_both_discharges(self) -> None:
+        sentence = self.obligation()
+        self.assertRegex(
+            sentence,
+            r"(?i)either that artifact is in the report, or one `[^`]+` entry names "
+            r"the card and the step",
+            "the obligation must name presence and a recorded deviation as its two "
+            "discharges, and say what that deviation entry has to name",
+        )
+
+    def test_the_section_the_obligation_names_resolves_in_the_template(self) -> None:
+        referenced = set(BACKTICKED_HEADING.findall(self.obligation()))
+        self.assertTrue(
+            referenced,
+            "the obligation names no report section, so its omission has no "
+            "documented destination",
+        )
+        self.assertFalse(
+            referenced - self.headings,
+            f"the obligation points at {sorted(referenced - self.headings)}, which "
+            "the implementation-report template does not document",
+        )
+
+    def test_an_unreported_artifact_blocks_the_implemented_outcome(self) -> None:
+        following = self.sentences[self.sentences.index(self.obligation()) + 1 :]
+        self.assertTrue(
+            any(
+                re.search(
+                    r"(?i)neither present nor deviated may not be recorded "
+                    r"`implemented`",
+                    sentence,
+                )
+                for sentence in following
+            ),
+            "nothing stops such a card being recorded `implemented`, which is the "
+            "exact state IV-03 measured",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

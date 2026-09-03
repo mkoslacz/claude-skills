@@ -12147,5 +12147,352 @@ class CostVectorReadingTests(unittest.TestCase):
         self.assertEqual(completed.stdout.strip(), cost_vector_reading())
 
 
+# --- IV-03: a guide step naming a required report artifact is reportable --------------
+#
+# `IV-03` measured the failure whole: `IMPL-1`'s step 1 ordered an enumeration of every
+# event class into the implementation report, the report carried no such enumeration and
+# no `## Deviations from plan` entry for it, and the card was recorded `implemented` with
+# "every DoD met". Nothing related the guide's step to either the report's content or its
+# deviations, so the omission was found only because a verifier re-read the guide's prose.
+#
+# `start-impl/SKILL.md`'s implementation-report template now carries the obligation, and
+# `tests/test_falsifiable_card_contract.py` resolves the section it names. This is the
+# cross-artifact half: for every card a report attempts, the guide card's `#### What to
+# do` is read, and a step that names an artifact the *implementation report* must carry
+# obliges the report to hold that artifact or to name it in `## Deviations from plan`.
+#
+# Boundary, exactly as `pre_admission_coordinate_report_corpus` scopes the pre-admission
+# fields: the rule applies to reports whose adding commit is this round's own base or
+# later. A committed report written before the obligation existed is not retroactively
+# invalidated, while a report staged in this or any later round is post-rule the moment
+# it is staged (`tracked_report_corpus`'s HEAD/index union is the inventory authority).
+REPORTED_ARTIFACT_RULE_COMMIT = "b75bee0"  # this round's own base — the guide's commit
+
+# Measured at that base over `tracked_report_corpus(REPORTED_ARTIFACT_RULE_COMMIT,
+# role=IMPLEMENTATION_REPORT_ROLE)`. A floor rather than an equality, for the reason the
+# sibling pre-rule floors record: the pre-rule set is frozen, so what the floor still
+# catches is a parser that quietly stops matching.
+PRE_RULE_REPORTED_ARTIFACT_REPORT_FLOOR = 112
+PRE_RULE_REPORTED_ARTIFACT_VIOLATION_FLOOR = 3
+
+# `#### What to do` is the guide-card heading `impl-guide` documents; the card block runs
+# from its own `### IMPL-nn` heading to the next one.
+GUIDE_CARD_HEADING = re.compile(r"^### (?P<card>IMPL-[0-9A-Za-z]+)\b")
+GUIDE_SUBHEADING = re.compile(r"^#### +(?P<heading>\S.*?)\s*$")
+NUMBERED_STEP = re.compile(r"^(?P<number>\d+)\. +(?P<body>\S.*)$")
+
+# The destination that raises the obligation is the implementation report itself. A step
+# naming a code path ("put that table in `tools/x.py`") cannot match, which is the card's
+# own first edge case.
+REQUIRED_REPORT_ARTIFACT = re.compile(
+    r"(?i)\b(?P<artifact>[a-z][a-z-]{2,})\s+(?:in|into)\s+the\s+implementation report\b"
+)
+# Words that reach the capture group as grammar rather than as the artifact being
+# ordered ("record it in the implementation report", "pick one and say in the
+# implementation report"). A pronoun, a determiner or a bare verb names nothing a reader
+# could look for, so such a step raises no obligation instead of an unfalsifiable one.
+# Measured over the 112 pre-boundary implementation reports at `b75bee0`: without this
+# set the sweep reads 5 offending reports, 2 of them on bare verbs; with it, the 3 that
+# remain are real omissions of the exact IV-03 shape ("note the observation in the
+# implementation report", "record the residual …", "say why …"), all in immutable
+# pre-boundary reports this rule deliberately does not reach.
+NON_ARTIFACT_WORDS = frozenset(
+    {
+        "and",
+        "are",
+        "but",
+        "each",
+        "every",
+        "her",
+        "his",
+        "include",
+        "its",
+        "keep",
+        "leave",
+        "name",
+        "note",
+        "put",
+        "record",
+        "report",
+        "say",
+        "show",
+        "state",
+        "write",
+        "not",
+        "one",
+        "only",
+        "recorded",
+        "reported",
+        "said",
+        "that",
+        "them",
+        "these",
+        "they",
+        "this",
+        "those",
+        "was",
+        "were",
+        "which",
+        "who",
+    }
+)
+
+DEVIATIONS_HEADING = "## Deviations from plan"
+
+
+def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
+    """`(step number, step text)` for one guide card's `#### What to do` steps.
+
+    An unnumbered section is one step, so a card that states its instruction as a
+    paragraph is not silently exempt from the rule.
+    """
+    lines = reader_visible_markdown(guide_text).visible
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if (match := GUIDE_CARD_HEADING.match(line)) and match.group("card") == card
+    ]
+    if len(starts) != 1:
+        return []
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if GUIDE_CARD_HEADING.match(lines[index]) or lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    card_lines = lines[start:end]
+    heads = [
+        index
+        for index, line in enumerate(card_lines)
+        if (match := GUIDE_SUBHEADING.match(line))
+        and match.group("heading").lower() == "what to do"
+    ]
+    if len(heads) != 1:
+        return []
+    head = heads[0]
+    stop = next(
+        (
+            index
+            for index in range(head + 1, len(card_lines))
+            if GUIDE_SUBHEADING.match(card_lines[index])
+        ),
+        len(card_lines),
+    )
+    body = card_lines[head + 1 : stop]
+    steps: list[tuple[int, list[str]]] = []
+    for line in body:
+        if match := NUMBERED_STEP.match(line):
+            steps.append((int(match.group("number")), [match.group("body")]))
+        elif steps and line.strip():
+            steps[-1][1].append(line.strip())
+    if steps:
+        return [(number, " ".join(parts)) for number, parts in steps]
+    joined = " ".join(line.strip() for line in body if line.strip())
+    return [(1, joined)] if joined else []
+
+
+def required_report_artifacts(step: str) -> list[str]:
+    """Every artifact a `What to do` step orders into the implementation report."""
+    artifacts: list[str] = []
+    for match in REQUIRED_REPORT_ARTIFACT.finditer(" ".join(step.split())):
+        artifact = match.group("artifact").lower()
+        if artifact not in NON_ARTIFACT_WORDS and artifact not in artifacts:
+            artifacts.append(artifact)
+    return artifacts
+
+
+def _report_halves(text: str) -> tuple[str, str]:
+    """The report's reader-visible text outside and inside `## Deviations from plan`."""
+    lines = reader_visible_markdown(text).visible
+    outside: list[str] = []
+    inside: list[str] = []
+    target = outside
+    for line in lines:
+        if line.strip() == DEVIATIONS_HEADING:
+            target = inside
+            continue
+        if line.startswith("## "):
+            target = outside
+        target.append(line)
+    return "\n".join(outside), "\n".join(inside)
+
+
+def reported_artifact_errors(text: str, *, guides: Mapping[str, str]) -> list[str]:
+    """One error per card/step whose required report artifact is neither carried nor
+    recorded as a deviation.
+
+    Presence, not a fixed heading, is the condition: the artifact counts wherever the
+    report names it outside `## Deviations from plan`. The two halves are disjoint on
+    purpose — a deviation entry naming the artifact would otherwise satisfy the presence
+    test it exists to substitute for.
+    """
+    outside, inside = _report_halves(text)
+    errors: list[str] = []
+    for line in reader_visible_markdown(text).visible:
+        if not CARD_RESULTS_ROW.match(line):
+            continue
+        ref = line.strip("| ").split("`")[1]
+        guide_path, _, card = ref.partition("#")
+        guide_text = guides.get(guide_path)
+        if guide_text is None:
+            continue
+        for number, step in guide_card_what_to_do(guide_text, card):
+            for artifact in required_report_artifacts(step):
+                word = re.compile(rf"(?i)\b{re.escape(artifact)}s?\b")
+                if word.search(outside):
+                    continue
+                if any(
+                    card in entry and word.search(entry)
+                    for entry in inside.splitlines()
+                ):
+                    continue
+                errors.append(
+                    f"{ref} step {number} requires `{artifact}` in the "
+                    f"implementation report, which the report neither carries nor "
+                    f"names in `{DEVIATIONS_HEADING}`"
+                )
+    return errors
+
+
+def tracked_guide_texts(*, root: Path = ROOT) -> dict[str, str]:
+    """Every tracked guide's text, keyed by its repository-relative path."""
+    records = tracked_markdown_records()
+    if records is None:
+        return {}
+    return {
+        record: (root / record).read_text(encoding="utf-8")
+        for record in records
+        if record.startswith("docs/impl-guides/") and (root / record).is_file()
+    }
+
+
+class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
+    """IV-03: a guide step ordering an artifact into the implementation report is
+    reportable — the report carries it, or `## Deviations from plan` names the card and
+    the step. See the module comment above `REPORTED_ARTIFACT_RULE_COMMIT` for the
+    subject set and the boundary."""
+
+    GUIDE = "docs/impl-guides/fixture-impl-guide-20990101-0000.md"
+
+    def guide(self, *, destination: str = "the implementation report") -> str:
+        return (
+            "# Fixture guide\n\n"
+            "### IMPL-01: enumerate the event classes\n\n"
+            "#### What to do\n\n"
+            "1. Before writing the condition, enumerate every event class and put\n"
+            f"   that table in {destination}.\n"
+            "2. Then implement the guard.\n\n"
+            "#### Scope\n\n- Files: none\n\n"
+            "### IMPL-02: something else\n\n"
+            "#### What to do\n\n1. Fix the parser.\n"
+        )
+
+    def report(self, *, deviation: str = "", extra: str = "") -> str:
+        return (
+            "# Implementation Report\n\n"
+            "## Card results\n\n"
+            f"| `{self.GUIDE}#IMPL-01` | implemented | `abc1234` |\n"
+            f"| `{self.GUIDE}#IMPL-02` | implemented | `abc1234` |\n\n"
+            f"{extra}"
+            "## Deviations from plan\n\n"
+            f"{deviation}"
+            "\n## Failed / skipped cards\n\nnone\n"
+        )
+
+    def test_an_unreported_required_artifact_is_exactly_one_named_error(self) -> None:
+        errors = reported_artifact_errors(
+            self.report(), guides={self.GUIDE: self.guide()}
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(f"{self.GUIDE}#IMPL-01", errors[0])
+        self.assertIn("step 1", errors[0])
+        self.assertIn("`table`", errors[0])
+
+    def test_a_recorded_deviation_discharges_the_obligation(self) -> None:
+        errors = reported_artifact_errors(
+            self.report(
+                deviation=(
+                    "- `IMPL-01` step 1: the enumeration table is not in this "
+                    "report; the classes were read but not transcribed.\n"
+                )
+            ),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(errors, [])
+
+    def test_a_deviation_that_names_no_card_leaves_the_obligation_open(self) -> None:
+        errors = reported_artifact_errors(
+            self.report(deviation="- the table was skipped.\n"),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_a_carried_artifact_needs_no_particular_heading(self) -> None:
+        errors = reported_artifact_errors(
+            self.report(extra="## Architectural changes\n\nThe event-class table:\n\n"),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(errors, [])
+
+    def test_a_code_path_destination_raises_no_obligation(self) -> None:
+        errors = reported_artifact_errors(
+            self.report(),
+            guides={self.GUIDE: self.guide(destination="`tools/x.py`")},
+        )
+        self.assertEqual(errors, [])
+
+    def test_a_card_with_no_such_step_yields_no_error(self) -> None:
+        guide = "### IMPL-02: something else\n\n#### What to do\n\n1. Fix the parser.\n"
+        report = (
+            "## Card results\n\n"
+            f"| `{self.GUIDE}#IMPL-02` | implemented | `abc1234` |\n\n"
+            "## Deviations from plan\n\nnone\n"
+        )
+        self.assertEqual(
+            reported_artifact_errors(report, guides={self.GUIDE: guide}), []
+        )
+
+    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self) -> None:
+        corpus = tracked_report_corpus(
+            REPORTED_ARTIFACT_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                "no Git work tree, or "
+                f"{REPORTED_ARTIFACT_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_REPORTED_ARTIFACT_REPORT_FLOOR,
+            "the pre-boundary implementation-report corpus collapsed, so this sweep "
+            "is reading a set it no longer recognises",
+        )
+        guides = tracked_guide_texts()
+        self.assertTrue(guides, "no tracked guide is readable")
+        self.assertGreaterEqual(
+            sum(
+                1
+                for _record, text in pre
+                if reported_artifact_errors(text, guides=guides)
+            ),
+            PRE_RULE_REPORTED_ARTIFACT_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the violations measured at the "
+            "boundary, so the reader has stopped matching rather than the corpus "
+            "having improved",
+        )
+        offenders = {
+            record: errors
+            for record, text in post
+            if (errors := reported_artifact_errors(text, guides=guides))
+        }
+        self.assertEqual(
+            offenders, {}, f"post-rule reports break the rule: {offenders}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
