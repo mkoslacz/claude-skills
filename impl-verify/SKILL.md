@@ -55,7 +55,7 @@ are terminal, then give this fresh verifier one unique `verifier:<identity>` for
 exact 40-character target commit; specs and overlays are target-relative:
 
 ```text
-python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] [--overlay-from-diff <exact-40-character-commit-sha>] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
 ```
 
 Uncommitted work reaches the pinned checkout only as an overlay; `--overlay-from-diff` derives

@@ -425,7 +425,7 @@ If two named independent mechanisms hold the bullet, use the separate non-runner
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] [--overlay-from-diff <exact-40-character-commit-sha>] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
