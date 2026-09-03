@@ -56,9 +56,7 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         cls.collapsed = " ".join(cls.skill.split())
 
     def test_source_reading_exposes_eighth_lens_and_heading(self) -> None:
-        self.assertIn(
-            "## The five lenses plus the committed-invocation lens", self.skill
-        )
+        self.assertIn("## The eight lenses and the holistic pass", self.skill)
         self.assertIn("6. **Committed invocation drift**", self.skill)
         names = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
         self.assertEqual(8, len(names))
@@ -199,6 +197,91 @@ class LaunchRungLensContractTests(unittest.TestCase):
             "is reserved for evidence that carries no per-agent model or effort at all",
             section,
         )
+
+
+class HolisticPassContractTests(unittest.TestCase):
+    """The holistic pass owes a stated bar, bounded reads, and a lens proposal."""
+
+    NUMBER_WORDS = {
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+        "ten": 10,
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def holistic_section(self) -> str:
+        start = self.skill.index("\n### Holistic pass\n")
+        rest = self.skill[start + 1 :]
+        ends = [pos for pos in (rest.find("\n## "), rest.find("\n### ")) if pos != -1]
+        return rest if not ends else rest[: min(ends)]
+
+    def holistic_prose(self) -> str:
+        """Collapsed section text, so a soft wrap cannot hide a required phrase."""
+        return " ".join(self.holistic_section().split())
+
+    def test_lens_heading_count_matches_the_numbered_lenses(self) -> None:
+        heading = re.search(r"^## The (\w+) lenses\b.*$", self.skill, re.MULTILINE)
+        self.assertIsNotNone(heading, "no '## The {n} lenses' heading found")
+        word = heading.group(1)
+        self.assertIn(word, self.NUMBER_WORDS, f"unreadable lens count word {word!r}")
+        numbered = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
+        self.assertEqual(
+            len(numbered),
+            self.NUMBER_WORDS[word],
+            "the lens heading count must equal the numbered lenses",
+        )
+
+    def test_holistic_pass_section_exists_and_reads_only_supplied_evidence(
+        self,
+    ) -> None:
+        self.assertIn("### Holistic pass", self.skill)
+        section = self.holistic_section()
+        prose = self.holistic_prose()
+        self.assertIn("what went wrong that no lens was looking for", prose)
+        self.assertIn("only the supplied evidence", prose)
+        self.assertIn("rg --count-matches", section)
+        self.assertIn("rg -n --max-count", section)
+        self.assertNotIn("cat ", section)
+        self.assertNotIn("read_text()", section)
+        self.assertNotIn("open(", section)
+        self.assertIn("is not a finding", prose)
+
+    def test_universal_checkability_bar_is_stated(self) -> None:
+        prose = self.holistic_prose()
+        self.assertIn("universally checkable", prose)
+        self.assertIn("any future session, not just this one", prose)
+        self.assertIn("ordinary candidate learning entry", prose)
+
+    def test_proposed_lens_carries_a_bounded_reading_command(self) -> None:
+        prose = self.holistic_prose()
+        self.assertIn("bounded reading command that lens would use", prose)
+        self.assertIn("without that command", prose)
+
+    def test_lens_proposal_is_a_proposal_and_never_a_self_edit(self) -> None:
+        prose = self.holistic_prose()
+        self.assertIn("never a self-edit", prose)
+        self.assertIn("does not rewrite its own lens list", prose)
+        self.assertIn("ingest-learnings", prose)
+        self.assertIn("creates no lifecycle finding", self.skill)
+
+    def test_holistic_output_lands_in_the_existing_report_sections(self) -> None:
+        prose = self.holistic_prose()
+        self.assertIn("## Lens results", prose)
+        self.assertIn("## Candidate learning entries", prose)
+        self.assertNotIn("\n## Holistic", self.skill)
+        lens_table = self.skill[
+            self.skill.index("| Lens | Result") : self.skill.index(
+                "## Repetition verdicts"
+            )
+        ]
+        self.assertIn("| holistic pass |", lens_table)
 
 
 if __name__ == "__main__":

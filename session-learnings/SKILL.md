@@ -63,11 +63,13 @@ each input with `wc -c -- <quoted-path>`, then search it with streaming/bounded 
 Quote paths as data and cap every excerpt command. A measured 9.6 MB transcript is the motivating
 case: its size is a reason to stream, not an invitation to load it and summarize from memory.
 
-## The five lenses plus the committed-invocation lens
+## The eight lenses and the holistic pass
 
 Run every lens on the evidence actually supplied. Each lens gets either an observed result or an
 explicit `none observed in the supplied evidence` result; omission is not an empty result. The
-sixth lens is a bounded drift check over committed artifacts, not a command runner.
+sixth lens is a bounded drift check over committed artifacts, not a command runner. After the
+eight, the holistic pass below runs once over the same evidence; it is a pass, not a ninth lens, and it
+never renumbers this list.
 
 1. **Gate duplication** — repeated full or scoped gate commands, repeated dependency setup, and
    gates whose subject set did not change between runs.
@@ -136,6 +138,35 @@ interpretation. Drop a claim whose command was not run or whose number was not c
 soften it to “appears”, “likely”, or “several”; an unmeasured retrospective claim is not a learning.
 Encode any literal `|` produced inside a report-table cell as `&#124;` so the evidence command or
 output cannot split the table that carries it.
+
+### Holistic pass
+
+Each lens looks for a shape someone already named. Once all eight have run, take one holistic pass
+over the same evidence and ask plainly what went wrong that no lens was looking for. It reads only
+the supplied evidence, under the same bounded-reading rules the lenses use: `rg --count-matches`
+for a count and `rg -n --max-count` for the lines behind it. An observation you cannot attach to an
+evidence line is not a finding and must not be emitted as one; drop it and say nothing.
+
+Whatever clears that bar is recorded like any other observation. Only a universally checkable
+observation is also proposed as a new lens, and that bar is what separates a lens proposal from an
+ordinary learning:
+
+- **Universally checkable** — the observation names a question worth running against any future
+  session, not just this one, and a bounded command can answer it from ordinary session evidence.
+  Propose it as a lens.
+- **Session-specific** — true only of this session's target, people, or timing. It stays an
+  ordinary candidate learning entry, and no lens is proposed.
+
+A lens proposal is a proposal, never a self-edit: this skill does not rewrite its own lens list,
+does not renumber the eight lenses, and creates no lifecycle finding and changes no lifecycle state. Emit
+it as a candidate learning entry whose `Candidate change` reads `propose lens: {name}` and whose `Read how` carries the exact
+bounded reading command that lens would use; without that command the proposal is inadmissible and
+stays an ordinary candidate learning entry. `ingest-learnings` is the only route by which an
+operator promotes it further.
+
+Report the pass inside the existing structure — one `holistic pass` row in the `## Lens results`
+table and any surviving observation under `## Candidate learning entries`. Never open a competing
+top-level section for it.
 
 ### Validated emission barrier
 
@@ -218,6 +249,7 @@ explicit empty-lens section:
 | committed invocation drift | {observed or none observed in supplied evidence} | `{exact committed artifact inspection command}` | {artifact path, commit, arity/flag/path results} | {current or stale; commands were not executed} |
 | declared test scope | {observed or none observed in supplied evidence} | `{exact per-agent test-scope inspection command}` | {agent, role, command, and count} | {claim limited to declared role scope; integrator whole-suite runs are permitted} |
 | launch rung | {observed or none observed in supplied evidence} | `{exact bounded per-agent launch-record inspection command}` | {agent, recorded model, recorded effort, mutating or read-only} | {claim limited to recorded rungs; an inherited rung is named with its source} |
+| holistic pass | {observed or none observed in supplied evidence} | `{exact bounded command behind the observation}` | {numbers} | {not a lens; a universally checkable observation names the proposed lens and its bounded reading command} |
 
 ## Repetition verdicts
 
