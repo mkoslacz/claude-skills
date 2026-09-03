@@ -282,6 +282,17 @@ Deviations: {list or none}
 Blocked: {list or none}
 ```
 
+Each wave's returned **workstream reports** must reach a durable location as that wave is
+integrated — write them out of the swept temporary tree, durable meaning the text survives a
+temporary-directory sweep and the end of this session. That copy is **sufficient**: measured at
+4 seconds for one whole round's 50 MB, so the cheap variant costs nothing against a wave.
+Committing each wave's reports buys immutability and lifecycle visibility on top, at one extra
+commit per wave. Both satisfy the rule and no path is mandated — the durability property is what
+this rule requires. Preserving them is a **precondition of writing the implementation report**,
+which is assembled from that preserved text and never from session memory: the returned report
+carries the only per-card evidence that exists — base, result commit, DoD count, byte deltas,
+gates with their results, the card's own `Read how` re-run, and deviations.
+
 ### Single-workstream fallback
 
 One workstream/no agent API/user request: sequential; record it. Before executing a card, read and

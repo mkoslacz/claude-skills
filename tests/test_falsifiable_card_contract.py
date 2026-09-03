@@ -2391,5 +2391,144 @@ class InstallationObligationTests(unittest.TestCase):
         )
 
 
+class WaveEvidenceDurabilityTests(unittest.TestCase):
+    """OP-01 of `docs/audits/operator-findings-20260903-1208-wave-evidence-is-ephemeral.md`.
+
+    The workstream report carries the only per-card evidence that exists, and the
+    round measured for that finding kept every byte of it under a host-swept
+    temporary tree: `start-impl/SKILL.md` defined the format and no rule persisted
+    it, so one sweep between the last wave and the implementation report turned
+    assembly into reverse engineering. The rule below is what closes that, and the
+    falsification test keeps this class from passing vacuously: deleting the
+    paragraph must redden every assertion that reads it.
+    """
+
+    HEADING = "### Workstream report format (returned by each agent)"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = skill_text("start-impl")
+
+    @classmethod
+    def rule(cls, text: str) -> str:
+        """The one paragraph of the section that states the durability rule."""
+        section = section_outside_fences(text, cls.HEADING)
+        lines = section.splitlines()
+        fenced = fenced_line_indices(lines)
+        paragraphs: list[str] = []
+        current: list[str] = []
+        for index, line in enumerate(lines):
+            if index in fenced or not line.strip():
+                if current:
+                    paragraphs.append(" ".join(current))
+                    current = []
+                continue
+            current.append(line.strip())
+        if current:
+            paragraphs.append(" ".join(current))
+        carrying = [
+            paragraph
+            for paragraph in paragraphs
+            if re.search(r"(?i)durable", paragraph)
+        ]
+        if len(carrying) != 1:
+            raise AssertionError(
+                "the workstream report format section must state the durability "
+                f"rule exactly once, found {len(carrying)}"
+            )
+        return carrying[0]
+
+    def test_the_rule_requires_a_durable_location_at_wave_integration(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)durable location",
+            "the rule names no durable destination for the returned reports",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)integrat",
+            "the rule does not bind preservation to wave integration, so it can "
+            "be deferred past the sweep it exists to survive",
+        )
+
+    def test_the_rule_defines_durable_by_what_it_survives(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)sweep",
+            "`durable` is undefined against a temporary-directory sweep, which is "
+            "the loss OP-01 measured",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)(?:end of this session|session end)",
+            "`durable` is undefined against the session ending, so evidence held "
+            "only in orchestrator context would satisfy the words",
+        )
+
+    def test_the_rule_is_a_precondition_of_the_implementation_report(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)precondition",
+            "the rule is not stated as a precondition, so it reads as advice",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)implementation report",
+            "the rule does not name the artifact whose assembly depends on it",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)never from session memory|not from session memory",
+            "the rule does not forbid assembling the report from session memory, "
+            "which is exactly the reverse engineering OP-01 measured",
+        )
+
+    def test_the_cheap_variant_is_named_sufficient(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)sufficient",
+            "the cheap copy is not named sufficient, so a rule that only reads as "
+            "demanding a per-wave commit gets skipped under time pressure",
+        )
+        self.assertRegex(
+            rule,
+            r"4 seconds",
+            "the rule cites no measured cost for the cheap variant",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)commit",
+            "the rule does not say what committing per wave buys on top",
+        )
+
+    def test_the_rule_mandates_the_property_and_not_a_path(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)no path is mandated|not mandate",
+            "the rule does not say the property rather than a path is required",
+        )
+        self.assertNotRegex(
+            rule,
+            r"docs/",
+            "the rule names a repository path, which turns a durability property "
+            "into one prescribed destination",
+        )
+
+    def test_deleting_the_rule_reddens_this_class(self) -> None:
+        """Falsification: without the paragraph, every reader above fails."""
+        without = "\n".join(
+            line
+            for line in self.text.splitlines()
+            if not re.search(r"(?i)durable", line)
+        )
+        with self.assertRaises(AssertionError):
+            self.rule(without)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
