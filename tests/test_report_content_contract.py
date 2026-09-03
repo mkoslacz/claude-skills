@@ -4258,6 +4258,9 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Attempted card subset": "measurable",
     "Worker terminal receipts": "measurable",
     "Ownership result": "measurable",
+    # Per-machine state no committed artifact records: the counts cannot be
+    # re-derived later on another host, which is the very reason IV-02 exists.
+    "Installation": "narrative",
     "Result commit": "measurable",
     "Toolkit version": "measurable",
     "Runtime and workspace mode": "narrative",
@@ -12838,11 +12841,12 @@ NON_ARTIFACT_WORDS = frozenset(
 DEVIATIONS_HEADING = "## Deviations from plan"
 
 
-def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
-    """`(step number, step text)` for one guide card's `#### What to do` steps.
+def guide_card_section_lines(guide_text: str, card: str, heading: str) -> list[str]:
+    """The body lines of one guide card's `#### {heading}` section.
 
-    An unnumbered section is one step, so a card that states its instruction as a
-    paragraph is not silently exempt from the rule.
+    One extractor for both readers below (IMPL-55's `#### What to do` and IMPL-56's
+    `#### Definition of Done`): a card block runs from its own `### IMPL-nn` heading to
+    the next card or document section, and a subsection runs to the next `####`.
     """
     lines = reader_visible_markdown(guide_text).visible
     starts = [
@@ -12866,7 +12870,7 @@ def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
         index
         for index, line in enumerate(card_lines)
         if (match := GUIDE_SUBHEADING.match(line))
-        and match.group("heading").lower() == "what to do"
+        and match.group("heading").lower() == heading.lower()
     ]
     if len(heads) != 1:
         return []
@@ -12879,7 +12883,16 @@ def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
         ),
         len(card_lines),
     )
-    body = card_lines[head + 1 : stop]
+    return list(card_lines[head + 1 : stop])
+
+
+def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
+    """`(step number, step text)` for one guide card's `#### What to do` steps.
+
+    An unnumbered section is one step, so a card that states its instruction as a
+    paragraph is not silently exempt from the rule.
+    """
+    body = guide_card_section_lines(guide_text, card, "what to do")
     steps: list[tuple[int, list[str]]] = []
     for line in body:
         if match := NUMBERED_STEP.match(line):
@@ -13086,6 +13099,575 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
             record: errors
             for record, text in post
             if (errors := reported_artifact_errors(text, guides=guides))
+        }
+        self.assertEqual(
+            offenders, {}, f"post-rule reports break the rule: {offenders}"
+        )
+
+
+# --- IV-03: one probe row per DoD-named probe, and a ceiling on the DoD figure --------
+#
+# `IV-03` counted the gap rather than describing it: the guide's DoD bullets named
+# eleven revert probes across seven cards, the round's implementation report recorded
+# five `## Probe results` rows, and the three cards whose probes were specified in no
+# artifact at all were still recorded at 6/6 DoD. The Card-walk table already owed one
+# row per attempted bullet; the probe table owed nothing to the bullets that named it,
+# and the `## Card results` DoD figure was related to nothing a reader could check.
+#
+# `start-impl/SKILL.md`'s implementation-report template now carries both rules and
+# `tests/test_falsifiable_card_contract.py` resolves the sections they name. This is
+# the cross-artifact half: for every card a report attempts, the guide card's `####
+# Definition of Done` is read, each bullet naming a probe owes one probe row or one
+# stated no-probe reason, and the recorded DoD figure may not exceed what remains
+# evidenced.
+#
+# Boundary, exactly as `REPORTED_ARTIFACT_RULE_COMMIT` scopes its sibling rule: the
+# rule applies to reports whose adding commit is this round's own base or later, so a
+# report written before the rule existed is not retroactively invalidated, while a
+# report staged in this or any later round is post-rule the moment it is staged.
+PROBE_COVERAGE_RULE_COMMIT = "a5f2692"  # this round's own base
+
+# Measured at that base over `tracked_report_corpus(PROBE_COVERAGE_RULE_COMMIT,
+# role=IMPLEMENTATION_REPORT_ROLE)`. Floors, not equalities, for the reason every
+# sibling pre-rule floor records: the pre-rule set is frozen, so what a floor still
+# catches is a parser that quietly stops matching.
+#
+# Measured at `a5f2692`: 113 pre-rule implementation reports, 41 of them leaving a
+# DoD-named probe with neither a row nor a reason, and 3 recording a DoD figure above
+# what they evidence. `IV-03`'s own subject
+# (`…-impl-guide-20260806-2039-impl-report-20260806-2318.md`) is among both sets, at 3
+# uncovered probes and 3 inflated figures — the finding reproduces against its own
+# artifact, which is what makes these floors a reader test rather than a tally.
+PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR = 113
+PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR = 41
+PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR = 3
+
+# A DoD bullet is the guide's own checkbox item; a wrapped bullet continues on the
+# following indented lines.
+DOD_BULLET = re.compile(r"^\s*[-*] +\[[ xX]\] +(?P<text>\S.*)$")
+BACKTICKED_SPAN = re.compile(r"`[^`]*`")
+PROBE_WORD = re.compile(r"(?i)\bprob(?:e|es|ed|ing)\b")
+# How a row or a reason line names the DoD bullets it covers: `DoD 2`, `DoD 2, 4`.
+DOD_ORDINALS = re.compile(r"(?i)\bDoD\s+(?P<ordinals>\d+(?:\s*(?:,|and)\s*\d+)*)")
+# The stated no-probe reason, whose reason half must not be blank — an empty reason
+# fails the same way an empty `allowances` reason does.
+NO_PROBE_REASON = re.compile(
+    r"(?i)\bno probe owed\b[^\n]*?\bDoD\s+"
+    r"(?P<ordinals>\d+(?:\s*(?:,|and)\s*\d+)*)\s*:\s*(?P<reason>\S.*)$"
+)
+# The recorded DoD figure as `## Card results` carries it: `DoD 5/6`.
+RECORDED_DOD_FIGURE = re.compile(
+    r"(?i)\bDoD[ :]+(?P<recorded>\d+)\s*/\s*(?P<total>\d+)"
+)
+# Outcomes that are not attempts, and therefore owe neither probe rows nor a figure.
+UNATTEMPTED_OUTCOMES = frozenset({"skipped", "blocked"})
+
+
+def guide_card_dod_bullets(guide_text: str, card: str) -> list[str]:
+    """The `#### Definition of Done` bullets of one guide card, in order."""
+    bullets: list[str] = []
+    for line in guide_card_section_lines(guide_text, card, "definition of done"):
+        if match := DOD_BULLET.match(line):
+            bullets.append(match.group("text").strip())
+        elif bullets and line.strip() and line.startswith((" ", "\t")):
+            bullets[-1] = f"{bullets[-1]} {line.strip()}"
+    return bullets
+
+
+def probe_naming_dod_bullets(bullets: Sequence[str]) -> list[int]:
+    """The 1-based ordinals of the DoD bullets that name a probe.
+
+    Backticked spans are masked first: a bullet that carries the word only inside a
+    quoted example (`--spec probe.json`) names no probe of its own, so quoting cannot
+    manufacture an owed row.
+    """
+    return [
+        ordinal
+        for ordinal, bullet in enumerate(bullets, 1)
+        if PROBE_WORD.search(BACKTICKED_SPAN.sub(" ", bullet))
+    ]
+
+
+def _named_ordinals(text: str) -> set[int]:
+    return {
+        int(number)
+        for match in DOD_ORDINALS.finditer(text)
+        for number in re.findall(r"\d+", match.group("ordinals"))
+    }
+
+
+def _card_results_rows(text: str) -> list[tuple[str, str, str]]:
+    """`(ref, outcome, whole row)` for every `## Card results` row of *text*."""
+    rows: list[tuple[str, str, str]] = []
+    for line in reader_visible_markdown(text).visible:
+        if not CARD_RESULTS_ROW.match(line):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        ref = line.strip("| ").split("`")[1]
+        outcome = cells[1].strip("` ").lower() if len(cells) > 1 else ""
+        rows.append((ref, outcome, line))
+    return rows
+
+
+def _probe_rows_for(text: str, ref: str, card: str) -> list[str]:
+    """The `## Probe results` rows that claim *card*, each joined into one string."""
+    table = report_section_table(text, PROBE_RESULTS_HEADING)
+    if table is None:
+        return []
+    claimed: list[str] = []
+    for row in table.rows:
+        joined = " ".join(row)
+        if ref in joined or f"#{card}" in joined:
+            claimed.append(joined)
+    return claimed
+
+
+def probe_coverage_errors(text: str, *, guides: Mapping[str, str]) -> list[str]:
+    """One error per DoD-named probe an attempted card neither rows nor excuses.
+
+    A row that names the bullets it covers (`DoD 2, 4`) satisfies exactly those, which
+    is how one grouped probe covers several bullets without being counted twice; a row
+    that names none covers one still-uncovered bullet, in order.
+    """
+    lines = reader_visible_markdown(text).visible
+    errors: list[str] = []
+    for ref, outcome, _row in _card_results_rows(text):
+        if outcome in UNATTEMPTED_OUTCOMES:
+            continue
+        guide_path, _, card = ref.partition("#")
+        guide_text = guides.get(guide_path)
+        if guide_text is None:
+            continue
+        required = probe_naming_dod_bullets(guide_card_dod_bullets(guide_text, card))
+        if not required:
+            continue
+        uncovered = list(required)
+        generic = 0
+        for row in _probe_rows_for(text, ref, card):
+            named = _named_ordinals(row) & set(uncovered)
+            if named:
+                uncovered = [ordinal for ordinal in uncovered if ordinal not in named]
+            else:
+                generic += 1
+        for line in lines:
+            if line.lstrip().startswith("|") or card not in line:
+                continue
+            if match := NO_PROBE_REASON.search(line.strip()):
+                excused = _named_ordinals(f"DoD {match.group('ordinals')}")
+                uncovered = [ordinal for ordinal in uncovered if ordinal not in excused]
+        uncovered = uncovered[generic:]
+        errors.extend(
+            f"{ref} DoD bullet {ordinal} names a probe with neither a "
+            f"`{PROBE_RESULTS_HEADING}` row nor a stated no-probe reason"
+            for ordinal in uncovered
+        )
+    return errors
+
+
+def dod_figure_errors(text: str, *, guides: Mapping[str, str]) -> list[str]:
+    """One error per card whose recorded DoD figure exceeds the bullets it evidences.
+
+    The ceiling is the card's own DoD bullet count less the DoD-named probes this
+    report leaves uncovered — so a figure above the guide's bullet count errors on its
+    own, independently of any probe.
+    """
+    errors: list[str] = []
+    uncovered = probe_coverage_errors(text, guides=guides)
+    for ref, outcome, row in _card_results_rows(text):
+        if outcome in UNATTEMPTED_OUTCOMES:
+            continue
+        figure = RECORDED_DOD_FIGURE.search(row)
+        if figure is None:
+            continue
+        guide_path, _, card = ref.partition("#")
+        guide_text = guides.get(guide_path)
+        if guide_text is None:
+            continue
+        bullets = guide_card_dod_bullets(guide_text, card)
+        if not bullets:
+            continue
+        evidenced = len(bullets) - sum(
+            1 for error in uncovered if error.startswith(f"{ref} DoD bullet ")
+        )
+        recorded = int(figure.group("recorded"))
+        if recorded > evidenced:
+            errors.append(
+                f"{ref} records DoD {figure.group('recorded')}/"
+                f"{figure.group('total')} above the {evidenced} DoD bullets this "
+                f"report evidences"
+            )
+    return errors
+
+
+class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
+    """IV-03: every DoD bullet naming a probe owes one row or one stated reason, and a
+    recorded DoD figure may not exceed what is left evidenced. See the module comment
+    above `PROBE_COVERAGE_RULE_COMMIT` for the subject set and the boundary."""
+
+    GUIDE = "docs/impl-guides/fixture-impl-guide-20990101-0000.md"
+
+    def guide(self, *, bullets: str | None = None) -> str:
+        body = bullets or (
+            "- [ ] The revert probe on `tools/x.py` reddens a named test.\n"
+            "- [ ] A second probe reddens the shared reader.\n"
+            "- [ ] The third probe covers the entry point.\n"
+            "- [ ] Ruff and mypy are clean.\n"
+        )
+        return (
+            "# Fixture guide\n\n"
+            "### IMPL-01: probe the guard\n\n"
+            "#### What to do\n\n1. Implement it.\n\n"
+            "#### Definition of Done\n\n"
+            f"{body}\n"
+            "#### Scope\n\n- Files: none\n\n"
+            "### IMPL-02: something else\n\n"
+            "#### Definition of Done\n\n- [ ] Ruff is clean.\n"
+        )
+
+    def report(
+        self, *, probe_rows: str = "", reasons: str = "", dod: str = "DoD 4/4"
+    ) -> str:
+        return (
+            "# Implementation Report\n\n"
+            "## Card results\n\n"
+            "| Card | Outcome | Evidence |\n"
+            "|------|---------|----------|\n"
+            f"| `{self.GUIDE}#IMPL-01` | implemented | `abc1234`; {dod} |\n\n"
+            f"{reasons}"
+            "## Probe results\n\n"
+            "| Probe | Card | Target | Payload (old → new) | Command | Verdict "
+            "| Reddened (set difference) |\n"
+            "|---|---|---|---|---|---|---|\n"
+            f"{probe_rows}"
+            "\n## Deviations from plan\n\nnone\n"
+        )
+
+    def row(self, probe: str, note: str = "") -> str:
+        return (
+            f"| `{probe}` | `{self.GUIDE}#IMPL-01`{note} | `tools/x.py` | "
+            "`probe-payload:v1:abc` | `run-probes` | match | `test_name` |\n"
+        )
+
+    def test_three_named_probes_with_one_row_name_the_two_uncovered_bullets(
+        self,
+    ) -> None:
+        errors = probe_coverage_errors(
+            self.report(probe_rows=self.row("PROBE-01")),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all(f"{self.GUIDE}#IMPL-01" in error for error in errors))
+        self.assertIn("DoD bullet 2", errors[0])
+        self.assertIn("DoD bullet 3", errors[1])
+
+    def test_adding_the_two_rows_clears_it(self) -> None:
+        rows = "".join(self.row(f"PROBE-0{index}") for index in (1, 2, 3))
+        self.assertEqual(
+            probe_coverage_errors(
+                self.report(probe_rows=rows), guides={self.GUIDE: self.guide()}
+            ),
+            [],
+        )
+
+    def test_one_stated_reason_per_uncovered_bullet_clears_it(self) -> None:
+        reasons = (
+            f"- No probe owed — `{self.GUIDE}#IMPL-01` DoD 2: the reader has no "
+            "falsifiable payload.\n"
+            f"- No probe owed — `{self.GUIDE}#IMPL-01` DoD 3: the entry point is "
+            "generated.\n\n"
+        )
+        self.assertEqual(
+            probe_coverage_errors(
+                self.report(probe_rows=self.row("PROBE-01"), reasons=reasons),
+                guides={self.GUIDE: self.guide()},
+            ),
+            [],
+        )
+
+    def test_a_blank_stated_reason_does_not_clear_it(self) -> None:
+        reasons = f"- No probe owed — `{self.GUIDE}#IMPL-01` DoD 2, 3: \n\n"
+        errors = probe_coverage_errors(
+            self.report(probe_rows=self.row("PROBE-01"), reasons=reasons),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_a_grouped_row_covers_only_the_bullets_it_names(self) -> None:
+        rows = self.row("PROBE-01", note=" DoD 1, 2")
+        errors = probe_coverage_errors(
+            self.report(probe_rows=rows), guides={self.GUIDE: self.guide()}
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("DoD bullet 3", errors[0])
+
+    def test_a_quoted_probe_word_manufactures_no_owed_row(self) -> None:
+        bullets = (
+            "- [ ] `python3 references/scratch_workspace.py run-probes` is documented.\n"
+            "- [ ] Ruff and mypy are clean.\n"
+        )
+        self.assertEqual(
+            probe_coverage_errors(
+                self.report(dod="DoD 2/2"),
+                guides={self.GUIDE: self.guide(bullets=bullets)},
+            ),
+            [],
+        )
+
+    def test_a_card_with_no_probe_bullet_keeps_an_empty_probe_table_legal(self) -> None:
+        bullets = "- [ ] Ruff is clean.\n- [ ] mypy is clean.\n"
+        report = self.report(dod="DoD 2/2")
+        guides = {self.GUIDE: self.guide(bullets=bullets)}
+        self.assertEqual(probe_coverage_errors(report, guides=guides), [])
+        self.assertEqual(dod_figure_errors(report, guides=guides), [])
+
+    def test_an_unevidenced_probe_bullet_lowers_the_dod_ceiling(self) -> None:
+        errors = dod_figure_errors(
+            self.report(probe_rows=self.row("PROBE-01"), dod="DoD 4/4"),
+            guides={self.GUIDE: self.guide()},
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("above the 2 DoD bullets", errors[0])
+
+    def test_the_lowered_figure_passes(self) -> None:
+        self.assertEqual(
+            dod_figure_errors(
+                self.report(probe_rows=self.row("PROBE-01"), dod="DoD 2/4"),
+                guides={self.GUIDE: self.guide()},
+            ),
+            [],
+        )
+
+    def test_a_figure_above_the_bullet_count_errors_independently_of_probes(
+        self,
+    ) -> None:
+        bullets = "- [ ] Ruff is clean.\n- [ ] mypy is clean.\n"
+        guides = {self.GUIDE: self.guide(bullets=bullets)}
+        report = self.report(dod="DoD 3/3")
+        self.assertEqual(probe_coverage_errors(report, guides=guides), [])
+        errors = dod_figure_errors(report, guides=guides)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("above the 2 DoD bullets", errors[0])
+
+    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self) -> None:
+        corpus = tracked_report_corpus(
+            PROBE_COVERAGE_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                "no Git work tree, or "
+                f"{PROBE_COVERAGE_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR,
+            "the pre-boundary implementation-report corpus collapsed, so this sweep "
+            "is reading a set it no longer recognises",
+        )
+        guides = tracked_guide_texts()
+        self.assertTrue(guides, "no tracked guide is readable")
+        self.assertGreaterEqual(
+            sum(
+                1 for _record, text in pre if probe_coverage_errors(text, guides=guides)
+            ),
+            PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the uncovered probes measured "
+            "at the boundary, so the reader has stopped matching rather than the "
+            "corpus having improved",
+        )
+        self.assertGreaterEqual(
+            sum(1 for _record, text in pre if dod_figure_errors(text, guides=guides)),
+            PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the inflated DoD figures "
+            "measured at the boundary, so the figure reader has stopped matching",
+        )
+        offenders = {
+            record: errors
+            for record, text in post
+            if (
+                errors := probe_coverage_errors(text, guides=guides)
+                + dod_figure_errors(text, guides=guides)
+            )
+        }
+        self.assertEqual(
+            offenders, {}, f"post-rule reports break the rule: {offenders}"
+        )
+
+
+# --- IV-02: installation is part of the delivery's final check and its report ---------
+#
+# `IV-02` measured a round that shipped seven tracked skills invocable in neither agent:
+# `./install.sh` was never run, and nothing in the delivery path asked. The counts are
+# per-machine state no committed artifact records, so nothing keeps them equal and
+# nothing notices when they diverge. `start-impl/SKILL.md`'s `### Final check` now states
+# the obligation and its `## Summary` template carries the field;
+# `tests/test_falsifiable_card_contract.py` resolves the sentence against the field. This
+# is the content half: the field has to be there, and when it records counts they have to
+# agree.
+#
+# Boundary, exactly as `pre_admission_coordinate_report_corpus` scopes the pre-admission
+# fields and `REPORTED_ARTIFACT_RULE_COMMIT` scopes the sibling rule: reports whose adding
+# commit is this round's own base or later. A committed report written before the field
+# existed is not retroactively invalidated, while a report staged in this or any later
+# round is post-rule the moment it is staged.
+INSTALLATION_RULE_COMMIT = "a5f2692"  # this round's own base — the wave's commit
+
+# Measured at that base over `tracked_report_corpus(INSTALLATION_RULE_COMMIT,
+# role=IMPLEMENTATION_REPORT_ROLE)`. A floor rather than an equality, for the reason the
+# sibling pre-rule floors record: the pre-rule set is frozen, so what the floor still
+# catches is a parser that quietly stops matching.
+PRE_RULE_INSTALLATION_REPORT_FLOOR = 113
+PRE_RULE_INSTALLATION_VIOLATION_FLOOR = 113
+
+INSTALLATION_FIELD = "Installation"
+INSTALLATION_FIELD_LINE = re.compile(rf"^- \*\*{INSTALLATION_FIELD}:\*\*(?P<value>.*)$")
+INSTALLATION_TRACKED = re.compile(r"(?i)^tracked\s+(?P<count>\d+)$")
+
+
+def _installation_value(text: str) -> str | None:
+    """The report's reader-visible `Installation` field value, or None when absent."""
+    for line in reader_visible_markdown(text).visible:
+        if match := INSTALLATION_FIELD_LINE.match(line.strip()):
+            return match.group("value").strip()
+    return None
+
+
+def installation_field_errors(text: str) -> list[str]:
+    """Errors for the `Installation` evidence field of one implementation report.
+
+    Three admissible shapes, and nothing else: `not applicable` for a round that changed
+    no skill directory; a tracked count paired with one entry per agent whose installed
+    count equals it; and, for an agent deliberately skipped (`SKIP_CODEX=1`), that
+    agent's skip reason in place of its count. A blank value is not a skip reason — it is
+    the unfalsifiable form the field exists to replace — so it errors.
+    """
+    value = _installation_value(text)
+    if value is None:
+        return [f"the implementation report carries no `{INSTALLATION_FIELD}` field"]
+    stripped = value.strip("` ")
+    if not stripped:
+        return [f"`{INSTALLATION_FIELD}` records a blank value"]
+    if stripped.lower() == "not applicable":
+        return []
+    items = [item.strip().strip("`").strip() for item in stripped.split(";")]
+    tracked_match = INSTALLATION_TRACKED.match(items[0]) if items else None
+    if tracked_match is None:
+        return [
+            f"`{INSTALLATION_FIELD}` records no `tracked N` count, so no agent's "
+            "installed count is comparable to anything"
+        ]
+    tracked = tracked_match.group("count")
+    agents = items[1:]
+    if not agents:
+        return [
+            f"`{INSTALLATION_FIELD}` records `tracked {tracked}` and no agent, so the "
+            "count it records is compared against nothing"
+        ]
+    errors: list[str] = []
+    for entry in agents:
+        agent, _, reading = entry.partition(" ")
+        agent = agent.rstrip(":")
+        reading = reading.strip()
+        if not agent or not reading:
+            errors.append(
+                f"`{INSTALLATION_FIELD}` entry `{entry}` records no agent and reading"
+            )
+            continue
+        if reading.isdigit() and reading != tracked:
+            errors.append(
+                f"`{INSTALLATION_FIELD}`: agent `{agent}` reports {reading} installed "
+                f"against {tracked} tracked"
+            )
+    return errors
+
+
+class InstallationEvidenceFieldTests(unittest.TestCase):
+    """IV-02: a post-boundary implementation report records installation, and unequal
+    counts error naming the agent. See the module comment above
+    `INSTALLATION_RULE_COMMIT` for the subject set and the boundary."""
+
+    def report(self, field: str | None) -> str:
+        line = "" if field is None else f"- **{INSTALLATION_FIELD}:** {field}\n"
+        return (
+            "# Implementation Report\n\n"
+            "## Summary\n"
+            "- **Result commit:** `abc1234`\n"
+            f"{line}"
+            "\n## Card results\n\nnone\n"
+        )
+
+    def test_unequal_counts_error_once_naming_the_agent(self) -> None:
+        errors = installation_field_errors(
+            self.report("tracked 29; claude 29; codex 20")
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`codex`", errors[0])
+        self.assertIn("20", errors[0])
+        self.assertIn("29", errors[0])
+
+    def test_equal_counts_produce_no_error(self) -> None:
+        self.assertEqual(
+            installation_field_errors(self.report("tracked 29; claude 29; codex 29")),
+            [],
+        )
+
+    def test_not_applicable_produces_no_error(self) -> None:
+        self.assertEqual(installation_field_errors(self.report("not applicable")), [])
+
+    def test_an_omitted_field_is_exactly_one_error(self) -> None:
+        errors = installation_field_errors(self.report(None))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(INSTALLATION_FIELD, errors[0])
+
+    def test_a_deliberately_skipped_agent_records_its_reason(self) -> None:
+        self.assertEqual(
+            installation_field_errors(
+                self.report("tracked 29; claude 29; codex skipped (SKIP_CODEX=1)")
+            ),
+            [],
+        )
+
+    def test_a_blank_value_fails(self) -> None:
+        errors = installation_field_errors(self.report(""))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("blank", errors[0])
+
+    def test_a_count_with_no_agent_is_compared_against_nothing(self) -> None:
+        errors = installation_field_errors(self.report("tracked 29"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no agent", errors[0])
+
+    def test_a_value_that_records_no_tracked_count_errors(self) -> None:
+        errors = installation_field_errors(self.report("ran ./install.sh"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("tracked N", errors[0])
+
+    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self) -> None:
+        corpus = tracked_report_corpus(
+            INSTALLATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {INSTALLATION_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_INSTALLATION_REPORT_FLOOR,
+            "the pre-boundary implementation-report corpus collapsed, so this sweep "
+            "is reading a set it no longer recognises",
+        )
+        self.assertGreaterEqual(
+            sum(1 for _record, text in pre if installation_field_errors(text)),
+            PRE_RULE_INSTALLATION_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the omissions measured at the "
+            "boundary, so the reader has stopped matching rather than the corpus "
+            "having improved",
+        )
+        offenders = {
+            record: errors
+            for record, text in post
+            if (errors := installation_field_errors(text))
         }
         self.assertEqual(
             offenders, {}, f"post-rule reports break the rule: {offenders}"

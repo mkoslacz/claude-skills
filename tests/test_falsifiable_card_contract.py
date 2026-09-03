@@ -2175,5 +2175,221 @@ class ReportedArtifactObligationTests(unittest.TestCase):
         )
 
 
+class ProbeCoverageObligationTests(unittest.TestCase):
+    """IMPL-56 / IV-03 — DoD-named probes owe a row, and the DoD figure has a ceiling.
+
+    `IV-03` counted the gap: a guide's DoD bullets named eleven revert probes, the
+    implementation report recorded five rows, and the three cards whose probes were
+    specified nowhere were still recorded at full DoD. The Card-walk table already
+    binds one row per attempted bullet; `## Probe results` bound only its columns and
+    verdicts, and the `## Card results` DoD figure was related to nothing at all.
+
+    Both sentences are read out of `start-impl/SKILL.md`'s own implementation-report
+    template and every report section they name is resolved against that template's
+    real headings, so deleting either sentence and renaming either section redden.
+    """
+
+    PROBE_RULE = re.compile(
+        r"(?i)\bEach probe-naming DoD bullet owns one `[^`]+` row or a stated "
+        r"no-probe reason\b"
+    )
+    CEILING_RULE = re.compile(
+        r"(?i)\bA `[^`]+` DoD figure may not exceed the bullets evidenced\b"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = template_block("start-impl", "implementation-report")
+        cls.headings = block_headings(cls.report)
+        cls.sentences = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+", normalized(cls.report))
+            if sentence
+        ]
+
+    def rule(self, pattern: re.Pattern[str], label: str) -> str:
+        carrying = [sentence for sentence in self.sentences if pattern.search(sentence)]
+        self.assertEqual(
+            len(carrying),
+            1,
+            f"the implementation-report template must state the {label} exactly "
+            f"once, found {carrying!r}",
+        )
+        return carrying[0]
+
+    def probe_rule(self) -> str:
+        return self.rule(self.PROBE_RULE, "per-DoD-probe row rule")
+
+    def ceiling_rule(self) -> str:
+        return self.rule(self.CEILING_RULE, "DoD-count ceiling")
+
+    def test_the_template_states_the_per_dod_probe_row_rule(self) -> None:
+        self.assertTrue(self.probe_rule())
+
+    def test_the_template_states_the_dod_count_ceiling(self) -> None:
+        self.assertTrue(self.ceiling_rule())
+
+    def test_each_rule_names_a_section_the_template_documents(self) -> None:
+        for label, sentence in (
+            ("per-DoD-probe row rule", self.probe_rule()),
+            ("DoD-count ceiling", self.ceiling_rule()),
+        ):
+            with self.subTest(rule=label):
+                referenced = set(BACKTICKED_HEADING.findall(sentence))
+                self.assertTrue(
+                    referenced,
+                    f"the {label} names no report section, so it applies to nothing "
+                    "a reader can find",
+                )
+                self.assertFalse(
+                    referenced - self.headings,
+                    f"the {label} points at {sorted(referenced - self.headings)}, "
+                    "which the implementation-report template does not document",
+                )
+
+    def test_the_row_rule_applies_to_the_probe_table_and_the_ceiling_to_card_results(
+        self,
+    ) -> None:
+        self.assertIn("## Probe results", BACKTICKED_HEADING.findall(self.probe_rule()))
+        self.assertIn(
+            "## Card results", BACKTICKED_HEADING.findall(self.ceiling_rule())
+        )
+
+    def test_a_missing_row_is_named_a_skipped_probe(self) -> None:
+        self.assertRegex(
+            self.probe_rule(),
+            r"(?i)a missing row is a skipped probe",
+            "without this the rule states an obligation with no consequence, which is "
+            "the state IV-03 measured",
+        )
+
+
+class InstallationObligationTests(unittest.TestCase):
+    """IMPL-59 / IV-02 — installation is part of the final check and of its report.
+
+    `IV-02` measured a round that shipped seven tracked skills invocable in neither
+    agent: `./install.sh` was never run, and nothing in the delivery path asked. The
+    tool itself was never the defect — `tests/test_install_contract.py` proves it links
+    every skill under a throwaway `$HOME`. What was missing was the obligation to run it
+    in a round that changes the skill set, and an evidence line a verifier could read.
+
+    This is the module's cross-reference resolution shape (see the docstring): the
+    obligation is read out of `start-impl/SKILL.md`'s own `### Final check`, and the
+    `## Summary` field it names is resolved against the implementation-report template's
+    real field labels — so deleting the sentence, dropping the field, or renaming either
+    half of the pair reddens. The counts are per-machine state no committed artifact
+    records, which is exactly why the sentence has to name where they get recorded.
+    """
+
+    HEADING = "### Final check"
+    OBLIGATION = re.compile(r"(?i)`\./install\.sh`")
+    FIELD_LABEL = re.compile(r"^- \*\*(?P<label>[^*:]+):\*\*", re.MULTILINE)
+    BACKTICKED = re.compile(r"`([^`]+)`")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.final_check = section_outside_fences(skill_text("start-impl"), cls.HEADING)
+        cls.report = template_block("start-impl", "implementation-report")
+        cls.sentences = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+", normalized(cls.final_check))
+            if sentence
+        ]
+
+    def summary_field_labels(self) -> set[str]:
+        """Every `- **Label:**` the implementation-report template's `## Summary` has."""
+        lines = self.report.splitlines()
+        starts = [
+            index for index, line in enumerate(lines) if line.strip() == "## Summary"
+        ]
+        self.assertEqual(
+            len(starts),
+            1,
+            "the implementation-report template no longer carries exactly one "
+            "`## Summary` section for the obligation to point at",
+        )
+        end = next(
+            (
+                index
+                for index in range(starts[0] + 1, len(lines))
+                if lines[index].startswith("## ")
+            ),
+            len(lines),
+        )
+        section = "\n".join(lines[starts[0] : end])
+        return {
+            match.group("label").strip() for match in self.FIELD_LABEL.finditer(section)
+        }
+
+    def obligation(self) -> str:
+        carrying = [
+            sentence for sentence in self.sentences if self.OBLIGATION.search(sentence)
+        ]
+        self.assertEqual(
+            len(carrying),
+            1,
+            "the final check must state the installation obligation exactly once, "
+            f"found {carrying!r}",
+        )
+        return carrying[0]
+
+    def test_the_final_check_carries_the_obligation(self) -> None:
+        self.assertTrue(self.obligation())
+
+    def test_the_obligation_keys_on_a_changed_skill_directory_set(self) -> None:
+        self.assertRegex(
+            self.obligation(),
+            r"(?i)`\*/SKILL\.md`",
+            "the obligation does not say which rounds owe it, so a round that "
+            "renamed a skill directory without moving the count reads as exempt",
+        )
+
+    def test_the_obligation_names_the_tracked_versus_installed_counts(self) -> None:
+        sentence = self.obligation()
+        self.assertRegex(
+            sentence,
+            r"(?i)tracked",
+            "the obligation records no tracked count, so nothing is comparable",
+        )
+        self.assertRegex(
+            sentence,
+            r"(?i)each agent's installed count",
+            "the obligation does not name the per-agent installed count, which is "
+            "the half `IV-02` measured as divergent",
+        )
+
+    def test_the_field_the_obligation_names_resolves_in_the_template(self) -> None:
+        referenced = set(self.BACKTICKED.findall(self.obligation()))
+        labels = self.summary_field_labels()
+        self.assertTrue(
+            referenced & labels,
+            f"the obligation names {sorted(referenced)}, none of which is a "
+            f"`## Summary` field of the implementation-report template ({sorted(labels)}); "
+            "the counts then have no documented destination",
+        )
+
+    def test_the_summary_field_documents_its_not_applicable_form(self) -> None:
+        labels = self.summary_field_labels()
+        named = set(self.BACKTICKED.findall(self.obligation())) & labels
+        self.assertTrue(named, "the obligation resolves to no `## Summary` field")
+        field = sorted(named)[0]
+        line = next(
+            (
+                candidate
+                for candidate in self.report.splitlines()
+                if candidate.startswith(f"- **{field}:**")
+            ),
+            None,
+        )
+        self.assertIsNotNone(line, f"`{field}` has no field line to read")
+        assert line is not None
+        self.assertIn(
+            "not applicable",
+            line,
+            "the field carries no `not applicable` form, so a round that changed no "
+            "skill directory has nothing valid to write",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

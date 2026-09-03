@@ -200,6 +200,11 @@ reaches you and leaves the most expensive work running with no consumer. A comma
 finish inside the bound even backgrounded is cut, and the bound-kill is recorded — a bound-kill
 is not a gate failure.
 
+A mandated gate is issued as its own command, never chained: staging is a preceding, separate
+command (never `git add … && <gate>`), and the gate's own exit status is the result you record.
+A compound command's timeout is not a gate result — it says nothing about the gate — so re-run
+the gate alone at the same tree state.
+
 Baseline citation for item 6: the integrator reads the recorded baseline of each selected card as
 that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `## BEFORE YOU START`
 step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a declared value to check
@@ -272,6 +277,9 @@ This is the **fast tier** run — unit tests + coverage on changed files. Target
 
 The same launch boundary applies to every command in this step: background it inside your own
 session and wait once, never as a detached process that survives a stop.
+
+A mandated gate in this step is issued alone, as its own command with its own exit status;
+backgrounding it changes the launch, never that boundary.
 
 1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
 2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).

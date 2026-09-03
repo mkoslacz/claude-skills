@@ -313,6 +313,8 @@ Status: ✅ implemented/tests pass; 🔄 in progress; ⏳ waiting; ❌ failed; �
 Run the **full tier**: unit/integration/e2e, lint, and configured coverage/mutation on changed files.
 Compare counts, fix regressions, and record branch coverage and mutation score. Python remains a
 current whole-tree measurement, and report-staged readers remain per report.
+When the `*/SKILL.md` set changed, run `./install.sh` and record tracked versus each
+agent's installed count in `Installation`.
 
 ### Update CLAUDE.md (mandatory)
 
@@ -359,6 +361,7 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Attempted card subset:** `{every exact guide path#IMPL-ID attempted in Card results}`
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
+- **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}
 - **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
@@ -406,6 +409,10 @@ The implementation report must also carry the canonical worker terminal receipts
 ownership result; a prose-only worker completion or path list is not evidence.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a
 report never reconstructs identity.
+
+A `## Card results` DoD figure may not exceed the bullets evidenced.
+Each probe-naming DoD bullet owns one `## Probe results` row or a stated no-probe
+reason; a missing row is a skipped probe.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
@@ -487,6 +494,9 @@ Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/life
 the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
 shared checkout.
+
+Staging is a preceding command; the gate is its own command, never chained, and its exit status
+is the result — a compound command's timeout is not one, and forces a re-run.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.

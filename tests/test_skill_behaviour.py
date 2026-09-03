@@ -9494,6 +9494,71 @@ class StableWorkerProtocolTests(unittest.TestCase):
                 self.assertNotIn(forbidden, self.start)
 
 
+STANDALONE_GATE_RULE_READER = re.compile(
+    "|".join(
+        (
+            r"gate[^\n]{0,120}?own (?:command|invocation)",
+            r"gate[^\n]{0,120}?separate (?:command|invocation)",
+            r"gate[^\n]{0,120}?(?:not|never) chained",
+            r"(?:own|separate) (?:command|invocation)[^\n]{0,120}?gate",
+        )
+    ),
+    re.I,
+)
+
+
+class StandaloneMandatedGateRuleTests(unittest.TestCase):
+    """IMPL-74: a mandated gate is its own command, and its exit status is the result."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.protocol_path = REFERENCES / "worker-execution-protocol.md"
+        cls.start_path = ROOT / "start-impl" / "SKILL.md"
+        cls.protocol = cls.protocol_path.read_text(encoding="utf-8")
+        cls.start = cls.start_path.read_text(encoding="utf-8")
+
+    def _assert_carries_rule(self, name: str, text: str) -> None:
+        matches = STANDALONE_GATE_RULE_READER.findall(text)
+        self.assertTrue(
+            matches,
+            f"{name} states no standalone-gate rule: a mandated gate must be named as "
+            "its own command, with staging a preceding command and the gate's own exit "
+            "status recorded as the result",
+        )
+        collapsed = " ".join(text.split())
+        for part, token in (
+            ("gate issued alone", "own command"),
+            ("staging as a preceding command", "preceding"),
+            ("exit status read as the result", "exit status"),
+        ):
+            with self.subTest(name=name, part=part):
+                self.assertIn(token, collapsed, f"{name} omits {part}")
+
+    def test_worker_protocol_states_the_standalone_gate_rule(self) -> None:
+        self._assert_carries_rule(
+            "references/worker-execution-protocol.md", self.protocol
+        )
+        collapsed = " ".join(self.protocol.split())
+        self.assertIn("A compound command's timeout is not a gate result", collapsed)
+
+    def test_start_impl_states_the_standalone_gate_rule_independently(self) -> None:
+        self._assert_carries_rule("start-impl/SKILL.md", self.start)
+
+    def test_source_reader_counts_at_least_one_standalone_gate_rule(self) -> None:
+        texts = [
+            path.read_text(encoding="utf-8")
+            for path in sorted(REFERENCES.glob("*.md"))
+            + sorted(ROOT.glob("*/SKILL.md"))
+        ]
+        total = sum(len(STANDALONE_GATE_RULE_READER.findall(text)) for text in texts)
+        self.assertGreaterEqual(
+            total,
+            1,
+            "wording that only says to stage first and then run the gate leaves the "
+            "source reader at standalone_gate_rules: 0",
+        )
+
+
 BEHAVIOURAL_RULE_PLACEMENT = {
     "Think Before Coding": 2,
     "Simplicity First": 1,
