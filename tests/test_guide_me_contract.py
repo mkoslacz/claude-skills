@@ -109,6 +109,24 @@ def has_step_four_bulk_contract(text: str) -> bool:
     )
 
 
+ELI5_RESTATEMENT_CLAUSE = "restatement, not a replacement"
+
+ELI5_PRECISE_COMPANIONS = (
+    "Evidence:",
+    "Affects:",
+    "| Code | Option | What happens | What it costs or forecloses |",
+)
+
+
+def has_eli5_restatement_without_displacement(text: str) -> bool:
+    """ELI5 is a restatement: it may never stand in for the precise fields."""
+    return (
+        "ELI5:" in text
+        and ELI5_RESTATEMENT_CLAUSE in text
+        and all(marker in text for marker in ELI5_PRECISE_COMPANIONS)
+    )
+
+
 def has_answer_surface(text: str) -> bool:
     return all(
         marker in text
@@ -150,6 +168,7 @@ class GuideMeContractTests(unittest.TestCase):
         self.assertIn("Recommendation:", template)
         self.assertIn("Recommendation reason:", template)
         self.assertIn("ELI5:", template)
+        self.assertIn(ELI5_RESTATEMENT_CLAUSE, template)
         self.assertIn("best evidenced cost/benefit", template)
         self.assertIn("Code:", template)
 
@@ -158,11 +177,31 @@ class GuideMeContractTests(unittest.TestCase):
             "Recommendation reason:",
             "ELI5:",
             "Code:",
+            ELI5_RESTATEMENT_CLAUSE,
         ):
             mutated = template.replace(removed, "", 1)
             self.assertFalse(
-                has_answer_surface(mutated), f"mutation must redden: {removed}"
+                has_answer_surface(mutated)
+                and has_eli5_restatement_without_displacement(mutated),
+                f"mutation must redden: {removed}",
             )
+
+    def test_eli5_never_displaces_the_evidence_and_consequence_table(self) -> None:
+        template = step_four_slice(SKILL).split("```text", 1)[1].split("```", 1)[0]
+        self.assertTrue(has_eli5_restatement_without_displacement(template))
+
+        for dropped in ELI5_PRECISE_COMPANIONS:
+            with self.subTest(dropped=dropped):
+                mutated = template.replace(dropped, "", 1)
+                self.assertIn("ELI5:", mutated)
+                self.assertFalse(
+                    has_eli5_restatement_without_displacement(mutated),
+                    f"dropping {dropped} must redden",
+                )
+
+        eli5_only = "Question: the exact question, verbatim\nELI5: plain language\n"
+        self.assertFalse(has_eli5_restatement_without_displacement(eli5_only))
+        self.assertFalse(has_answer_surface(eli5_only))
 
     def test_recommendation_fields_are_pinned_inside_the_step_four_slice(self) -> None:
         section = step_four_slice(SKILL)
