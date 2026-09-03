@@ -74,6 +74,41 @@ def has_step_four_recommendation(text: str) -> bool:
     )
 
 
+BULK_EXCLUSIONS = (
+    "foreclosed decision",
+    "authority decision",
+    "irreversible act",
+    "evidence-missing decision",
+    "equally-supported product choice",
+    "mixed walkthrough",
+)
+
+
+def normalized(text: str) -> str:
+    """Soft wraps are not semantics; compare on one collapsed line."""
+    return " ".join(text.split())
+
+
+def bulk_paragraph(text: str) -> str:
+    """The one Step-4 paragraph that carries the bulk contract."""
+    return next(
+        block
+        for block in step_four_slice(text).split("\n\n")
+        if "all-recommended" in block and "literal token" in block
+    )
+
+
+def has_step_four_bulk_contract(text: str) -> bool:
+    """The whole bulk contract must live inside the Step-4 slice itself."""
+    try:
+        paragraph = normalized(bulk_paragraph(text))
+    except (IndexError, StopIteration):
+        return False
+    return "mixed walkthrough removes the bulk route" in paragraph and all(
+        exclusion in paragraph for exclusion in BULK_EXCLUSIONS
+    )
+
+
 def has_answer_surface(text: str) -> bool:
     return all(
         marker in text
@@ -212,13 +247,39 @@ class GuideMeContractTests(unittest.TestCase):
         )
         self.assertFalse(accepts_bulk(foreclosed))
         self.assertFalse(accepts_bulk(good + foreclosed))
-        self.assertIn("all-recommended", SKILL)
+        self.assertIn("all-recommended", step_four_slice(SKILL))
 
     def test_codes_are_walkthrough_unique_and_bulk_token_is_literal(self) -> None:
         self.assertRegex(SKILL, r"D\{n\}-\{letter\}")
         self.assertIn("case-sensitive displayed code", SKILL)
-        self.assertIn("literal token", SKILL)
-        self.assertIn("mixed walkthrough removes the bulk route", SKILL)
+        section = normalized(step_four_slice(SKILL))
+        self.assertIn("literal token", section)
+        self.assertIn("mixed walkthrough removes the bulk route", section)
+
+    def test_bulk_contract_is_pinned_inside_the_step_four_slice(self) -> None:
+        self.assertTrue(has_step_four_bulk_contract(SKILL))
+        section = step_four_slice(SKILL)
+        for exclusion in BULK_EXCLUSIONS:
+            with self.subTest(exclusion=exclusion):
+                self.assertIn(exclusion, normalized(section))
+                self.assertIn(exclusion, normalized(bulk_paragraph(SKILL)))
+
+    def test_dropping_one_documented_exclusion_reddens_the_contract(self) -> None:
+        paragraph = bulk_paragraph(SKILL)
+        for exclusion in BULK_EXCLUSIONS:
+            with self.subTest(exclusion=exclusion):
+                mutated = SKILL.replace(
+                    paragraph, normalized(paragraph).replace(exclusion, "", 1), 1
+                )
+                self.assertFalse(has_step_four_bulk_contract(mutated))
+
+    def test_relocating_the_bulk_paragraph_out_of_step_four_reddens(self) -> None:
+        paragraph = bulk_paragraph(SKILL)
+        relocated = SKILL.replace(paragraph, "", 1).replace(
+            "## Edge cases", "## Edge cases\n\n" + paragraph + "\n", 1
+        )
+        self.assertIn("all-recommended", relocated)
+        self.assertFalse(has_step_four_bulk_contract(relocated))
 
 
 if __name__ == "__main__":
