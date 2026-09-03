@@ -41,7 +41,9 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shlex
 import unittest
+import warnings
 from pathlib import Path
 
 from tests.contract_support import (
@@ -260,6 +262,104 @@ def table_header_cells(section: str) -> list[str]:
     if not rows:
         return []
     return [cell.strip() for cell in rows[0].strip("|").split("|")]
+
+
+READ_HOW_COMMAND_HEADS = frozenset(
+    {
+        "awk",
+        "bash",
+        "cat",
+        "cd",
+        "git",
+        "grep",
+        "head",
+        "ls",
+        "node",
+        "npm",
+        "python",
+        "python3",
+        "rg",
+        "sed",
+        "sh",
+        "shasum",
+        "sort",
+        "tail",
+        "timeout",
+        "wc",
+    }
+)
+
+INLINE_CODE_SPAN = re.compile(r"^`{1,2}\s*(?P<span>[^`]+?)\s*`{1,2}")
+
+
+def read_how_command(cell: str) -> str | None:
+    """The shell command a `Read how` cell prescribes, or None for a manual reading.
+
+    `## Expected effects` deliberately admits a cell that names a manual observation
+    ("the bar is reproducibility, not automation"), so classification comes first and
+    fails toward *manual*: an unrecognised leading word is prose, and prose is never
+    parsed as a command. The only direction that error can move a verdict is toward
+    admitting a cell, never toward refusing one an author wrote in good faith.
+    """
+    cell = cell.strip()
+    span = INLINE_CODE_SPAN.match(cell)
+    text = (span.group("span") if span else cell.split(" — ")[0]).strip()
+    if not text:
+        return None
+    head = text.split(maxsplit=1)[0]
+    return text if head in READ_HOW_COMMAND_HEADS else None
+
+
+def read_how_defect(command: str) -> str | None:
+    """Why *command* cannot run as written, or None when it parses.
+
+    Syntax only: no path is resolved and nothing is executed, because the obligation
+    the round added is on the author's own execution and a checker that resolved
+    subjects would refuse a reading whose subject the fix has not created yet.
+    """
+    try:
+        argv = shlex.split(command)
+    except ValueError as error:
+        return f"unbalanced quote: {error}"
+    if argv and argv[0] in {"python", "python3"}:
+        for index, token in enumerate(argv):
+            if token == "-c" and index + 1 < len(argv):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    try:
+                        ast.parse(argv[index + 1])
+                    except SyntaxError as error:
+                        return f"unbalanced bracket or quote in the -c payload: {error}"
+                break
+    return None
+
+
+def read_how_cells(text: str) -> list[tuple[int, str]]:
+    """Every `Read how` cell outside a fence, as (1-based line number, cell) pairs."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    cells: list[tuple[int, str]] = []
+    column: int | None = None
+    width = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if index in fenced or not (
+            stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
+        ):
+            column = None
+            continue
+        row = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if "Read how" in row:
+            column = row.index("Read how")
+            width = len(row)
+            continue
+        if column is None or len(row) != width:
+            continue
+        cell = row[column]
+        if not cell or set(cell) <= set("-: "):
+            continue
+        cells.append((index + 1, cell))
+    return cells
 
 
 def gate_documents() -> dict[str, str]:
@@ -2088,6 +2188,204 @@ class ExecutedReadingDiscriminatesTests(unittest.TestCase):
             self.CELLS,
             "the worked table no longer carries exactly the four mandatory "
             "cells every committed report was written against",
+        )
+
+
+class ExecutableReadHowTests(unittest.TestCase):
+    """IMPL-14 / IV-16 — a `Read how` must be provably runnable, not only falsifiable.
+
+    `IMPL-28` obliged an author to show the reading *discriminates*; it never
+    obliged the reading to run. A report the same round committed carries
+    `load_fixture('context-budget.json")')` — one stray quote inside the
+    filename — so the cell raises `FileNotFoundError` instead of producing the
+    observable, and the report is immutable, so the row can never be repaired in
+    place. One second of execution would have caught it.
+
+    Two halves, because they catch different things. The prose half is the
+    obligation on the author, derived from the same bullet `IMPL-28` landed in so
+    deleting it reddens rather than relocating this guard's target; it is what
+    catches a cell that parses and still cannot run, which the byte sequence
+    above does. The mechanical half is this module's own reader: the subclass a
+    checker *can* settle without executing anything — whether the quoting and the
+    brackets parse at all.
+
+    Classification comes first and fails toward *manual*, because
+    `## Expected effects` admits a named manual observation and prose is full of
+    apostrophes a shell parser would call an unbalanced quote. The reader
+    resolves no path and runs nothing: the obligation is on the author's
+    execution, and a reading whose subject the fix has not created yet is
+    admissible.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    HEADING = "## Expected effects"
+
+    # The corrected reader `IV-16` recorded, and the committed cell it supersedes,
+    # derived from it by the single substitution that is the whole defect.
+    CORRECTED = (
+        "`python3 -c \"import sys;sys.path.insert(0,'.');"
+        "from tests.test_skill_behaviour import load_fixture;"
+        "print(load_fixture('context-budget.json')['families'])\"`"
+    )
+    STRAY_QUOTE = CORRECTED.replace(
+        "load_fixture('context-budget.json')",
+        "load_fixture('context-budget.json\")')",
+    )
+
+    # Every command-shaped `Read how` in the committed corpus that does not parse,
+    # counted per file at `5782123478359b0d19bf2f83ee9c9c8617aea3e3` over 621
+    # command-shaped cells of 982. A committed report is immutable, so a file's
+    # count can move only if the sweep itself changes: the ceiling is also a floor
+    # and equality catches both a new defect and an entry that has gone stale.
+    CORPUS_DEFECTS = {
+        "docs/audits/code-review-report-v12.md": 2,
+        "docs/audits/operator-decisions-20260818-2130-v11-v12-backlog.md": 1,
+        "docs/audits/operator-decisions-20260819-0940-delivery-chain-backlog.md": 9,
+        "docs/audits/operator-findings-20260818-1335-card-source-shorthand.md": 1,
+        "docs/audits/operator-findings-20260819-1044-gate-economy-and-node-pin.md": 2,
+        "docs/audits/operator-findings-20260819-1120-observable-rules-live-in-prompts.md": 1,
+        "docs/audits/operator-findings-20260819-2009-falsifiable-card-contract.md": 1,
+        "docs/audits/operator-findings-20260819-2233-naming-adoption.md": 1,
+        "docs/audits/operator-findings-20260830-1244-learning-ingest.md": 1,
+        "docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md": 2,
+        "docs/audits/operator-findings-20260901-1850-wave-axis-and-per-card-tier.md": 1,
+        "docs/audits/outcome-review-operator-findings-20260830-1244-learning-ingest-20260901-0002.md": 1,
+        "docs/audits/outcome-review-operator-findings-20260831-1050-report-commit-grammar-20260831-1906.md": 1,
+        "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256-impl-guide-20260804-2305-verify-report-20260805-0116.md": 1,
+        "docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951-verify-report-20260804-2256.md": 3,
+        "docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158-verify-report-20260807-0015.md": 1,
+        "docs/learnings/session-learnings-20260827-1202-admission-and-release.md": 1,
+        "docs/learnings/session-learnings-20260901-0013-plumbrule-goal-loop-cost.md": 2,
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(
+                section_outside_fences(
+                    cls.LIFECYCLE.read_text(encoding="utf-8"), cls.HEADING
+                )
+            )
+        ]
+
+    def execution_bullet(self) -> str:
+        return " ".join(
+            bullet
+            for bullet in self.bullets
+            if re.search(r"(?i)\*\*executes\*\*", bullet)
+            and re.search(r"(?i)`Read how`", bullet)
+        )
+
+    def test_the_reading_must_run_at_all_before_the_row_is_committed(self) -> None:
+        bullet = self.execution_bullet()
+        self.assertTrue(
+            bullet,
+            "nothing where the admissibility bar is set obliges the author to "
+            "execute the `Read how` before the row is committed",
+        )
+        self.assertRegex(
+            bullet,
+            r"(?i)\*\*runs at all\*\*",
+            "the rule still asks only that the reading discriminate, so a cell "
+            "that cannot run is admissible as long as it looks falsifiable",
+        )
+        self.assertRegex(
+            bullet,
+            r"(?i)\*\*verbatim\*\*",
+            "the rule does not say the author runs the cell's own bytes, so a "
+            "cleaned-up retyping satisfies it and the committed cell stays unrun",
+        )
+        self.assertRegex(
+            bullet,
+            r"(?i)raises instead of returning",
+            "the rule names no failure the runs-at-all half actually catches",
+        )
+        self.assertRegex(
+            bullet,
+            r"(?i)immutable",
+            "the rule does not say why catching this before the commit is the "
+            "only chance there is",
+        )
+
+    def test_the_reader_refuses_the_stray_quote_inside_the_filename(self) -> None:
+        command = read_how_command(self.STRAY_QUOTE)
+        self.assertIsNotNone(command, "the defective cell was not read as a command")
+        assert command is not None
+        defect = read_how_defect(command)
+        self.assertIsNotNone(
+            defect, "the stray quote inside the filename was not refused"
+        )
+        assert defect is not None
+        self.assertIn(
+            "quote",
+            defect,
+            f"the refusal does not name the unbalanced quote: {defect}",
+        )
+
+    def test_the_reader_admits_the_corrected_reading(self) -> None:
+        command = read_how_command(self.CORRECTED)
+        self.assertIsNotNone(command, "the corrected cell was not read as a command")
+        assert command is not None
+        self.assertIsNone(read_how_defect(command))
+        self.assertNotEqual(
+            self.CORRECTED,
+            self.STRAY_QUOTE,
+            "the two fixtures are the same string, so the refusal above "
+            "discriminates nothing",
+        )
+
+    def test_a_named_manual_observation_is_admitted_unchanged(self) -> None:
+        manual = (
+            "the operator's own reading of the repository's Pages settings page, "
+            "recorded by name"
+        )
+        self.assertIsNone(
+            read_how_command(manual),
+            "a named manual observation was read as a command, so an apostrophe "
+            "in ordinary prose is about to be refused as an unbalanced quote",
+        )
+
+    def test_a_command_whose_subject_does_not_exist_yet_is_admitted(self) -> None:
+        cell = "`grep -c 'no-such-token' tests/test_not_written_yet.py`"
+        command = read_how_command(cell)
+        self.assertIsNotNone(command)
+        assert command is not None
+        self.assertIsNone(
+            read_how_defect(command),
+            "the reader resolved the subject instead of parsing the command, so "
+            "a reading of work this round has not landed yet is refused",
+        )
+
+    def test_every_committed_command_shaped_reading_parses(self) -> None:
+        records = tracked_records("docs")
+        if records is None:
+            self.skipTest("no Git work tree: the committed corpus cannot be derived")
+        measured: dict[str, int] = {}
+        commands = 0
+        for record in records:
+            if not record.endswith(".md"):
+                continue
+            text = (ROOT / record).read_text(encoding="utf-8")
+            for _, cell in read_how_cells(text):
+                command = read_how_command(cell)
+                if command is None:
+                    continue
+                commands += 1
+                if read_how_defect(command) is not None:
+                    measured[record] = measured.get(record, 0) + 1
+        self.assertGreater(
+            commands,
+            0,
+            "no committed `Read how` cell was read as a command, so the sweep "
+            "proves nothing about the corpus",
+        )
+        self.assertEqual(
+            measured,
+            self.CORPUS_DEFECTS,
+            "a committed `Read how` command no longer matches the recorded "
+            "pre-existing defects: a new report carries a reading that cannot "
+            "run, or a recorded entry has gone stale",
         )
 
 

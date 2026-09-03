@@ -316,7 +316,13 @@ carries a worked findings row and its matching effects row.
   reads as a pass in every tree, so `outcome-review` catching it a round later is already the wrong
   side of the commit. For an existence observable the demonstration is the revert probe above:
   revert the fix, confirm the named test fails. For a manual reading, name who observed the other
-  value. Executing it is the author's obligation, not the checker's, and it adds no cell.
+  value. That execution is **verbatim** — the exact bytes of the cell, never a cleaned-up retyping —
+  and its weaker half is that the reading **runs at all**: a cell that raises instead of returning,
+  because a quote is unbalanced, a bracket unclosed, or a filename mistyped, is inadmissible however
+  well it would otherwise discriminate. One second of execution catches that; nothing else does, and
+  by the time `outcome-review` reads the row the report is immutable, so the broken reader can never
+  be repaired in place — carry the corrected reader forward on the finding that supersedes it.
+  Executing it is the author's obligation, not the checker's, and it adds no cell.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys
