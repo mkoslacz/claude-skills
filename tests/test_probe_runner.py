@@ -4354,6 +4354,40 @@ class TempRootContainmentTests(unittest.TestCase):
             os.environ, {"TMPDIR": value, "TMP": value, "TEMP": value}
         )
 
+    def test_the_tmp_rung_alone_decides_the_effective_temporary_root(self) -> None:
+        """With `TMPDIR` unset and `TMP` set, `TMP`'s value is the root and nothing else.
+
+        `temp_root` sets all three variables together, so it cannot tell the
+        `TMPDIR` rung apart from the two fallbacks behind it and deleting either
+        fallback leaves every such case green.  One variable at a time is what
+        makes a single rung the only term that can decide the result.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inside = root / "tmp-only"
+            inside.mkdir()
+            with mock.patch.dict(os.environ, clear=False):
+                for name in ("TMPDIR", "TMP", "TEMP"):
+                    os.environ.pop(name, None)
+                os.environ["TMP"] = os.fspath(inside)
+                sentence = probe_runner.temp_root_containment(root)
+            self.assertIn("temp-root-contained", sentence)
+            self.assertIn(os.fspath(inside.resolve()), sentence)
+
+    def test_the_temp_rung_alone_decides_the_effective_temporary_root(self) -> None:
+        """With `TMPDIR` and `TMP` unset and `TEMP` set, `TEMP`'s value is the root."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inside = root / "temp-only"
+            inside.mkdir()
+            with mock.patch.dict(os.environ, clear=False):
+                for name in ("TMPDIR", "TMP", "TEMP"):
+                    os.environ.pop(name, None)
+                os.environ["TEMP"] = os.fspath(inside)
+                sentence = probe_runner.temp_root_containment(root)
+            self.assertIn("temp-root-contained", sentence)
+            self.assertIn(os.fspath(inside.resolve()), sentence)
+
     def test_a_temp_root_inside_the_probe_root_refuses_the_empty_difference(
         self,
     ) -> None:

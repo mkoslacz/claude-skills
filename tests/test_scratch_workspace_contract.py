@@ -2548,6 +2548,80 @@ print("nested-config-stable", config_path.read_bytes() == before)
         self.assertEqual(seen, [3.5])
         self.assertEqual(payload["child_timeout_seconds"], 3.5)
 
+    def test_a_spec_also_derived_from_the_diff_is_declared_exactly_once(self) -> None:
+        """The spec exclusion, not the exactly-once rule, decides a doubly-named path."""
+        (self.repository / "dual-spec.json").write_text(
+            json.dumps({"probes": []}), encoding="utf-8"
+        )
+        status, payload = scratch_workspace._run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:dual-declared",
+            specs=("dual-spec.json",),
+            overlays=(),
+            limits=_TEST_CAPACITY,
+            overlay_from_diff=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("dual-spec.json: no probes specified", payload["error"])
+        self.assertNotIn("declared exactly once", payload["error"])
+
+        # The control the exclusion exists for: declared explicitly, the same path
+        # is the duplicate the exactly-once rule refuses.
+        status, payload = scratch_workspace._run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:dual-declared-explicit",
+            specs=("dual-spec.json",),
+            overlays=("dual-spec.json",),
+            limits=_TEST_CAPACITY,
+            temporary_root=self.platform_temp,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "spec and overlay paths must be declared exactly once", payload["error"]
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_reclaiming_the_last_lease_removes_the_now_empty_repository_root(
+        self,
+    ) -> None:
+        """Both removal routes leave the shared family without this repository's root."""
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+
+        present_owner = "worker:sole-stale-present"
+        crashed = self._crash_owner(present_owner)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        present_path = root / scratch_workspace._owner_path_name(present_owner)
+        self.assertTrue(present_path.is_dir())
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(report.reclaimed, (present_path,), report)
+        self.assertIsNone(
+            scratch_workspace._lstat(root),
+            "the emptied repository root remained after removing its last checkout",
+        )
+
+        missing_owner = "worker:sole-stale-missing"
+        crashed = self._crash_owner(missing_owner)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        missing_path = root / scratch_workspace._owner_path_name(missing_owner)
+        self.assertTrue(missing_path.is_dir())
+        shutil.rmtree(missing_path)
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(report.reclaimed, (missing_path,), report)
+        self.assertIsNone(
+            scratch_workspace._lstat(root),
+            "the emptied repository root remained after a missing-path reclaim",
+        )
+
     def test_capacity_admission_charges_only_the_owners_own_checkout(self) -> None:
         """A peer's mid-allocation write no longer mischarges or removes this owner's checkout."""
         peer = ScratchWorkspace(
@@ -4975,6 +5049,79 @@ class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
             ScratchWorkspaceSafetyError, "shell child execution"
         ):
             _ScratchWorkspace._validate_child_command(["/bin/sh", "-c", "true"])
+
+    def _derivation_git(
+        self, changed: str, untracked: str = ""
+    ) -> Callable[..., subprocess.CompletedProcess[str]]:
+        """Answer the derivation's two reads and refuse any other Git call.
+
+        No real Git output can carry a `.git` component or an absolute path, so
+        the unsafe leaf the branch exists for cannot be produced by the source
+        repository.  Only these two reads are stubbed; every leaf rule the branch
+        depends on is still the module's own code deciding.
+        """
+
+        def fake_git(
+            source_root: Path, args: Sequence[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            self.assertEqual(source_root, self.identity.source_root)
+            if args[0] == "diff":
+                return subprocess.CompletedProcess(["git"], 0, changed, "")
+            self.assertEqual(args[0], "ls-files")
+            return subprocess.CompletedProcess(["git"], 0, untracked, "")
+
+        return fake_git
+
+    def test_a_derived_overlay_path_the_leaf_rules_reject_is_named(self) -> None:
+        """The unsafe branch is the only term that changes this derivation's result."""
+        with mock.patch.object(
+            scratch_workspace, "_run_git", self._derivation_git("tracked.txt\0")
+        ):
+            self.assertEqual(
+                scratch_workspace._derive_diff_overlay_paths(self.identity, "HEAD"),
+                (Path("tracked.txt"),),
+            )
+        with (
+            mock.patch.object(
+                scratch_workspace,
+                "_run_git",
+                self._derivation_git("tracked.txt\0", ".git/config\0"),
+            ),
+            self.assertRaises(ScratchWorkspaceSafetyError) as raised,
+        ):
+            scratch_workspace._derive_diff_overlay_paths(self.identity, "HEAD")
+        self.assertEqual(
+            str(raised.exception),
+            "--overlay-from-diff derived unsafe overlay paths: .git/config",
+        )
+
+    def test_owner_directory_access_is_restored_on_directories_alone(self) -> None:
+        """The narrow repair adds owner bits to real directories and nothing else."""
+        lease = self.temp_root / "lease"
+        inner = lease / "inner"
+        inner.mkdir(parents=True)
+        leaf = inner / "leaf.txt"
+        leaf.write_text("leaf\n", encoding="utf-8")
+        link = lease / "link-to-inner"
+        link.symlink_to(inner)
+        leaf.chmod(0o400)
+        inner.chmod(0o000)
+        lease.chmod(0o500)
+        try:
+            scratch_workspace._restore_owner_directory_access(lease)
+            for directory in (lease, inner):
+                self.assertEqual(
+                    stat.S_IMODE(directory.lstat().st_mode) & 0o700,
+                    0o700,
+                    f"{directory} kept a mode its own owner cannot clean",
+                )
+            self.assertEqual(stat.S_IMODE(leaf.lstat().st_mode), 0o400)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), os.fspath(inner))
+        finally:
+            for directory in (lease, inner):
+                with contextlib.suppress(OSError):
+                    directory.chmod(0o700)
 
     def test_registry_lock_holders_names_leases_or_refuses_to_claim(self) -> None:
         """The refusal hint reports live leases, no lease, or an unreadable registry."""
