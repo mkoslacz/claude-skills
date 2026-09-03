@@ -217,5 +217,128 @@ class WorkerReceiptCliTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)[0]["schema"], SCHEMA)
 
 
+# --- IV-06: the receipt obligation is a wave gate, not prose -------------------------
+#
+# `…-1818-verify-report-20260903-2044.md#IV-06`: `start-impl/SKILL.md` said a missing or
+# malformed record "stop[s] the wave", the `-1818` round ran roughly 38 waves and
+# collected zero, and the sweep over 91 preserved agent records returned 0.
+# `tools/worker_terminal_record.py` shipped in that same round and was never invoked on
+# a worker of it.
+#
+# Branch taken: the **gate** arm, not the downgrade. The tool already exits non-zero
+# naming the worker at fault, so what was missing was an invocation whose exit status is
+# the wave's own result. `start-impl/SKILL.md` step 6 now carries that invocation in the
+# mandated-gate shape — its own command, never chained, exit status recorded — and the
+# tests below drive the shipped CLI as a subprocess so the exit status, not an
+# in-process exception, is what is asserted.
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+START_IMPL = SKILL_ROOT / "start-impl" / "SKILL.md"
+
+
+def _run_gate(root: Path, entries: list[dict[str, object]], inventory: bytes) -> object:
+    (root / "manifest.json").write_text(json.dumps(manifest()), encoding="utf-8")
+    (root / "records.json").write_text(json.dumps(entries), encoding="utf-8")
+    (root / "inventory").write_bytes(inventory)
+    return subprocess.run(
+        [
+            sys.executable,
+            "tools/worker_terminal_record.py",
+            "--manifest",
+            str(root / "manifest.json"),
+            "--terminal-records",
+            str(root / "records.json"),
+            "--changed-inventory",
+            str(root / "inventory"),
+            "--expected-base",
+            HEAD,
+            "--workspace-mode",
+            "isolated",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class WaveGateExitStatusTests(unittest.TestCase):
+    """A missing record is a non-zero exit that names the worker, not a warning."""
+
+    def test_a_two_worker_wave_with_both_records_passes_the_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = _run_gate(
+                Path(directory),
+                records(alpha_paths=["owned.py"], beta_paths=[]),
+                b" M owned.py\0",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                [receipt["owner"] for receipt in json.loads(result.stdout)],
+                ["worker:alpha", "worker:beta"],
+            )
+
+    def test_removing_either_record_fails_the_gate_and_names_that_worker(self) -> None:
+        both = records(alpha_paths=["owned.py"], beta_paths=[])
+        for index, owner in enumerate(("worker:alpha", "worker:beta")):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as directory:
+                remaining = [
+                    entry for position, entry in enumerate(both) if position != index
+                ]
+                inventory = b"" if owner == "worker:alpha" else b" M owned.py\0"
+                result = _run_gate(Path(directory), remaining, inventory)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("missing terminal worker receipt", result.stderr)
+                self.assertIn(owner, result.stderr)
+
+    def test_a_duplicate_record_is_refused_naming_the_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            entries = records(alpha_paths=["owned.py"], beta_paths=[])
+            entries.append(dict(entries[0]))
+            result = _run_gate(Path(directory), entries, b" M owned.py\0")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("duplicate terminal worker receipt", result.stderr)
+            self.assertIn("worker:alpha", result.stderr)
+
+    def test_a_still_live_record_is_refused_and_a_terminated_one_admitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            live = records(alpha_paths=["owned.py"], beta_paths=[])
+            live[0]["terminal_state"] = "running"
+            result = _run_gate(Path(directory), live, b" M owned.py\0")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("still-live", result.stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            result = _run_gate(
+                Path(directory),
+                records(alpha_paths=["owned.py"], beta_paths=[]),
+                b" M owned.py\0",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class WaveGateIsDocumentedTests(unittest.TestCase):
+    """`start-impl/SKILL.md` names the gate that stops the wave, in the mandated shape."""
+
+    def collapsed(self) -> str:
+        return " ".join(START_IMPL.read_text(encoding="utf-8").split())
+
+    def test_step_six_names_the_shipped_invocation(self) -> None:
+        text = self.collapsed()
+        self.assertIn("tools/worker_terminal_record.py --manifest", text)
+        for flag in (
+            "--terminal-records",
+            "--changed-inventory",
+            "--expected-base",
+            "--workspace-mode",
+        ):
+            self.assertIn(flag, text, f"the wave gate names no {flag}")
+
+    def test_the_exit_status_is_the_wave_s_own_result(self) -> None:
+        text = self.collapsed()
+        self.assertIn("its exit status is this wave's own result", text)
+        self.assertIn("A non-zero exit **stops the wave**", text)
+
+    def test_the_gate_is_its_own_command(self) -> None:
+        self.assertIn("its own command, never chained", self.collapsed())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4309,5 +4309,138 @@ class ReportStagingBulletTests(unittest.TestCase):
         self.assertTrue(self.RETIRED.findall(mutated))
 
 
+# --- OP-01: an agent may not re-run a gate to reconfirm an unchanged verdict ----------
+#
+# `docs/audits/operator-findings-20260903-1444-agents-reverify-in-a-loop.md#OP-01`
+# measured the `-1818` round's implementation-report agent running
+# `tests.test_report_content_contract` 24 times and `tools/lifecycle_gate_dispatch.py`
+# 12 times — 36 runs of the repository's slowest module at 864 s, 1,508 s and 1,711 s
+# per run, every sampled result `OK`. That is a re-verification loop, not a repair loop.
+# `references/worker-execution-protocol.md` mentioned gates 15 times and bounded
+# repetition nowhere.
+#
+# The bound is on repeating an *unchanged* verdict and on nothing else. Five cards in
+# that same round broke guards in modules they did not own, and the repair was agents
+# running a module outside their named file set in one pass — so the breadth permission
+# is asserted here beside the bound, and a mutation that narrows breadth reddens.
+#
+# Both copies are asserted as a pair: the worker reading only `start-impl/SKILL.md` and
+# the worker reading only the protocol have to see the same rule, so deleting either
+# copy alone reddens.
+GATE_BOUND_FILES = ("references/worker-execution-protocol.md", "start-impl/SKILL.md")
+
+# The exact reader `OP-01` records, kept verbatim so the finding's own `Read how` and
+# this test cannot drift apart.
+GATE_REPETITION_BOUND = re.compile(
+    r"once per (?:card|artifact)|only once|do not re-?run", re.IGNORECASE
+)
+GATE_VERDICT_OF_RECORD = re.compile(
+    r"\*\*verdict of record\*\*; an agent's green run on its own worktree never is",
+    re.IGNORECASE,
+)
+GATE_RERUN_LICENCE = re.compile(
+    r"after a change that could alter (?:the|its) result", re.IGNORECASE
+)
+GATE_BREADTH_PERMISSION = re.compile(
+    r"run a module outside its named file set", re.IGNORECASE
+)
+
+
+def gate_repetition_defects(texts: dict[str, str]) -> list[str]:
+    """Defects in the gate-repetition bound as carried by one file set.
+
+    Soft wraps are collapsed first: both copies wrap, and a Markdown soft wrap is one
+    line to a reader.
+    """
+    defects: list[str] = []
+    for name, raw in sorted(texts.items()):
+        text = " ".join(raw.split())
+        if not GATE_REPETITION_BOUND.search(text):
+            defects.append(f"{name} bounds gate repetition nowhere")
+        if not GATE_VERDICT_OF_RECORD.search(text):
+            defects.append(f"{name} carries no verdict-of-record sentence")
+        if not GATE_RERUN_LICENCE.search(text):
+            defects.append(
+                f"{name} licenses no re-run after a change that could alter the result"
+            )
+        if not GATE_BREADTH_PERMISSION.search(text):
+            defects.append(
+                f"{name} no longer permits a module outside the named file set in one "
+                "pass"
+            )
+    return defects
+
+
+class GateRepetitionBoundTests(unittest.TestCase):
+    """OP-01: the bound, the verdict of record, and the breadth permission travel as one."""
+
+    def shipped(self) -> dict[str, str]:
+        """Both copies, soft wraps already collapsed.
+
+        Collapsing is idempotent and `gate_repetition_defects` collapses again, so a
+        mutation below can be written against the one-line form a reader sees rather
+        than against whatever column the source happens to wrap at.
+        """
+        return {
+            name: " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            for name in GATE_BOUND_FILES
+        }
+
+    def test_both_copies_carry_the_whole_rule(self) -> None:
+        self.assertEqual(gate_repetition_defects(self.shipped()), [])
+
+    def test_the_finding_s_own_reader_returns_a_non_zero_repetition_bound(self) -> None:
+        protocol = (ROOT / GATE_BOUND_FILES[0]).read_text(encoding="utf-8")
+        self.assertGreater(
+            len(GATE_REPETITION_BOUND.findall(protocol)),
+            0,
+            "`OP-01`'s own reader still counts zero repetition bounds in the protocol",
+        )
+
+    def test_removing_the_bound_from_the_protocol_names_it(self) -> None:
+        texts = self.shipped()
+        texts[GATE_BOUND_FILES[0]] = GATE_REPETITION_BOUND.sub(
+            "as needed", texts[GATE_BOUND_FILES[0]]
+        )
+        defects = gate_repetition_defects(texts)
+        self.assertIn(f"{GATE_BOUND_FILES[0]} bounds gate repetition nowhere", defects)
+
+    def test_deleting_the_verdict_sentence_from_either_copy_reddens(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = GATE_VERDICT_OF_RECORD.sub("is fine", texts[name])
+                self.assertIn(
+                    f"{name} carries no verdict-of-record sentence",
+                    gate_repetition_defects(texts),
+                )
+
+    def test_narrowing_breadth_reddens_the_permission(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = GATE_BREADTH_PERMISSION.sub(
+                    "run only the modules its named file set lists", texts[name]
+                )
+                self.assertIn(
+                    f"{name} no longer permits a module outside the named file set in "
+                    "one pass",
+                    gate_repetition_defects(texts),
+                )
+
+    def test_the_licensing_clause_is_what_admits_a_second_run(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = GATE_RERUN_LICENCE.sub(
+                    "under no circumstances", texts[name]
+                )
+                self.assertIn(
+                    f"{name} licenses no re-run after a change that could alter the "
+                    "result",
+                    gate_repetition_defects(texts),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

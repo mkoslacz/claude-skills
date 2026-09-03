@@ -239,11 +239,18 @@ For each guide execution wave in the execution plan:
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
    integration (`references/runtime-execution.md`).
-   Before cherry-pick/merge/report integration, collect one canonical
-   `worker-terminal-receipt-v1` per worker with `tools/worker_terminal_record.py`.
-   The ownership result must prove exact per-worker ownership and that the global
-   changed-path set equals its validated union; missing, duplicate, live, malformed,
-   or out-of-bound records stop the wave.
+   Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
+   chained, and its exit status is this wave's own result:
+
+   ```text
+   python3 <resolved-toolkit>/tools/worker_terminal_record.py --manifest <ownership manifest> --terminal-records <terminal records> --changed-inventory <NUL-safe inventory> --expected-base <exact-40-character-commit-sha> --workspace-mode <isolated|shared>
+   ```
+
+   It emits one canonical `worker-terminal-receipt-v1` per worker on stdout and exits zero, or
+   exits non-zero naming the worker at fault. A non-zero exit **stops the wave**: missing,
+   duplicate, still-live, malformed, or out-of-bound records are all that exit, and so is an
+   ownership result that fails to prove exact per-worker ownership with the global changed-path set
+   equal to its validated union. Record the exit status; a compound command's status is not one.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
@@ -256,6 +263,11 @@ For each guide execution wave in the execution plan:
    - Compare that count against the recorded baseline admitted in `## BEFORE YOU START` step 4,
      never against a separately derived before-value. Where no baseline was admitted, record the
      before-side as unknown and never guess it.
+   - That integrated-tree run is the **verdict of record**; an agent's green run on its own
+     worktree never is. Each gate runs **once per artifact**, at the end of the card that produces
+     it, and is re-run only after a change that could alter its result — otherwise **do not re-run**
+     it. The bound is on repeating an unchanged verdict, never on the breadth of one pass: an agent
+     may still run a module outside its named file set in that single pass.
    - At the wave gate, run the target repository's recorded `Fast lane` cell only when this
      invocation carries the explicit project-execution opt-in (`--allow-package-scripts` or
      `REFRESH_ALLOW_PACKAGE_SCRIPTS`). Without that opt-in, treat the recorded command as inert
@@ -351,6 +363,14 @@ a **new** file and never edits or overwrites a committed one. `Source:` names th
 plus the previous attempt's exact path (the exact previous verification-chain head), or `none` on an initial/full attempt. Two runs inside
 the same minute collide and fail closed on the immutability guard; write the second in the next minute.
 
+**Precondition, not a card's DoD item.** This report is not admissible without a whole-tree test
+reading taken at its declared result commit, and every figure it records — baseline and final —
+names the exact measurement commit that figure was read at. The named measurement commit must be
+the result commit or an ancestor of it, so the reading provably covers a tree the result contains;
+a commit the result does not reach measured some other delivery. A card can be deferred; a report
+precondition cannot — the round that shipped `Final tests: unavailable` shipped two regressions
+nobody had looked for. A red reading is admissible; an absent, `unavailable`, or undated one is not.
+
 ```markdown
 # Implementation Report — {guide name}
 
@@ -389,7 +409,7 @@ the same minute collide and fail closed on the immutability guard; write the sec
 - **Baseline tests:** {the admitted recorded baseline — count, exact command,
   measurement commit — or, when it was not admitted, the live count measured at the
   starting HEAD with its mismatch class (`command drift` / `commit unreachable`)}
-- **Final tests:** {count after} ({+N new})
+- **Final tests:** {count after} ({+N new}), measured at `{exact measurement commit}` — never `unavailable`
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
 - **Mutation score (changed files):** {X%} (or N/A if no quality scripts)
 - **Managed-probe capacity evidence:** {per owner: three limits, conservative estimate/method,

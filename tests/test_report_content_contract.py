@@ -13856,5 +13856,301 @@ class ReportReaderDuplicationIsJustifiedTests(unittest.TestCase):
             )
 
 
+# --- IV-05: the whole-tree reading is a precondition of the report, not a card ---------
+#
+# `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044
+# .md#IV-05` measured an 82-file, +15,003/-500-line, 98-commit round that shipped
+# `Final tests: unavailable` and four of five coverage floors `unavailable`. The
+# obligation lived in one card's DoD (`IMPL-66` item 9) and that card's `## Deviations
+# from plan` item 8 deferred it; two regressions (`#IV-03`, `#IV-04`) shipped precisely
+# because nobody looked. A card can be deferred, so the obligation moved out of any card
+# and into the report's own preconditions in `start-impl/SKILL.md`. This is the reader
+# half.
+#
+# Two things are refused, and nothing wider. A `Final tests` figure that records no
+# reading — absent, blank, or `unavailable` — and a figure whose named measurement commit
+# is not the declared result commit or an ancestor of it, which measured a tree this
+# delivery does not contain. A red reading stays admissible: the precondition is that the
+# reading exists and names where it was taken, never that it was green.
+#
+# Boundary, exactly as `INSTALLATION_RULE_COMMIT` scopes its sibling rule: reports whose
+# adding commit is this round's own base or later. A report committed before the
+# precondition existed is not retroactively invalidated; one staged in this or any later
+# round is post-rule the moment it is staged.
+WHOLE_TREE_RULE_COMMIT = "5782123"  # this round's own base — the wave's commit
+
+# Measured at that base over `tracked_report_corpus(WHOLE_TREE_RULE_COMMIT,
+# role=IMPLEMENTATION_REPORT_ROLE)`. Floors rather than equalities, for the reason every
+# sibling pre-rule floor records: the pre-rule set is frozen, so what a floor still
+# catches is a parser that has quietly stopped matching.
+PRE_RULE_WHOLE_TREE_REPORT_FLOOR = 114
+PRE_RULE_WHOLE_TREE_VIOLATION_FLOOR = 114
+
+FINAL_TESTS_FIELD = "Final tests"
+BASELINE_TESTS_FIELD = "Baseline tests"
+FINAL_TESTS_LINE = re.compile(rf"^- \*\*{FINAL_TESTS_FIELD}:\*\*(?P<value>.*)$")
+BASELINE_TESTS_LINE = re.compile(rf"^- \*\*{BASELINE_TESTS_FIELD}:\*\*(?P<value>.*)$")
+RESULT_COMMIT_FIELD_LINE = re.compile(r"^- \*\*Result commit:\*\*(?P<value>.*)$")
+# A measurement commit is named, never inferred: only a code span whose whole content is
+# lowercase hex of commit length counts. A bare hex-looking run inside prose — a test
+# count, a duration — can never be promoted into evidence by this reader.
+MEASUREMENT_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
+NO_READING_VALUE = re.compile(r"(?i)\b(?:unavailable|not\s+measured|n/?a)\b")
+NO_BASELINE_VALUE = re.compile(r"(?i)\b(?:none|not\s+applicable|unknown)\b")
+UNCOMMITTED_RESULT = re.compile(r"(?i)\buncommitted\b")
+
+
+def _report_field_value(text: str, line: re.Pattern[str]) -> str | None:
+    """The first reader-visible value of one `- **Label:**` summary field, or None."""
+    for visible in reader_visible_markdown(text).visible:
+        if match := line.match(visible.strip()):
+            return match.group("value").strip()
+    return None
+
+
+def _commit_is_ancestor(candidate: str, descendant: str, *, root: Path) -> bool | None:
+    """Whether ``candidate`` is ``descendant`` or one of its ancestors.
+
+    ``None`` for every state in which Git cannot answer — no work tree, an unresolvable
+    revision, a Git call that fails — so an unanswerable question never manufactures a
+    violation. This reader fails open exactly where the sibling corpus gates do.
+    """
+    for revision in (candidate, descendant):
+        if (
+            git_output("rev-parse", "--verify", f"{revision}^{{commit}}", root=root)
+            is None
+        ):
+            return None
+    try:
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "merge-base",
+                "--is-ancestor",
+                candidate,
+                descendant,
+            ],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if done.returncode not in (0, 1):
+        return None
+    return done.returncode == 0
+
+
+def whole_tree_reading_errors(text: str, *, root: Path = ROOT) -> list[str]:
+    """Errors for one implementation report's whole-tree reading precondition."""
+    errors: list[str] = []
+    final = _report_field_value(text, FINAL_TESTS_LINE)
+    if final is None or not final.strip("` "):
+        errors.append(
+            f"the implementation report carries no whole-tree `{FINAL_TESTS_FIELD}` "
+            "reading, so nothing measured this delivery"
+        )
+        final = None
+    elif NO_READING_VALUE.search(final):
+        errors.append(
+            f"`{FINAL_TESTS_FIELD}` records {final!r}: the whole-tree reading this "
+            "report is not admissible without was never taken"
+        )
+        final = None
+
+    final_commits = MEASUREMENT_COMMIT_SPAN.findall(final) if final else []
+    if final is not None and not final_commits:
+        errors.append(
+            f"`{FINAL_TESTS_FIELD}` names no measurement commit, so the reading it "
+            "records is dated to nothing"
+        )
+
+    baseline = _report_field_value(text, BASELINE_TESTS_LINE)
+    if (
+        baseline is not None
+        and any(character.isdigit() for character in baseline)
+        and not NO_BASELINE_VALUE.search(baseline)
+        and not MEASUREMENT_COMMIT_SPAN.search(baseline)
+    ):
+        errors.append(
+            f"`{BASELINE_TESTS_FIELD}` records a figure that names no measurement "
+            "commit, so the before-side belongs to no tree"
+        )
+
+    result = _report_field_value(text, RESULT_COMMIT_FIELD_LINE)
+    result_commits = MEASUREMENT_COMMIT_SPAN.findall(result) if result else []
+    if result and not UNCOMMITTED_RESULT.search(result) and result_commits:
+        declared = result_commits[0]
+        errors.extend(
+            f"`{FINAL_TESTS_FIELD}` was measured at `{measured}`, which is neither the "
+            f"declared result commit `{declared}` nor an ancestor of it, so it "
+            "measured a tree this delivery does not contain"
+            for measured in final_commits
+            if _commit_is_ancestor(measured, declared, root=root) is False
+        )
+    return errors
+
+
+class WholeTreeReadingPreconditionTests(unittest.TestCase):
+    """IV-05: a report without a dated whole-tree reading is refused by its reader."""
+
+    def report(
+        self,
+        *,
+        final: str | None = "2392 (+14 new), measured at `5782123`",
+        baseline: str
+        | None = "2378, `python3 tools/concurrent_test_run.py`, `16aa807`",
+        result: str = "`5782123`",
+    ) -> str:
+        lines = ["# Implementation Report\n", "\n## Summary\n"]
+        lines.append(f"- **Result commit:** {result}\n")
+        if baseline is not None:
+            lines.append(f"- **{BASELINE_TESTS_FIELD}:** {baseline}\n")
+        if final is not None:
+            lines.append(f"- **{FINAL_TESTS_FIELD}:** {final}\n")
+        lines.append("\n## Card results\n\nnone\n")
+        return "".join(lines)
+
+    def test_a_dated_reading_produces_no_error(self) -> None:
+        self.assertEqual(whole_tree_reading_errors(self.report()), [])
+
+    def test_unavailable_is_refused_naming_the_missing_reading(self) -> None:
+        errors = whole_tree_reading_errors(self.report(final="unavailable"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(FINAL_TESTS_FIELD, errors[0])
+        self.assertIn("whole-tree reading", errors[0])
+
+    def test_the_same_report_is_admitted_once_the_reading_is_added(self) -> None:
+        self.assertTrue(whole_tree_reading_errors(self.report(final="unavailable")))
+        self.assertEqual(
+            whole_tree_reading_errors(
+                self.report(final="2392 (+14 new), measured at `5782123`")
+            ),
+            [],
+        )
+
+    def test_an_omitted_field_is_refused(self) -> None:
+        errors = whole_tree_reading_errors(self.report(final=None))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no whole-tree", errors[0])
+
+    def test_a_reading_with_no_measurement_commit_is_refused(self) -> None:
+        errors = whole_tree_reading_errors(self.report(final="2392 (+14 new)"))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no measurement commit", errors[0])
+
+    def test_a_red_reading_stays_admissible(self) -> None:
+        self.assertEqual(
+            whole_tree_reading_errors(
+                self.report(final="2392 (2 failed), exit 1, measured at `5782123`")
+            ),
+            [],
+        )
+
+    def test_a_baseline_figure_with_no_commit_is_refused(self) -> None:
+        errors = whole_tree_reading_errors(
+            self.report(baseline="2378, `python3 tools/concurrent_test_run.py`")
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(BASELINE_TESTS_FIELD, errors[0])
+
+    def test_an_unadmitted_baseline_owes_no_commit(self) -> None:
+        self.assertEqual(
+            whole_tree_reading_errors(
+                self.report(baseline="unknown — no baseline was admitted")
+            ),
+            [],
+        )
+
+    def test_a_measurement_commit_outside_the_result_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = _init_test_git_repository(root)
+            (root / "README.md").write_text("second\n", encoding="utf-8")
+            _test_git(root, "commit", "-q", "-a", "-m", "second")
+            later = _test_git(root, "rev-parse", "HEAD")
+            admitted = whole_tree_reading_errors(
+                self.report(final=f"2392, measured at `{base}`", result=f"`{later}`"),
+                root=root,
+            )
+            self.assertEqual(admitted, [], admitted)
+            errors = whole_tree_reading_errors(
+                self.report(final=f"2392, measured at `{later}`", result=f"`{base}`"),
+                root=root,
+            )
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("nor an ancestor", errors[0])
+
+    def test_an_unresolvable_commit_pair_fails_open(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            self.assertEqual(
+                whole_tree_reading_errors(
+                    self.report(
+                        final="2392, measured at `abcdef1`", result="`fedcba2`"
+                    ),
+                    root=root,
+                ),
+                [],
+            )
+
+    def test_start_impl_states_the_precondition_and_the_commit_requirement(
+        self,
+    ) -> None:
+        text = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "This report is not admissible without a whole-tree test reading taken at "
+            "its declared result commit",
+            text,
+            "start-impl/SKILL.md no longer states the report precondition",
+        )
+        self.assertIn(
+            "names the exact measurement commit that figure was read at",
+            text,
+            "start-impl/SKILL.md no longer requires a measurement commit beside every "
+            "figure the report records",
+        )
+        self.assertIn(
+            "never `unavailable`",
+            text,
+            "the `Final tests` template no longer refuses `unavailable`",
+        )
+
+    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self) -> None:
+        corpus = tracked_report_corpus(
+            WHOLE_TREE_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {WHOLE_TREE_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_WHOLE_TREE_REPORT_FLOOR,
+            "the pre-boundary implementation-report corpus collapsed, so this sweep "
+            "is reading a set it no longer recognises",
+        )
+        self.assertGreaterEqual(
+            sum(1 for _record, text in pre if whole_tree_reading_errors(text)),
+            PRE_RULE_WHOLE_TREE_VIOLATION_FLOOR,
+            "the frozen pre-rule set no longer yields the omissions measured at the "
+            "boundary, so the reader has stopped matching rather than the corpus "
+            "having improved",
+        )
+        offenders = {
+            record: errors
+            for record, text in post
+            if (errors := whole_tree_reading_errors(text))
+        }
+        self.assertEqual(
+            offenders, {}, f"post-rule reports break the rule: {offenders}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

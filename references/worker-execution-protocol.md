@@ -161,6 +161,18 @@ median single-test time, the deviants at a stated percentile such as p90, and wh
 consume 80% of the wall clock. Where no machine-readable per-test duration source exists, name
 it absent rather than estimating one from a module total.
 
+**Run each gate once per artifact, and never to reconfirm an unchanged verdict.** A gate's verdict
+belongs to a tree state, so re-running it over an unchanged tree buys nothing: **do not re-run** a
+gate whose inputs have not moved since it last ran. A re-run is admissible only after a change that
+could alter the result — an edit to a file that gate reads, a path entering its staged scope, a
+dependency change. Measured: one round's report agent ran the repository's slowest module 24 times
+and the staged-role dispatcher 12 times, at 864 s to 1,711 s per run, and every sampled result was
+`OK` — a re-verification loop, not a repair loop. The orchestrator's run on the integrated tree is
+the **verdict of record**; an agent's green run on its own worktree never is. The bound is on
+repeating an unchanged verdict and on nothing else: the breadth of a single pass stays unbounded,
+and a worker may run a module outside its named file set in that one pass whenever its own change
+could reach that module.
+
 ## HOW TO IMPLEMENT A CARD
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.
