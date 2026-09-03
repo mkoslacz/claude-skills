@@ -379,6 +379,262 @@ with ScratchWorkspace(
         self._git(*command)
         return path
 
+    def _foreign_and_live_fixture(self) -> dict[str, Path]:
+        """Build the five shapes recovery must never touch.
+
+        A legacy `tmp.*/probe` tree, foreign platform-temp data, an unregistered sibling
+        directory inside the managed root, one live typed lease, and one unlocked
+        registry row.  Both `test_worktree_recovery_preserves_foreign_temp_data` and
+        `test_next_run_reaps_only_stale_marked_workspaces` assert against these exact
+        shapes, so the fixture is factored rather than duplicated.
+        """
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        root.mkdir(parents=True, exist_ok=True)
+        legacy_probe = self.platform_temp / "tmp.legacy" / "probe"
+        legacy_probe.mkdir(parents=True)
+        (legacy_probe / "keep.txt").write_text("legacy probe\n", encoding="utf-8")
+        claude_501 = self.platform_temp / "claude-501"
+        claude_501.mkdir()
+        (claude_501 / "keep.txt").write_text(
+            "foreign temporary data\n", encoding="utf-8"
+        )
+        unregistered = root / "unregistered-foreign"
+        unregistered.mkdir()
+        (unregistered / "keep.txt").write_text("not a registry row\n", encoding="utf-8")
+        live_reason = Lease(
+            identity.value,
+            "worker:live",
+            os.getpid(),
+            # This process is alive with this exact start identity.
+            ScratchWorkspace(
+                self.repository,
+                "worker:identity",
+                ref=self.base_sha,
+                temporary_root=self.platform_temp,
+            ).lease.process_start,
+            "a" * 32,
+            self.base_sha,
+        ).to_reason()
+        live = self._add_fixture_worktree(
+            scratch_workspace._owner_path_name("worker:live"), live_reason
+        )
+        unlocked = self._add_fixture_worktree("unlocked", None)
+        return {
+            "legacy": legacy_probe,
+            "claude": claude_501,
+            "unregistered": unregistered,
+            "live": live,
+            "unlocked": unlocked,
+        }
+
+    def _rows_at(self, path: Path) -> tuple[scratch_workspace.WorktreeRecord, ...]:
+        """Every Git registry row whose path is exactly this one."""
+        return tuple(
+            record
+            for record in scratch_workspace.list_worktree_records(
+                resolve_repository(self.repository)
+            )
+            if record.path.absolute() == path.absolute()
+        )
+
+    def _assert_owner_released(self, owner: str) -> None:
+        """Zero registered rows and no physical path for this owner's checkout."""
+        root = managed_root_for(resolve_repository(self.repository), self.platform_temp)
+        path = root / scratch_workspace._owner_path_name(owner)
+        self.assertEqual(
+            self._rows_at(path), (), f"{owner} left a registry row at {path}"
+        )
+        self.assertIsNone(
+            scratch_workspace._lstat(path),
+            f"{owner} left its physical checkout at {path}",
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_serial_probes_reuse_one_workspace(self) -> None:
+        """One owner's sequential probes share one checkout carrying one registry row."""
+        owner = "worker:serial-reuse"
+        workspace = ScratchWorkspace(
+            self.repository,
+            owner,
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with workspace:
+            first = workspace.prepare()
+            self.assertEqual(
+                len(self._rows_at(first)), 1, "one row after the first probe"
+            )
+            (first / "tracked.txt").write_text("probe mutation\n", encoding="utf-8")
+            second = workspace.prepare()
+            self.assertEqual(first, second, "one owner must reuse one serial checkout")
+            self.assertEqual(
+                (second / "tracked.txt").read_text(encoding="utf-8"),
+                "base\n",
+                "the reused checkout must be reset to its pinned SHA",
+            )
+            self.assertEqual(
+                len(self._rows_at(second)), 1, "one row after the second probe"
+            )
+            reason = workspace.lease.to_reason()
+            self.assertEqual(
+                sum(
+                    1
+                    for record in scratch_workspace.list_worktree_records(
+                        resolve_repository(self.repository)
+                    )
+                    if record.locked_reason == reason
+                ),
+                1,
+                "this owner's typed lease must hold exactly one row throughout",
+            )
+        self._assert_owner_released(owner)
+        # The owner path name is a deterministic digest of the owner, so a third probe
+        # cannot produce a different path for the same owner: the closed workspace
+        # refuses outright, and only a distinct owner allocates elsewhere.
+        with self.assertRaises(ScratchWorkspaceSafetyError):
+            workspace.prepare()
+        with ScratchWorkspace(
+            self.repository,
+            "worker:serial-reuse-successor",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as successor:
+            third = successor.prepare()
+            self.assertNotEqual(third, first, "a distinct owner takes a distinct path")
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_all_catchable_exit_paths_remove_owned_workspace(self) -> None:
+        """Normal exit, a raised body, and a failed command each release the checkout."""
+        normal_owner = "worker:exit-normal"
+        with ScratchWorkspace(
+            self.repository,
+            normal_owner,
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as normal:
+            self.assertTrue(normal.prepare().is_dir())
+        self._assert_owner_released(normal_owner)
+
+        raised_owner = "worker:exit-raised"
+        raised = ScratchWorkspace(
+            self.repository,
+            raised_owner,
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with self.assertRaises(RuntimeError), raised.operation() as path:
+            self.assertTrue(path.is_dir())
+            raise RuntimeError("probe body failed")
+        self._assert_owner_released(raised_owner)
+
+        failed_owner = "worker:exit-failed-command"
+        failed = ScratchWorkspace(
+            self.repository,
+            failed_owner,
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        )
+        with failed:
+            completed = failed.run(
+                (sys.executable, "-c", "raise SystemExit(7)"), check=False
+            )
+            self.assertEqual(completed.returncode, 7, completed.stderr)
+            failed.close()
+            self._assert_owner_released(failed_owner)
+        self._assert_owner_released(failed_owner)
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "the managed child boundary is macOS-only"
+    )
+    def test_next_run_reaps_only_stale_marked_workspaces(self) -> None:
+        """The next owner reclaims one dead typed lease and disturbs nothing else."""
+        stale_owner = "worker:stale-reaped"
+        crashed = self._crash_owner(stale_owner)
+        self.assertLess(crashed.returncode, 0, crashed.stderr)
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        stale_path = root / scratch_workspace._owner_path_name(stale_owner)
+        self.assertTrue(stale_path.is_dir())
+        fixture = self._foreign_and_live_fixture()
+        before = {name: self._tree_snapshot(path) for name, path in fixture.items()}
+        legacy_xattr = self._xattr_snapshot(fixture["legacy"] / "keep.txt")
+
+        # This is the exact reap `_allocate` runs under the registry lock before it takes
+        # capacity: an unlocked row is unsupported managed state, so admission refuses
+        # before allocation and only this call can be measured while one is present.
+        report = recover_stale_workspaces(
+            self.repository, temporary_root=self.platform_temp
+        )
+        self.assertEqual(report.reclaimed, (stale_path,), report)
+        self.assertIn(fixture["live"], report.preserved, report)
+        self.assertIn(fixture["unlocked"], report.preserved, report)
+        self.assertIsNone(
+            scratch_workspace._lstat(stale_path),
+            "the dead typed lease kept its physical checkout",
+        )
+        for name, path in fixture.items():
+            self.assertEqual(
+                self._tree_snapshot(path),
+                before[name],
+                f"recovery disturbed the {name} fixture",
+            )
+        self.assertEqual(
+            self._xattr_snapshot(fixture["legacy"] / "keep.txt"), legacy_xattr
+        )
+        self.assertEqual(
+            len(self._rows_at(fixture["live"])), 1, "the live row was reaped"
+        )
+        self.assertEqual(
+            len(self._rows_at(fixture["unlocked"])), 1, "the unlocked row was reaped"
+        )
+
+        # The next owner's own allocation performs that reap.  Capacity admission cannot
+        # be proven while an unlocked row or an unregistered sibling sits in the managed
+        # root, so drop exactly those two, strand a second dead lease, and allocate.
+        self._git(
+            "-C", self.repository, "worktree", "remove", "--force", fixture["unlocked"]
+        )
+        shutil.rmtree(fixture["unregistered"])
+        second_owner = "worker:stale-reaped-again"
+        second_crash = self._crash_owner(second_owner)
+        self.assertLess(second_crash.returncode, 0, second_crash.stderr)
+        second_stale = root / scratch_workspace._owner_path_name(second_owner)
+        self.assertTrue(second_stale.is_dir())
+        remaining = {
+            name: path
+            for name, path in fixture.items()
+            if name not in {"unlocked", "unregistered"}
+        }
+        with ScratchWorkspace(
+            self.repository,
+            "worker:next-run",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as successor:
+            self.assertTrue(successor.prepare().is_dir())
+            self.assertEqual(
+                self._rows_at(second_stale),
+                (),
+                "the next owner left the dead typed lease registered",
+            )
+            self.assertIsNone(scratch_workspace._lstat(second_stale))
+            for name, path in remaining.items():
+                self.assertEqual(
+                    self._tree_snapshot(path),
+                    before[name],
+                    f"the next owner's allocation disturbed the {name} fixture",
+                )
+
     def test_worktree_preserves_functional_probe_contract(self) -> None:
         """Exact SHA, explicit overlay, serial reset, symlinks, and source stability."""
         source_config = self._git(
@@ -3743,36 +3999,10 @@ except BaseException as error:
         crashed = self._crash_owner()
         self.assertLess(crashed.returncode, 0, crashed.stderr)
         identity = resolve_repository(self.repository)
-        root = managed_root_for(identity, self.platform_temp)
-        legacy_probe = self.platform_temp / "tmp.legacy" / "probe"
-        legacy_probe.mkdir(parents=True)
-        (legacy_probe / "keep.txt").write_text("legacy probe\n", encoding="utf-8")
-        claude_501 = self.platform_temp / "claude-501"
-        claude_501.mkdir()
-        (claude_501 / "keep.txt").write_text(
-            "foreign temporary data\n", encoding="utf-8"
-        )
-        unregistered = root / "unregistered-foreign"
-        unregistered.mkdir()
-        (unregistered / "keep.txt").write_text("not a registry row\n", encoding="utf-8")
-
-        live_reason = Lease(
-            identity.value,
-            "worker:live",
-            os.getpid(),
-            # This process is alive with this exact start identity.
-            ScratchWorkspace(
-                self.repository,
-                "worker:identity",
-                ref=self.base_sha,
-                temporary_root=self.platform_temp,
-            ).lease.process_start,
-            "a" * 32,
-            self.base_sha,
-        ).to_reason()
-        self._add_fixture_worktree(
-            scratch_workspace._owner_path_name("worker:live"), live_reason
-        )
+        preserved_fixture = self._foreign_and_live_fixture()
+        legacy_probe = preserved_fixture["legacy"]
+        claude_501 = preserved_fixture["claude"]
+        unregistered = preserved_fixture["unregistered"]
         reused_reason = Lease(
             identity.value,
             "worker:pid-reused",
@@ -3785,7 +4015,6 @@ except BaseException as error:
             scratch_workspace._owner_path_name("worker:pid-reused"), reused_reason
         )
         self._add_fixture_worktree("malformed", "not-a-toolkit-lease")
-        self._add_fixture_worktree("unlocked", None)
 
         escaped_target = self.temp_root / "outside-managed-root"
         escaped_target.mkdir()
