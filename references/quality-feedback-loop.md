@@ -112,6 +112,21 @@ pre-merge / final check (full tier — target <10 min):
 
 If per-change run exceeds 1 minute — profile the slowest 20% of tests. Typical fixes: parallelize, mock slow I/O in unit tests, move genuinely slow tests to full tier. Max 2 optimization iterations; if still >1 min, accept and note in report. **Hard rule:** never remove assertions to speed up a test.
 
+**Read the per-test duration distribution, not just the whole-run time.** The one-minute trigger
+above is a whole-run threshold and answers a different question. Where the runner emits per-test
+durations, report the mean and the median single-test time, the tests that deviate from the
+distribution at a stated percentile (p90 or p80), and the test sets that consume 80% and 90% of
+total wall clock. Where no machine-readable per-test duration source exists, name the absent source
+and report the distribution as unmeasured — never estimate it, and never divide a module total by
+its test count.
+
+**A gate is only a gate if it is reproducible on another machine.** Before trusting a green run,
+check that every toolchain the suite needs is pinned to an exact version rather than floored at a
+minimum, that the install command the suite runs actually honours the lockfile rather than
+resolving afresh, and that the CI image and the toolchain this repository documents locally agree.
+A suite that is green on its author's host and red on a different host is a configuration defect,
+not a broken change.
+
 ### How to Synthesize Feedback for LLM
 
 Don't feed raw HTML reports or full logs. Build a short, structured summary:

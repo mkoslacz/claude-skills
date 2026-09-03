@@ -252,5 +252,509 @@ class TargetRootingTests(unittest.TestCase):
         )
 
 
+# The three contract files `#OP-09` and `#OP-10` measure, and the two readers
+# copied verbatim from those findings' `Read how` cells. The patterns live here
+# so each assertion runs the reader the finding is closed against rather than a
+# proxy of it.
+CONTRACT_FILES = (
+    "references/quality-feedback-loop.md",
+    "references/review-areas.md",
+    "references/worker-execution-protocol.md",
+)
+DURATION_READER = re.compile(
+    r"(median|mean\b|percentile|p90|p80|per-test (?:duration|time)|distribution)",
+    re.I,
+)
+REPRODUCIBILITY_READER = re.compile(
+    r"(another machine|different (?:machine|host)|across hosts|reproducib\w+"
+    r"|toolchain pin|\.nvmrc|packageManager)",
+    re.I,
+)
+FLAKE_READER = re.compile(r"\bflak(?:y|iness|e)\b", re.I)
+LANE_READER = re.compile(r"\blane\b", re.I)
+
+
+def surface_files() -> list[str]:
+    """The reference and skill surface both `#OP-08` and `#OP-11` read."""
+    return sorted(
+        glob.glob("references/*.md", root_dir=ROOT)
+        + glob.glob("*/SKILL.md", root_dir=ROOT)
+    )
+
+
+def subject(areas_text: str, heading_prefix: str) -> str:
+    """One `### n.` subject of the areas file, collapsed and unemphasised.
+
+    Emphasis markers are stripped so an assertion matches the claim rather than
+    the bolding around it: rewording `**flaky**` to `flaky` changes nothing the
+    section states, and a matcher that broke on it would be pinned to typography
+    instead of to meaning.
+    """
+    for block in re.split(r"^### ", areas_text, flags=re.M):
+        if block.startswith(heading_prefix):
+            return collapse(block).replace("**", "").replace("`", "")
+    return ""
+
+
+def flake_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-08`: definition, detection scope, verdict, evidence, non-detection."""
+    section = subject(areas_text, "2. Flakiness")
+    if not section:
+        return ["references/tests-review-areas.md has no `### 2. Flakiness` subject"]
+
+    defects: list[str] = [
+        f"the flakiness subject has no labelled {part.rstrip('.')!r} part; "
+        "the lens must produce all three of a definition, a detection "
+        "method and a remedy"
+        for part in ("Definition.", "Detection method.", "Remedy.")
+        if part not in section
+    ]
+    if not (
+        re.search(r"unchanged\s+tree", section, re.I)
+        and re.search(r"no code change", section, re.I)
+    ):
+        defects.append(
+            "the definition drops the unchanged-tree precondition, so two "
+            "outcomes measured across a tracked-file change would read as flaky"
+        )
+    if not (
+        "set of tests that went red" in section
+        and "re-run exactly that set" in section
+        and "nothing else" in section
+        and re.search(r"green test is never re-run", section, re.I)
+    ):
+        defects.append(
+            "the detection method no longer restricts the rerun to the red set, "
+            "which is the cost boundary this lens may not cross"
+        )
+    if not re.search(r"flaky,?\s*never reported fixed", section, re.I):
+        defects.append(
+            "the verdict no longer states that a rerun pass with no code change "
+            "in between is flaky rather than fixed"
+        )
+    if not (
+        re.search(r"CI history unreachable", section, re.I)
+        and re.search(r"never a precondition", section, re.I)
+    ):
+        defects.append(
+            "unreachable CI history has no named non-measurement outcome, or CI "
+            "history has become a precondition of the verdict"
+        )
+    if "cannot re-run a single test by identity" not in section:
+        defects.append(
+            "a runner that cannot re-run one test by identity has no named "
+            "non-detectability outcome"
+        )
+    return defects
+
+
+def duration_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-09`: the six outputs, and the refusal to invent a figure."""
+    section = subject(areas_text, "3. Per-test economics")
+    if not section:
+        return [
+            "references/tests-review-areas.md has no "
+            "`### 3. Per-test economics` subject"
+        ]
+
+    defects: list[str] = []
+    outputs = {
+        "mean": r"\bmean\b",
+        "median": r"\bmedian\b",
+        "deviants": r"\bdeviants?\b",
+        "hangs and waits": r"hang or wait",
+        "definitionally slow tests": r"slow by construction",
+        "the 80% and 90% wall-clock sets": r"80% of total wall clock.*?90%",
+    }
+    for name, pattern in outputs.items():
+        if re.search(pattern, section, re.I) is None:
+            defects.append(
+                f"the per-test economics subject no longer names {name!r} as an "
+                "output; all six are required"
+            )
+    if not (
+        re.search(r"unmeasurab\w+", section, re.I)
+        and re.search(r"never estimates", section, re.I)
+        and re.search(r"never extrapolates", section, re.I)
+    ):
+        defects.append(
+            "the non-measurement rule is gone: an absent per-test duration source "
+            "must produce a named unmeasurability, never an estimate"
+        )
+    if re.search(r"division-by-count is refused", section, re.I) is None:
+        defects.append(
+            "dividing a module total by that module's test count is no longer "
+            "refused by name, so a manufactured distribution would pass"
+        )
+    return defects
+
+
+def reproducibility_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-10`: three checks, named drift sources, and the excluded scope."""
+    section = subject(areas_text, "4. Host reproducibility")
+    if not section:
+        return [
+            "references/tests-review-areas.md has no "
+            "`### 4. Host reproducibility` subject"
+        ]
+
+    defects: list[str] = []
+    checks = {
+        "pinned rather than floored": r"pinned to an exact version, not floored",
+        "the lockfile is actually used": r"honours the lockfile",
+        "CI image and local toolchain agree": r"CI definition selects against",
+    }
+    for name, pattern in checks.items():
+        if re.search(pattern, section, re.I) is None:
+            defects.append(
+                f"the host-reproducibility subject no longer performs the "
+                f"{name!r} check"
+            )
+    if re.search(r"no CI at all.{0,120}?not applicable", section, re.I) is None:
+        defects.append(
+            "a target repository with no CI has no named not-applicable branch, "
+            "so the CI-versus-local check would silently pass"
+        )
+    if (
+        re.search(r"named drift sources", section, re.I) is None
+        or re.search(r"with the file and line", section, re.I) is None
+    ):
+        defects.append(
+            "drift sources are no longer required to be named individually with "
+            "their location; a summary verdict is not a reading"
+        )
+    defects.extend(
+        f"{excluded!r} is no longer stated as out of scope, so a lens run "
+        "could propose a sandboxing remedy this subject refuses"
+        for excluded in ("Network denial", "timezone", "locale")
+        if re.search(rf"\b{excluded}\b", section, re.I) is None
+    )
+    return defects
+
+
+def lane_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-11`: the two gaps reported apart, the refusal, and the boundary."""
+    section = subject(areas_text, "5. Lane assignment")
+    if not section:
+        return [
+            "references/tests-review-areas.md has no `### 5. Lane assignment` subject"
+        ]
+
+    defects: list[str] = []
+    if (
+        re.search(r"undeclared set", section, re.I) is None
+        or re.search(r"every test that no declared lane claims", section, re.I) is None
+    ):
+        defects.append(
+            "the lane subject no longer outputs the undeclared set — every test "
+            "that no declared lane claims"
+        )
+    if (
+        re.search(r"Documentation:", section) is None
+        or re.search(r"never one collapsed verdict", section, re.I) is None
+    ):
+        defects.append(
+            "the documentation reading is gone or has been collapsed into the "
+            "assignment reading; they are two separate gaps"
+        )
+    if not (
+        re.search(r"no lane taxonomy and no runtime threshold of its own", section)
+        and re.search(r"never imposes", section, re.I)
+    ):
+        defects.append(
+            "the refusal is gone: this lens ships no lane taxonomy and no "
+            "threshold into a repository the toolkit did not write"
+        )
+    if re.search(r"does not implement this toolkit's own gate depths", section) is None:
+        defects.append(
+            "the boundary to this repository's own gate depths and to plan-time "
+            "lane discovery is no longer stated"
+        )
+    return defects
+
+
+def lane_vocabulary_defects(areas_text: str) -> list[str]:
+    """`tier` may appear only in the sentence reserving its two meanings.
+
+    Derived from the file's own text rather than from a pinned sentence: the
+    reserving sentence is located by what it claims, and every other occurrence
+    of the word — in any subject, in any wording — is a third meaning being
+    minted, and is reported with its line.
+    """
+    reserving = re.compile(r"tier[^.]*two existing meanings", re.I)
+    defects: list[str] = []
+    for number, line in enumerate(areas_text.splitlines(), start=1):
+        if re.search(r"tier", line, re.I) is None or reserving.search(line):
+            continue
+        defects.append(
+            f"references/tests-review-areas.md:{number} uses 'tier' outside the "
+            f"sentence reserving its two existing meanings: {line.strip()!r}"
+        )
+    return defects
+
+
+class TestsReviewFlakeLensTests(unittest.TestCase):
+    """`IMPL-67` / `#OP-08`: flakiness has a definition, a method, a remedy."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_the_flakiness_subject_is_complete(self) -> None:
+        self.assertEqual([], flake_lens_defects(self.areas))
+
+    def test_removing_any_of_the_three_parts_is_caught_by_name(self) -> None:
+        for part in ("**Definition.**", "**Detection method.**", "**Remedy.**"):
+            with self.subTest(part=part):
+                mutated = self.areas.replace(part, "**Note.**", 1)
+                self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+                defects = flake_lens_defects(mutated)
+                self.assertNotEqual([], defects)
+                self.assertIn(part.strip("*").rstrip("."), defects[0])
+
+    def test_widening_the_rerun_to_the_whole_suite_is_caught(self) -> None:
+        """The cost boundary is the operator's, and is not negotiable here."""
+        mutated = re.sub(
+            r"Take the \*\*set of tests that went red\*\*.*?readable against it\.",
+            "Re-run the suite.",
+            self.areas,
+            count=1,
+            flags=re.S,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = flake_lens_defects(mutated)
+        self.assertTrue(any("red set" in defect for defect in defects), defects)
+
+    def test_a_verdict_that_reads_as_fixed_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "is reported **flaky**, never reported fixed", "is reported fixed", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = flake_lens_defects(mutated)
+        self.assertTrue(any("flaky rather than fixed" in d for d in defects), defects)
+
+    def test_dropping_the_unchanged_tree_precondition_is_caught(self) -> None:
+        mutated = re.sub(r"unchanged\s+tree", "tree", self.areas)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = flake_lens_defects(mutated)
+        self.assertTrue(any("unchanged-tree" in d for d in defects), defects)
+
+    def test_the_reader_this_finding_closes_against_is_above_its_emission(
+        self,
+    ) -> None:
+        """`#OP-08`'s own `Read how`, emitted at `1`, re-run over the tree."""
+        count = sum(
+            1
+            for path in surface_files()
+            for line in (ROOT / path).read_text(encoding="utf-8").splitlines()
+            if FLAKE_READER.search(line) and "flake8" not in line
+        )
+        self.assertGreater(count, 1)
+
+
+class TestsReviewDurationLensTests(unittest.TestCase):
+    """`IMPL-68` / `#OP-09`: six outputs, or a named unmeasurability."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_each_named_contract_file_carries_the_distribution_vocabulary(
+        self,
+    ) -> None:
+        for path in CONTRACT_FILES:
+            with self.subTest(file=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertNotEqual(
+                    [],
+                    DURATION_READER.findall(text),
+                    f"{path} carries no per-test duration vocabulary; reverting "
+                    "this one file alone empties its half of the #OP-09 reader",
+                )
+
+    def test_the_per_test_economics_subject_is_complete(self) -> None:
+        self.assertEqual([], duration_lens_defects(self.areas))
+
+    def test_removing_any_one_output_is_caught_by_name(self) -> None:
+        removals = {
+            "mean": ("The **mean** single-test duration", "The headline figure"),
+            "median": ("The **median**", "The middle one"),
+            "deviants": ("**deviants**", "outliers"),
+            "hangs and waits": ("**hang or wait**", "block"),
+            "definitionally slow tests": ("**slow by construction**", "**costly**"),
+            "the 80% and 90% wall-clock sets": (
+                "80% of total wall clock",
+                "most of the wall clock",
+            ),
+        }
+        for name, (needle, replacement) in removals.items():
+            with self.subTest(output=name):
+                mutated = self.areas.replace(needle, replacement, 1)
+                self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+                defects = duration_lens_defects(mutated)
+                self.assertTrue(any(name in defect for defect in defects), defects)
+
+    def test_removing_the_estimation_refusal_is_caught(self) -> None:
+        mutated = self.areas.replace("never estimates", "estimates", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = duration_lens_defects(mutated)
+        self.assertTrue(any("non-measurement rule" in d for d in defects), defects)
+
+    def test_removing_the_division_by_count_refusal_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "division-by-count is refused", "division-by-count is available", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = duration_lens_defects(mutated)
+        self.assertTrue(any("module total" in d for d in defects), defects)
+
+    def test_this_card_adds_no_timing_instrumentation_to_the_runner(self) -> None:
+        """The lens reads what a runner emits; it does not change a runner."""
+        runner = (ROOT / "tools" / "concurrent_test_run.py").read_text(encoding="utf-8")
+        self.assertNotIn("--durations", runner)
+
+
+class TestsReviewHostReproducibilityLensTests(unittest.TestCase):
+    """`IMPL-69` / `#OP-10`: three checks, named drift, excluded scope."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_each_named_contract_file_carries_the_reproducibility_vocabulary(
+        self,
+    ) -> None:
+        for path in CONTRACT_FILES:
+            with self.subTest(file=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertNotEqual(
+                    [],
+                    REPRODUCIBILITY_READER.findall(text),
+                    f"{path} carries no cross-host reproducibility vocabulary; "
+                    "reverting this one file alone empties its half of the "
+                    "#OP-10 reader",
+                )
+
+    def test_the_host_reproducibility_subject_is_complete(self) -> None:
+        self.assertEqual([], reproducibility_lens_defects(self.areas))
+
+    def test_accepting_a_floor_instead_of_an_exact_pin_is_caught(self) -> None:
+        mutated = self.areas.replace("not floored at a minimum", "or floored", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = reproducibility_lens_defects(mutated)
+        self.assertTrue(any("floored" in defect for defect in defects), defects)
+
+    def test_checking_only_that_a_lockfile_exists_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "honours the lockfile", "sits beside the lockfile", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = reproducibility_lens_defects(mutated)
+        self.assertTrue(any("lockfile" in defect for defect in defects), defects)
+
+    def test_dropping_an_out_of_scope_exclusion_is_caught_by_name(self) -> None:
+        for excluded, replacement in (
+            ("Network denial", "Retry policy"),
+            ("timezone", "clock skew"),
+            ("locale", "encoding"),
+        ):
+            with self.subTest(excluded=excluded):
+                mutated = re.sub(
+                    rf"\b{excluded}\b", replacement, self.areas, flags=re.I
+                )
+                self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+                defects = reproducibility_lens_defects(mutated)
+                self.assertTrue(
+                    any(excluded.lower() in d.lower() for d in defects), defects
+                )
+
+    def test_dropping_the_no_ci_branch_is_caught(self) -> None:
+        mutated = self.areas.replace("no CI at all", "no release process", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = reproducibility_lens_defects(mutated)
+        self.assertTrue(any("not-applicable" in defect for defect in defects), defects)
+
+
+class TestsReviewLaneLensTests(unittest.TestCase):
+    """`IMPL-70` / `#OP-11`: declared lanes only, two gaps, one vocabulary."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_the_lane_subject_is_complete(self) -> None:
+        self.assertEqual([], lane_lens_defects(self.areas))
+
+    def test_removing_the_undeclared_set_output_is_caught(self) -> None:
+        mutated = self.areas.replace("**undeclared set**", "**assignment**", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = lane_lens_defects(mutated)
+        self.assertTrue(any("undeclared set" in defect for defect in defects), defects)
+
+    def test_collapsing_the_two_gaps_into_one_verdict_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "never one collapsed\n  verdict", "as one verdict", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = lane_lens_defects(mutated)
+        self.assertTrue(
+            any("two separate gaps" in defect for defect in defects), defects
+        )
+
+    def test_removing_the_no_taxonomy_refusal_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "no lane taxonomy and no runtime threshold of its own",
+            "a recommended lane taxonomy",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = lane_lens_defects(mutated)
+        self.assertTrue(any("taxonomy" in defect for defect in defects), defects)
+
+    def test_removing_the_chapter_one_boundary_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "does not\n  implement this toolkit's own gate depths", "also covers", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = lane_lens_defects(mutated)
+        self.assertTrue(any("gate depths" in defect for defect in defects), defects)
+
+    def test_tier_is_never_a_lane_synonym(self) -> None:
+        self.assertEqual([], lane_vocabulary_defects(self.areas))
+
+    def test_substituting_tier_for_lane_is_caught_with_its_line(self) -> None:
+        mutated = self.areas.replace(
+            "Report each test's assignment", "Report each test's tier assignment", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = lane_vocabulary_defects(mutated)
+        self.assertNotEqual([], defects)
+        self.assertIn("references/tests-review-areas.md:", defects[0])
+
+    def test_the_reserving_sentence_alone_does_not_trip_the_vocabulary_check(
+        self,
+    ) -> None:
+        """Alive without being a trap: the one licensed use stays licensed."""
+        self.assertRegex(self.areas, r"tier[^.]*two existing meanings")
+        self.assertEqual([], lane_vocabulary_defects(self.areas))
+
+    def test_the_reader_this_finding_closes_against_is_above_its_emission(
+        self,
+    ) -> None:
+        """`#OP-11`'s own `Read how`, emitted at `1`, re-run over the tree."""
+        count = sum(
+            len(LANE_READER.findall((ROOT / path).read_text(encoding="utf-8")))
+            for path in surface_files()
+        )
+        self.assertGreater(count, 1)
+
+    def test_this_card_leaves_the_delivery_skills_alone(self) -> None:
+        """The two chapter-1 findings keep their own owners and their own files."""
+        for skill in ("impl-guide", "start-impl"):
+            with self.subTest(skill=skill):
+                text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+                self.assertNotIn("tests-review-areas.md", text)
+
+
 if __name__ == "__main__":
     unittest.main()

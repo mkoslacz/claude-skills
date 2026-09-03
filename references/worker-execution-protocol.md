@@ -155,6 +155,12 @@ becomes "tests pass before and after". For a multi-step card, state a brief plan
 carries its own verify check. Strong criteria are what let you loop without clarification; weak ones
 ("make it work") are what force the ambiguity deviation above.
 
+**Profile from the distribution, not from the whole-run time.** Where step 2 below tells you to
+profile the slowest tests, read the per-test durations your runner already emits: the mean and
+median single-test time, the deviants at a stated percentile such as p90, and which tests
+consume 80% of the wall clock. Where no machine-readable per-test duration source exists, name
+it absent rather than estimating one from a module total.
+
 ## HOW TO IMPLEMENT A CARD
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.
@@ -210,6 +216,11 @@ that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `##
 step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a declared value to check
 its own result against: its own run stays unconditional, every time, and an admitted baseline never
 shortens it.
+
+Reproducibility citation for item 6: the run must be reproducible on another machine. Use the
+toolchain versions the repository pins exactly rather than any version that satisfies a floor,
+and let the install command honour the committed lockfile — a gate that is green only on the
+host that ran it has measured that host, not the change.
 
 Gate-depth citation for item 6: the recall admission in `references/gate-depth.md` has been run
 against this toolkit and no gate point earned a depth below `full`, so every gate point keeps the

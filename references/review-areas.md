@@ -104,6 +104,7 @@ C5, never an omission.
 - Test naming describes scenarios, test isolation
 - Test pyramid proportions: many unit, fewer integration, fewest E2E
 - Flag missing layers or inverted pyramid (ice cream cone)
+- Per-test duration distribution: mean, median, p90 deviants, and the tests consuming 80% of wall clock
 
 ### 5. Security
 - Input validation, sanitization, injection attacks
@@ -144,6 +145,7 @@ C5, never an omission.
 - Hardcoded values vs env variables vs config files
 - Dev/staging/prod differences handled
 - Sensible defaults, configuration validation at startup (fail fast)
+- Toolchain versions pinned exactly, not floored at a minimum — reproducible on another machine, lockfile actually used
 
 ### 11. DevOps & Deployment
 - CI/CD handles changes, reversible migrations

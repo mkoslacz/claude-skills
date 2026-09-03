@@ -22,7 +22,8 @@ its reading is an opinion about a test suite, and this skill emits none.
    their cost. A bug in production code found while reading a test belongs to `/extended-code-review`
    or `/latest-changes-review`; name it in chat and drop it here.
 3. **Repair that keeps the count.** The proposed change must not reduce what the suite asserts.
-   Retiering a test, pinning a clock, or splitting a lane are repairs; deleting an assertion is not.
+   Moving a test to a deeper lane, pinning a clock, or splitting a lane are repairs; deleting an
+   assertion is not.
    A row whose only remedy is removal belongs to `/pragmatic-review`.
 4. **Reproducible by a third party.** Someone with the target repository and this row must be able
    to re-run the reading and get the same value. A reading that depends on your session, your
@@ -35,7 +36,7 @@ its reading is an opinion about a test suite, and this skill emits none.
   chat remark, not a `CR-nn` row.
 - **This lens never proposes deleting coverage.** Excess tests, redundant fixtures and machinery
   that exists only about itself are `/pragmatic-review`'s subject, and its removal proposals go
-  through their own report. Here, a test that costs too much is retiered or repaired, never dropped.
+  through their own report. Here, a test that costs too much is moved or repaired, never dropped.
 - **This lens never runs a suite it was not asked to run.** Executing a target repository's tests is
   the operator's decision, taken per run. Where you did not run them, say so and read the
   configuration, the CI definition and the recorded history instead — a declared non-measurement is
@@ -67,8 +68,8 @@ levels matches what the suite is asked to defend, and whether the repository can
   assertions are and where the repository's own failures come from — read that from its issue
   history, its incident notes or its `git log`, and quote what you read.
 - **An unclassifiable suite is the finding.** Where no rule separates the levels — one flat
-  directory, no markers, no separate commands — the repository cannot tier, cannot report, and
-  cannot run a fast subset. That is a `CR-nn` row on its own, and its repair is the classification
+  directory, no markers, no separate commands — the repository cannot separate its levels, cannot
+  report, and cannot run a fast subset. That is a `CR-nn` row on its own, and its repair is the classification
   mechanism, not a ratio.
 - **Check that the levels are actually reachable separately.** A declared level nobody can run
   alone is a label, not a level. Name the command per level, or record that none exists.
@@ -78,21 +79,112 @@ levels matches what the suite is asked to defend, and whether the repository can
 
 ### 2. Flakiness — does the same tree give the same verdict twice
 
-*Stub. Filled by the card that owns flakiness detection; the subject is a definition of flaky that a
-run can decide, and detection by re-running only the tests that went red, never the whole suite.*
+- **Definition.** A test is **flaky** when it yields both outcomes across runs on one unchanged
+  tree, with no code change between those runs. The unchanged-tree precondition is part of the
+  definition and not advice: two different outcomes with a tracked-file change in between are two
+  measurements of two trees, and that is not flakiness. State the tree you measured on — the exact
+  commit, plus a clean working tree or the exact diff that was present for both runs.
+- **Detection method.** Run the suite once. Take the **set of tests that went red**, and re-run
+  exactly that set on the same tree. The rerun input is the red set and nothing else: a green test
+  is never re-run to hunt for flakes, so detection costs what the failures cost rather than a
+  multiple of the suite. Record the red set before the rerun, because the rerun's value is only
+  readable against it.
+- **Verdict.** A test that failed and then passes on rerun with **no code change between the two
+  runs** is reported **flaky**, never reported fixed. A rerun pass is evidence of two outcomes on
+  one tree, which is the definition; calling it fixed discards the only reading that was taken.
+  A test red in both runs is a failure, not a flake, and leaves this subject.
+- **Remedy.** For each flaky test propose both halves: quarantine it, or demote it to a deeper lane
+  where its cost and its noise are paid less often — and name the **isolation defect** to repair,
+  which is the actual finding. Shared mutable state, an unpinned clock or timezone, ordering
+  dependence between tests, a real network or filesystem call, an unawaited task, and a fixed sleep
+  standing in for a wait are the classes to look for. Quarantine without a named defect is a
+  suppression, and this lens does not propose one.
+- **Evidence beyond the rerun.** Where the target repository's CI history is reachable, read it for
+  the same test showing both outcomes across runs and cite the runs. Where it is not reachable,
+  report that absence by name — `CI history unreachable` with the reason — and still emit the
+  verdict from the rerun evidence alone. CI history is corroboration, never a precondition of the
+  verdict.
+- **Non-detectability.** Where the target repository's runner cannot re-run a single test by
+  identity, report that by name as a non-detectability of this subject. Do not approximate it by
+  re-running the whole suite: that measures something else at a cost this lens has already refused.
+  The repair is the ability to address one test, and that is the `CR-nn` row.
 
 ### 3. Per-test economics — what each assertion costs to hear
 
-*Stub. Filled by the card that owns test economics; the subject is mean and median single-test time,
-deviants, hangs and waits, and which percentage of the suite consumes 80% and 90% of the wall clock.*
+Read per-test durations from whatever the target repository's own runner already emits — a
+`--durations` flag, a JUnit XML report, a JSON reporter, a CI timing artifact. This lens reads what
+a runner emits; it does not add timing instrumentation to a target repository and does not change a
+runner to make it emit more.
+
+- **Report all six outputs.** (1) The **mean** single-test duration. (2) The **median**. (3) The
+  **deviants** — the tests that sit far off the distribution, named individually, with the rule you
+  used to call them so (a percentile such as p90 or p80, or a multiple of that middle value;
+  state which). (4) The tests that **hang or wait** — a fixed sleep, a retry loop, a poll, a timeout that
+  is being reached rather than avoided. (5) The tests that are **slow by construction** — a browser,
+  a container, a real database, a build — which are expensive legitimately and are a lane question,
+  not a repair. (6) The **set of tests that makes up 80% of total wall clock** and the **set that
+  makes up 90%**, reported as named test sets, not as a percentage of the test count.
+- **Non-measurement.** Where no machine-readable per-test duration source exists, the lens names the
+  absent source — the runner, the flag it lacks, the report it does not write — and reports this
+  subject as unmeasurable. It never estimates, never extrapolates a per-test figure from a whole-run
+  time, and never divides a module total by that module's test count: division-by-count is refused
+  by name, because it manufactures a distribution out of one number. An invented figure is worse
+  than a named non-measurement.
+- **Repair shape:** make the runner emit per-test durations first, then repair the waits and the
+  deviating tests. The 80% and 90% sets are what a lane split is argued from; they are not
+  themselves a proposal to delete anything.
 
 ### 4. Host reproducibility — does the suite answer the same on another machine
 
-*Stub. Filled by the card that owns host independence; the subject is configuration pinned so the
-same suite gives the same result on a different machine. This is reproducibility, not sandboxing.*
+The failure mode is a suite that is green for its author and red for everyone else, which reads to
+the next person as a broken change rather than as a broken configuration. This subject is
+**configuration**, not sandboxing.
+
+- **Check 1 — pinned, not floored.** Every toolchain the suite needs must be pinned to an exact
+  version, not floored at a minimum. A `>=` constraint, an unpinned base image tag, a `.nvmrc` that
+  names a major only, or a `packageManager` field absent where the ecosystem honours one is a floor,
+  and a floor is reported as unpinned. Two hosts satisfying the same floor with different versions
+  is exactly the drift this check exists to find.
+- **Check 2 — the lockfile is actually used.** A committed lockfile proves nothing about the run.
+  Read the command the suite's own install step executes and decide whether it honours the lockfile
+  or resolves afresh. An install command that bypasses the lockfile is a drift source even though
+  the lockfile is present and current.
+- **Check 3 — CI image and documented local toolchain agree.** Compare the versions the CI
+  definition selects against the versions the repository's own documentation tells a developer to
+  select. Where the repository has no CI at all, report this check as **not applicable** by name; a
+  missing CI is not a silent pass.
+- **Output shape.** The result is a list of **named drift sources**, each with its location: every
+  unpinned or floored toolchain with the file and line that floors it, every install command that
+  bypasses the lockfile with the file it lives in, and every CI-versus-local disagreement with both
+  values. A summary verdict such as "reproducibility is weak" names no drift source and is not a
+  reading.
+- **Out of scope.** Network denial, timezone probing and locale probing are outside this subject. A
+  run of this lens never proposes them as remedies; a suite that is not reproducible because it
+  reaches the network is a finding about the unpinned dependency it reaches for, stated as
+  configuration.
 
 ### 5. Lane assignment — which tests run when, and is that written down
 
-*Stub. Filled by the card that owns tiering; the subject is whether the suite declares lanes —
-module, pull request, nightly, pre-production — whether each lane is separately runnable, and
-whether the assignment is documented rather than folklore.*
+- **Read the declared lanes first.** A **lane** is a moment the suite is run at: what a developer
+  runs per change, what a pull request runs, what a scheduled run covers, what runs before
+  production. Read the lanes the target repository actually declares — in its CI workflows, its test
+  configuration, its scripts, and its own documentation — and report them in the repository's own
+  names.
+- **Report each test's assignment** against those declared lanes, and check each declared lane is
+  separately runnable: name the command that runs it alone, or record that none exists.
+- **Report the two gaps separately.** (1) The **undeclared set**: every test that no declared lane
+  claims, listed. A repository declaring exactly one lane still yields this set, and it is every
+  test outside that lane. (2) **Documentation**: whether the assignment is written down anywhere a
+  human or an agent can read, and where. A repository whose lanes exist in CI but are documented
+  nowhere yields two readings — assignment present, documentation absent — never one collapsed
+  verdict.
+- **The refusal.** This lens ships **no lane taxonomy and no runtime threshold of its own**. It
+  reads what the repository declares and reports against that. It never imposes `fast`/`wave`/`full`
+  on a repository that declares different lanes, and it never proposes a seconds figure as the
+  boundary between two lanes.
+- **Vocabulary.** Say `lane` throughout. The word `tier` keeps its two existing meanings in this
+  toolkit — a card's reasoning level and the tooling-maturity ladder — so no third one is minted
+  here, and it is never a synonym for a lane.
+- **Boundary.** This subject is a **review** of a target repository's declared lanes. It does not
+  implement this toolkit's own gate depths and it does not add plan-time lane discovery to
+  `impl-guide`; those are separate work, and a `CR-nn` row here never claims them.
