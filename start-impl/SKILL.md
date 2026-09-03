@@ -488,9 +488,6 @@ the index-blob role, retains the mandatory lossless check, refuses foreign/unsta
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
 shared checkout.
 
-Staging is a preceding command; the gate is its own command, never chained, and its exit status
-is the result — a compound command's timeout is not one, and forces a re-run.
-
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.
 
