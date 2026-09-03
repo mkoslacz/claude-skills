@@ -56,6 +56,14 @@ this deserve to exist at all — only then read `references/pragmatic-review-are
 this skill), apply its admission gate, and fold what survives into ordinary `CR-nn` rows. Skip it
 otherwise, or hand the whole question to `/pragmatic-review`, which owns this lens and its report.
 
+**Tests pillar (optional, off by default):** area 4 asks whether the code under test is covered, not
+whether the suite itself tells the truth or what it costs to hear it, so when the operator asks the
+tests question — is this suite trustworthy, is it flaky, is it slow, does it answer the same on
+another machine — only then read `references/tests-review-areas.md` (relative to this skill), apply
+its admission gate, and fold what survives into ordinary `CR-nn` rows. This review still writes
+exactly one report and never a separate tests report. Skip it otherwise, or hand the whole question
+to `/tests-review`, which owns this lens and its report.
+
 **Execution strategy:**
 - Apply `references/review-areas.md` **Code-lens source routing** to every selected source before
   dispatch. Retain the complete source-to-cluster rows ephemerally; an empty, unknown, or

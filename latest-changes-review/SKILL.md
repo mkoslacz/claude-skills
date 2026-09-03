@@ -98,6 +98,16 @@ Always include: **1 (Quality)** and **7 (Error Handling)** — they apply to eve
 The 18-24 row is the LLM cluster of the canonical cluster split in `references/review-areas.md`;
 area clusters are defined there and nowhere else.
 
+**Tests pillar (optional, off by default):** the `Tests` row above keeps its areas `4` and `17`,
+which ask whether the code under test is covered, not whether the suite itself tells the truth or
+what it costs to hear it. When the diff adds or edits tests and the operator asks the tests question
+— is this suite trustworthy, is it flaky, is it slow, does it answer the same on another machine —
+only then read `references/tests-review-areas.md` (relative to this skill), apply its admission
+gate, and fold what survives into ordinary `CR-nn` rows. Scope it to the added and edited tests
+alone, in proportion to the size of the diff; never to the whole suite. This review still writes
+exactly one report and never a separate tests report. Skip it otherwise, or hand the whole question
+to `/tests-review`, which owns this lens and its report.
+
 Apply that reference's **Code-lens source routing** to every changed source and retain the complete
 source-to-cluster rows ephemerally. An empty, unknown, or ambiguously sensitive assignment takes
 `FULL`; no changed source disappears because its lens is unclear. An economy pass may

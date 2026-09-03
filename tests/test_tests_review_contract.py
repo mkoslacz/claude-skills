@@ -756,5 +756,176 @@ class TestsReviewLaneLensTests(unittest.TestCase):
                 self.assertNotIn("tests-review-areas.md", text)
 
 
+CONTAINING_SKILLS = ("extended-code-review", "latest-changes-review")
+
+# The two keys `#OP-12`'s own `Read how` reads, expressed once so the live half
+# and the mutation half cannot drift apart in what they mean by "reached".
+OP_12_KEYS = {
+    "areas_cited": "tests-review-areas",
+    "skill_named": "/tests-review",
+}
+
+# The attach point `#OP-12` names in `latest-changes-review`: the diff-trigger row
+# that must keep its existing areas rather than gaining a new one.
+TESTS_TRIGGER_ROW = re.compile(
+    r"^\|\s*Tests\s*\|\s*4 \(Tests\), 17 \(Quality Feedback Loop\)\s*\|\s*$",
+    re.M,
+)
+
+OFF_BY_DEFAULT = "Tests pillar (optional, off by default)"
+
+# The one sentence in each block that carries the citation, and the unconditional
+# imperative it is mutated into: every condition marker the classifier reads is
+# inside this span, so replacing it is what makes the read mandatory.
+CITING_SENTENCE = re.compile(
+    r"\*\*Tests pillar \(optional, off by default\):\*\*.*?ordinary `CR-nn` rows\.",
+    re.S,
+)
+UNCONDITIONAL_READ = (
+    "Read `references/tests-review-areas.md` (relative to this skill), apply its "
+    "admission gate, and fold what survives into ordinary `CR-nn` rows."
+)
+LENS_OWNERSHIP = (
+    "hand the whole question to `/tests-review`, which owns this lens and its report"
+)
+SINGLE_REPORT = (
+    "This review still writes exactly one report and never a separate tests report"
+)
+
+# What a block that emitted its own report would have to name; asserted absent so
+# the "one report" rule is measured against a path, not only against prose.
+TESTS_REPORT_PATH = "docs/audits/tests-review-report"
+
+
+def containing_skill_text(skill: str) -> str:
+    return (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+def flatten(text: str) -> str:
+    """Soft wraps are invisible to a reader, so they must be invisible here too."""
+    return " ".join(text.split())
+
+
+def op_12_reading(text: str) -> dict[str, bool]:
+    """`#OP-12`'s own reader, as a pure function over one skill's text."""
+    return {key: token in text for key, token in OP_12_KEYS.items()}
+
+
+def lens_is_mandatory(text: str) -> bool:
+    """True when the real classifier puts the areas file on the invocation path.
+
+    The gate that decides this is `mandatory_references` in
+    `tests/test_skill_behaviour.py`; a local re-implementation would pass while the
+    live gate reddened, so this calls the real reader.
+    """
+    from tests.test_skill_behaviour import mandatory_references
+
+    return "tests-review-areas.md" in mandatory_references(text)
+
+
+class TestsLensContainmentTests(unittest.TestCase):
+    """`IMPL-71`: both containing review skills reach the lens, conditionally."""
+
+    def test_both_containing_skills_reach_the_tests_lens(self) -> None:
+        """`#OP-12`'s reader returns `True` for both keys in both files."""
+        for skill in CONTAINING_SKILLS:
+            reading = op_12_reading(containing_skill_text(skill))
+            for key, value in reading.items():
+                with self.subTest(skill=skill, key=key):
+                    self.assertTrue(
+                        value,
+                        f"{skill}/SKILL.md does not satisfy #OP-12 key {key!r} "
+                        f"(looked for {OP_12_KEYS[key]!r})",
+                    )
+
+    def test_removing_either_citation_reddens_the_reader(self) -> None:
+        """The mutation half: neither key passes on a text without the block."""
+        for skill in CONTAINING_SKILLS:
+            for key, token in OP_12_KEYS.items():
+                with self.subTest(skill=skill, key=key):
+                    mutated = containing_skill_text(skill).replace(token, "REMOVED")
+                    self.assertFalse(op_12_reading(mutated)[key])
+
+    def test_the_lens_stays_off_both_mandatory_paths(self) -> None:
+        """A conditional citation keeps the areas file off the invocation path."""
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                self.assertFalse(lens_is_mandatory(containing_skill_text(skill)))
+
+    def test_an_unconditional_read_would_move_the_lens_onto_it(self) -> None:
+        """The mutation half of conditionality, run through the live classifier."""
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                text = containing_skill_text(skill)
+                mutated = CITING_SENTENCE.sub(UNCONDITIONAL_READ, text, count=1)
+                self.assertNotEqual(mutated, text, "the mutation did not apply")
+                self.assertTrue(lens_is_mandatory(mutated))
+
+    def test_each_block_states_optional_and_off_by_default(self) -> None:
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                self.assertIn(OFF_BY_DEFAULT, flatten(containing_skill_text(skill)))
+
+    def test_each_block_names_tests_review_as_the_owner_of_the_lens(self) -> None:
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                self.assertIn(LENS_OWNERSHIP, flatten(containing_skill_text(skill)))
+
+    def test_neither_skill_writes_a_second_report(self) -> None:
+        """Findings fold into `CR-nn` rows; no tests report is emitted here."""
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                text = flatten(containing_skill_text(skill))
+                self.assertIn(SINGLE_REPORT, text)
+                self.assertIn("ordinary `CR-nn` rows", text)
+                self.assertNotIn(TESTS_REPORT_PATH, text)
+
+    def test_an_instruction_to_emit_a_tests_report_reddens_that_rule(self) -> None:
+        """The mutation half of the single-report rule."""
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                mutated = flatten(containing_skill_text(skill)).replace(
+                    SINGLE_REPORT,
+                    f"Write the findings to {TESTS_REPORT_PATH}-v1.md",
+                )
+                self.assertNotIn(SINGLE_REPORT, mutated)
+                self.assertIn(TESTS_REPORT_PATH, mutated)
+
+    def test_the_delta_lens_is_scoped_to_added_and_edited_tests(self) -> None:
+        text = flatten(containing_skill_text("latest-changes-review"))
+        self.assertIn("added and edited tests", text)
+        self.assertIn("in proportion to the size of the diff", text)
+
+    def test_the_delta_attach_point_keeps_its_existing_areas(self) -> None:
+        """The `Tests` diff-trigger row still maps to areas 4 and 17."""
+        text = containing_skill_text("latest-changes-review")
+        self.assertEqual(len(TESTS_TRIGGER_ROW.findall(text)), 1)
+
+    def test_deleting_the_attach_point_reddens_that_assertion(self) -> None:
+        mutated = TESTS_TRIGGER_ROW.sub(
+            "", containing_skill_text("latest-changes-review")
+        )
+        self.assertEqual(len(TESTS_TRIGGER_ROW.findall(mutated)), 0)
+
+    def test_the_cited_areas_file_exists_on_disk(self) -> None:
+        """A conditional read still has to resolve when the operator takes it."""
+        self.assertTrue(AREAS_PATH.is_file())
+
+    def test_the_area_inventory_is_untouched(self) -> None:
+        """The cheap route: no area was added and no consumer set widened."""
+        for path in ("references/review-areas.md", "tools/review_route_plan.py"):
+            with self.subTest(path=path):
+                self.assertNotIn(
+                    "tests-review-areas",
+                    (ROOT / path).read_text(encoding="utf-8"),
+                )
+
+    def test_both_containing_skills_stay_under_the_payload_target(self) -> None:
+        for skill in CONTAINING_SKILLS:
+            with self.subTest(skill=skill):
+                size = (ROOT / skill / "SKILL.md").stat().st_size
+                self.assertLess(size, skill_payload_budget.TARGET_BYTES)
+
+
 if __name__ == "__main__":
     unittest.main()
