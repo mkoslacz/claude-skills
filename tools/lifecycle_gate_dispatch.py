@@ -45,10 +45,32 @@ def _load_guard() -> ModuleType:
 
 _GUARD_MODULE = _load_guard()
 GateId = _GUARD_MODULE.GateId
+StagedRole = _GUARD_MODULE.StagedRole
 derive_staged_gate_plan = _GUARD_MODULE.derive_staged_gate_plan
+
+# The five roles a lifecycle artifact resolves to. `documentation`, `executable`,
+# `unknown` and `ambiguous` are deliberately absent: they are not lifecycle
+# positions, and a round that edits a skill beside its own report is ordinary work.
+LIFECYCLE_ROLES = frozenset(
+    {
+        StagedRole.SOURCE,
+        StagedRole.GUIDE_PACKAGE,
+        StagedRole.IMPLEMENTATION,
+        StagedRole.VERIFICATION,
+        StagedRole.OUTCOME_DECISION_MERGE,
+    }
+)
 
 OPTIMIZATION_OBSERVER_SCHEMA = "optimization-observer-v3"
 OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
+
+# The gate-scope selector a reader module reads to know which declared class this
+# gate asked for. Held as literals here rather than imported, because a
+# toolkit-owned executable must never import a `tests` package;
+# `tests/test_lifecycle_gate_dispatch.py` asserts these against the reader's own
+# vocabulary, so the two cannot drift apart silently.
+GATE_SCOPE_ENVIRONMENT = "LIFECYCLE_GATE_SCOPE"
+STAGED_ARTIFACT_SCOPE = "staged-artifact"
 
 
 class GatePlan(Protocol):
@@ -73,6 +95,10 @@ class GateCommand:
     cwd: str
     workdir: str = "."
     executable_root: str = str(ROOT)
+    # Frozen, code-owned environment overlay. It is part of this table for the
+    # same reason `argv` is: it selects what the launched reader runs, and no
+    # caller may supply it. Nothing is read from the target tree here.
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,9 +173,21 @@ GATE_COMMANDS = MappingProxyType(
         #
         # What was cut is the cost of a pass, not the number of passes: OP-01 memoises
         # the corpus history walk in `tests/test_report_content_contract.py`.
+        #
+        # OP-01 of `…-1405-staged-gate-runs-whole-modules.md` then cut the pass again,
+        # and this is where that cut is made. The module's tests declare, each on
+        # itself, which gate runs them; the selector below asks for the per-artifact
+        # class — the only class that can say anything about a newly staged file —
+        # while the corpus sweeps and reader-mutation controls stay on the whole-tree
+        # gate, which runs the module with no selector and therefore runs all of it.
+        # A test declaring nothing runs in BOTH, never neither. Measured over this
+        # module at `c466267`: 252 tests, 151.4 s wall clock, of which 78 tests account
+        # for 126.3 s of the 135.9 s of per-test time. This selection runs 192 of them
+        # in 18.2 s.
         GateId.REPORT_READER: GateCommand(
             (_PYTHON, "-m", "unittest", "tests.test_report_content_contract"),
             "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.REVIEW_CYCLE_READER: GateCommand(
             (
@@ -218,7 +256,13 @@ def commands_for_gate_ids(
             str(target) if part == _TARGET_ROOT else part for part in command.argv
         )
         bound.append(
-            GateCommand(argv, command.cwd, command.workdir, command.executable_root)
+            GateCommand(
+                argv,
+                command.cwd,
+                command.workdir,
+                command.executable_root,
+                command.env,
+            )
         )
     return tuple(bound)
 
@@ -434,11 +478,41 @@ def _run_fixed(
             raise DispatchRefused(f"gate command has unknown cwd owner: {command.cwd}")
         base = ROOT if command.cwd == "toolkit" else root
         cwd = (base / command.workdir).resolve()
-        result = runner(command.argv, cwd=cwd, shell=False, check=False)
+        if command.env:
+            result = runner(
+                command.argv,
+                cwd=cwd,
+                shell=False,
+                check=False,
+                env={**os.environ, **dict(command.env)},
+            )
+        else:
+            result = runner(command.argv, cwd=cwd, shell=False, check=False)
         results.append(result)
         if int(result.returncode) != 0:
             break
     return tuple(results)
+
+
+def mixed_lifecycle_roles(plan: GatePlan) -> tuple[tuple[str, str], ...]:
+    """`(path, role)` for every staged lifecycle artifact when roles are mixed.
+
+    IV-21 (`…-1818-…-2044.md`): `16aa807` carries one `docs/audits/` source report
+    beside a `docs/impl-guides/` implementation report of a different lineage, in
+    one commit, against CLAUDE.md's own "staging no unrelated work". That
+    convention had no reader. Cardinality is not the defect — two artifacts of the
+    same role are one round's work — so this reports only role mixing, and an
+    empty tuple whenever the staged set resolves to at most one lifecycle role.
+    """
+
+    named = tuple(
+        (item.path, item.role.value)
+        for item in plan.evidence
+        if item.role in LIFECYCLE_ROLES
+    )
+    if len({role for _, role in named}) < 2:
+        return ()
+    return tuple(sorted(named))
 
 
 def dispatch_plan(
@@ -449,6 +523,12 @@ def dispatch_plan(
     if not plan.executable:
         detail = "; ".join(plan.reasons) or plan.disposition
         raise DispatchRefused(f"staged gate plan refused: {detail}")
+    mixed = mixed_lifecycle_roles(plan)
+    if mixed:
+        raise DispatchRefused(
+            "staged set mixes lifecycle roles: "
+            + ", ".join(f"{path} -> {role}" for path, role in mixed)
+        )
     commands = commands_for_gate_ids(plan.gates, root)
     return _run_fixed(commands, root.resolve(), runner)
 

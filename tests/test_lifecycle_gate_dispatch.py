@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -301,6 +302,144 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             dispatch.GATE_COMMANDS[finding_guard.GateId.LOSSLESS] = (  # type: ignore[index]
                 "changed"
             )
+
+    def test_only_the_report_reader_carries_a_frozen_environment_overlay(self) -> None:
+        # OP-01 (`…-1405-…`): the staged-role gate asks this module for its
+        # per-artifact class only. The selector is code-owned and lives in the same
+        # frozen table as argv; no other gate carries one, and neither does the
+        # whole-tree block, which therefore keeps running the module whole.
+        self.assertEqual(
+            {
+                gate.value: command.env
+                for gate, command in dispatch.GATE_COMMANDS.items()
+                if command.env
+            },
+            {
+                dispatch.GateId.REPORT_READER.value: (
+                    ("LIFECYCLE_GATE_SCOPE", "staged-artifact"),
+                )
+            },
+        )
+        self.assertEqual({command.env for command in dispatch._PYTHON_BLOCK}, {()})
+        bound = dispatch.commands_for_gate_ids((dispatch.GateId.REPORT_READER,))
+        self.assertEqual(
+            bound[0].env, dispatch.GATE_COMMANDS[dispatch.GateId.REPORT_READER].env
+        )
+
+    def test_the_overlay_reaches_only_the_command_that_declares_it(self) -> None:
+        calls: list[dict[str, object]] = []
+
+        def runner(_argv: tuple[str, ...], **kwargs: object) -> object:
+            calls.append(kwargs)
+            return SimpleNamespace(returncode=0)
+
+        plan = finding_guard.StagedGatePlan(
+            "exact",
+            (dispatch.GateId.LOSSLESS, dispatch.GateId.REPORT_READER),
+            (),
+        )
+        dispatch.dispatch_plan(Path.cwd(), plan, runner)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("env", calls[0])
+        environment = calls[1]["env"]
+        assert isinstance(environment, dict)
+        self.assertEqual(
+            environment[dispatch.GATE_SCOPE_ENVIRONMENT], "staged-artifact"
+        )
+        self.assertEqual(environment.get("PATH"), os.environ.get("PATH"))
+
+    def test_the_selector_vocabulary_matches_the_reader_that_reads_it(self) -> None:
+        # The two literals are deliberately not shared by import — a toolkit-owned
+        # executable must never import a `tests` package — so their agreement is
+        # asserted instead. Drift is loud rather than silent either way: an unknown
+        # selector makes `load_tests` refuse by name.
+        from tests import test_report_content_contract as reader
+
+        self.assertEqual(dispatch.GATE_SCOPE_ENVIRONMENT, reader.GATE_SCOPE_ENVIRONMENT)
+        self.assertEqual(dispatch.STAGED_ARTIFACT_SCOPE, reader.STAGED_ARTIFACT_SCOPE)
+        self.assertIn(dispatch.STAGED_ARTIFACT_SCOPE, reader.GATE_SCOPES)
+
+    def evidence(self, path: str, role: finding_guard.StagedRole):
+        return finding_guard.StagedPathEvidence(path, "A", role, "shape", "reason")
+
+    def executable_plan(self, *evidence: object) -> finding_guard.StagedGatePlan:
+        return finding_guard.StagedGatePlan(
+            "exact",
+            (dispatch.GateId.LOSSLESS,),
+            tuple(evidence),  # type: ignore[arg-type]
+            (),
+        )
+
+    def test_a_mixed_role_staged_set_is_refused_before_any_subprocess(self) -> None:
+        # IV-21: `16aa807` carries a `docs/audits/` source report beside a
+        # `docs/impl-guides/` implementation report of a different lineage, against
+        # CLAUDE.md's own "staging no unrelated work". The convention had no reader.
+        calls: list[object] = []
+
+        def runner(*args: object, **kwargs: object) -> object:
+            calls.append((args, kwargs))
+            return SimpleNamespace(returncode=0)
+
+        plan = self.executable_plan(
+            self.evidence(
+                "docs/audits/operator-findings-20260903-1444.md",
+                finding_guard.StagedRole.SOURCE,
+            ),
+            self.evidence(
+                "docs/impl-guides/merged-review-v5-impl-report-20260903-1300.md",
+                finding_guard.StagedRole.IMPLEMENTATION,
+            ),
+        )
+        with self.assertRaises(dispatch.DispatchRefused) as refusal:
+            dispatch.dispatch_plan(Path.cwd(), plan, runner)
+        message = str(refusal.exception)
+        self.assertEqual(calls, [], "a mixed-role set spawns nothing")
+        for named in (
+            "docs/audits/operator-findings-20260903-1444.md -> source",
+            "docs/impl-guides/merged-review-v5-impl-report-20260903-1300.md "
+            "-> implementation",
+        ):
+            self.assertIn(named, message)
+
+    def test_a_same_role_or_single_path_staged_set_is_still_admitted(self) -> None:
+        # The refusal is on role mixing, not on cardinality: two reports of one role
+        # are one round's work, and a non-lifecycle neighbour is not a second role.
+        def runner(*_args: object, **_kwargs: object) -> object:
+            return SimpleNamespace(returncode=0)
+
+        same_role = self.executable_plan(
+            self.evidence("docs/audits/a.md", finding_guard.StagedRole.SOURCE),
+            self.evidence("docs/audits/b.md", finding_guard.StagedRole.SOURCE),
+        )
+        alone = self.executable_plan(
+            self.evidence("docs/audits/a.md", finding_guard.StagedRole.SOURCE)
+        )
+        beside_documentation = self.executable_plan(
+            self.evidence("docs/audits/a.md", finding_guard.StagedRole.SOURCE),
+            self.evidence("README.md", finding_guard.StagedRole.DOCUMENTATION),
+            self.evidence("tools/x.py", finding_guard.StagedRole.EXECUTABLE),
+            self.evidence("docs/other.md", finding_guard.StagedRole.UNKNOWN),
+        )
+        for plan in (same_role, alone, beside_documentation):
+            self.assertEqual(dispatch.mixed_lifecycle_roles(plan), ())
+            self.assertEqual(len(dispatch.dispatch_plan(Path.cwd(), plan, runner)), 1)
+
+    def test_a_real_mixed_role_index_is_refused_by_the_cli(self) -> None:
+        directory, root, _ = self.staged_lifecycle_package()
+        with directory:
+            stderr = io.StringIO()
+            with (
+                patch.object(
+                    sys, "argv", ["dispatch", "--root", str(root), "--execute"]
+                ),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(dispatch.main(), 1)
+            message = stderr.getvalue()
+            self.assertIn("staged set mixes lifecycle roles", message)
+            self.assertIn("docs/audits/review.md -> source", message)
+            self.assertIn("docs/impl-guides/guide.md -> guide-goal-plan", message)
 
     def test_unknown_duplicate_and_refused_plans_start_no_subprocess(self) -> None:
         with self.assertRaisesRegex(dispatch.DispatchRefused, "closed GateId"):
@@ -907,23 +1046,44 @@ class RetiredRouteFlagTests(unittest.TestCase):
 # Tracked skills and references that still reach a toolkit executable through the
 # target checkout. Entries are exact `(path, module)` pairs, so a *new*
 # target-relative recipe in the same file still reddens: this pins the residue of
-# OP-13 rather than exempting a file. The three `skill_payload_budget.py` rows and
-# `references/baseline-allowlist.md` are illustrative report cells rather than
-# instructions to the reader; the rest is open work no card of
-# `merged-review-v5-impl-guide-20260901-1818.md` claims.
+# OP-13 rather than exempting a file.
+#
+# IV-37 (`…-1818-…-2044.md`): the ten rows were frozen without being disclosed, so a
+# reader could not tell which were deliberate and which were open work, nor when to
+# look again. Each row now carries its own class and revisit condition, and
+# `test_every_frozen_residue_row_is_named_and_still_live` re-reads every one of them
+# against its carrier — so a row whose recipe is fixed, moved, or deleted fails by
+# name instead of sitting here forever.
+ILLUSTRATIVE_CELL = (
+    "illustrative report cell, not an instruction to the reader; revisit when the "
+    "carrier stops quoting the recipe — the sweep no longer reports the row and it "
+    "is deleted here"
+)
+OPEN_WORK = (
+    "open work no card of `merged-review-v5-impl-guide-20260901-1818.md` claims; "
+    "revisit when a card prefixes the recipe with `<resolved-toolkit>/` — the sweep "
+    "no longer reports the row and it is deleted here"
+)
+UNRESOLVED_TOOLKIT_RECIPE_RESIDUE: dict[tuple[str, str], str] = {
+    ("ingest-learnings/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
+    ("ingest-learnings/SKILL.md", "references/learning_report_guard.py"): OPEN_WORK,
+    ("operator-brief/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
+    ("outcome-review/SKILL.md", "tools/skill_payload_budget.py"): ILLUSTRATIVE_CELL,
+    ("progress-status/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
+    ("references/baseline-allowlist.md", "tools/probe_runner.py"): ILLUSTRATIVE_CELL,
+    ("references/review-areas.md", "tools/skill_payload_budget.py"): ILLUSTRATIVE_CELL,
+    (
+        "references/review-lifecycle.md",
+        "tools/skill_payload_budget.py",
+    ): ILLUSTRATIVE_CELL,
+    (
+        "references/worker-execution-protocol.md",
+        "tools/concurrent_test_run.py",
+    ): OPEN_WORK,
+    ("start-impl/SKILL.md", "tools/concurrent_test_run.py"): OPEN_WORK,
+}
 UNRESOLVED_TOOLKIT_RECIPES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("ingest-learnings/SKILL.md", "references/finding_guard.py"),
-        ("ingest-learnings/SKILL.md", "references/learning_report_guard.py"),
-        ("operator-brief/SKILL.md", "references/finding_guard.py"),
-        ("outcome-review/SKILL.md", "tools/skill_payload_budget.py"),
-        ("progress-status/SKILL.md", "references/finding_guard.py"),
-        ("references/baseline-allowlist.md", "tools/probe_runner.py"),
-        ("references/review-areas.md", "tools/skill_payload_budget.py"),
-        ("references/review-lifecycle.md", "tools/skill_payload_budget.py"),
-        ("references/worker-execution-protocol.md", "tools/concurrent_test_run.py"),
-        ("start-impl/SKILL.md", "tools/concurrent_test_run.py"),
-    }
+    UNRESOLVED_TOOLKIT_RECIPE_RESIDUE
 )
 
 # A recipe is resolved when the executable is reached through a placeholder that
@@ -937,12 +1097,30 @@ _RECIPE_RE = re.compile(
     r"(?:(?P<py>python3\s+)|`)(?P<prefix>[^\s`]*?)"
     r"(?P<module>(?:tools|references)/[a-z_]+\.py)"
 )
-# A bare backticked path is a recipe only when its own line tells the reader to
-# run it. Without this the sweep also reports the many descriptive mentions
-# ("`finding_guard.py` derives its graph"), which name no target at all.
+# A bare backticked path is a recipe only when the sentence it sits in tells the
+# reader to run it. Without this the sweep also reports the many descriptive
+# mentions ("`finding_guard.py` derives its graph"), which name no target at all.
 _EXECUTION_VERB_RE = re.compile(
     r"\b(run|runs|invoke|invokes|execute|executes|use|uses)\b", re.IGNORECASE
 )
+# IV-37 (`…-1818-…-2044.md`): the window was the preceding *line*, and a soft wrap
+# is one line to CommonMark and two to a line-local reader. `outcome-review/SKILL.md`
+# carries "invoke the preflight of\n`…/tools/protected_runtime_record.py`", so the
+# whole recipe was invisible to the sweep and only the hand-written three-carrier
+# literal caught its mutation — the literal list the derived sweep replaced. The
+# window is now the preceding sentence, and it stops at the boundary rather than
+# reading back into an unrelated one.
+_SENTENCE_BOUNDARY_RE = re.compile(r"(?:[.!?](?=[\s)])|\n[ \t]*\n)")
+
+
+def preceding_sentence(text: str, start: int) -> str:
+    """`text` from the last sentence boundary before `start`, up to `start`."""
+
+    window = text[:start]
+    boundary = 0
+    for match in _SENTENCE_BOUNDARY_RE.finditer(window):
+        boundary = match.end()
+    return window[boundary:]
 
 
 def _git_paths(*patterns: str) -> tuple[str, ...]:
@@ -983,10 +1161,10 @@ def unresolved_recipes(text: str, executables: frozenset[str]) -> tuple[str, ...
         prefix = match.group("prefix")
         if prefix.startswith(RESOLVED_PREFIXES) or prefix.endswith("/"):
             continue
-        if not match.group("py"):
-            line_start = text.rfind("\n", 0, match.start()) + 1
-            if not _EXECUTION_VERB_RE.search(text[line_start : match.start()]):
-                continue
+        if not match.group("py") and not _EXECUTION_VERB_RE.search(
+            preceding_sentence(text, match.start())
+        ):
+            continue
         found.append(module)
     return tuple(dict.fromkeys(found))
 
@@ -1082,6 +1260,68 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
             ),
             (),
         )
+
+    def test_a_soft_wrapped_recipe_is_found_and_carries_its_line(self) -> None:
+        # IV-37's own carrier, mutated the way the card names it: strip the
+        # placeholder from `outcome-review/SKILL.md`'s soft-wrapped preflight recipe
+        # and the sweep must see it. Measured against the line-local reader this
+        # replaces, the same text returned nothing at all.
+        carrier = "outcome-review/SKILL.md"
+        text = (ROOT / carrier).read_text(encoding="utf-8")
+        resolved = "`<resolved-toolkit>/tools/protected_runtime_record.py` before"
+        mutated = text.replace(resolved, "`tools/protected_runtime_record.py` before")
+        self.assertNotEqual(mutated, text, "the mutation payload did not apply")
+
+        self.assertIn(
+            "tools/protected_runtime_record.py",
+            unresolved_recipes(mutated, self.executables),
+        )
+        self.assertNotIn(
+            "tools/protected_runtime_record.py",
+            unresolved_recipes(text, self.executables),
+        )
+        index = mutated.index("`tools/protected_runtime_record.py`")
+        self.assertEqual(mutated.count("\n", 0, index) + 1, 98)
+
+    def test_a_verb_in_an_unrelated_preceding_sentence_is_not_read(self) -> None:
+        # The widening's own false-positive edge: the window stops at the sentence
+        # boundary, so a verb belonging to the sentence before does not manufacture a
+        # recipe out of a descriptive mention.
+        self.assertEqual(
+            unresolved_recipes(
+                "Run the published gate block first. The graph "
+                "`references/finding_guard.py` derives is held in memory.",
+                self.executables,
+            ),
+            (),
+        )
+        # A verb and its module on the same line are still found, so this is a
+        # widening rather than a replacement.
+        self.assertEqual(
+            unresolved_recipes(
+                "Run `references/finding_guard.py` first.", self.executables
+            ),
+            ("references/finding_guard.py",),
+        )
+
+    def test_every_frozen_residue_row_is_named_and_still_live(self) -> None:
+        # The ten rows are disclosed with a class and a revisit condition, and each is
+        # re-read against its own carrier — a row whose recipe is fixed, moved or
+        # deleted fails here by name instead of sitting in the constant forever.
+        for (carrier, module), revisit in sorted(
+            UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.items()
+        ):
+            with self.subTest(carrier=carrier, module=module):
+                self.assertIn(carrier, self.carriers)
+                self.assertIn(module, self.executables)
+                self.assertIn(revisit, (ILLUSTRATIVE_CELL, OPEN_WORK))
+                text = (ROOT / carrier).read_text(encoding="utf-8")
+                self.assertIn(
+                    module,
+                    unresolved_recipes(text, self.executables),
+                    f"{carrier} no longer reaches {module} target-relative — "
+                    f"revisit condition met: {revisit}",
+                )
 
 
 if __name__ == "__main__":
