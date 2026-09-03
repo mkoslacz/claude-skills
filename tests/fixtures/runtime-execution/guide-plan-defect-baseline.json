@@ -241,6 +241,7 @@
     ],
     "docs/impl-guides/operator-findings-20260825-0016-cutover-and-speed-impl-guide-20260825-0026.md": [
       "wave 6 has no single reasoning tier",
+      "wave 6 has no single start profile",
       "wave 6 mixes agent start profiles",
       "wave headings and assignment-table rows do not match"
     ],

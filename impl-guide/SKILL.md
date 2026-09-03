@@ -233,6 +233,28 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
+A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the three logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
+An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
+
+**Three relations file ownership cannot see.** Derive each one for every pair of cards before
+packing, from what a card already declares — its `- Files:` list, its Definition of Done, and its
+`#### Test scenarios`:
+
+1. **A card's test reads a file it does not own** — its `#### Test scenarios` name a path absent from
+   its own `- Files:` that a sibling owns, so the reading card takes a **later wave** than the
+   writing card and runs against final text.
+2. **A card records a measurement over another card's bytes** — its DoD states a byte count, payload
+   size or headroom figure over a path a sibling rewrites, so it takes a **later wave** than *every*
+   byte-changing sibling and never runs beside one.
+3. **A card extends an artifact a sibling creates this round** — both go to the **same agent**, never
+   a later wave, because a later wave means committed and a committed lifecycle artifact is
+   immutable; the DoD that adds a row to a report another card's DoD creates is how a planner sees
+   it.
+
+**Fail closed.** A pair whose relation cannot be derived from those declarations shares one agent or
+takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
+enough.
+
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
 launch call. Compose in this order:
@@ -249,8 +271,11 @@ launch call. Compose in this order:
    only onto standard work. `promoted` remains invalid outside `standard`.
 2. **Split each guide execution wave by launch-call tier constraints only when required.** Keep that
    split subordinate to the ownership/dependency workstreams above.
-3. **Re-check the dependency graph.** A blocker never sits in a later wave than the card it blocks;
-   move it earlier when it does.
+3. **Re-check the dependency graph, from both directions.** Build it from `- Blocked by:` **and**
+   `- Blocks:`. A blocker never sits in a later wave than the card it blocks, and a pair declared on
+   one side only is asymmetric; `guide_wave_dependency_reading` in
+   `tests/test_runtime_execution_contract.py` refuses both. Move the blocker earlier, or make the
+   declaration symmetric, before the plan ships.
 
 **A bare tier range or mixed start profile in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
 and `reasoning: standard (IMPL-6, IMPL-8), economy (IMPL-7)` are both defects: one agent line
@@ -419,17 +444,30 @@ inside this guide's initial `/start-impl` attempt and do not consume `delivery_r
 attempt's fresh verify completes one round; a dirty exact repair starts the next one. Each agent
 owns its listed files, and no agent line carries a tier range.
 
-### Guide execution wave 1 — `economy` (parallel)
+### Guide execution wave 1 (parallel)
 - **Agent 1 — Workstream A: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: economy
 
-### Guide execution wave 2 — `standard` (parallel; after wave 1)
+### Guide execution wave 2 (parallel; after wave 1)
+- Relation forced by: file ownership — Workstream B owns `src/reports/*`, which wave 1 rewrites
 - **Agent 2 — Workstream B: {name}** — IMPL-3, IMPL-6 — files: `src/reports/*` — complexity: S — reasoning: standard
 
-### Guide execution wave 3 — `high` (after wave 2)
+### Guide execution wave 3 (after wave 2)
+- Relation forced by: a card's test reads a file it does not own — IMPL-7's scenarios read `src/api/*`
 - **Agent 3 — Workstream C: {name}** — IMPL-1, IMPL-4, IMPL-7 — requires: Workstream A — files: `src/auth/*` — complexity: M — reasoning: high
 
 ### Guide execution wave 4 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
+
+Name, for every ordered wave pair and every shared agent, which relation forced it — one
+`- Relation forced by: {relation}` line under the wave heading, naming `a card's test reads a file it
+does not own`, `records a measurement over another card's bytes`, `extends an artifact a sibling
+creates`, `file ownership`, `dependency`, or `underivable — packed conservatively`. A wave ordered
+because a relation could not be derived says exactly that.
+
+A wave's `Reasoning` cell names the tiers its agent lines carry, in agent order and without repeats:
+one name for a single-tier wave, `economy, standard` for a wave whose first agent is `economy` and
+whose second is `standard`. Tier is an agent property and never partitions waves; only ownership,
+dependencies and the three relations do.
 
 Add one line per wave that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
 uplift, and the guide-execution-wave boundary the split would have cost. Omit it when every wave is

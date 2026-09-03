@@ -1075,6 +1075,32 @@ def single_named_value(value: str, vocabulary: tuple[str, ...]) -> str | None:
     return named[0] if len(named) == 1 else None
 
 
+def named_value_sequence(value: str, vocabulary: tuple[str, ...]) -> list[str]:
+    """Every vocabulary word a field names, in reading order and without repeats.
+
+    A guide execution wave is bounded by ownership and dependencies, never by tier,
+    so one wave may carry agents at different tiers and its table cell has to be able
+    to say so. ``single_named_value`` stays the agent-line reader: one agent line
+    still resolves to exactly one tier.
+    """
+    named: list[str] = []
+    pattern = r"\b(?:" + "|".join(vocabulary) + r")\b"
+    for match in re.finditer(pattern, value):
+        if match.group(0) not in named:
+            named.append(match.group(0))
+    return named
+
+
+def ordered_subsequence(named: list[str], carried: list[str]) -> bool:
+    """True when every named value is carried, in the order the carriers name it."""
+    position = 0
+    for value in named:
+        if value not in carried[position:]:
+            return False
+        position = carried.index(value, position) + 1
+    return True
+
+
 def exact_named_value(value: str, vocabulary: tuple[str, ...]) -> str | None:
     """Read one canonical metadata value, allowing only its optional code span."""
     normalized = value.strip()
@@ -1240,6 +1266,103 @@ def guide_card_plan_assignments(
             defects.append(f"execution plan assigns unknown card {identifier}")
 
     return cards, planned, defects
+
+
+CARD_WAVE_FIELD = re.compile(r"\*\*Wave:\*\*\s*(\d+)")
+CARD_BLOCKED_BY_FIELD = re.compile(r"(?m)^- Blocked by:(.*)$")
+CARD_BLOCKS_FIELD = re.compile(r"(?m)^- Blocks:(.*)$")
+CARD_REFERENCE = re.compile(r"IMPL-\d+")
+
+
+class GuideDependencyReading(NamedTuple):
+    """What a plan's own declared dependency graph says about its wave order."""
+
+    inverted_occurrences: tuple[tuple[str, str], ...]
+    inverted_edges: tuple[tuple[str, str], ...]
+    asymmetric_edges: tuple[tuple[str, str], ...]
+    defects: tuple[str, ...]
+
+
+def guide_wave_dependency_reading(guide: str) -> GuideDependencyReading:
+    """Refuse a plan whose dependency graph disagrees with its own wave order.
+
+    A packer reading only ``- Blocked by:`` cannot see a card declaring
+    ``- Blocks:`` a card an earlier wave already ran, so both directions are read.
+    ``inverted_occurrences`` keeps every ``- Blocked by:`` declaration that inverts,
+    including a repeat, because the count a planner is shown is of declarations;
+    ``inverted_edges`` is the distinct union of both directions. A pair declared on
+    one side only is asymmetric, which is how an inversion hides from either reader.
+    """
+    waves: dict[str, int] = {}
+    blocked_by: dict[str, list[str]] = {}
+    blocks: dict[str, list[str]] = {}
+    for identifier, block in implementation_card_blocks(guide):
+        wave = CARD_WAVE_FIELD.search(block)
+        if wave is not None:
+            waves[identifier] = int(wave.group(1))
+        declared_blockers = CARD_BLOCKED_BY_FIELD.search(block)
+        blocked_by[identifier] = (
+            CARD_REFERENCE.findall(declared_blockers.group(1))
+            if declared_blockers is not None
+            else []
+        )
+        declared_blocked = CARD_BLOCKS_FIELD.search(block)
+        blocks[identifier] = (
+            CARD_REFERENCE.findall(declared_blocked.group(1))
+            if declared_blocked is not None
+            else []
+        )
+
+    def inverted(edge: tuple[str, str]) -> bool:
+        blocker, blocked = edge
+        return blocker in waves and blocked in waves and waves[blocker] > waves[blocked]
+
+    occurrences = tuple(
+        edge
+        for blocked, blockers in blocked_by.items()
+        for edge in ((blocker, blocked) for blocker in blockers)
+        if inverted(edge)
+    )
+    declared = [
+        (blocker, blocked)
+        for blocked, blockers in blocked_by.items()
+        for blocker in blockers
+    ] + [
+        (blocker, blocked)
+        for blocker, all_blocked in blocks.items()
+        for blocked in all_blocked
+    ]
+    edges: list[tuple[str, str]] = []
+    for edge in declared:
+        if inverted(edge) and edge not in edges:
+            edges.append(edge)
+
+    blocked_edges = {
+        (blocker, blocked)
+        for blocked, blockers in blocked_by.items()
+        for blocker in blockers
+    }
+    blocks_edges = {
+        (blocker, blocked)
+        for blocker, all_blocked in blocks.items()
+        for blocked in all_blocked
+    }
+    asymmetric = tuple(
+        sorted(
+            edge
+            for edge in blocked_edges ^ blocks_edges
+            if edge[0] in blocked_by and edge[1] in blocked_by
+        )
+    )
+    defects = tuple(
+        f"card {blocked} is blocked by {blocker}, which sits in a later wave "
+        f"({waves[blocker]} after {waves[blocked]})"
+        for blocker, blocked in edges
+    ) + tuple(
+        f"cards {blocker} and {blocked} declare an asymmetric dependency"
+        for blocker, blocked in asymmetric
+    )
+    return GuideDependencyReading(occurrences, tuple(edges), asymmetric, defects)
 
 
 def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -2247,15 +2370,18 @@ def execution_plan_assignments(
         except ValueError:
             defects.append(f"wave table has a non-numeric identity: {row[wave_index]}")
             continue
-        tier = single_named_value(row[tier_index], TIER_WORDS)
+        tiers = named_value_sequence(
+            PARENTHETICAL.sub(" ", row[tier_index]), TIER_WORDS
+        )
         start_profile = exact_named_value(row[profile_index], PROFILE_WORDS)
-        if tier is None:
+        if not tiers:
             defects.append(f"wave {wave} has no single reasoning tier")
             continue
         if start_profile is None:
             defects.append(f"wave {wave} has no single start profile")
             continue
-        expected_profile = profile if tier == "standard" else "default"
+        tier = ", ".join(tiers)
+        expected_profile = profile if tiers == ["standard"] else "default"
         if start_profile != expected_profile:
             defects.append(
                 f"wave {wave} resolves {(tier, start_profile)!r}, expected "
@@ -2316,12 +2442,22 @@ def execution_plan_assignments(
         defects.append("wave headings and assignment-table rows do not match")
     for wave, assignments in agent_assignments.items():
         wave_assignment = wave_assignments.get(wave)
-        defects.extend(
-            f"wave {wave} agent assignment {assignment!r} disagrees with "
-            f"wave assignment {wave_assignment!r}"
-            for assignment in assignments
-            if wave_assignment is not None and assignment != wave_assignment
-        )
+        if wave_assignment is None:
+            continue
+        agent_tiers: list[str] = []
+        for tier, _ in assignments:
+            if tier not in agent_tiers:
+                agent_tiers.append(tier)
+        agent_assignment = (", ".join(agent_tiers), assignments[0][1])
+        # The cell may resolve a mixed wave to fewer names than its agents carry,
+        # but never to a tier no agent carries and never out of agent order.
+        if agent_assignment[1] != wave_assignment[1] or not ordered_subsequence(
+            wave_assignment[0].split(", "), agent_tiers
+        ):
+            defects.append(
+                f"wave {wave} agent assignment {agent_assignment!r} disagrees with "
+                f"wave assignment {wave_assignment!r}"
+            )
 
     return wave_assignments, agent_assignments, defects
 
@@ -7089,6 +7225,269 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 )
                 self.assertIn("mixed bundle", text)
                 self.assertIn("`references/runtime-execution.md` Step 2", text)
+
+
+# --- the wave axis: three logical relations, and a dependency graph read both ways ----
+#
+# `docs/audits/operator-findings-20260903-2109-wave-axis-logic.md#OP-01`/`#OP-02` and
+# `…-1818-verify-report-20260903-2044.md#IV-11`. File ownership is not the whole axis:
+# three relations a path-disjointness packer cannot see decide wave order, and one of
+# them decides that two cards share an agent rather than an order at all.
+STEP_FOUR_EXTENDS_SENTENCE = (
+    "**A card extends an artifact a sibling creates this round** — both go to the "
+    "**same agent**, never"
+)
+STEP_FOUR_FAIL_CLOSED_SENTENCE = (
+    "**Fail closed.** A pair whose relation cannot be derived from those declarations "
+    "shares one agent or"
+)
+MIXED_TIER_TABLE_HEADER = (
+    "| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile "
+    "| Dependencies | Target repository | Fast lane | Wave lane | Full lane |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|\n"
+)
+SYNTHETIC_DEPENDENCY_GUIDE = """### IMPL-9: Earlier card
+
+**Wave:** 1
+
+#### Dependencies
+- Blocked by: none
+- Blocks: nothing
+
+### IMPL-12: Later card
+
+**Wave:** 2
+
+#### Dependencies
+- Blocked by: none
+- Blocks: IMPL-9
+"""
+
+
+def step_four_relation_reading(planner: str) -> dict[str, int]:
+    """`#OP-01`'s own reader, kept verbatim so the card stays falsifiable here."""
+    section = planner.split("### Step 4:")[1].split("### Step 5:")[0]
+
+    def count(pattern: str) -> int:
+        return len(re.findall(pattern, section, re.IGNORECASE))
+
+    return {
+        "reads_a_file_it_does_not_own": count("does not own") + count("not its own"),
+        "measures_a_siblings_bytes": count(r"measure[^.]{0,80}byte")
+        + count(r"record[^.]{0,80}byte"),
+        "extends_a_created_artifact": count(r"extend[^.]{0,90}creat"),
+        "same_agent_packing_rule": count(r"same agent[^.]{0,120}extend")
+        + count(r"extend[^.]{0,120}same agent")
+        + count(r"same agent[^.]{0,120}immutab"),
+        "fail_closed": count("fail clos"),
+    }
+
+
+def execution_plan_relation_fields(planner: str) -> int:
+    """`#OP-02`'s own reader: the emitted plan names the relation that forced it."""
+    section = planner.split("## EXECUTION PLAN")[1]
+
+    def count(pattern: str) -> int:
+        return len(re.findall(pattern, section, re.IGNORECASE))
+
+    return count("relation") + count("forced by") + count("ordered because")
+
+
+def mixed_tier_plan(first: str, second: str, cell: str) -> str:
+    """One wave, two agent lines, and the table cell a planner writes for them."""
+    return (
+        "**Start profile:** default\n\n"
+        "## Execution plan\n\n"
+        "### Guide execution wave 1 (parallel)\n"
+        f"- **Agent 1 — Workstream A: a** — IMPL-1 — files: `a` — complexity: M — "
+        f"reasoning: {first}\n"
+        f"- **Agent 2 — Workstream B: b** — IMPL-2 — files: `b` — complexity: M — "
+        f"reasoning: {second}\n\n"
+        + MIXED_TIER_TABLE_HEADER
+        + f"| 1 | 2 | 2 | M | {cell} | default | none | `r` | `full` | `full` | `cmd` |\n"
+    )
+
+
+class WaveAxisRelationTests(unittest.TestCase):
+    """The wave axis is disjointness plus logic, and tier is an agent property."""
+
+    def planner(self) -> str:
+        return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_step_four_names_three_derivable_wave_relations(self) -> None:
+        reading = step_four_relation_reading(self.planner())
+        for key, value in reading.items():
+            with self.subTest(relation=key):
+                self.assertGreater(value, 0, reading)
+
+    def test_the_same_agent_and_fail_closed_sentences_are_load_bearing(self) -> None:
+        planner = self.planner()
+        self.assertIn(STEP_FOUR_EXTENDS_SENTENCE, planner)
+        self.assertIn(STEP_FOUR_FAIL_CLOSED_SENTENCE, planner)
+        without_same_agent = planner.replace(STEP_FOUR_EXTENDS_SENTENCE, "", 1)
+        self.assertEqual(
+            step_four_relation_reading(without_same_agent)["same_agent_packing_rule"],
+            0,
+        )
+        without_fail_closed = planner.replace(STEP_FOUR_FAIL_CLOSED_SENTENCE, "", 1)
+        self.assertEqual(
+            step_four_relation_reading(without_fail_closed)["fail_closed"], 0
+        )
+
+    def test_the_extends_relation_never_resolves_to_a_later_wave(self) -> None:
+        section = self.planner().split("### Step 4:")[1].split("### Step 5:")[0]
+        extends = section[section.index("**A card extends an artifact") :]
+        extends = extends[: extends.index("**Fail closed.**")]
+        self.assertIn("same agent", extends)
+        self.assertIn("never", extends[: extends.index("later wave")])
+        self.assertIn("immutable", extends)
+
+    def test_the_emitted_plan_names_the_relation_that_forced_each_ordering(
+        self,
+    ) -> None:
+        planner = self.planner()
+        self.assertGreater(execution_plan_relation_fields(planner), 0)
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-guide" / "SKILL.md")
+            if TEMPLATE_MARKERS["execution-plan"] in block
+        ]
+        self.assertEqual(len(blocks), 1)
+        self.assertIn(
+            "Name, for every ordered wave pair and every shared agent, which relation "
+            "forced it",
+            " ".join(blocks[0].split()),
+        )
+        # Every ordered wave in the template demonstrates the field, so deleting any
+        # one of them reddens this rather than leaving a count that still passes.
+        lines = blocks[0].splitlines()
+        ordered = [
+            index
+            for index, line in enumerate(lines)
+            if WAVE_HEADING.match(line) is not None and "after wave" in line
+        ]
+        self.assertTrue(ordered, "the template shows no ordered wave")
+        for index in ordered:
+            with self.subTest(wave=lines[index]):
+                self.assertTrue(
+                    lines[index + 1].startswith("- Relation forced by:"),
+                    lines[index + 1],
+                )
+
+    def test_template_wave_headings_no_longer_carry_a_tier(self) -> None:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-guide" / "SKILL.md")
+            if TEMPLATE_MARKERS["execution-plan"] in block
+        ]
+        self.assertEqual(len(blocks), 1)
+        headings = [
+            line
+            for line in blocks[0].splitlines()
+            if WAVE_HEADING.match(line) is not None
+        ]
+        self.assertTrue(headings)
+        for heading in headings:
+            with self.subTest(heading=heading):
+                self.assertEqual(named_value_sequence(heading, TIER_WORDS), [])
+
+    def test_a_wave_carries_its_agent_tiers_in_agent_order(self) -> None:
+        single = execution_plan_assignments(
+            mixed_tier_plan("standard", "standard", "standard")
+        )
+        self.assertEqual(single[2], [])
+        for cell in ("standard", "standard, high"):
+            with self.subTest(cell=cell):
+                waves, agents, defects = execution_plan_assignments(
+                    mixed_tier_plan("standard", "high", cell)
+                )
+                self.assertEqual(defects, [])
+                self.assertEqual(waves, {1: (cell, "default")})
+                self.assertEqual(
+                    agents, {1: [("standard", "default"), ("high", "default")]}
+                )
+
+    def test_a_wave_cell_out_of_agent_order_is_a_plan_defect(self) -> None:
+        _, _, defects = execution_plan_assignments(
+            mixed_tier_plan("economy", "standard", "standard, economy")
+        )
+        self.assertIn(
+            "wave 1 agent assignment ('economy, standard', 'default') disagrees with "
+            "wave assignment ('standard, economy', 'default')",
+            defects,
+        )
+
+    def test_a_wave_cell_naming_a_tier_no_agent_carries_is_a_plan_defect(self) -> None:
+        _, _, defects = execution_plan_assignments(
+            mixed_tier_plan("economy", "standard", "high")
+        )
+        self.assertIn(
+            "wave 1 agent assignment ('economy, standard', 'default') disagrees with "
+            "wave assignment ('high', 'default')",
+            defects,
+        )
+
+    def test_one_agent_line_still_resolves_to_exactly_one_tier(self) -> None:
+        _, _, defects = execution_plan_assignments(
+            mixed_tier_plan("standard, high", "standard", "standard")
+        )
+        self.assertIn("wave 1 agent has no single reasoning tier", defects)
+        self.assertEqual(
+            len(
+                bare_tier_ranges(mixed_tier_plan("economy → high", "standard", "high"))
+            ),
+            1,
+        )
+
+    def test_a_wave_cell_naming_no_tier_at_all_is_still_a_plan_defect(self) -> None:
+        _, _, defects = execution_plan_assignments(
+            mixed_tier_plan("economy", "standard", "mixed — see below")
+        )
+        self.assertIn("wave 1 has no single reasoning tier", defects)
+
+    def test_wave_dependency_reading_counts_the_1818_inversions(self) -> None:
+        record = "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818.md"
+        reading = guide_wave_dependency_reading(
+            (ROOT / record).read_text(encoding="utf-8")
+        )
+        self.assertEqual(len(reading.inverted_occurrences), 21)
+        self.assertEqual(len(set(reading.inverted_occurrences)), 20)
+        # One further edge is visible only through `- Blocks:`, which is exactly the
+        # declaration a `- Blocked by:`-only packer cannot see.
+        self.assertEqual(len(reading.inverted_edges), 21)
+        self.assertEqual(len(reading.asymmetric_edges), 11)
+
+    def test_this_guide_declares_no_inverted_dependency(self) -> None:
+        record = "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md"
+        reading = guide_wave_dependency_reading(
+            (ROOT / record).read_text(encoding="utf-8")
+        )
+        self.assertEqual(reading.inverted_occurrences, ())
+        self.assertEqual(reading.inverted_edges, ())
+
+    def test_a_blocks_only_inversion_is_one_defect_naming_both_cards(self) -> None:
+        reading = guide_wave_dependency_reading(SYNTHETIC_DEPENDENCY_GUIDE)
+        self.assertEqual(reading.inverted_occurrences, ())
+        self.assertEqual(reading.inverted_edges, (("IMPL-12", "IMPL-9"),))
+        inversions = [defect for defect in reading.defects if "later wave" in defect]
+        self.assertEqual(len(inversions), 1)
+        self.assertIn("IMPL-12", inversions[0])
+        self.assertIn("IMPL-9", inversions[0])
+
+    def test_none_and_nothing_declare_no_edge_and_one_wave_is_no_inversion(
+        self,
+    ) -> None:
+        same_wave = SYNTHETIC_DEPENDENCY_GUIDE.replace(
+            "### IMPL-12: Later card\n\n**Wave:** 2",
+            "### IMPL-12: Later card\n\n**Wave:** 1",
+            1,
+        )
+        reading = guide_wave_dependency_reading(same_wave)
+        self.assertEqual(reading.inverted_edges, ())
+        cardless = SYNTHETIC_DEPENDENCY_GUIDE.replace(
+            "- Blocks: IMPL-9", "- Blocks: nothing", 1
+        )
+        self.assertEqual(guide_wave_dependency_reading(cardless).defects, ())
 
 
 class ManagedProbeWorkspaceContractTests(unittest.TestCase):

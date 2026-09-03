@@ -172,6 +172,68 @@ in `## Findings`, in `## Expected effects`, and in Handoff Scope.
 If the report ends with no measured finding at all, go to `## Empty runs` before writing the Handoff:
 the two ways that happens are opposite outcomes and take different Handoff shapes.
 
+### Step 6 — the round-completion reading
+
+Report every **concurrent pair** — two cards one guide execution wave ran in *different* agents —
+that a later **repair commit touching both** had to fix. Nothing else derives a packing error: it
+surfaces only as a repair commit nobody attributes to it, which is how the `IMPL-53`/`IMPL-54`
+collision of `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818.md` was recorded as an
+orchestrator mistake only because a human noticed. Two cards the same agent ran in sequence are not
+a concurrent pair.
+
+Run it against the guide and the round's commit range, from the repository root:
+
+```bash
+python3 - "<exact guide path>" "<base>..<head>" <<'PY'
+import itertools, pathlib, re, subprocess, sys
+
+plan = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").split("## Execution plan")[-1]
+waves: dict[int, list[list[str]]] = {}
+wave = None
+for line in plan.splitlines():
+    heading = re.match(r"### Guide execution wave\s+(\d+)\b", line)
+    if heading:
+        wave = int(heading.group(1))
+        waves.setdefault(wave, [])
+    elif wave is not None and line.startswith("- **Agent "):
+        waves[wave].append(re.findall(r"IMPL-\d+", line.split("files:")[0]))
+if not any(cards for agents in waves.values() for cards in agents):
+    print("unmeasurable - no per-wave agent card tags")
+    raise SystemExit(0)
+pairs = {
+    tuple(sorted(pair))
+    for agents in waves.values()
+    for first, second in itertools.combinations(agents, 2)
+    for pair in itertools.product(first, second)
+}
+log = subprocess.run(
+    ["git", "log", "--format=%H%x00%B%x1e", sys.argv[2]],
+    capture_output=True, text=True, check=True,
+).stdout
+hits = []
+for entry in log.split("\x1e"):
+    commit, _, body = entry.partition("\x00")
+    named = sorted(set(re.findall(r"IMPL-\d+", body)))
+    hits += [
+        (commit.strip()[:7], pair)
+        for pair in itertools.combinations(named, 2)
+        if pair in pairs
+    ]
+print(f"{len(hits)} collisions" if hits else "0 collisions")
+for commit, (first, second) in hits:
+    print(f"  {commit} {first}+{second}")
+PY
+```
+
+Record the result verbatim on the report's `- **Concurrent-pair collisions:**` line:
+
+- **No per-wave agent card tags in the plan** — the reading records `unmeasurable - no per-wave agent card tags`, naming the two tags it wanted: the `### Guide execution wave N` headings and the `- **Agent n - ...** - IMPL-x, IMPL-y` card lists. It never records `0`, which would read as "no collisions" when nothing was measured at all.
+- **Tags present and no repair commit touching a concurrent pair** — the reading records `0 collisions`, which is a measurement and a different string from `unmeasurable`.
+- **Otherwise** — the count, then one line per collision naming the repair commit and the exact pair.
+
+A repair commit touching two cards that ran in **different** waves is not a collision and is not
+reported; neither is one touching two cards the same agent ran in sequence.
+
 ## Detection classes
 
 ### Class A — effect not achieved
@@ -296,6 +358,8 @@ prospective card plus the independent verification ref required by the shared li
 - **Protected admission:** {complete recomputed runtime envelope}
 - **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
   execution/verdict owners; fallback/escalation}
+- **Concurrent-pair collisions:** {Step 6's output verbatim — `unmeasurable - no per-wave agent
+  card tags`, `0 collisions`, or the count and one line per collision}
 - **Cost vector:** {independent tokens, spend, wall clock, coordination; runtime-only token/spend
   may be literal `unavailable`; retain local counts, timings, and prompt/context bytes}
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import tempfile
 import unittest
@@ -110,6 +111,121 @@ def report_shape_defects(skill: str, report: str) -> set[str]:
     ):
         defects.add("detection-class-lost")
     return defects
+
+
+# --- Step 6: the round-completion reading -------------------------------------------
+#
+# `docs/audits/operator-findings-20260903-2109-wave-axis-logic.md#OP-03`. A packing
+# error is invisible except as a repair commit nobody attributes to it, and the
+# tagless case must say so out loud: a `0` there reads as "no collisions" when
+# nothing was measured. Both branch strings are read out of the skill rather than
+# restated here, so deleting either one reddens this module instead of silently
+# degrading the reading to `0`.
+TAGLESS_BRANCH = re.compile(
+    r"records `(unmeasurable[^`]*)`, naming the two tags it wanted: the "
+    r"`([^`]+)` headings and the `([^`]+)` card lists"
+)
+ZERO_COLLISION_BRANCH = re.compile(r"records `(0 collisions)`")
+READING_BLOCK = re.compile(r"```bash\npython3 - .*?<<'PY'\n(.*?)\nPY\n```", re.S)
+
+
+def round_completion_reading(
+    skill: str,
+    waves: dict[int, list[list[str]]],
+    repairs: list[tuple[str, list[str]]],
+) -> tuple[str, list[object]]:
+    """Model Step 6's reading against a small materialized round record."""
+    tagless = TAGLESS_BRANCH.search(skill)
+    zero = ZERO_COLLISION_BRANCH.search(skill)
+    if not any(cards for agents in waves.values() for cards in agents):
+        return (
+            tagless.group(1) if tagless is not None else "0",
+            [tagless.group(2), tagless.group(3)] if tagless is not None else [],
+        )
+    concurrent = {
+        tuple(sorted(pair))
+        for agents in waves.values()
+        for first, second in itertools.combinations(agents, 2)
+        for pair in itertools.product(first, second)
+    }
+    hits = [
+        (commit, pair)
+        for commit, named in repairs
+        for pair in itertools.combinations(sorted(set(named)), 2)
+        if pair in concurrent
+    ]
+    if not hits:
+        return (zero.group(1) if zero is not None else "0", [])
+    return f"{len(hits)} collisions", list(hits)
+
+
+class RoundCompletionReadingTests(unittest.TestCase):
+    """A concurrent pair a repair commit had to fix is derived, or named unmeasurable."""
+
+    def skill(self) -> str:
+        return SKILL.read_text(encoding="utf-8")
+
+    def test_a_tagless_round_is_unmeasurable_and_names_the_absent_tags(self) -> None:
+        text, tags = round_completion_reading(self.skill(), {1: [], 2: []}, [])
+        self.assertTrue(text.startswith("unmeasurable"), text)
+        self.assertNotEqual(text, "0")
+        self.assertEqual(len(tags), 2, tags)
+        self.assertIn("Guide execution wave", str(tags[0]))
+        self.assertIn("Agent", str(tags[1]))
+
+    def test_deleting_the_unmeasurable_branch_reddens_instead_of_reading_zero(
+        self,
+    ) -> None:
+        skill = self.skill()
+        branch = TAGLESS_BRANCH.search(skill)
+        self.assertIsNotNone(branch)
+        assert branch is not None
+        without = skill[: branch.start()] + skill[branch.end() :]
+        self.assertEqual(round_completion_reading(without, {1: []}, [])[0], "0")
+        self.assertNotEqual(
+            round_completion_reading(skill, {1: []}, [])[0],
+            round_completion_reading(without, {1: []}, [])[0],
+        )
+
+    def test_tags_and_no_repair_commit_read_zero_collisions_not_unmeasurable(
+        self,
+    ) -> None:
+        waves = {1: [["IMPL-53"], ["IMPL-54"]]}
+        text, hits = round_completion_reading(self.skill(), waves, [])
+        self.assertEqual(text, "0 collisions")
+        self.assertEqual(hits, [])
+
+    def test_the_reading_names_exactly_the_colliding_same_wave_pair(self) -> None:
+        waves = {1: [["IMPL-53"], ["IMPL-54"]], 2: [["IMPL-60"]]}
+        repairs = [
+            ("abc1234", ["IMPL-53", "IMPL-54"]),
+            ("def5678", ["IMPL-54", "IMPL-60"]),
+        ]
+        text, hits = round_completion_reading(self.skill(), waves, repairs)
+        self.assertEqual(text, "1 collisions")
+        self.assertEqual(hits, [("abc1234", ("IMPL-53", "IMPL-54"))])
+
+    def test_one_agent_running_both_cards_in_sequence_is_not_a_concurrent_pair(
+        self,
+    ) -> None:
+        waves = {1: [["IMPL-53", "IMPL-54"]]}
+        repairs = [("abc1234", ["IMPL-53", "IMPL-54"])]
+        text, hits = round_completion_reading(self.skill(), waves, repairs)
+        self.assertEqual(text, "0 collisions")
+        self.assertEqual(hits, [])
+
+    def test_the_skill_carries_an_executable_reading_not_only_the_phrase(self) -> None:
+        skill = self.skill()
+        self.assertIn("concurrent pair", skill)
+        self.assertIn("repair commit touching both", skill)
+        block = READING_BLOCK.search(skill)
+        self.assertIsNotNone(block, "Step 6 records no runnable reading")
+        assert block is not None
+        source = block.group(1)
+        compile(source, "outcome-review-step-6", "exec")
+        for fragment in ("git", "log", "### Guide execution wave", "- **Agent "):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, source)
 
 
 class OutcomeReviewAchievedContractTests(unittest.TestCase):
