@@ -6905,31 +6905,11 @@ DIRECT_PROTECTED_ADMISSION_REPORT_RULE_COMMIT = (
 )
 DIRECT_PROTECTED_ADMISSION_REPORT_HEADING = "## Protected independent admission"
 DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA = "direct-protected-admission-v1"
-DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS = frozenset(
-    {
-        "admission_started_at",
-        "admitted_writer_rows",
-        "direct_launch_receipt",
-        "schema",
-        "verifier_resolved_effort",
-        "verifier_resolved_model",
-    }
-)
-DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS = frozenset(
-    {
-        "accepted_effort",
-        "accepted_model",
-        "admitted_writer_owners",
-        "execution_owner",
-        "expected_base",
-        "issued_at",
-        "no_history_run_id",
-        "verdict_owner",
-    }
-)
-DIRECT_PROTECTED_ADMISSION_ROW_FIELDS = frozenset(
-    {"final_head", "joined_at", "owner", "terminal_state", "workspace_closeout"}
-)
+# These three sets have exactly one spelling — the producer's. Re-declaring the members here
+# would let a producer-side rename pass this consumer unchanged.
+DIRECT_PROTECTED_ADMISSION_REPORT_FIELDS = protected_runtime_record.RECORD_FIELDS
+DIRECT_PROTECTED_ADMISSION_RECEIPT_FIELDS = protected_runtime_record.RECEIPT_FIELDS
+DIRECT_PROTECTED_ADMISSION_ROW_FIELDS = protected_runtime_record.WRITER_FIELDS
 DIRECT_PROTECTED_ADMISSION_ENVELOPE_FIELDS = (
     "resolved_model",
     "resolved_effort",

@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from typing import Any, NamedTuple, cast
 
 from markdown_it import MarkdownIt
@@ -57,7 +58,7 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
-from tools import probe_runner, worker_terminal_record
+from tools import probe_runner, protected_runtime_record, worker_terminal_record
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
@@ -71,36 +72,17 @@ LAUNCHED_ADMISSION_PHRASES = (
     "an inline top-level session cannot satisfy this requirement",
 )
 DIRECT_PROTECTED_ADMISSION_HEADING = "### Direct protected-admission record"
-DIRECT_PROTECTED_ADMISSION_SCHEMA = (
+# The record, receipt and writer-row members have exactly one spelling — the producer's.
+# A second copy here would let a producer-side rename pass this consumer unchanged, which is
+# the drift `references/runtime-execution.md`'s "verbatim code-owned receipt" exists to stop.
+DIRECT_PROTECTED_ADMISSION_SCHEMA_PREAMBLE = (
     "schema = direct-protected-admission-v1",
     "verifier_resolved_model",
     "verifier_resolved_effort",
     "admission_started_at",
-    "direct_launch_receipt = {accepted_effort, accepted_model, admitted_writer_owners, execution_owner, expected_base, issued_at, no_history_run_id, verdict_owner}",
-    "admitted_writer_rows = [{owner, terminal_state, final_head, joined_at, workspace_closeout}, ...]",
 )
-DIRECT_PROTECTED_RECORD_FIELDS = frozenset(
-    {
-        "schema",
-        "verifier_resolved_model",
-        "verifier_resolved_effort",
-        "admission_started_at",
-        "direct_launch_receipt",
-        "admitted_writer_rows",
-    }
-)
-DIRECT_LAUNCH_RECEIPT_FIELDS = frozenset(
-    {
-        "accepted_model",
-        "accepted_effort",
-        "expected_base",
-        "admitted_writer_owners",
-        "execution_owner",
-        "issued_at",
-        "no_history_run_id",
-        "verdict_owner",
-    }
-)
+DIRECT_PROTECTED_RECORD_FIELDS = protected_runtime_record.RECORD_FIELDS
+DIRECT_LAUNCH_RECEIPT_FIELDS = protected_runtime_record.RECEIPT_FIELDS
 DIRECT_RECEIPT_ENVELOPE_BINDINGS = (
     "expected_base",
     "no_history_run_id",
@@ -111,14 +93,15 @@ DIRECT_VERIFIER_ENVELOPE_BINDINGS = (
     ("verifier_resolved_model", "resolved_model"),
     ("verifier_resolved_effort", "resolved_effort"),
 )
-DIRECT_WRITER_ROW_FIELDS = frozenset(
-    {
-        "owner",
-        "terminal_state",
-        "final_head",
-        "joined_at",
-        "workspace_closeout",
-    }
+DIRECT_WRITER_ROW_FIELDS = protected_runtime_record.WRITER_FIELDS
+# The document keeps its own fixed, human-readable order; only these comparisons derive, and
+# they compare sets, so reordering the document alone never reddens.
+DIRECT_PROTECTED_ADMISSION_SCHEMA_KEY_SETS = (
+    ("direct_launch_receipt", DIRECT_LAUNCH_RECEIPT_FIELDS),
+    ("admitted_writer_rows", DIRECT_WRITER_ROW_FIELDS),
+)
+DIRECT_SCHEMA_KEY_LINE_RE = re.compile(
+    r"(?P<name>[a-z_]+) = (?:\{(?P<object>[^{}]*)\}|\[\{(?P<rows>[^{}]*)\}, \.\.\.\])\Z"
 )
 DIRECT_TEMPLATE_SOURCE = "**Source:** `{guide}`, `{impl report}`, `{prior head|`none`}`"
 DIRECT_TEMPLATE_ADMISSION_SECTION = "## Protected independent admission"
@@ -2639,6 +2622,41 @@ def direct_protected_admission_body(text: str) -> str:
     return "\n".join(lines[start + 1 : end])
 
 
+def documented_direct_schema_defect(block: str) -> str | None:
+    """Bind the documented schema block to the producer's own field sets.
+
+    The four scalar lines are matched verbatim; the two brace lines are parsed into key
+    sets and compared against `tools.protected_runtime_record`, so a producer-side rename
+    or addition reddens the document contract instead of leaving a stale sentence.
+    """
+
+    lines = tuple(block.splitlines())
+    preamble = DIRECT_PROTECTED_ADMISSION_SCHEMA_PREAMBLE
+    if (
+        len(lines) != len(preamble) + len(DIRECT_PROTECTED_ADMISSION_SCHEMA_KEY_SETS)
+        or lines[: len(preamble)] != preamble
+    ):
+        return "direct admission schema is not canonical"
+    for line, (name, fields) in zip(
+        lines[len(preamble) :], DIRECT_PROTECTED_ADMISSION_SCHEMA_KEY_SETS, strict=True
+    ):
+        match = DIRECT_SCHEMA_KEY_LINE_RE.fullmatch(line)
+        if match is None or match.group("name") != name:
+            return f"direct admission schema has no canonical {name} line"
+        body = match.group("object")
+        if body is None:
+            body = match.group("rows")
+        documented = frozenset(part.strip() for part in body.split(","))
+        if documented != fields:
+            missing = sorted(fields - documented)
+            unexpected = sorted(documented - fields)
+            return (
+                f"documented {name} keys do not match the producer: "
+                f"missing {missing}, unexpected {unexpected}"
+            )
+    return None
+
+
 def direct_protected_admission_document_defects(
     runtime_text: str, verifier_text: str
 ) -> list[str]:
@@ -2666,8 +2684,10 @@ def direct_protected_admission_document_defects(
     ]
     if len(schema_blocks) != 1:
         defects.append("direct admission has no single Markdown schema")
-    elif tuple(schema_blocks[0].splitlines()) != DIRECT_PROTECTED_ADMISSION_SCHEMA:
-        defects.append("direct admission schema is not canonical")
+    elif (
+        schema_defect := documented_direct_schema_defect(schema_blocks[0])
+    ) is not None:
+        defects.append(schema_defect)
     defects.extend(
         f"direct admission omits {fragment}"
         for fragment in DIRECT_PROTECTED_REQUIRED_FRAGMENTS
@@ -3104,6 +3124,36 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_documented_schema_names_the_key_the_producer_added(self) -> None:
+        """A producer key the document never gained is named, not merely counted."""
+        block = "\n".join(
+            (
+                *DIRECT_PROTECTED_ADMISSION_SCHEMA_PREAMBLE,
+                "direct_launch_receipt = {"
+                + ", ".join(sorted(DIRECT_LAUNCH_RECEIPT_FIELDS))
+                + "}",
+                "admitted_writer_rows = [{"
+                + ", ".join(sorted(DIRECT_WRITER_ROW_FIELDS))
+                + "}, ...]",
+            )
+        )
+        self.assertIsNone(documented_direct_schema_defect(block))
+        with mock.patch.object(
+            sys.modules[__name__],
+            "DIRECT_PROTECTED_ADMISSION_SCHEMA_KEY_SETS",
+            (
+                (
+                    "direct_launch_receipt",
+                    DIRECT_LAUNCH_RECEIPT_FIELDS | {"issued_by"},
+                ),
+                ("admitted_writer_rows", DIRECT_WRITER_ROW_FIELDS),
+            ),
+        ):
+            defect = documented_direct_schema_defect(block)
+        self.assertIsNotNone(defect)
+        assert defect is not None
+        self.assertIn("issued_by", defect)
 
     def test_pre_admission_block_is_narrow_and_mutually_exclusive(self) -> None:
         reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
