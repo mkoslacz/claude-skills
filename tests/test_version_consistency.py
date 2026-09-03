@@ -65,6 +65,17 @@ NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
 NODE_22_RUNNER_PRECONDITION = "# Node 22 must be on PATH: this suite shells out to node and refuses any other major."
+# IMPL-37 (`docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md#OP-06`): the
+# block's Node half named three runtime preconditions and its Python half none, while the
+# same block runs eleven `python3` commands and four coverage floors. Asserted the same way
+# as the Node preconditions above: presence in every copy, an ordering index assertion
+# against the first Python gate command, and a removal mutation row.
+PYTHON_RUNTIME_PRECONDITION = (
+    "# Python 3.12+ (pyproject's requires-python) must resolve first, with the pinned "
+    "ruff and coverage installed for it.\n"
+    "# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that "
+    "interpreter: clear both before running."
+)
 # IMPL-09 (`docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-03`):
 # the documented block never said `npm run test` on Node 22 spawns a second, nested
 # full-suite run through `runCoveragePackageCommand` — the exact configuration the docs
@@ -399,6 +410,7 @@ class VersionConsistencyTests(unittest.TestCase):
             '  --stderr "$NPM_AUDIT_STDERR" \\\n'
             '  --exit-status "$NPM_AUDIT_STATUS" \\\n'
             '  --normalized-output "$NPM_AUDIT_NORMALIZED"',
+            PYTHON_RUNTIME_PRECONDITION,
             NODE_22_RUNNER_PRECONDITION,
             NODE_22_COVERAGE_PRECONDITION,
             "npm run test:coverage",
@@ -427,6 +439,8 @@ class VersionConsistencyTests(unittest.TestCase):
         nested_disclosure = block.index(NESTED_COVERAGE_DISCLOSURE)
         test_run = block.index("npm run test\n")
         node_precondition = block.index(NODE_22_COVERAGE_PRECONDITION)
+        python_precondition = block.index(PYTHON_RUNTIME_PRECONDITION)
+        python_runner = block.index(f"python3 {GATE_RUNNER}")
         coverage = block.index("npm run test:coverage")
         self.assertLess(disable_errexit, capture)
         self.assertLess(capture, status)
@@ -435,6 +449,7 @@ class VersionConsistencyTests(unittest.TestCase):
         self.assertLess(canonical_status, checker)
         self.assertLess(nested_disclosure, test_run)
         self.assertLess(node_precondition, coverage)
+        self.assertLess(python_precondition, python_runner)
         self.assertNotIn("/opt/homebrew", block)
         self.assertNotIn("node@22/bin", block)
 
@@ -834,6 +849,11 @@ class VersionConsistencyTests(unittest.TestCase):
             (
                 "removed runner Node 22 precondition",
                 f"{NODE_22_RUNNER_PRECONDITION}\n",
+                "",
+            ),
+            (
+                "removed Python runtime precondition",
+                f"{PYTHON_RUNTIME_PRECONDITION}\n",
                 "",
             ),
             ("removed Node 22 precondition", f"{NODE_22_COVERAGE_PRECONDITION}\n", ""),

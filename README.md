@@ -166,6 +166,8 @@ host identity and Tailscale endpoint are independently verified.
 ## Development
 
 ```bash
+# Python 3.12+ (pyproject's requires-python) must resolve first, with the pinned ruff and coverage installed for it.
+# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that interpreter: clear both before running.
 # One process per test module, each its own coverage run --branch, combined into one dataset.
 # Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
