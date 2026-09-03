@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 from typing import Any
+from collections.abc import Sequence
 from unittest import mock
 
 from references import scratch_workspace
@@ -2149,6 +2150,198 @@ with ScratchWorkspace(
                 assert_clean=True
             )
         )
+
+    def _seed_committed_notes(self) -> Path:
+        """Commit an ignore rule plus one tracked leaf the round can then change."""
+        (self.repository / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+        notes = self.repository / "notes.txt"
+        notes.write_text("committed\n", encoding="utf-8")
+        self._commit_fixture_change("notes baseline")
+        return notes
+
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_overlay_from_diff_matches_the_equivalent_explicit_overlay_run(
+        self,
+    ) -> None:
+        """The derived set is this round's diff, and both routes run the same probe."""
+        notes = self._seed_committed_notes()
+        notes.write_text("modified live\n", encoding="utf-8")
+        (self.repository / "untracked.txt").write_text("live\n", encoding="utf-8")
+        (self.repository / "ignored.txt").write_text("build output\n", encoding="utf-8")
+
+        derived_status, derived = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-from-diff",
+            specs=("probe.json",),
+            overlays=(),
+            overlay_from_diff=self.base_sha,
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+        explicit_status, explicit = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-explicit",
+            specs=("probe.json",),
+            overlays=("notes.txt", "untracked.txt"),
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(derived["overlays"], ["notes.txt", "untracked.txt"])
+        self.assertEqual(derived["overlays"], explicit["overlays"])
+        self.assertEqual(derived_status, explicit_status)
+        self.assertEqual(derived_status, 0)
+        self.assertEqual(
+            [(row["spec"], row["returncode"]) for row in derived["results"]],
+            [(row["spec"], row["returncode"]) for row in explicit["results"]],
+        )
+        self.assertEqual(
+            [
+                (probe["probe_id"], probe["verdict"], probe["reddened"])
+                for row in derived["results"]
+                for probe in row["evidence"]["results"]
+            ],
+            [
+                (probe["probe_id"], probe["verdict"], probe["reddened"])
+                for row in explicit["results"]
+                for probe in row["evidence"]["results"]
+            ],
+        )
+        self.assertTrue(derived["owner_closeout"]["clean"])
+        self.assertTrue(
+            audit_workspace(self.repository, temporary_root=self.platform_temp).is_ok(
+                assert_clean=True
+            )
+        )
+
+    @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+    def test_overlay_from_diff_without_changes_runs_with_an_empty_overlay_set(
+        self,
+    ) -> None:
+        """No diff and no untracked work is an ordinary run, never a refusal."""
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-from-diff-empty",
+            specs=("probe.json",),
+            overlays=(),
+            overlay_from_diff=self.base_sha,
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 0)
+        self.assertEqual(evidence["overlays"], [])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_overlay_from_diff_names_a_deleted_path_instead_of_dropping_it(
+        self,
+    ) -> None:
+        """A deleted diff entry refuses by name before any allocation is attempted."""
+        notes = self._seed_committed_notes()
+        notes.unlink()
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-from-diff-deleted",
+            specs=("probe.json",),
+            overlays=(),
+            overlay_from_diff=self.base_sha,
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        reason = evidence["admission"]["refusal_reason"]
+        self.assertIn("no source leaf", reason)
+        self.assertIn("notes.txt", reason)
+        self.assertFalse(evidence["allocation_attempted"])
+        self.assertTrue(evidence["owner_closeout"]["clean"])
+
+    def test_overlay_from_diff_refuses_a_path_the_caller_also_declared(self) -> None:
+        """The union keeps the exactly-once rule instead of deduplicating silently."""
+        notes = self._seed_committed_notes()
+        notes.write_text("modified live\n", encoding="utf-8")
+
+        status, evidence = _run_probes(
+            repository=self.repository,
+            ref=self.base_sha,
+            owner="worker:overlay-from-diff-duplicate",
+            specs=("probe.json",),
+            overlays=("notes.txt",),
+            overlay_from_diff=self.base_sha,
+            limits=self._limits(),
+            temporary_root=self.platform_temp,
+            capacity_estimator=self._estimate,
+            disk_usage_reader=self._disk_usage,
+        )
+
+        self.assertEqual(status, 1)
+        reason = evidence["admission"]["refusal_reason"]
+        self.assertIn("an overlay path may be declared only once", reason)
+        self.assertIn("notes.txt", reason)
+        self.assertFalse(evidence["allocation_attempted"])
+
+    def test_derived_unsafe_path_is_named_rather_than_silently_dropped(self) -> None:
+        """A derived name the leaf rules reject ends the run naming that exact path."""
+        identity = resolve_repository(self.repository)
+
+        def fake_git(
+            _root: Path, args: Sequence[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            stdout = ".git/config\0" if args[0] == "diff" else ""
+            return subprocess.CompletedProcess(list(args), 0, stdout, "")
+
+        with (
+            mock.patch.object(scratch_workspace, "_run_git", fake_git),
+            self.assertRaises(ScratchWorkspaceSafetyError) as caught,
+        ):
+            scratch_workspace._derive_diff_overlay_paths(identity, self.base_sha)
+
+        self.assertIn("unsafe overlay paths", str(caught.exception))
+        self.assertIn(".git/config", str(caught.exception))
+
+    def test_cli_accepts_overlay_from_diff_and_reaches_the_derivation(self) -> None:
+        """The flag is wired from argparse through to the derived refusal."""
+        notes = self._seed_committed_notes()
+        notes.unlink()
+
+        code, stdout, _stderr = self._run_main_in_process(
+            "run-probes",
+            "--repo",
+            os.fspath(self.repository),
+            "--ref",
+            self.base_sha,
+            "--owner",
+            "worker:cli-overlay-from-diff",
+            "--spec",
+            "probe.json",
+            "--overlay-from-diff",
+            self.base_sha,
+            "--max-live-owners",
+            "2",
+            "--max-managed-bytes",
+            str(1 << 30),
+            "--min-free-bytes",
+            "1",
+            "--json",
+        )
+
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout)
+        self.assertIn("notes.txt", payload["admission"]["refusal_reason"])
+        self.assertFalse(payload["allocation_attempted"])
 
 
 @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)

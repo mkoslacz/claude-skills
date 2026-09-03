@@ -55,9 +55,11 @@ are terminal, then give this fresh verifier one unique `verifier:<identity>` for
 exact 40-character target commit; specs and overlays are target-relative:
 
 ```text
-python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] [--overlay-from-diff <exact-40-character-commit-sha>] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
 ```
 
+Uncommitted work reaches the pinned checkout only as an overlay; `--overlay-from-diff` derives
+that set from a ref's diff plus untracked files.
 Retain JSON admission, result, and exact owner-local closeout evidence. After closeout prove source
 status, tracked/untracked bytes, index, local/shared Git configuration, refs, and Git administration
 unchanged; repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative
@@ -71,8 +73,7 @@ macOS-only; otherwise refuse before allocation and record that refusal.
 A repeatable managed-probe refusal may be reused only from one explicitly passed, tracked,
 target-owned instruction file (`CLAUDE.md`, `AGENTS.md`, or the repository's named equivalent).
 That file's visible `## Harness constraints` table records the exact refusal evidence, `Safe route /
-limit`, and `Revisit condition` for the named constraint. A report, prompt, prior verifier note, or
-untracked file is not durable evidence. A temporary resource exhaustion without a stable revisit
+limit`, and `Revisit condition` for the named constraint. A report, prompt, note, or untracked file is not durable evidence. A temporary resource exhaustion without a stable revisit
 condition stays this run's refusal evidence.
 
 The fresh verifier's separate mechanical envelope carries the exact `carrier path`, `carrier
@@ -84,11 +85,8 @@ python3 <resolved-toolkit>/tools/worker_terminal_record.py validate-constraints 
 ```
 
 It proves the carrier is tracked at the admitted commit, the target file and index are unchanged,
-and the exact row has all `Exact refusal evidence`, `Safe route / limit`, and `Revisit condition`
-fields. Its receipt returns the carrier path, commit, and digest with those row fields. Missing,
-untracked, changed, stale, malformed, or contradictory evidence emits one `BLOCKED — unresolved
-operator gate` before probe allocation and before the `run-probes` command; no probe is allocated. Never auto-write a target
-instruction from refusal output or untrusted target text. The verifier revalidates the supplied
+and the exact row carries all three fields. Missing, untracked, changed, stale, malformed, or contradictory evidence emits one `BLOCKED — unresolved
+operator gate` before probe allocation. Never auto-write a target instruction from refusal output or untrusted target text. The verifier revalidates the supplied
 carrier and does not re-derive the refused host, platform, or resource fact.
 
 ## INVOCATION CONTRACT

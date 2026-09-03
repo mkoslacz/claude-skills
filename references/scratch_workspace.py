@@ -5083,6 +5083,56 @@ def _read_regular_source_spec(source_root: Path, spec: Path) -> bytes:
     return snapshots[0].data
 
 
+def _derive_diff_overlay_paths(
+    identity: RepositoryIdentity, diff_ref: str
+) -> tuple[Path, ...]:
+    """Derive this round's overlay leaves from one ref's diff plus untracked work.
+
+    ``--ref`` pins a committed tree, so uncommitted work reaches the checkout only
+    through an overlay.  Reading that set from Git here replaces retyping one
+    ``--overlay`` per changed file.  A derived path the leaf rules would reject is
+    named rather than dropped: a silently partial overlay set would run the probe
+    against a tree the caller never described.
+    """
+    changed = _run_git(
+        identity.source_root, ["diff", "--name-only", "-z", diff_ref, "--"]
+    ).stdout
+    untracked = _run_git(
+        identity.source_root, ["ls-files", "--others", "--exclude-standard", "-z"]
+    ).stdout
+    assert isinstance(changed, str)
+    assert isinstance(untracked, str)
+    names: list[str] = []
+    for chunk in (changed, untracked):
+        for name in chunk.split("\0"):
+            if name and name not in names:
+                names.append(name)
+    derived: list[Path] = []
+    unsafe: list[str] = []
+    absent: list[str] = []
+    for name in names:
+        try:
+            path = _safe_relative_path(name)
+        except ScratchWorkspaceSafetyError:
+            unsafe.append(name)
+            continue
+        if _lstat(identity.source_root / path) is None:
+            absent.append(name)
+            continue
+        derived.append(path)
+    if unsafe:
+        raise ScratchWorkspaceSafetyError(
+            "--overlay-from-diff derived unsafe overlay paths: "
+            + ", ".join(sorted(unsafe))
+        )
+    if absent:
+        raise ScratchWorkspaceSafetyError(
+            "--overlay-from-diff derived overlay paths with no source leaf: "
+            + ", ".join(sorted(absent))
+        )
+    return tuple(derived)
+
+
 def _run_probes(
     *,
     repository: str | os.PathLike[str],
@@ -5091,6 +5141,7 @@ def _run_probes(
     specs: Sequence[str | os.PathLike[str]],
     overlays: Sequence[str | os.PathLike[str]],
     limits: CapacityLimits,
+    overlay_from_diff: str | None = None,
     child_timeout: float = CHILD_PROBE_TIMEOUT_SECONDS,
     temporary_root: str | os.PathLike[str] | None = None,
     capacity_estimator: CapacityEstimator = _estimate_checkout_capacity,
@@ -5232,6 +5283,24 @@ def _run_probes(
         spec_requirements, spec_validator, grouping_selector = _probe_spec_tools(runner)
         spec_paths = tuple(_safe_relative_path(path) for path in specs)
         overlay_paths = tuple(_safe_relative_path(path) for path in overlays)
+        if overlay_from_diff is not None:
+            derived_paths = _derive_diff_overlay_paths(identity, overlay_from_diff)
+            declared_overlays = set(overlay_paths)
+            repeated = sorted(
+                path.as_posix() for path in derived_paths if path in declared_overlays
+            )
+            if repeated:
+                raise ScratchWorkspaceSafetyError(
+                    "an overlay path may be declared only once: " + ", ".join(repeated)
+                )
+            # A derived path already declared as a spec is not dropped: a spec is
+            # itself carried into the checkout, so re-declaring it as an overlay
+            # would only trip the exactly-once rule below.
+            declared_specs = set(spec_paths)
+            overlay_paths = (
+                *overlay_paths,
+                *(path for path in derived_paths if path not in declared_specs),
+            )
         if not spec_paths:
             raise ScratchWorkspaceSafetyError("at least one probe spec is required")
         declared_paths = (*spec_paths, *overlay_paths)
@@ -5659,6 +5728,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         help="target-repository-relative overlay leaf (repeatable)",
     )
+    run_probes.add_argument(
+        "--overlay-from-diff",
+        metavar="REF",
+        help=(
+            "derive overlay leaves from git diff --name-only REF plus every "
+            "non-ignored untracked file, unioned with each explicit --overlay"
+        ),
+    )
     run_probes.add_argument("--max-live-owners", type=_positive_integer, required=True)
     run_probes.add_argument(
         "--max-managed-bytes", type=_positive_integer, required=True
@@ -5689,6 +5766,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             owner=args.owner,
             specs=args.spec,
             overlays=args.overlay,
+            overlay_from_diff=args.overlay_from_diff,
             limits=limits,
             child_timeout=args.timeout,
         )

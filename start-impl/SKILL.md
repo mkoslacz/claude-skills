@@ -425,18 +425,17 @@ If two named independent mechanisms hold the bullet, use the separate non-runner
 
 | Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
 |-------|------|--------|----------------------|---------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py` | `probe-payload:v1:eyJhZnRlciI6IlxuZiIsImJlZm9yZSI6ImFcbiIsIm5ldyI6ImR8ZSIsIm9sZCI6ImJ8YyIsInRhcmdldCI6ImZpbGUucHkifQ` | `python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner integrator:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] [--overlay-from-diff <exact-40-character-commit-sha>] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json` | match | `test_name` |
 
 Keep the exact seven shown columns/order. Zero rows mean no claim/evidence; contrary prose fails.
 Each row claims; entity-blank cells fail. Payload is canonical; Target = decoded `target`.
 Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`, `skipped`.
 `Command` is only that `run-probes` call, not the inner test command.
+Uncommitted work reaches the checkout only as an overlay; `--overlay-from-diff` derives that set.
 `Reddened` is its baseline **set difference**, never the spec's
 `predicted_reddened_tests` or a raw total; mismatches: `## Expected effects`.
 Name staged inputs: they alter the index.
-A declared green control writes `—` in `Reddened`, alone: the set difference is empty, so
-there are no test names to list, and a cell adding prose or a count beside the marker is read
-as neither a named member nor an empty set, and fails.
+A declared green control writes `—` alone: an empty set has none; a count is not one.
 Write a literal `|` inside Target or Payload as the entity `&#124;`; `\|` is not honoured.
 
 ## Architectural changes
