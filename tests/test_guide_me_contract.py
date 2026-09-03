@@ -85,6 +85,7 @@ def has_answer_surface(text: str) -> bool:
             "Recommendation:",
             "Recommendation reason:",
             "ELI5:",
+            "Code:",
             "| Code | Option |",
         )
     )
@@ -115,8 +116,14 @@ class GuideMeContractTests(unittest.TestCase):
         self.assertIn("Recommendation reason:", template)
         self.assertIn("ELI5:", template)
         self.assertIn("best evidenced cost/benefit", template)
+        self.assertIn("Code:", template)
 
-        for removed in ("Recommendation:", "Recommendation reason:", "ELI5:"):
+        for removed in (
+            "Recommendation:",
+            "Recommendation reason:",
+            "ELI5:",
+            "Code:",
+        ):
             mutated = template.replace(removed, "", 1)
             self.assertFalse(
                 has_answer_surface(mutated), f"mutation must redden: {removed}"

@@ -99,6 +99,7 @@ Asked by: the exact producer — gate name, handover field, card ref, or the con
 Recommendation: A — only when evidence leaves a real choice and this option has the best evidenced cost/benefit
 Recommendation reason: the evidence-based cost/benefit reason, including any uncertainty
 ELI5: the same question and trade-off in short, plain language; this is a restatement, not a replacement
+Code: the full codes this block displays, in order — D1-A, D1-B, D1-C — one of which is the whole reply
 
 | Code | Option | What happens | What it costs or forecloses |
 |---|---|---|---|
