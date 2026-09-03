@@ -3634,6 +3634,7 @@ CLASSIFICATION_ANCHORS: dict[str, frozenset[str]] = {
             "redo-code-review",
             "review-cycle",
             "start-impl",
+            "tests-review",
             "toolkit-help",
             "ux-review",
             "vault-review",

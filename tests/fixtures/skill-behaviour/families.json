@@ -10,7 +10,8 @@
         "latest-changes-review",
         "merge-reviews",
         "open-threads",
-        "pragmatic-review"
+        "pragmatic-review",
+        "tests-review"
       ],
       "evidence_skills": [
         "extended-code-review",
@@ -18,7 +19,8 @@
         "latest-changes-review",
         "merge-reviews",
         "open-threads",
-        "pragmatic-review"
+        "pragmatic-review",
+        "tests-review"
       ],
       "gaps": {},
       "routing_gaps": {}

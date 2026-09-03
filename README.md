@@ -22,6 +22,7 @@ newcomer does not have to open that file first.
 | review | `redo-code-review` | delta re-audit compared against the previous review |
 | review | `latest-changes-review` | fast review of just the latest changes, not the whole project |
 | review | `pragmatic-review` | subtractive review — whether code, guards, tests and documents deserve to exist at all |
+| review | `tests-review` | the test suite as the subject — pyramid shape, flakiness, cost, host reproducibility, lanes |
 | experience | `product-review` | capability and roadmap gaps |
 | experience | `ux-review` | operability, recovery, accessibility, responsive behavior |
 | experience | `conversion-review` | funnel and revenue mechanics |

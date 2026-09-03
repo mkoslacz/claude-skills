@@ -18,6 +18,7 @@ projection` carries an original finding's exact ref (and its severity) forward u
 |---|---|---|---|---|
 | extended-code-review, redo-code-review, latest-changes-review | The filter's own native vocabulary, three ways: extended-code-review shows `❌ crit.` / `⚠️ med.` / `💡 low`; latest-changes-review shows the bare `❌` / `⚠️` / `💡`; redo-code-review writes `Critical` / etc. | ❌ / critical | ⚠️ / medium | 💡 / low |
 | vault-review | `Severity` column, literal words: `critical` / `medium` / `low` (`SKILL.md` "Severity levels") | critical | medium | low |
+| tests-review | `Severity` column, literal words: `critical` / `medium` / `low` — the native vocabulary, so this skill mints no new scale. Its `## Subject verdicts` table is an area verdict, not a finding, and `NOT MEASURED` there is a declared non-measurement rather than a fourth severity | critical | medium | low |
 | ux-review | `Severity` column; the skill states no separate scale of its own — reuses the native vocabulary above | ❌ | ⚠️ | 💡 |
 | product-review | `Impact/severity` column: `high` / `medium` / `low`. `Priority` (`P0`/`P1`) sequences the roadmap — it is a different axis, not severity | high | medium | low |
 | legal-review | `Exposure` column: `exposure` / `high exposure` — two tiers, not three. Stated rule below | high exposure (incl. any "Urgent escalation" case) | exposure | *(none — see rule)* |

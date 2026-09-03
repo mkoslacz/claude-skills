@@ -101,6 +101,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | unassigned | kickstart / learn-project | establish project structure and context |
 | review | extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
 | review | pragmatic-review | subtractive review: whether a thing deserves to exist at all |
+| review | tests-review | the test suite as the subject: pyramid shape, flakiness, per-test cost, host reproducibility, lane assignment |
 | experience | product-review | capability and roadmap gaps |
 | experience | ux-review | operability, recovery, accessibility, responsive behavior |
 | experience | conversion-review | funnel and revenue mechanics |
@@ -123,7 +124,8 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
 and operable; conversion what it costs in a funnel; legal what exposure it creates; code review whether
-the implementation is sound.
+the implementation is sound; tests review whether the suite tells the truth and what it costs to hear
+it, with removal proposals left to `pragmatic-review`.
 
 ## Design prototype boundary
 
@@ -435,7 +437,7 @@ guard.
   parses the YAML and is the first test that ever read it; migration for an existing prototype needs
   a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
   carry, which is what makes 7.0.0 breaking.
-- 29 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
+- 30 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on

@@ -101,6 +101,29 @@ HIDDEN_VERIFICATION = """# Verification
 - Next: `none`
 """
 
+
+def tests_review_report(version: int = 1) -> str:
+    """The `tests-review` report template, read out of the shipped SKILL.md.
+
+    `IMPL-66` requires this skill to write exactly one report rooted at the
+    *reviewed* repository, never at this toolkit. Copying the template in here
+    would only assert that a copy still matches itself, so the fenced block is
+    lifted from `tests-review/SKILL.md` at read time: if the template's shape
+    drifts, this case walks the new shape against a foreign repository.
+    """
+    text = (ROOT / "tests-review" / "SKILL.md").read_text(encoding="utf-8")
+    _, _, after = text.partition("```markdown\n")
+    template, fence, _ = after.partition("\n```")
+    if not fence:
+        raise AssertionError("tests-review/SKILL.md carries no fenced template")
+    return (
+        template.replace("{N}", str(version)).replace(
+            "`{reviewed commit SHA}` or `uncommitted`", "`uncommitted`"
+        )
+        + "\n"
+    )
+
+
 POLISH_REPORT = """# Raport
 
 ## Findings
@@ -363,6 +386,34 @@ class ForeignRepositoryGateTests(unittest.TestCase):
                 result.stdout + result.stderr,
                 "a refusal must name the artifact it refuses",
             )
+
+    def test_a_tests_review_report_lands_in_the_target_repository(self) -> None:
+        """`IMPL-66`: the report belongs to whatever repository was reviewed.
+
+        The toolkit's own suites all measure `tests-review` against the toolkit,
+        where "rooted at the target" and "rooted here" are the same directory
+        and a path bug is invisible. Here the target is a repository this
+        toolkit did not write: the report is written to *its* `docs/audits/`,
+        and the shipped guard must reach it and derive its three findings as
+        that repository's own open work.
+        """
+        self.write("docs/audits/tests-review-report-v1.md", tests_review_report())
+        self.commit("a tests-review report in someone else's repository")
+
+        result = self.check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "2 artifacts in scope, 2 Git-visible, 0 changed since the base",
+            result.stdout,
+        )
+        # One from setUp's code review, three from this report.
+        self.assertIn("4 open", result.stdout)
+
+        # And nothing was written into the toolkit checkout to get there.
+        self.assertFalse(
+            (ROOT / "docs" / "audits" / "tests-review-report-v1.md").exists(),
+            "reviewing a foreign repository must not write a report here",
+        )
 
     def test_an_accented_report_name_is_reached_like_any_other(self) -> None:
         """The operator's own case: reports are named in Polish.

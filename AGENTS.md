@@ -24,7 +24,7 @@ second state store.
 | Group | Skills |
 |---|---|
 | unassigned | kickstart, learn-project, toolkit-help, session-learnings |
-| review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, merge-reviews, open-threads |
+| review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, tests-review, merge-reviews, open-threads |
 | delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, guide-me, progress-status, ingest-learnings |
 | experience | product-review, ux-review, conversion-review, legal-review |
 | design | design-prototype |
