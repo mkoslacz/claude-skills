@@ -4267,5 +4267,46 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 )
 
 
+# The report-staging bullet in `CLAUDE.md` prescribed a retired recipe — running the
+# modules `grep -l tracked_markdown_records tests/*.py` names — after the delivery path
+# had cut over to the staged-role dispatcher, and claimed two skill files carried a
+# string `tests/test_runtime_execution_contract.py` asserts is absent from them. The
+# bullet soft-wraps, so this reads the file as one whitespace-collapsed string.
+class ReportStagingBulletTests(unittest.TestCase):
+    """`CLAUDE.md` names the staged-role dispatcher, not the retired grep recipe."""
+
+    RETIRED = re.compile(
+        r"grep\s+-\S*l\S*\s+tracked_markdown_records"
+        r"|tracked_markdown_records\s+tests/\*\.py"
+    )
+    DISPATCHER = re.compile(r"lifecycle_gate_dispatch|Staged role gate")
+
+    def collapsed(self) -> str:
+        return " ".join((ROOT / "CLAUDE.md").read_text(encoding="utf-8").split())
+
+    def test_retired_grep_recipe_is_absent(self) -> None:
+        self.assertEqual(
+            [],
+            self.RETIRED.findall(self.collapsed()),
+            "CLAUDE.md still prescribes the retired tracked_markdown_records grep recipe; "
+            "the staged-role dispatcher replaced it",
+        )
+
+    def test_staged_role_dispatcher_is_named(self) -> None:
+        self.assertTrue(
+            self.DISPATCHER.search(self.collapsed()),
+            "CLAUDE.md names neither tools/lifecycle_gate_dispatch.py nor the "
+            "`### Staged role gate` contract that owns report staging",
+        )
+
+    def test_reintroducing_the_retired_recipe_reddens(self) -> None:
+        mutated = self.collapsed().replace(
+            "Stage the report by exact path",
+            "run the modules `grep -l tracked_markdown_records tests/*.py` names",
+            1,
+        )
+        self.assertTrue(self.RETIRED.findall(mutated))
+
+
 if __name__ == "__main__":
     unittest.main()

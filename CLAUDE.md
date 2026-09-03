@@ -221,13 +221,14 @@ Local vault availability never implies MCP/network health.
   into the next test; `wedged_git("diff", …)` is the companion that times out only named git
   subcommands and passes every other call through.
 - A gate whose input includes the round's own artifacts is measured with those artifacts staged,
-  never only before they exist on disk: `tracked_markdown_records()` reads `git ls-files`, so an
-  unstaged report is invisible to a content-level gate and a defect inside the report itself would
-  ship uncaught. `start-impl/SKILL.md` and `impl-verify/SKILL.md` both state this at their report
-  step — stage the report (`git add`) and run, once staged, the modules `grep -l
-  tracked_markdown_records tests/*.py` names (skip `tests/contract_support.py`; `unittest discover`
-  can't collect it) — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-`
-  alike, so both report kinds are equally a subject of `NamedModelInReportsTests`.
+  never only before they exist on disk: a content-level gate reads tracked Markdown, so an unstaged
+  report is invisible to it and a defect inside the report itself would ship uncaught. Stage the
+  report by exact path (`git add`), then run the staged-role dispatcher `python3
+  <resolved-toolkit>/tools/lifecycle_gate_dispatch.py --root <target-repository> --path <report>
+  --execute`. `references/review-lifecycle.md` `### Staged role gate` owns that contract; it derives
+  the index-blob role, retains the mandatory lossless check, refuses foreign or unstaged work before
+  a subprocess, and never executes Markdown. `start-impl/SKILL.md` and `impl-verify/SKILL.md` each
+  say "Stage this report by exact path, then run" that same dispatcher at their report step.
 - Conditional whole-block reuse is owned by
   `references/protected-delivery-evidence.md#whole-block-evidence-reuse`: it binds exact subject
   digests, runtime/tool/environment, terminal writers, producer route/authority and separate
