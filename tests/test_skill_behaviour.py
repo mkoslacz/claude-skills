@@ -2692,6 +2692,78 @@ def mandated_delivery_round_defects(budget: dict[str, Any]) -> list[str]:
     return defects
 
 
+HEADROOM_ACKNOWLEDGEMENT = "headroom_acknowledgement"
+HEADROOM_RULE_FRACTION = "headroom_rule_fraction"
+_HEADROOM_FIGURE = re.compile(r"^(\d{1,3}(?:,\d{3})*) B\b(.*)$", re.DOTALL)
+
+
+def headroom_acknowledgement_defects(budget: dict[str, Any]) -> list[str]:
+    """IV-23: the fixture states its headroom rule in prose and nothing reads it, so a
+    family can drift to within a rounding error of its pinned ceiling with every budget
+    test green. This derives each family's recorded headroom (ceiling minus recorded
+    maximum) and requires a family below the fraction to carry a non-empty
+    `headroom_acknowledgement` whose leading `NN,NNN B` figure equals that headroom
+    exactly, and a family at or above it to carry none — the same shape as
+    `stale_exemptions` in tools/skill_payload_budget.py, where a reviewed waiver must
+    keep matching the live measurement or be removed. It derives no ceiling: two
+    ceilings are deliberately below what the 1.10 rule would give."""
+    fraction = budget.get(HEADROOM_RULE_FRACTION)
+    if not isinstance(fraction, (int, float)) or not 0 < float(fraction) < 1:
+        return [
+            f"context-budget.json must carry a numeric {HEADROOM_RULE_FRACTION} "
+            "between 0 and 1, carrying the fraction its headroom_rule prose already "
+            f"states; it reads {fraction!r}"
+        ]
+    defects: list[str] = []
+    for family, spec in sorted(budget["families"].items()):
+        ceiling = spec["ceiling_bytes"]
+        headroom = ceiling - spec["measured_max_bytes"]
+        share = headroom / ceiling
+        recorded = spec.get(HEADROOM_ACKNOWLEDGEMENT)
+        if share >= float(fraction):
+            if recorded is not None:
+                defects.append(
+                    f"{family} has {headroom:,} B of headroom "
+                    f"({share:.2%} of its {ceiling:,} B ceiling), at or above the "
+                    f"recorded {float(fraction):.2%}, but still carries a "
+                    f"{HEADROOM_ACKNOWLEDGEMENT}. A stale acknowledgement on a family "
+                    "that recovered headroom is a defect, not a harmless leftover: "
+                    "remove it"
+                )
+            continue
+        if not isinstance(recorded, str) or not recorded.strip():
+            defects.append(
+                f"{family} has {headroom:,} B of headroom "
+                f"({share:.2%} of its {ceiling:,} B ceiling), below the recorded "
+                f"{float(fraction):.2%}, and carries no {HEADROOM_ACKNOWLEDGEMENT}. "
+                f'Record one starting "{headroom:,} B" and saying what the next '
+                "mandatory-path addition is expected to do. Do not move the ceiling"
+            )
+            continue
+        match = _HEADROOM_FIGURE.match(recorded.strip())
+        if match is None:
+            defects.append(
+                f"{family}'s {HEADROOM_ACKNOWLEDGEMENT} must lead with its headroom in "
+                f"the NN,NNN B shape; it reads {recorded.strip()[:60]!r}"
+            )
+            continue
+        figure, rest = match.group(1), match.group(2)
+        if int(figure.replace(",", "")) != headroom:
+            defects.append(
+                f"{family}'s {HEADROOM_ACKNOWLEDGEMENT} leads with {figure} B; its "
+                f"recorded headroom is {headroom:,} B "
+                f"({ceiling:,} - {spec['measured_max_bytes']:,}). Re-record the "
+                "acknowledgement, not the ceiling"
+            )
+        elif not rest.strip(" \u2014-.:,"):
+            defects.append(
+                f"{family}'s {HEADROOM_ACKNOWLEDGEMENT} carries a figure and no text; "
+                "the figure alone records nothing about what the next mandatory-path "
+                "addition is expected to do"
+            )
+    return defects
+
+
 class ContextCostTests(unittest.TestCase):
     """Property 3 — per-invocation byte cost against the ceilings in the fixture."""
 
@@ -2706,6 +2778,70 @@ class ContextCostTests(unittest.TestCase):
         for family, spec in self.budget["families"].items():
             with self.subTest(family=family):
                 self.assertTrue(spec["rationale"].strip())
+
+    def test_a_family_below_the_headroom_rule_carries_a_recorded_acknowledgement(
+        self,
+    ) -> None:
+        self.assertEqual(headroom_acknowledgement_defects(self.budget), [])
+
+    def test_the_headroom_gate_names_a_family_that_lost_headroom_silently(self) -> None:
+        budget = {
+            HEADROOM_RULE_FRACTION: 0.10,
+            "families": {
+                "delivery": {
+                    "ceiling_bytes": 100_000,
+                    "measured_max_bytes": 93_100,
+                }
+            },
+        }
+        (defect,) = headroom_acknowledgement_defects(budget)
+        self.assertIn("delivery", defect)
+        self.assertIn("6,900 B", defect)
+        self.assertIn("6.90%", defect)
+        budget["families"]["delivery"][HEADROOM_ACKNOWLEDGEMENT] = (
+            "6,900 B — the next mandatory-path addition breaches the ceiling."
+        )
+        self.assertEqual(headroom_acknowledgement_defects(budget), [])
+
+    def test_the_headroom_gate_names_a_stale_acknowledgement(self) -> None:
+        budget = {
+            HEADROOM_RULE_FRACTION: 0.10,
+            "families": {
+                "experience": {
+                    "ceiling_bytes": 100_000,
+                    "measured_max_bytes": 86_700,
+                    HEADROOM_ACKNOWLEDGEMENT: "13,300 B — stale.",
+                }
+            },
+        }
+        (defect,) = headroom_acknowledgement_defects(budget)
+        self.assertIn("experience", defect)
+        self.assertIn("13.30%", defect)
+        self.assertIn("remove it", defect)
+
+    def test_the_headroom_gate_compares_the_figure_not_its_presence(self) -> None:
+        budget = {
+            HEADROOM_RULE_FRACTION: 0.10,
+            "families": {
+                "memory": {
+                    "ceiling_bytes": 100_000,
+                    "measured_max_bytes": 93_100,
+                    HEADROOM_ACKNOWLEDGEMENT: "6,901 B — off by one byte.",
+                }
+            },
+        }
+        (defect,) = headroom_acknowledgement_defects(budget)
+        self.assertIn("6,901 B", defect)
+        self.assertIn("6,900 B", defect)
+        budget["families"]["memory"][HEADROOM_ACKNOWLEDGEMENT] = "6,900 B"
+        (defect,) = headroom_acknowledgement_defects(budget)
+        self.assertIn("figure and no text", defect)
+
+    def test_the_headroom_gate_refuses_a_fixture_without_a_numeric_fraction(
+        self,
+    ) -> None:
+        (defect,) = headroom_acknowledgement_defects({"families": {}})
+        self.assertIn(HEADROOM_RULE_FRACTION, defect)
 
     def test_no_invocation_exceeds_its_family_ceiling(self) -> None:
         for family, spec in self.families.items():
