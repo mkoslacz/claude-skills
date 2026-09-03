@@ -564,54 +564,25 @@ to resolve the required toolchain on `PATH`, each mandated gate's measured wall 
 explicit command bound needed above the harness default; otherwise the agent re-derives them
 before running a gate. A bound-kill is not a gate failure.
 
-## Cross-invocation concurrency
-
-Everything above scopes to the agents of one dispatch. This is the invocation level: whether a whole
-`/start-impl`, `/impl-verify` or `/outcome-review` run may overlap another. Two independent
-dimensions decide it and their remedies differ, so answering only one both forbids something safe
-and permits something that corrupts a measurement.
-
-**Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
-never let two writers share one checkout. A measurement is the tree and index it was pointed at; a
-commit, stash, checkout or staged re-run underneath it changes what it measured, and the report then
-describes a tree that never existed. Stated as the rule a dispatcher reads: **two measuring runs
-never share one checkout**, because each report's mandated staged re-run makes that checkout's index
-the measurement state, so each run would read the other's uncommitted report as part of its own
-subject. **Remedy: isolation** — one checkout per invocation, pinned to its own commit, and the
-collision cannot occur; serializing the two runs answers this dimension too, at the cost of wall
-clock.
-
-**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in. The
-gate block saturates this host: the suites starve each other and a bounded command dies on its
-budget rather than on a defect, so the second run fails naming a timeout instead of the code. Stated
-as the rule a dispatcher reads: **two full gate blocks never run at once regardless of checkout** —
-the cause is the host, not the tree. Measured: a Node gate run overlapped by a second block expired
-against its own named budget — the constant and the wall clock it was sized from live beside
-`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`, so read the figure there rather than from a
-copy here that would go stale. **Isolation does not cure this** — a second worktree buys a second
-tree, not a second machine. **Remedy: serialization** — let one gate block finish before the next
-starts.
-
-| Invocation pair | Tree/HEAD collision | Machine contention |
-|---|---|---|
-| implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
-| two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
-| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
-| outcome review beside anything | safe: it reads committed artifacts at a pinned commit | safe: it runs no gate block |
-
-Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
-up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to
-`## Isolated workspace` and is not restated here.
-
 ## Isolated workspace
 
 Each agent gets its own checkout, so agents may share file scope. That worktree is provisioned from
 a possibly stale ref — measured at 30 of 54 agents in one session — so reading its own HEAD and
 performing the clean-ancestor fast-forward is the normal first step, not an exception. It does not
-exist before launch, so it has no pre-launch workspace check.
+exist before launch, so it has no pre-launch workspace check. A provisioning harness may cut that
+worktree from a remote tracking ref such as `origin/main` while the guide names a local commit, so a
+base mismatch is the expected case here and not an anomaly.
 
-Every agent prompt must carry the `## Mandatory HEAD precondition` block below and this isolated
-setup/commit rule:
+Every agent prompt must carry the `## Mandatory HEAD precondition` block below and both verbatim
+blocks of this section — first the fast-forward recovery, phrased for the agent that runs it, then
+the isolated setup/commit rule:
+
+> Report `git rev-parse HEAD` as your first action, before any work. If it already equals the
+> expected base, proceed. Otherwise run `git status --porcelain`; only empty output is **clean**.
+> Then run `git merge-base --is-ancestor HEAD <expected base>`; when that succeeds, run
+> `git merge --ff-only <expected base>`, report the new HEAD, and **proceed** — a clean ancestor is
+> the expected starting state, not a fault, and stopping there wastes the wave. Only a **divergent
+> or dirty** tree **stops** and reports the mismatch.
 
 > A fresh worktree materializes tracked files only. Gitignored build inputs such as `node_modules`,
 > virtualenvs, and caches do not come with it. The launch brief names the project's own install
@@ -664,6 +635,45 @@ It covers **implementation waves only**. It never covers `/impl-verify`, `/outco
 `/redo-code-review`: each is an independent measurement executed by a launched no-history agent;
 where the runtime exposes no such executor the run ends `BLOCKED` rather than measuring inline.
 
+## Cross-invocation concurrency
+
+Everything above scopes to the agents of one dispatch. This is the invocation level: whether a whole
+`/start-impl`, `/impl-verify` or `/outcome-review` run may overlap another. Two independent
+dimensions decide it and their remedies differ, so answering only one both forbids something safe
+and permits something that corrupts a measurement.
+
+**Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
+never let two writers share one checkout. A measurement is the tree and index it was pointed at; a
+commit, stash, checkout or staged re-run underneath it changes what it measured, and the report then
+describes a tree that never existed. Stated as the rule a dispatcher reads: **two measuring runs
+never share one checkout**, because each report's mandated staged re-run makes that checkout's index
+the measurement state, so each run would read the other's uncommitted report as part of its own
+subject. **Remedy: isolation** — one checkout per invocation, pinned to its own commit, and the
+collision cannot occur; serializing the two runs answers this dimension too, at the cost of wall
+clock.
+
+**Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in. The
+gate block saturates this host: the suites starve each other and a bounded command dies on its
+budget rather than on a defect, so the second run fails naming a timeout instead of the code. Stated
+as the rule a dispatcher reads: **two full gate blocks never run at once regardless of checkout** —
+the cause is the host, not the tree. Measured: a Node gate run overlapped by a second block expired
+against its own named budget — the constant and the wall clock it was sized from live beside
+`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`, so read the figure there rather than from a
+copy here that would go stale. **Isolation does not cure this** — a second worktree buys a second
+tree, not a second machine. **Remedy: serialization** — let one gate block finish before the next
+starts.
+
+| Invocation pair | Tree/HEAD collision | Machine contention |
+|---|---|---|
+| implementation beside verification | safe in separate checkouts; unsafe in one, and no commit may land on the measured branch | unsafe while both gate blocks run — serialize them |
+| two verifications | safe in separate checkouts; unsafe in one, where each staged re-run makes that index the measurement state | unsafe while both gate blocks run — serialize them |
+| two independent guides' attempts | safe in separate checkouts; the phase contract still decides whether each is legal | unsafe while both gate blocks run — serialize them |
+| outcome review beside anything | safe: it reads committed artifacts at a pinned commit | safe: it runs no gate block |
+
+Read it by dimension, not by row: a pair safe on the left and unsafe on the right may still overlap
+up to the moment its gate blocks would run together. Per-agent isolation inside one wave belongs to
+`## Isolated workspace` and is not restated here.
+
 ## Mandatory HEAD precondition
 
 The expected base is common to every mode; when its workspace can be checked differs by mode.
@@ -675,7 +685,9 @@ directory-redirection flag (`-C`), so every command handed to an agent is plain 
    pastes it without re-typing or expanding an abbreviation, and proves it resolves with
    `git cat-file -e <expected base>^{commit}`. Bare `git rev-parse --verify <40-hex>` is not proof:
    it exits 0 and echoes a well-formed SHA even when that object does not exist. The resolution
-   command may print Git's failure diagnostic; its exit status is authoritative.
+   command may print Git's failure diagnostic; its exit status is authoritative. This step obtains
+   the base commit and nothing else: which workspace can be checked against it, and when, is rule 2,
+   which is where isolated work is answered.
 2. For shared-directory or sequential work, the orchestrator verifies the existing workspace
    before launch. For isolated work, no agent workspace exists until launch; the agent's first
    action there is plain `git rev-parse HEAD`, run inside and reporting its own workspace rather

@@ -5810,6 +5810,92 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "reporting its own workspace rather than the shared checkout", precondition
         )
 
+    def isolated_blocks(self) -> list[str]:
+        """The verbatim block quotes an isolated agent's prompt must carry."""
+        blocks: list[str] = []
+        current: list[str] = []
+        for line in section_body(
+            self.runtime_reference(), "## Isolated workspace"
+        ).splitlines():
+            if line.startswith(">"):
+                current.append(re.sub(r"^> ?", "", line))
+            elif current:
+                blocks.append("\n".join(current))
+                current = []
+        if current:
+            blocks.append("\n".join(current))
+        return blocks
+
+    def test_isolated_workspace_carries_the_agent_facing_recovery_block(self) -> None:
+        """OP-04 (…-1713): the one recovery the agent was never given.
+
+        Measured three times, most recently at 468,184 subagent tokens for zero cards,
+        because `## Isolated workspace` mandated only the commit rule while the
+        fast-forward recovery sat in `## Mandatory HEAD precondition`, addressed to the
+        orchestrator. The two blocks are asserted separately below, so removing either
+        one reddens rather than being covered by the other's presence.
+        """
+        blocks = self.isolated_blocks()
+        recoveries = [b for b in blocks if AUTHORISED_RECOVERY.search(b)]
+        self.assertEqual(
+            1,
+            len(recoveries),
+            "`## Isolated workspace` must carry exactly one verbatim fast-forward "
+            f"recovery block for the agent; found {len(recoveries)} in {blocks}",
+        )
+        recovery = recoveries[0].replace("*", "")
+        for command in (
+            "`git rev-parse HEAD`",
+            "`git status --porcelain`",
+            "`git merge-base --is-ancestor HEAD <expected base>`",
+            "`git merge --ff-only <expected base>`",
+        ):
+            with self.subTest(recovery_command=command):
+                self.assertIn(command, recovery)
+        self.assertRegex(
+            recovery,
+            r"\bproceed\b",
+            "a clean ancestor must be told to proceed, not merely to stop",
+        )
+        for refusal in ("divergent", "dirty"):
+            with self.subTest(refusal=refusal):
+                self.assertRegex(recovery, rf"\b{refusal}\b")
+        self.assertRegex(recovery, r"\bstops?\b")
+        # The sandbox refuses both of these, so the pasted block must not carry them.
+        self.assertNotIn("$(", recovery)
+        self.assertNotIn("git -C", recovery)
+
+        commit_rules = [b for b in blocks if "impl-save/" in b]
+        self.assertEqual(
+            1,
+            len(commit_rules),
+            "the isolated setup/commit block must still be present beside the "
+            f"recovery; found {len(commit_rules)} in {blocks}",
+        )
+        self.assertNotIn(
+            "impl-save/",
+            recovery,
+            "the recovery and the commit rule must be two independent blocks",
+        )
+        section = " ".join(
+            section_body(self.runtime_reference(), "## Isolated workspace").split()
+        )
+        self.assertIn("remote tracking ref", section)
+        self.assertIn("expected case here and not an anomaly", section)
+
+    def test_the_findings_own_reader_now_returns_true(self) -> None:
+        """OP-04's expected effect, run exactly as the report wrote it (`False` then)."""
+        text = self.runtime_reference()
+        observed = text.split("## Isolated workspace")[1].split(
+            "## Shared working directory"
+        )[0]
+        self.assertIn(
+            "ff-only",
+            observed,
+            "the finding's own reader must reach the recovery block; a heading "
+            "mention earlier in the file silently truncates this split",
+        )
+
     def cross_invocation_body(self) -> str:
         return section_body(self.runtime_reference(), CROSS_INVOCATION_HEADING)
 
