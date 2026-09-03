@@ -373,6 +373,31 @@ After a successful check, stage only new lifecycle artifacts and commit before h
 may share a commit. No push, merge, tag or unrelated stage unless asked. If commits are forbidden,
 report the result saved without the no-loss guarantee.
 
+### Retention boundary
+
+`_discover` splits the corpus on one path part: an artifact whose repository-relative path carries
+an `archive` part is *deferred* rather than parsed with the rest. The split is decided from the path
+alone, before anything is read — no age, no mtime, no stored decision — so a fresh clone reproduces
+it exactly and a newly written artifact is on the same side from its first run.
+
+Deferred is not dropped. `analyze` then parses back, to a fixpoint, every deferred artifact the
+retained graph names through any ref, so a downstream `**Source:**`, card outcome, projection,
+decision or expected-effect ref into a retired artifact still resolves and its findings still reach
+`open`.
+
+**What a deferred artifact loses is the participation nothing names.** If no retained ref reaches
+it, its findings, cards and outcomes leave the graph: an open finding there stops being reported and
+a `verified` row there stops closing the card it closed. The guard cannot check this — reading the
+file to find out is exactly the cost the boundary exists to avoid — so it is the operator's
+condition, not an enforced one: move a chain across only when it is closed, and move it **whole**,
+because retiring one downstream report alone reopens the cards its verification had closed.
+
+Two things the boundary deliberately does not touch. The immutability guard walks the paths `git
+diff` reports against the base and asks what the base blob was, reading nothing from `_discover`, so
+a rewrite of a committed deferred artifact is still refused. And a symlinked artifact is still
+refused rather than deferred: the symlink test runs first, because a boundary is a skip and a
+symlink is a refusal.
+
 ### Staged role gate
 
 Stage exact paths (not `git add -A`), with no unstaged/untracked work, then run `python3

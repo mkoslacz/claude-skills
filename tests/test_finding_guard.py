@@ -205,6 +205,116 @@ IMPLEMENTATION = """# Implementation
 - Next: `/impl-verify docs/impl-guides/guide.md`
 """
 
+# The retention boundary's fixtures. `RETIRED_SOURCE` sits under an `archive`
+# part, so `_discover` defers it; `RETIRED_GUIDE` is retained and names it, so
+# `_admit_deferred` parses it back. `ORPHAN_RETIRED_SOURCE` is the other side:
+# nothing names it, so the boundary drops it from the graph entirely.
+RETIRED_SOURCE = """# Retired review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-09 | medium | retired |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-09`
+- State: `reviewed`
+- Evidence: `committed`
+- Next: `/impl-guide docs/audits/archive/retired-review.md`
+"""
+
+RETIRED_GUIDE = """# Guide naming a retired source
+
+### IMPL-09: Retired
+**Source:** `docs/audits/archive/retired-review.md#CR-09`
+
+## Handoff
+- Source: `docs/audits/archive/retired-review.md`
+- Scope: `docs/audits/archive/retired-review.md#{CR-09}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/retired-guide.md`
+"""
+
+# Deferred, named by nothing, and yet closing nothing either: an `implemented`
+# row moves a card's *state*, never its membership in the open set, so dropping
+# this from the graph shrinks the parse without moving a single open ref.
+RETIRED_IMPLEMENTATION = """# Retired implementation
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/retired-guide.md#IMPL-09` | implemented | abc123 |
+
+## Handoff
+- Source: `docs/impl-guides/retired-guide.md`
+- Scope: `docs/impl-guides/retired-guide.md#{IMPL-09}`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify docs/impl-guides/retired-guide.md`
+"""
+
+ORPHAN_RETIRED_SOURCE = """# Orphan retired review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | medium | named by nothing |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
+- State: `reviewed`
+- Evidence: `committed`
+- Next: `none`
+"""
+
+# Two hops away from anything retained: the retained implementation report
+# names the deferred guide, and only that guide names the deferred review.
+DEFERRED_GUIDE = """# Retired guide
+
+### IMPL-07: Retired card
+**Source:** `docs/audits/archive/old-review.md#CR-07`
+
+## Handoff
+- Source: `docs/audits/archive/old-review.md`
+- Scope: `docs/audits/archive/old-review.md#{CR-07}`
+- State: `planned`
+- Evidence: `committed`
+- Next: `/start-impl docs/impl-guides/archive/old-guide.md`
+"""
+
+DEFERRED_SOURCE = """# Retired review two hops out
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-07 | medium | two hops out |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-07`
+- State: `reviewed`
+- Evidence: `committed`
+- Next: `/impl-guide docs/audits/archive/old-review.md`
+"""
+
+RETAINED_IMPLEMENTATION_OF_DEFERRED_GUIDE = """# Implementation of a retired guide
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/archive/old-guide.md#IMPL-07` | implemented | abc123 |
+
+## Handoff
+- Source: `docs/impl-guides/archive/old-guide.md`
+- Scope: `docs/impl-guides/archive/old-guide.md#{IMPL-07}`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify docs/impl-guides/archive/old-guide.md`
+"""
+
 VERIFICATION = """# Verification
 
 ## Card verification
@@ -2737,6 +2847,226 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("docs/audits/review.md", result.stderr)
             self.assertIn("symlink", result.stderr)
+
+    def parsed_artifact_paths(self, root: Path) -> tuple[set[str], object]:
+        """`analyze` plus the exact `.md` set it decoded, counted the way OP-10 does.
+
+        `pathlib.Path.read_bytes` is the one call `parse_artifact` makes per
+        artifact, so instrumenting it here measures the same quantity the
+        finding's published `Read how` measures against the real corpus — the
+        parsed side of `parsed N of M files`. Anything the guard reads that is
+        not a `.md` under the two lifecycle roots is ignored, as it is there.
+        """
+        seen: set[str] = set()
+        original = Path.read_bytes
+
+        def counting(path: Path) -> bytes:
+            text = str(path)
+            if text.endswith(".md") and text.startswith(str(root)):
+                seen.add(str(Path(text).relative_to(root)))
+            return original(path)
+
+        with patch.object(Path, "read_bytes", counting):
+            analysis = GUARD.analyze(root)
+        return seen, analysis
+
+    def test_the_retention_boundary_leaves_an_unnamed_artifact_unparsed(self) -> None:
+        """`OP-10`'s two sides stop being equal: present 5, parsed 4.
+
+        The whole point of the boundary is that the mandatory gate stops
+        decoding a corpus that is immutable by contract and can only grow. This
+        is that reading, on a fixture: the archived report is present on disk
+        and is never read, so parsed is strictly below present on both counts.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
+
+            parsed, _ = self.parsed_artifact_paths(root)
+
+            present = {
+                str(path.relative_to(root))
+                for name in ("docs/audits", "docs/impl-guides")
+                for path in (root / name).rglob("*.md")
+            }
+            self.assertEqual(len(present), 5)
+            self.assertEqual(len(parsed), 4)
+            self.assertLess(len(parsed), len(present))
+            self.assertLess(
+                sum((root / name).stat().st_size for name in parsed),
+                sum((root / name).stat().st_size for name in present),
+            )
+            self.assertNotIn("docs/audits/archive/orphan.md", parsed)
+
+    def test_an_unnamed_deferred_artifact_leaves_the_graph(self) -> None:
+        """The boundary's stated cost, asserted rather than discovered later.
+
+        Nothing outside the archived report references it, so the only way to
+        learn that `CR-77` is open is to read the file — which is the cost the
+        boundary exists to avoid. `references/review-lifecycle.md` states this,
+        and it is why a chain is retired whole and only once it is closed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertNotIn("docs/audits/archive/orphan.md#CR-77", analysis.findings)
+            self.assertNotIn(
+                "docs/audits/archive/orphan.md",
+                [artifact.path for artifact in analysis.artifacts],
+            )
+
+    def test_a_ref_into_a_deferred_artifact_still_resolves(self) -> None:
+        """A retained card's `**Source:**` into an archived report is not dangling.
+
+        Without `_admit_deferred` the boundary would be a way to manufacture
+        `missing source finding` on every downstream ref into a retired
+        artifact, which is a louder failure than the cost it saves.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/archive/retired-review.md", RETIRED_SOURCE)
+            self.write(root, "docs/impl-guides/retired-guide.md", RETIRED_GUIDE)
+
+            parsed, analysis = self.parsed_artifact_paths(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertIn("docs/audits/archive/retired-review.md", parsed)
+            self.assertIn(
+                "docs/audits/archive/retired-review.md#CR-09", analysis.findings
+            )
+
+    def test_the_boundary_admits_a_deferred_artifact_two_hops_out(self) -> None:
+        """Re-admission walks to a fixpoint, not one hop.
+
+        The retained implementation report names the archived guide; only that
+        guide names the archived review. Stopping after one hop would resolve
+        the first ref and break the second.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/archive/old-review.md", DEFERRED_SOURCE)
+            self.write(root, "docs/impl-guides/archive/old-guide.md", DEFERRED_GUIDE)
+            self.write(
+                root,
+                "docs/impl-guides/old-impl.md",
+                RETAINED_IMPLEMENTATION_OF_DEFERRED_GUIDE,
+            )
+
+            parsed, analysis = self.parsed_artifact_paths(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertIn("docs/impl-guides/archive/old-guide.md", parsed)
+            self.assertIn("docs/audits/archive/old-review.md", parsed)
+            self.assertIn(
+                "docs/impl-guides/archive/old-guide.md#IMPL-07", analysis.cards
+            )
+
+    def test_the_boundary_returns_the_identical_open_ref_set(self) -> None:
+        """`open`'s refs are unchanged by the boundary, measured both ways.
+
+        The same tree is analysed twice: once with `RETENTION_PART` set to a
+        part no path carries — the pre-boundary behaviour, every artifact
+        parsed — and once as shipped. The open ref sets must be equal while the
+        parsed set strictly shrinks, which is the pair the finding asks for.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            self.write(root, "docs/audits/archive/retired-review.md", RETIRED_SOURCE)
+            self.write(root, "docs/impl-guides/retired-guide.md", RETIRED_GUIDE)
+            self.write(
+                root, "docs/impl-guides/archive/retired-impl.md", RETIRED_IMPLEMENTATION
+            )
+
+            with patch.object(GUARD, "RETENTION_PART", "no-path-carries-this"):
+                unbounded_parsed, unbounded = self.parsed_artifact_paths(root)
+            bounded_parsed, bounded = self.parsed_artifact_paths(root)
+
+            self.assertEqual(
+                {ref for _, ref, _ in GUARD.open_findings(unbounded)},
+                {ref for _, ref, _ in GUARD.open_findings(bounded)},
+            )
+            self.assertEqual(unbounded.errors, bounded.errors)
+            self.assertLess(len(bounded_parsed), len(unbounded_parsed))
+
+    def test_a_symlinked_artifact_under_the_boundary_is_still_refused(self) -> None:
+        """A skip and a refusal stay distinguishable in the guard's output.
+
+        The symlink test runs before the `RETENTION_PART` test in `_discover`,
+        so an archived symlink gets the refusal every other symlink gets rather
+        than being quietly deferred — a boundary bounds cost, it does not
+        launder a mutable escape hatch into silence.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/archive/target.md", ORPHAN_RETIRED_SOURCE)
+            (root / "docs/audits/archive/link.md").symlink_to("target.md")
+
+            retained, deferred, errors = GUARD._discover(root)
+
+            self.assertEqual(retained, [])
+            self.assertEqual(deferred, [root / "docs/audits/archive/target.md"])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/archive/link.md: symlinked artifact is not a "
+                    "guarded lifecycle document"
+                ],
+            )
+
+    def test_rewriting_a_committed_deferred_artifact_is_still_refused(self) -> None:
+        """The immutability guard is not what the boundary gives up.
+
+        Measured, against the finding's own expectation: the immutability loop
+        walks the paths `git diff` reports against the base and asks
+        `_active_at_ref` what the base blob was, and neither reads `_discover`.
+        So a rewrite of a committed archived artifact is still refused, and the
+        boundary's cost is graph participation alone.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.write(root, "docs/audits/archive/orphan.md", ORPHAN_RETIRED_SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "corpus")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.write(
+                root,
+                "docs/audits/archive/orphan.md",
+                ORPHAN_RETIRED_SOURCE.replace("named by nothing", "rewritten"),
+            )
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/archive/orphan.md: committed lifecycle artifact "
+                    "is immutable; write a new file"
+                ],
+            )
+
+    def test_the_boundary_defers_nothing_in_this_repository(self) -> None:
+        """`d2-fixtures` is not swept up, and neither is anything else here.
+
+        The boundary is a path predicate, so the set it excludes is readable
+        without parsing anything: today it is empty, and both `d2-fixtures`
+        directories stay on the retained side where every parser test that
+        sweeps the corpus still reaches them.
+        """
+        retained, deferred, errors = GUARD._discover(ROOT)
+
+        self.assertEqual(deferred, [])
+        self.assertEqual(errors, [])
+        fixtures = [path for path in retained if "d2-fixtures" in path.parts]
+        self.assertEqual(len(fixtures), 6, fixtures)
 
     def test_a_quoted_card_verification_closes_nothing(self) -> None:
         """Quoted text creates no identity — the CR-02 silent-closure probe.
