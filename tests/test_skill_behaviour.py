@@ -6476,6 +6476,40 @@ def worker_recovery_brief_defects(
     return defects
 
 
+READ_ONLY_AGENT_CLASS = (
+    "an evidence, research, or review agent writes no files in the target tree"
+)
+
+
+def read_only_agent_brief_defects(
+    skills: dict[str, str], protocol_text: str
+) -> dict[str, str]:
+    """Every derived launch brief carries the cardless read-only class, or transports it.
+
+    IMPL-75. The rule has one textual home, `references/worker-execution-protocol.md`,
+    so a brief satisfies this either by naming the class itself or by transporting the
+    digest-pinned protocol that holds it — the same two-way shape
+    `worker_recovery_brief_defects` uses, and the reason no second copy of the rule is
+    needed anywhere.
+    """
+    defects: dict[str, str] = {}
+    protocol_has_class = READ_ONLY_AGENT_CLASS in protocol_text
+    for skill, text in sorted(skills.items()):
+        for line, block in agent_launch_briefs(text):
+            collapsed = " ".join(block.split())
+            transports_prefix = FULL_PREFIX_COMMAND in collapsed
+            names_class = READ_ONLY_AGENT_CLASS in collapsed
+            if protocol_has_class and (transports_prefix or names_class):
+                continue
+            defects[skill] = (
+                f"{skill}/SKILL.md:{line} launch brief neither names the read-only "
+                "class binding a cardless agent nor transports the protocol that "
+                "carries it"
+            )
+            break
+    return defects
+
+
 BACKGROUNDING_INSTRUCTION = re.compile(
     r"[Bb]ackground (?:a command|it|them)", re.MULTILINE
 )
@@ -6600,6 +6634,65 @@ class AgentRecoveryBriefTests(unittest.TestCase):
                         set(worker_recovery_brief_defects(mutated, protocol)),
                         {skill},
                     )
+
+
+class ReadOnlyAgentClassTests(unittest.TestCase):
+    """IMPL-75: the cardless read-only constraint is durable, not retyped per prompt."""
+
+    def invocation_texts(self) -> dict[str, str]:
+        texts = skill_texts()
+        texts["review-cycle"] = invocation_text("review-cycle")
+        return texts
+
+    def protocol(self) -> str:
+        return read(REFERENCES / "worker-execution-protocol.md")
+
+    def test_no_derived_launch_brief_lacks_the_read_only_class(self) -> None:
+        defects = read_only_agent_brief_defects(
+            self.invocation_texts(), self.protocol()
+        )
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_removing_the_protocol_clause_reddens_every_derived_brief(self) -> None:
+        texts = self.invocation_texts()
+        broken = self.protocol().replace(READ_ONLY_AGENT_CLASS, "an agent works", 1)
+        self.assertNotIn(READ_ONLY_AGENT_CLASS, broken)
+        self.assertEqual(
+            set(read_only_agent_brief_defects(texts, broken)),
+            {skill for skill, text in texts.items() if agent_launch_briefs(text)},
+        )
+
+    def test_a_brief_with_neither_citation_nor_transport_yields_one_defect(
+        self,
+    ) -> None:
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "- Launch parallel agents per area. Each agent gets the codebase context "
+            "and its checklist subset.\n"
+        )
+        self.assertNotEqual(agent_launch_briefs(text), [], "the fixture must launch")
+        defects = read_only_agent_brief_defects({"probe": text}, self.protocol())
+        self.assertEqual(set(defects), {"probe"})
+        self.assertIn("read-only class", defects["probe"])
+
+    def test_the_class_is_scoped_and_the_commit_obligation_survives(self) -> None:
+        """The rule names its own class, so `### Step 6: Commit` still binds a worker."""
+        protocol = self.protocol()
+        self.assertIn(READ_ONLY_AGENT_CLASS, protocol)
+        self.assertIn("the agent carrying no card", protocol)
+        self.assertIn(
+            "In an isolated workspace you MUST commit before finishing",
+            " ".join(protocol.split()),
+        )
+
+    def test_the_read_only_class_has_one_textual_home(self) -> None:
+        carriers = {f"{skill}/SKILL.md": text for skill, text in skill_texts().items()}
+        for path in sorted(REFERENCES.glob("*.md")):
+            carriers[f"references/{path.name}"] = read(path)
+        homes = {
+            name for name, text in carriers.items() if READ_ONLY_AGENT_CLASS in text
+        }
+        self.assertEqual(homes, {"references/worker-execution-protocol.md"})
 
 
 class AgentBriefBoundaryTests(unittest.TestCase):

@@ -96,6 +96,12 @@ gate bounds, overlays, workspace/commit rule, and requested return format. The t
 this protocol path and digest; it never maintains another procedure. Sequential fallback consumes the
 same protocol and packet admission rather than maintaining another worker procedure.
 
+## Read-only agent class
+
+This class is exactly the agent carrying no card: an evidence, research, or review agent writes no files in the target tree, and it commits nothing.
+It is scoped to that class alone and never reaches a card-carrying worker, whose `### Step 6: Commit` obligation in an isolated workspace is unchanged.
+A brief that launches such a cardless agent without carrying this constraint is a defect a reader can name, and this file is its one textual home.
+
 ## Terminal worker receipt
 
 Every worker joins with exactly one terminal record before integration. The
