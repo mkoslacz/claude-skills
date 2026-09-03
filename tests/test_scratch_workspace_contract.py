@@ -264,7 +264,14 @@ class ScratchWorkspaceContractTests(unittest.TestCase):
 
     @staticmethod
     def _git_requiring_clean_metadata(metadata: Path) -> Callable[..., object]:
-        """Model Git's observed refusal while checkout-local metadata remains."""
+        """Model Git's observed refusal while checkout-local metadata remains.
+
+        This is a model, not the reader.  It pins the fallback ordering under a
+        refusal a future Git may stop producing, and under it the real
+        `git worktree remove --force` never runs.  The unmocked reader for that
+        removal is
+        `test_real_git_teardown_removes_a_checkout_holding_host_metadata`.
+        """
         original_run_git = scratch_workspace._run_git
 
         def run_git(*args: object, **kwargs: object) -> object:
@@ -947,6 +954,71 @@ with ScratchWorkspace(
         self.assertEqual(clean.managed_registered_count, 0)
         self.assertEqual(clean.managed_path_count, 0)
         self.assertEqual(clean.logical_bytes, 0)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin",
+        "the managed child boundary is macOS-only, and the metadata-sensitive "
+        "worktree removal this measures is a Darwin filesystem behaviour",
+    )
+    def test_real_git_teardown_removes_a_checkout_holding_host_metadata(self) -> None:
+        """Real Git, no patch: the recorded 255 `Directory not empty` teardown path."""
+        identity = resolve_repository(self.repository)
+        root = managed_root_for(identity, self.platform_temp)
+        family = root.parent
+        family.mkdir(parents=True, exist_ok=True)
+        beside_metadata = family / ".DS_Store"
+        self._write_host_metadata(beside_metadata, b"beside-root-host-metadata\x00")
+        before_beside = self._host_metadata_snapshot(beside_metadata)
+        self.assertTrue(before_beside[1])
+
+        with ScratchWorkspace(
+            self.repository,
+            "worker:real-git-host-metadata",
+            ref=self.base_sha,
+            temporary_root=self.platform_temp,
+        ) as workspace:
+            path = workspace.prepare()
+            metadata = path / ".DS_Store"
+            self._write_host_metadata(metadata, b"real-git-host-metadata\x00")
+            self.assertTrue(self._xattr_snapshot(metadata))
+            # `_restore_owner_directory_access` is the other half of the same
+            # teardown: without it `clean -ffdx` exits non-zero on this directory
+            # and the metadata reaches `worktree remove` unremoved.
+            wedge = path / "owner-unwritable"
+            wedge.mkdir()
+            (wedge / "residue.txt").write_text("probe residue\n", encoding="utf-8")
+            wedge.chmod(0o500)
+            # No `mock.patch` anywhere in this test: this is the real reader.
+            workspace.close()
+
+        self.assertEqual(
+            [
+                record.path
+                for record in scratch_workspace.list_worktree_records(identity)
+                if record.path.absolute() == path.absolute()
+            ],
+            [],
+        )
+        with self.assertRaises(FileNotFoundError):
+            os.lstat(path)
+        clean = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertTrue(clean.is_ok(assert_clean=True), clean.as_dict())
+        self.assertEqual(clean.managed_registered_count, 0)
+        self.assertEqual(clean.managed_path_count, 0)
+        self.assertEqual(clean.logical_bytes, 0)
+        self.assertEqual(self._host_metadata_snapshot(beside_metadata), before_beside)
+
+        # The zero above is a real reading rather than a blind audit: the same
+        # audit still reports a foreign root-level file it did not put there.
+        root.mkdir(parents=True, exist_ok=True)
+        foreign = root / ".DS_Store"
+        self._write_host_metadata(foreign, b"foreign-root-host-metadata\x00")
+        after = audit_workspace(self.repository, temporary_root=self.platform_temp)
+        self.assertFalse(after.is_ok(assert_clean=True), after.as_dict())
+        self.assertEqual(after.managed_registered_count, 0)
+        self.assertEqual(after.managed_path_count, 1)
+        self.assertIn("unregistered-path", after.rows[0].issues)
+        self.assertEqual(foreign.read_bytes(), b"foreign-root-host-metadata\x00")
 
     def test_stale_recovery_cleans_owned_host_metadata(self) -> None:
         """The next owner reclaims a dead exact lease through the same clean teardown."""
