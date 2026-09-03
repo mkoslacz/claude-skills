@@ -6476,6 +6476,76 @@ def worker_recovery_brief_defects(
     return defects
 
 
+BACKGROUNDING_INSTRUCTION = re.compile(
+    r"[Bb]ackground (?:a command|it|them)", re.MULTILINE
+)
+DETACHED_FORM = re.compile(
+    r"nohup|setsid|disown|start_new_session|reparent", re.IGNORECASE
+)
+STOP_SURVIVAL = re.compile(
+    r"survives? (?:a )?(?:workflow )?(?:stop|cancellation)", re.IGNORECASE
+)
+
+
+def detachment_boundary_defects(files: dict[str, str]) -> dict[str, str]:
+    """One defect per file that instructs backgrounding without bounding its form.
+
+    The subject set is derived from each file's own words -- any file that tells a
+    worker to background a command -- never from a list of today's two carriers, for
+    the same reason `worker_recovery_brief_defects` derives its own.
+    """
+    defects: dict[str, str] = {}
+    for name, text in sorted(files.items()):
+        if not BACKGROUNDING_INSTRUCTION.search(text):
+            continue
+        missing = []
+        if not DETACHED_FORM.search(text):
+            missing.append("no detached form named")
+        if not STOP_SURVIVAL.search(text):
+            missing.append("no surviving-a-stop consequence stated")
+        if missing:
+            defects[name] = (
+                f"{name} instructs backgrounding but bounds no launch form: "
+                + "; ".join(missing)
+                + " -- a detached child outlives the stop that reaches the agent"
+            )
+    return defects
+
+
+def detachment_boundary_carriers() -> dict[str, str]:
+    """Every `references/*.md` and `*/SKILL.md` the sweep reads, by repo path."""
+    files = {f"{skill}/SKILL.md": text for skill, text in skill_texts().items()}
+    for path in sorted(REFERENCES.glob("*.md")):
+        files[f"references/{path.name}"] = read(path)
+    return files
+
+
+class DetachedLaunchBoundaryTests(unittest.TestCase):
+    """IMPL-73: a backgrounding instruction must bound the launch form."""
+
+    def test_no_file_instructs_backgrounding_without_the_boundary(self) -> None:
+        self.assertEqual(
+            detachment_boundary_defects(detachment_boundary_carriers()), {}
+        )
+
+    def test_both_carriers_are_subjects_and_each_mutation_reddens(self) -> None:
+        files = detachment_boundary_carriers()
+        for name in ("start-impl/SKILL.md", "references/worker-execution-protocol.md"):
+            with self.subTest(carrier=name):
+                self.assertIn(name, files)
+                self.assertRegex(files[name], BACKGROUNDING_INSTRUCTION)
+                mutated = dict(files)
+                mutated[name] = STOP_SURVIVAL.sub(
+                    "runs on", DETACHED_FORM.sub("backgrounded", files[name])
+                )
+                self.assertNotEqual(mutated[name], files[name])
+                self.assertEqual(set(detachment_boundary_defects(mutated)), {name})
+
+    def test_the_backgrounding_instruction_is_bounded_not_deleted(self) -> None:
+        text = read(ROOT / "start-impl" / "SKILL.md")
+        self.assertEqual(len(re.findall(r"Background a command", text)), 1)
+
+
 class AgentRecoveryBriefTests(unittest.TestCase):
     """B6: implementation and protected no-history launches share exact recovery."""
 

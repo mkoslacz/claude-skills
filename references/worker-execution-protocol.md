@@ -186,6 +186,14 @@ If the pattern is absent, create it — that is the fix.
    suite, the full quality-gate block, and the holistic regression audit run whole, every time.
    Claiming a gate that was not run is a reporting defect.
 
+Background a command that would exceed your foreground bound as a child of your own session — a
+plain `&` job or a marker-file `until` wait — and block on it exactly once. Never detach it: a
+`nohup`, `setsid`, `disown`, or `start_new_session` launch, or any process left to reparent to
+pid 1, is forbidden for build and gate work, because a detached process survives a stop that
+reaches you and leaves the most expensive work running with no consumer. A command that cannot
+finish inside the bound even backgrounded is cut, and the bound-kill is recorded — a bound-kill
+is not a gate failure.
+
 Baseline citation for item 6: the integrator reads the recorded baseline of each selected card as
 that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `## BEFORE YOU START`
 step 4. A fresh `/impl-verify` instead reads the recorded baseline only as a declared value to check
@@ -255,6 +263,9 @@ scoping rule for one worker's own modules, never a declared depth. Cost admits n
 Follow `references/quality-feedback-loop.md` — Fallback Hierarchy and How to Synthesize Feedback for LLM.
 
 This is the **fast tier** run — unit tests + coverage on changed files. Target: <30s. Mutation testing runs only in the final check (full tier), not per-card.
+
+The same launch boundary applies to every command in this step: background it inside your own
+session and wait once, never as a detached process that survives a stop.
 
 1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
 2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).
