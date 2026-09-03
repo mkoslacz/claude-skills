@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
+from unittest.mock import patch
 
 from markdown_it.rules_block.table import escapedSplit
 
@@ -55,7 +56,7 @@ from tests.test_runtime_execution_contract import (
 from tools.probe_runner import Probe as RunnerProbe
 from tools.probe_runner import validate as runner_validate
 from tools.probe_runner import validate_probe_content as runner_validate_probe_content
-from tools import protected_runtime_record
+from tools import durable_projection, protected_runtime_record
 
 # IMPL-20 (`…-0902.md#IV-01`): the one content-taking entry point every identity parser
 # in this repository consumes, `references/finding_guard.py`'s own `_visible_lines`,
@@ -2450,25 +2451,59 @@ def expected_effects_read_how_cells(text: str) -> list[str]:
     cell rather than a hardcoded index, so a table that ever reorders its columns is read
     correctly rather than silently misread.
     """
-    lines = text.splitlines()
-    if EXPECTED_EFFECTS_HEADING not in lines:
-        return []
-    body = section_body(text, EXPECTED_EFFECTS_HEADING)
-    table_lines = [line for line in body.splitlines() if line.strip().startswith("|")]
-    if not table_lines:
-        return []
-    header = table_row_cells(table_lines[0])
+    header, rows = expected_effects_table(text)
     if "Read how" not in header:
         return []
     read_how_index = header.index("Read how")
-    cells: list[str] = []
+    return [row[read_how_index] for row in rows if read_how_index < len(row)]
+
+
+def expected_effects_table(text: str) -> tuple[list[str], list[list[str]]]:
+    """`(header cells, data rows)` of a report's `## Expected effects` table.
+
+    One walk, shared by the two column readers below, so a table that reorders its
+    columns or carries an escaped pipe is parsed in exactly one place.
+    """
+    lines = text.splitlines()
+    if EXPECTED_EFFECTS_HEADING not in lines:
+        return [], []
+    body = section_body(text, EXPECTED_EFFECTS_HEADING)
+    table_lines = [line for line in body.splitlines() if line.strip().startswith("|")]
+    if not table_lines:
+        return [], []
+    rows: list[list[str]] = []
     for line in table_lines[1:]:
         row = table_row_cells(line)
         if not row or set(row[0]) <= set("-: "):
             continue  # the `|---|---|---|---|` header/body separator row
-        if read_how_index < len(row):
-            cells.append(row[read_how_index])
-    return cells
+        rows.append(row)
+    return table_row_cells(table_lines[0]), rows
+
+
+def expected_effects_reader_rows(text: str) -> list[tuple[str, str]]:
+    """`(Finding cell, Read how cell)` for every data row of the same table.
+
+    IMPL-47 needs the ref beside the reader: a refusal that names only the report
+    leaves a third party grepping the table for the row that failed. Both columns are
+    located by their own header cell; a table with no `Finding` header yields `''` for
+    that half rather than silently reading a different column.
+    """
+    header, rows = expected_effects_table(text)
+    if "Read how" not in header:
+        return []
+    read_how_index = header.index("Read how")
+    finding_index = header.index("Finding") if "Finding" in header else None
+    reader_rows: list[tuple[str, str]] = []
+    for row in rows:
+        if read_how_index >= len(row):
+            continue
+        ref = (
+            row[finding_index]
+            if finding_index is not None and finding_index < len(row)
+            else ""
+        )
+        reader_rows.append((ref, row[read_how_index]))
+    return reader_rows
 
 
 def pins_absolute_line_range(read_how: str) -> bool:
@@ -2656,6 +2691,456 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
             )
         finally:
             globals()["ABSOLUTE_LINE_RANGE"] = original
+
+
+# --- basic regular expressions with alternations in `## Expected effects` readers -----
+#
+# IMPL-47 (`…-1818.md`, from `outcome-review-…-20260826-2246.md#EFF-01`): `OP-05`'s rule
+# landed, but the row that was supposed to prove it could not. Its `Read how` selected a
+# basic regular expression — `grep -ci` — while its pattern relied on alternation, so the
+# reader that renders the cell hands the shell one literal string and the command returns
+# `0` on every possible tree. A non-measurement that reads to a third party as "the effect
+# did not land". `references/finding_guard.py`'s `_parse_effects` checks a row's identity,
+# arity and emptiness and nothing about whether its command can discriminate, so the class
+# passes the guard and ships in an immutable report. Corrected, the same reading is
+# `grep -cEi`, which returns `1` today and names `references/runtime-execution.md:264`.
+#
+# Mirrors `AbsoluteLineRangeInExpectedEffectsTests` directly above — read that class
+# first — with the same four-vector defense:
+#
+#   subject set  Every tracked `docs/` report carrying an `## Expected effects` table,
+#                read through `expected_effects_reader_rows` so the refusal can name the
+#                row's own finding ref, never a literal list of report paths.
+#   boundary     `BASIC_REGEX_RULE_COMMIT`, the commit that added the report `EFF-01`
+#                measured. Every report already in that commit's tree is pre-rule and
+#                excluded; the committed corpus carries 21 such readers, the immutability
+#                guard forbids editing any of them, and an ungated sweep would redden the
+#                published gate with no legal repair. Chosen in this round and measured:
+#                it is the newest adding commit of any violating report, so the post-rule
+#                set is 33 reports rather than the empty set a HEAD boundary would give.
+#   exception    Deliberately absent, the same stance the class above records: no
+#                post-rule report violates the rule, so a waiver dict would have nothing
+#                real to except.
+#   remedy       `-E` (or `-P`). A new defective row is fixed before its report is
+#                committed; afterwards only a finding can carry it forward.
+#
+# What the rule reads is the *pattern operand*, not every pipe on the line. A shell
+# pipeline (`grep -c 'x' f \| wc -l`) is not an alternation and is not refused; a cell
+# carrying no `grep` at all is untouched; `egrep` already selects an extended regular
+# expression and is admissible, while `fgrep` (fixed strings) can never honour an
+# alternation and is refused with the rest. The pipe is read escaped or bare: inside a
+# GFM table cell the stored bytes necessarily carry `\|`, and the defect is about what a
+# rendering reader hands the shell, which is what the refusal message says.
+# The commit that added the report `EFF-01` measured, which is also the newest adding
+# commit of any violating report — so every violation is pre-rule, and 33 reports added
+# after it are post-rule rather than the empty set a boundary at HEAD would give.
+BASIC_REGEX_RULE_COMMIT = "75a6362"
+BASIC_REGEX_MEASURED_REPORT = (
+    "docs/audits/operator-findings-20260826-1305-admission-and-effort.md"
+)
+GREP_COMMANDS = frozenset({"grep", "egrep", "fgrep"})
+# Long options that select a non-basic dialect, and the ones whose operand is consumed
+# rather than being the pattern.
+EXTENDED_LONG_OPTIONS = frozenset({"--extended-regexp", "--perl-regexp"})
+
+# Measured at `deba107` over the live corpus with the functions below: 167 tracked
+# `docs/` reports carry an `## Expected effects` table, 134 of them are pre-rule and 21
+# of those carry at least one refused reader, while 33 are post-rule and none does.
+# Floors, not equalities — the pre-rule set is frozen (a commit made today can never be
+# an ancestor of `BASIC_REGEX_RULE_COMMIT`) and the post-rule set only grows.
+PRE_RULE_BASIC_REGEX_REPORT_FLOOR = 134
+PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR = 21
+POST_RULE_BASIC_REGEX_REPORT_FLOOR = 33
+
+
+def shell_pipeline_segments(text: str) -> list[str]:
+    """Split a `Read how` cell into shell pipeline segments on *unquoted* pipes.
+
+    Both spellings separate: a bare `|` and the GFM-escaped `\\|` a table cell must use
+    for a literal pipe. A pipe inside single or double quotes is part of an operand and
+    never a separator, which is exactly what keeps an alternation pattern intact for
+    `basic_regex_alternation_patterns` to read.
+    """
+    segments: list[str] = []
+    current = ""
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            current += char
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "'\"":
+            quote = char
+            current += char
+            index += 1
+            continue
+        if char == "\\" and text[index + 1 : index + 2] == "|":
+            segments.append(current)
+            current = ""
+            index += 2
+            continue
+        if char == "|":
+            segments.append(current)
+            current = ""
+            index += 1
+            continue
+        current += char
+        index += 1
+    segments.append(current)
+    return segments
+
+
+def shell_tokens(segment: str) -> list[tuple[str, bool]]:
+    """`(unquoted text, starts with a quote)` for every whitespace-separated token.
+
+    The second element is *leading* quotation, not "contains a quote anywhere": an
+    option written `--include='*.py'` is still an option, while `'a\\|b'` is an operand.
+    Reading it the other way made a quoted option value look like a pattern.
+    """
+    tokens: list[tuple[str, bool]] = []
+    current = ""
+    started = False
+    leading_quote = False
+    quote: str | None = None
+    for char in segment:
+        if quote is not None:
+            if char == quote:
+                quote = None
+            else:
+                current += char
+            continue
+        if char in "'\"":
+            if not started:
+                leading_quote = True
+            quote = char
+            started = True
+            continue
+        if char.isspace():
+            if started:
+                tokens.append((current, leading_quote))
+            current = ""
+            started = False
+            leading_quote = False
+            continue
+        current += char
+        started = True
+    if started:
+        tokens.append((current, leading_quote))
+    return tokens
+
+
+def basic_regex_alternation_patterns(read_how: str) -> list[str]:
+    """Every pattern a `Read how` cell hands `grep` as a *basic* regular expression
+    while relying on alternation.
+
+    `[]` when the cell invokes no member of the grep family, when the invocation selects
+    an extended or Perl dialect, when the pattern comes from a file (`-f`), or when no
+    pattern operand carries a pipe at all.
+    """
+    found: list[str] = []
+    for segment in shell_pipeline_segments(read_how.replace("`", " ")):
+        tokens = shell_tokens(segment)
+        command = next(
+            (
+                index
+                for index, (token, quoted) in enumerate(tokens)
+                if not quoted and token.rsplit("/", 1)[-1] in GREP_COMMANDS
+            ),
+            None,
+        )
+        if command is None:
+            continue
+        extended = tokens[command][0].rsplit("/", 1)[-1] == "egrep"
+        pattern: str | None = None
+        from_file = False
+        rest = tokens[command + 1 :]
+        index = 0
+        while index < len(rest):
+            token, quoted = rest[index]
+            if quoted or not token.startswith("-") or token == "-":
+                if pattern is None:
+                    pattern = token
+                index += 1
+                continue
+            if token.startswith("--"):
+                if token in EXTENDED_LONG_OPTIONS:
+                    extended = True
+                if token.startswith("--file"):
+                    from_file = True
+                if token.startswith("--regexp="):
+                    pattern = token.split("=", 1)[1]
+                elif token in ("--regexp", "--file") and index + 1 < len(rest):
+                    if token == "--regexp":
+                        pattern = rest[index + 1][0]
+                    index += 2
+                    continue
+                index += 1
+                continue
+            flags = token[1:]
+            if "E" in flags or "P" in flags:
+                extended = True
+            if "f" in flags:
+                from_file = True
+            if flags.endswith(("e", "f")) and index + 1 < len(rest):
+                if flags.endswith("e"):
+                    pattern = rest[index + 1][0]
+                index += 2
+                continue
+            index += 1
+        if from_file or extended or pattern is None:
+            continue
+        if "|" in pattern:
+            found.append(pattern)
+    return found
+
+
+def basic_regex_alternation_rows(text: str) -> list[tuple[str, str]]:
+    """`(finding ref, pattern)` for every refused reader in one report's text."""
+    return [
+        (ref, pattern)
+        for ref, cell in expected_effects_reader_rows(text)
+        for pattern in basic_regex_alternation_patterns(cell)
+    ]
+
+
+class BasicRegexAlternationInExpectedEffectsTests(unittest.TestCase):
+    """IMPL-47 (`…-1818.md`): no `## Expected effects` `Read how` cell in a tracked
+    post-rule report may hand a rendering shell a basic regular expression whose pattern
+    relies on alternation. See the module-level comment above `BASIC_REGEX_RULE_COMMIT`
+    for the subject set, the boundary, the (deliberately absent) exception mechanism and
+    the remedy the refusal names.
+    """
+
+    def reports(
+        self,
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Post-rule and pre-rule tracked `docs/` reports as `(path, text)`."""
+        corpus = tracked_report_corpus(
+            BASIC_REGEX_RULE_COMMIT, prefix="docs/", role=None, subtree="docs"
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {BASIC_REGEX_RULE_COMMIT} does not resolve "
+                "here; the pre-rule boundary cannot be derived"
+            )
+        post, pre = corpus
+        return (
+            [(path, text) for path, text in post if expected_effects_reader_rows(text)],
+            [(path, text) for path, text in pre if expected_effects_reader_rows(text)],
+        )
+
+    def test_no_post_rule_read_how_cell_selects_a_basic_regex_alternation(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            for ref, pattern in basic_regex_alternation_rows(text):
+                with self.subTest(report=record, finding=ref):
+                    self.fail(
+                        f"{record}: the `## Expected effects` `Read how` cell of "
+                        f"{ref or '(unnamed row)'} selects a basic regular expression "
+                        f"while its pattern relies on alternation ({pattern[:120]!r}), "
+                        "so a rendering reader hands the shell one literal string and "
+                        "the command cannot discriminate — select `-E` (or `-P`)"
+                    )
+
+    def test_the_post_rule_corpus_the_sweep_inspects_is_not_empty(self) -> None:
+        # The rule above passes vacuously on an empty post-rule set, and a boundary at
+        # HEAD would give exactly that. Measured when the boundary was chosen: 33
+        # post-rule reports carry an `## Expected effects` table and none violates.
+        post, _ = self.reports()
+        self.assertGreaterEqual(
+            len(post),
+            POST_RULE_BASIC_REGEX_REPORT_FLOOR,
+            f"the sweep inspected {len(post)} post-rule report(s) carrying an "
+            f"`## Expected effects` table, below the "
+            f"{POST_RULE_BASIC_REGEX_REPORT_FLOOR} measured when "
+            f"{BASIC_REGEX_RULE_COMMIT} was chosen — a post-rule set that small "
+            "cannot show the rule is doing anything",
+        )
+
+    def test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing(self) -> None:
+        # Non-vacuity and the boundary gate in one measurement over real artifacts, the
+        # shape `AbsoluteLineRangeInExpectedEffectsTests` establishes above: this card
+        # adds no file under `docs/`, and a commit made today can never be an ancestor
+        # of `BASIC_REGEX_RULE_COMMIT`, so the pre-rule set is a frozen control.
+        post, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_BASIC_REGEX_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s) carrying an `## Expected "
+            f"effects` table, below the {PRE_RULE_BASIC_REGEX_REPORT_FLOOR} measured — "
+            "that set cannot shrink legally",
+        )
+        violating = {
+            record: rows
+            for record, text in pre
+            if (rows := basic_regex_alternation_rows(text))
+        }
+        self.assertGreaterEqual(
+            len(violating),
+            PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR,
+            f"only {len(violating)} pre-rule report(s) would fail the basic-regex "
+            f"alternation rule, below the {PRE_RULE_BASIC_REGEX_VIOLATION_FLOOR} "
+            "measured — neither the predicate nor its boundary gate is doing anything "
+            "measurable",
+        )
+        # The report `EFF-01` was written about, and its exact row, named so that a
+        # rename or a move which coincidentally left the counts unchanged still reddens.
+        self.assertIn(BASIC_REGEX_MEASURED_REPORT, violating)
+        measured = violating[BASIC_REGEX_MEASURED_REPORT]
+        self.assertTrue(
+            any("OP-05" in ref and "no commit" in pattern for ref, pattern in measured),
+            f"{BASIC_REGEX_MEASURED_REPORT}: expected the `OP-05` reader `EFF-01` "
+            f"measured, found {measured}",
+        )
+        # And none of it leaked into the post-rule set the guard above enforces. The
+        # subject is the violating rows, never the post-rule set itself — that set grows
+        # by every report a later round writes.
+        self.assertEqual(
+            {
+                record: rows
+                for record, text in post
+                if (rows := basic_regex_alternation_rows(text))
+            },
+            {},
+            "a post-rule report selects a basic regular expression with an alternation "
+            "in an `## Expected effects` `Read how` cell",
+        )
+
+    def test_the_predicate_refuses_a_basic_alternation_and_spares_every_other_shape(
+        self,
+    ) -> None:
+        # Constructed rather than read from the live corpus, so the predicate's
+        # correctness does not depend on which real reports currently exist.
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                r"`grep -ci 'intervening\|no commit' references/runtime-execution.md`"
+            ),
+            [r"intervening\|no commit"],
+        )
+        # The corrected spelling of the same reading, and its Perl sibling.
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                "`grep -cEi 'intervening|no commit' references/runtime-execution.md`"
+            ),
+            [],
+        )
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                "`grep -cP 'intervening|no commit' references/runtime-execution.md`"
+            ),
+            [],
+        )
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                "`grep --extended-regexp -c 'a|b' references/runtime-execution.md`"
+            ),
+            [],
+        )
+        # `egrep` already selects an extended dialect; `fgrep` can never honour an
+        # alternation at all, so it is refused with plain `grep`.
+        self.assertEqual(
+            basic_regex_alternation_patterns("`egrep -c 'a|b' CLAUDE.md`"), []
+        )
+        self.assertEqual(
+            basic_regex_alternation_patterns(r"`fgrep -c 'a\|b' CLAUDE.md`"),
+            [r"a\|b"],
+        )
+        # A pipe that is a shell pipeline between two commands, not an alternation
+        # inside the pattern operand — the guide's own named edge case.
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                r"`grep -c 'no commit' references/runtime-execution.md \| wc -l`"
+            ),
+            [],
+        )
+        # A `grep` with no alternation at all, and a cell carrying no `grep` at all.
+        self.assertEqual(
+            basic_regex_alternation_patterns("`grep -c 'no commit' CLAUDE.md`"), []
+        )
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                "`python3 -c \"print('a|b')\"` over CLAUDE.md"
+            ),
+            [],
+        )
+        # An option whose own quoted value precedes the pattern is still an option.
+        self.assertEqual(
+            basic_regex_alternation_patterns(
+                r"`grep -rn --include='*.py' 'def a\|def b' tests`"
+            ),
+            [r"def a\|def b"],
+        )
+        # A pattern read from a file has no operand to inspect.
+        self.assertEqual(
+            basic_regex_alternation_patterns("`grep -cf patterns.txt CLAUDE.md`"), []
+        )
+
+    def test_a_synthetic_row_is_refused_post_rule_and_spared_pre_rule(self) -> None:
+        # Both directions of the partition through the same pure seam the module's other
+        # boundary rules use, so the gate is proved without touching the real index.
+        refused = (
+            "## Expected effects\n\n"
+            "| Finding | Observable | Read how | Value at emission |\n"
+            "|---|---|---|---|\n"
+            r"| `docs/audits/x.md#OP-05` | the rule | `grep -ci 'a\|b' x.md` | 0 |"
+            "\n"
+        )
+        corrected = refused.replace(r"grep -ci 'a\|b'", "grep -cEi 'a|b'")
+        record = "docs/audits/synthetic-20990101-0000.md"
+        for text, expected in ((refused, 1), (corrected, 0)):
+            with self.subTest(rows=expected):
+                post, pre = partition_report_corpus(
+                    [record],
+                    set(),
+                    prefix="docs/",
+                    role=None,
+                    read_text={record: text}.get,
+                )
+                self.assertEqual(pre, [])
+                self.assertEqual(len(post), 1)
+                self.assertEqual(
+                    len(basic_regex_alternation_rows(post[0][1])), expected
+                )
+                # The finding ref the refusal names comes from the row's own column.
+                if expected:
+                    self.assertEqual(
+                        basic_regex_alternation_rows(post[0][1])[0][0],
+                        "`docs/audits/x.md#OP-05`",
+                    )
+        # The same refused report, this time already added before the boundary, is out
+        # of scope — which is what makes the committed corpus a legal state.
+        post, pre = partition_report_corpus(
+            [record],
+            {record},
+            prefix="docs/",
+            role=None,
+            read_text={record: refused}.get,
+        )
+        self.assertEqual(post, [])
+        self.assertEqual(len(pre), 1)
+
+    def test_removing_the_predicate_is_visible_on_the_pre_rule_regression_proof(
+        self,
+    ) -> None:
+        # The mutation-visibility shape the class above uses: neutering the command set
+        # must redden the test that claims the rule is load-bearing.
+        original = globals()["GREP_COMMANDS"]
+        globals()["GREP_COMMANDS"] = frozenset()
+        try:
+            result = unittest.TestResult()
+            BasicRegexAlternationInExpectedEffectsTests(
+                "test_the_pre_rule_corpus_would_have_failed_and_is_load_bearing"
+            ).run(result)
+            self.assertFalse(
+                result.wasSuccessful(),
+                "emptying the grep command set left the pre-rule regression proof green",
+            )
+        finally:
+            globals()["GREP_COMMANDS"] = original
 
 
 # --- the chain-head cell in implementation reports ------------------------------------
@@ -11338,16 +11823,12 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 self.assertTrue(produced_section_violates(post[0][1], contract))
 
 
-PROJECTION_FIELDS = (
-    "artifact_path",
-    "artifact_commit",
-    "artifact_sha256",
-    "target_refs_and_counts",
-    "highest_severity_rows",
-    "gate_state",
-    "cost_vector",
-    "next_action",
-)
+# IMPL-63 (`…-1818.md`, from `operator-findings-20260830-1244-learning-ingest.md#OP-17`):
+# derived from the producer, never a hand-typed twin. A local literal left the documented
+# eight-line fence asserted against a copy, so renaming a producer field — `cost_vector`
+# included — kept the schema assertion green while the documented shape became false.
+# Same derivation as IMPL-62's admission field sets above.
+PROJECTION_FIELDS = durable_projection.PROJECTION_FIELDS
 DELIVERY_REPORT_SKILLS = (
     "start-impl",
     "impl-verify",
@@ -11370,14 +11851,23 @@ REPORT_TEMPLATE_LOCATORS = {
 }
 
 
-def projection_contract_defects(text: str) -> list[str]:
+def documented_projection_fields(text: str) -> tuple[str, ...]:
+    """The projection schema the durable-evidence section documents, in written order.
+
+    `()` when the section carries anything but exactly one `text` fence, which is itself
+    a defect. Ordered, so a fence with the right members in the wrong order is a
+    mismatch: the producer emits a tuple, not a set.
+    """
     body = section_body(text, "## Durable evidence and compact projection")
     fences = re.findall(r"```text\n(.*?)\n```", body, re.DOTALL)
-    fields = (
-        tuple(line.strip() for line in fences[0].splitlines() if line.strip())
-        if len(fences) == 1
-        else ()
-    )
+    if len(fences) != 1:
+        return ()
+    return tuple(line.strip() for line in fences[0].splitlines() if line.strip())
+
+
+def projection_contract_defects(text: str) -> list[str]:
+    body = section_body(text, "## Durable evidence and compact projection")
+    fields = documented_projection_fields(text)
     defects: list[str] = []
     if fields != PROJECTION_FIELDS:
         defects.append("compact projection is not the exact eight-field schema")
@@ -11552,6 +12042,50 @@ class CycleCostAndProjectionTests(unittest.TestCase):
 
     def test_durable_and_compact_projection_contract_is_exact(self) -> None:
         self.assertEqual(projection_contract_defects(self.lifecycle), [])
+
+    def test_the_documented_fence_is_the_producer_field_tuple_in_order(self) -> None:
+        # IMPL-63: the direct comparison, so the failure names the field rather than
+        # only "not the exact eight-field schema". Ordered on purpose — a fence with
+        # the right members in the wrong order is a divergence from what is emitted.
+        self.assertEqual(
+            documented_projection_fields(self.lifecycle),
+            durable_projection.PROJECTION_FIELDS,
+            "`references/review-lifecycle.md`'s documented compact projection and "
+            "`tools/durable_projection.PROJECTION_FIELDS` have diverged",
+        )
+        self.assertIs(PROJECTION_FIELDS, durable_projection.PROJECTION_FIELDS)
+
+    def test_renaming_or_reordering_a_producer_field_reddens_and_names_it(self) -> None:
+        # Renaming `cost_vector` in the producer, and reordering the documented fence
+        # without reordering the producer, are the two divergences the hand-typed twin
+        # could not see. Both must fail, and the rename must name the field.
+        documented = documented_projection_fields(self.lifecycle)
+        renamed = tuple(
+            "runtime_cost" if field == "cost_vector" else field for field in documented
+        )
+        self.assertNotEqual(renamed, documented)
+        with self.assertRaises(AssertionError) as rename:
+            self.assertEqual(documented, renamed)
+        self.assertIn("cost_vector", str(rename.exception))
+        with patch.object(sys.modules[__name__], "PROJECTION_FIELDS", renamed):
+            self.assertNotEqual(projection_contract_defects(self.lifecycle), [])
+        reordered = (documented[1], documented[0], *documented[2:])
+        with patch.object(sys.modules[__name__], "PROJECTION_FIELDS", reordered):
+            self.assertNotEqual(projection_contract_defects(self.lifecycle), [])
+            self.assertEqual(sorted(reordered), sorted(documented))
+        # A ninth producer field the document does not carry is the same divergence.
+        with patch.object(
+            sys.modules[__name__], "PROJECTION_FIELDS", (*documented, "ninth_field")
+        ):
+            self.assertNotEqual(projection_contract_defects(self.lifecycle), [])
+
+    def test_the_projection_stays_presentation_only_for_the_lifecycle_guard(
+        self,
+    ) -> None:
+        # The binding above must not turn a projection into lifecycle authority:
+        # `finding_guard.py` imports nothing from the producer, asserted directly.
+        guard = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
+        self.assertNotIn("durable_projection", guard)
 
     def test_every_projection_field_and_authority_boundary_is_load_bearing(
         self,
