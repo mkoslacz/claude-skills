@@ -254,7 +254,9 @@ Local vault availability never implies MCP/network health.
 
 ```bash
 # Python 3.12+ (pyproject's requires-python) must resolve first, with the pinned ruff and coverage installed for it.
-# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that interpreter: clear both before running.
+# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that interpreter: clear both, then
+# confirm `python3 -c "import markdown_it, coverage"` still resolves and restore them if it does not — where the
+# project virtualenv is empty, that inherited PYTHONPATH is what supplies markdown_it, coverage, ruff and mypy.
 # One process per test module, each its own coverage run --branch, combined into one dataset.
 # Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
@@ -304,8 +306,11 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-`SKILL.md` target: 33,000 bytes, raised from 30,000 by `IMPL-28` with the measurement that
-justified it recorded beside `TARGET_BYTES`. Hard cap: 50,000 bytes, no waivers. The target's reviewed
+`SKILL.md` target: 37,000 bytes, raised from 33,000 at commit `18ede85`
+(`docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01`), with the
+measurement that justified it — and both of that measurement's cited inputs, re-measured on the
+delivered tree — recorded beside `TARGET_BYTES`. `tests.test_version_consistency` fails when this
+figure and `TARGET_BYTES` disagree, so no copy of it is hand-maintained any more. Hard cap: 50,000 bytes, no waivers. The target's reviewed
 exemptions are recorded with their measurement and reason in `tools/skill_payload_budget.py`
 (`TARGET_EXEMPTIONS`) — that file, not this paragraph, is the source of truth for which skills are
 exempt and their current byte counts. `design-prototype/SKILL.md`'s scaffold/complete routes,
@@ -338,10 +343,17 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   cut over by deleting their control, `candidate-memoized-v3` and `candidate-node-reuse-v3` were
   deleted on measurement, and `candidate-compact-transport-v3` was repaired, measured and deleted —
   its packet carried 9,174 B to transport 2,076 B of originals, 4.42x the material. The non-route
-  refusal reason no longer wears the prefix. Mandatory per-invocation context fell with it: `review`
-  139,252 -> 110,112 B and `delivery` 149,190 -> 122,168 B, with both ceilings **lowered** (154,000
-  -> 124,000 and 165,000 -> 137,000) — legal only because the derivation that made the ceiling an
-  equality was deleted first. `references/optimization-shadow-contract.md` holds what survived, cited
+  refusal reason no longer wears the prefix. Mandatory per-invocation context fell with it and both
+  ceilings were **lowered** at the cutover — legal only because the derivation that made the ceiling
+  an equality was deleted first. Both have since grown back and been re-floored: commit `3d8e8bf`
+  raised four family ceilings on an operator decision
+  (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
+  `94442c6` re-recorded the maxima on the wave-4 tree, so `review` is 144,350 B against a 214,000 B
+  ceiling and `delivery` is 169,069 B against a 255,000 B ceiling. Every figure in that sentence is
+  checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of truth for all
+  five families — by `tests.test_version_consistency`, which also fails when the raise commit named
+  here is not the one that fixture's `headroom_rule` names. That rule is now a floor, ceiling >=
+  measured maximum * 1.10 rounded up to the next 1,000 B, and no longer the equality it once stated. `references/optimization-shadow-contract.md` holds what survived, cited
   conditionally and on no mandatory path, pinned by membership-shape assertions so a relocation
   cannot be replaced by a reclassification.
 - The published Python gate starts through `tools/concurrent_test_run.py`: one process per test

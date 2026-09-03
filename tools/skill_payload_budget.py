@@ -43,10 +43,25 @@ from pathlib import Path
 # two files. The reverts name the budget, not a defect.
 # The number is derived from two independent inputs and they agree, which is why it is 37,000 and
 # not a number chosen to clear the four cards: the largest non-exempt skill at the decision
-# (impl-verify 33,000 * 1.10 = 36,300) and the largest after the four restores land (start-impl
-# 33,596 * 1.10 = 36,955.6), each rounded up to the next 1,000.
-# Affordability was re-derived, not assumed: start-impl's binding context family is `delivery`
-# with 9,224 B of headroom, and the restores consume 600 B of it.
+# (impl-verify 33,000 * 1.10 = 36,300) and the largest projected after the four restores land
+# (start-impl a projected 33,596 * 1.10 = 36,955.6), each rounded up to the next 1,000.
+# Affordability was re-derived, not assumed: start-impl's binding context family is `delivery`,
+# and the four restores consume 600 B of that family's headroom.
+#
+# IV-19 re-record, IMPL-30 of merged-review-v6. Both cited inputs above were typed at decision
+# time and NEITHER reproduces on the delivered tree; the conclusion does, so only the inputs are
+# refreshed and TARGET_BYTES itself is untouched. Both readings below were measured at
+# 8eed36e498fa3e57509d629dd5764fccde46fe18, and the commit that records them changes no SKILL.md
+# and no references/*.md, so they hold on it too.
+#   (a) `python3 tools/skill_payload_budget.py | grep '^start-impl'` -> `start-impl 36298 B ok`.
+#       It is the largest non-exempt skill, 702 B under the target. 33,596 B was a projection of
+#       a tree that never existed: waves 1-4 of merged-review-v6 grew start-impl past it. The
+#       same formula would ask for 36,298 * 1.10 = 39,927.8 -> 40,000 today, and it is
+#       deliberately NOT re-applied -- see "Why not a refactor this time" below.
+#   (b) delivery-family headroom, read with
+#       python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes,load_fixture;f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];print(b['delivery']['ceiling_bytes']-max(invocation_bytes(s) for s in f['delivery']['skills']))"
+#       -> 85931 (ceiling 255,000, live maximum 169,069 B). The cited 9,224 B predates commit
+#       3d8e8bf, which raised the delivery ceiling 170,000 -> 255,000 on an operator decision.
 # Why not a refactor this time. The paragraph above already reserved that option -- "a refactor of
 # the delivery family remains available as its own finding and its own round" -- and it remains
 # the right answer for a THIRD raise. It was not taken here because the round was open with four

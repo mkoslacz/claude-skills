@@ -57,7 +57,9 @@ Treat local vault and MCP/network availability as separate states.
 
 ```bash
 # Python 3.12+ (pyproject's requires-python) must resolve first, with the pinned ruff and coverage installed for it.
-# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that interpreter: clear both before running.
+# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that interpreter: clear both, then
+# confirm `python3 -c "import markdown_it, coverage"` still resolves and restore them if it does not — where the
+# project virtualenv is empty, that inherited PYTHONPATH is what supplies markdown_it, coverage, ruff and mypy.
 # One process per test module, each its own coverage run --branch, combined into one dataset.
 # Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
@@ -107,8 +109,9 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-`SKILL.md` target: 33,000 bytes, raised from 30,000 by `IMPL-28`; the measurement that justified
-it is recorded beside `TARGET_BYTES`. Hard cap: 50,000 bytes with no waivers. The target's reviewed
+`SKILL.md` target: 37,000 bytes, raised from 33,000 at commit `18ede85`; the measurement that
+justified it, with its cited inputs re-measured on the delivered tree, is recorded beside
+`TARGET_BYTES`, and `tests.test_version_consistency` fails when the two disagree. Hard cap: 50,000 bytes with no waivers. The target's reviewed
 exemptions are recorded with their measurement in `tools/skill_payload_budget.py`
 (`TARGET_EXEMPTIONS`), which is the source of truth for which skills are exempt and their current
 byte counts — the tool fails when a recorded exemption goes stale. Put detailed multi-area

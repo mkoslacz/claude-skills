@@ -31,7 +31,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.contract_support import section_body
-from tools.skill_payload_budget import TARGET_EXEMPTIONS
+from tools.skill_payload_budget import TARGET_BYTES, TARGET_EXEMPTIONS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,11 +70,22 @@ NODE_22_RUNNER_PRECONDITION = "# Node 22 must be on PATH: this suite shells out 
 # same block runs eleven `python3` commands and four coverage floors. Asserted the same way
 # as the Node preconditions above: presence in every copy, an ordering index assertion
 # against the first Python gate command, and a removal mutation row.
+# IMPL-32 (`docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-15`):
+# the second line used to end "clear both before running", and following it literally on a host
+# whose project virtualenv is empty makes the block's own lossless guard unrunnable — the ambient
+# `PYTHONPATH` is what supplies `markdown_it`. The diagnosis was right and the imperative was
+# unconditional, so it now carries its own verify-and-restore step. The whole thing stays one
+# constant: the three copies are compared byte-for-byte, so a conditional in two of them is a
+# red run rather than a host-specific trap.
 PYTHON_RUNTIME_PRECONDITION = (
     "# Python 3.12+ (pyproject's requires-python) must resolve first, with the pinned "
     "ruff and coverage installed for it.\n"
     "# An inherited VIRTUAL_ENV or PYTHONPATH from another project silently swaps that "
-    "interpreter: clear both before running."
+    "interpreter: clear both, then\n"
+    '# confirm `python3 -c "import markdown_it, coverage"` still resolves and restore '
+    "them if it does not — where the\n"
+    "# project virtualenv is empty, that inherited PYTHONPATH is what supplies "
+    "markdown_it, coverage, ruff and mypy."
 )
 # IMPL-09 (`docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-03`):
 # the documented block never said `npm run test` on Node 22 spawns a second, nested
@@ -144,6 +155,110 @@ RELEASE_GATE_MARKERS = (
     "never whole-account `gh run list`",
 )
 FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+
+# IMPL-30 (`docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-08`):
+# the payload target is a fourth "one fact, several copies" instance. `TARGET_BYTES` was raised
+# 33,000 -> 37,000 at commit 18ede85 and all three gate documents kept publishing 33,000, so a
+# reader following the repository's own instruction files concluded four skills were over target
+# while the tool exited 0. No test in `tests/` opened either copy. The subject is derived from
+# `TARGET_BYTES`, never a literal, so the next raise moves this guard with the constant.
+PUBLISHED_TARGET = re.compile(r"target(?: is|:) ([0-9][0-9,]*) bytes")
+
+# IMPL-31 (`docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-09`):
+# the same shape one level up. `CLAUDE.md`'s `## Current state` publishes the context-family
+# ledger in prose, the fixture holds it, and nothing compared them — so the paragraph went on
+# asserting ceilings two families' live maxima already exceeded. Both the figures and the commit
+# that moved them are bound: the raise commit `CLAUDE.md` names must be the one the fixture's own
+# `headroom_rule` names, so the two provenances cannot drift apart either.
+CONTEXT_BUDGET_FIXTURE = ("tests", "fixtures", "skill-behaviour", "context-budget.json")
+CONTEXT_LEDGER_REGION = "## Current state"
+# Soft-wrap tolerant on purpose: the ledger is one Markdown paragraph, so a claim routinely
+# straddles a line break and a space-literal pattern would silently stop matching after a reflow.
+CONTEXT_LEDGER_CLAIM = re.compile(
+    r"`(review|delivery|experience|design|memory)`\s+is\s+([\d,]+)\s+B\s+against\s+a\s+"
+    r"([\d,]+)\s+B\s+ceiling"
+)
+CONTEXT_LEDGER_RAISE = re.compile(
+    r"commit\s+`([0-9a-f]{7,40})`\s+raised\s+four\s+family\s+ceilings"
+)
+# The two families the cutover paragraph is about: deleting their figures must be a defect, not a
+# vacuous pass.
+CONTEXT_LEDGER_REQUIRED = ("review", "delivery")
+
+
+def published_target_defects(root: Path, target_bytes: int) -> dict[str, str]:
+    """One message per gate document whose published skill-body target is not `target_bytes`.
+
+    Read from the budget region's prose for the reason IV-14 measured: the gate fence inside
+    `## Quality gates` carries no target figure, and a whole-file read would pick up any number
+    a future section happens to phrase the same way.
+    """
+    defects: dict[str, str] = {}
+    for document in BUDGET_REGIONS:
+        region = read_budget_region(root, document)
+        published = PUBLISHED_TARGET.findall(region)
+        if not published:
+            defects[document] = (
+                f"{document}: its budget region publishes no skill-body target figure, "
+                f"while TARGET_BYTES is {target_bytes:,}"
+            )
+            continue
+        wrong = sorted(
+            {
+                value
+                for value in published
+                if int(value.replace(",", "")) != target_bytes
+            }
+        )
+        if wrong:
+            defects[document] = (
+                f"{document}: its budget region publishes target {', '.join(wrong)} bytes "
+                f"while TARGET_BYTES is {target_bytes:,}"
+            )
+    return defects
+
+
+def context_ledger_defects(root: Path) -> list[str]:
+    """Every disagreement between `CLAUDE.md`'s context ledger and the budget fixture."""
+    fixture = json.loads(
+        root.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8")
+    )
+    families = fixture["families"]
+    region = section_body(
+        (root / "CLAUDE.md").read_text(encoding="utf-8"), CONTEXT_LEDGER_REGION
+    )
+    claimed = {
+        name: (maximum, ceiling)
+        for name, maximum, ceiling in CONTEXT_LEDGER_CLAIM.findall(region)
+    }
+    defects: list[str] = [
+        f"CLAUDE.md: its context ledger publishes no figures for `{name}`"
+        for name in CONTEXT_LEDGER_REQUIRED
+        if name not in claimed
+    ]
+    for name, (maximum, ceiling) in sorted(claimed.items()):
+        live = families[name]
+        if int(maximum.replace(",", "")) != live["measured_max_bytes"]:
+            defects.append(
+                f"CLAUDE.md: `{name}` maximum {maximum} B, fixture "
+                f"{live['measured_max_bytes']:,} B"
+            )
+        if int(ceiling.replace(",", "")) != live["ceiling_bytes"]:
+            defects.append(
+                f"CLAUDE.md: `{name}` ceiling {ceiling} B, fixture "
+                f"{live['ceiling_bytes']:,} B"
+            )
+    raised = CONTEXT_LEDGER_RAISE.search(region)
+    if raised is None:
+        defects.append(
+            "CLAUDE.md: its context ledger names no commit for the ceiling raise"
+        )
+    elif raised.group(1) not in fixture["headroom_rule"]:
+        defects.append(
+            f"CLAUDE.md: it names ceiling-raise commit {raised.group(1)}, which the "
+            "fixture's headroom_rule does not"
+        )
+    return defects
 
 
 def read_budget_region(root: Path, document: str) -> str:
@@ -700,6 +815,92 @@ class VersionConsistencyTests(unittest.TestCase):
                 sorted(budget_region_defects(root, exemptions)),
                 sorted(BUDGET_REGIONS),
                 "a name outside the budget region must not satisfy the check",
+            )
+
+    def test_every_gate_document_publishes_the_live_payload_target(self) -> None:
+        self.assertEqual(published_target_defects(ROOT, TARGET_BYTES), {})
+
+    def test_a_document_left_at_the_old_payload_target_is_detected(self) -> None:
+        # The exact IV-08 shape: the constant moves, one document does not.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for document in BUDGET_REGIONS:
+                (root / document).write_text(
+                    (ROOT / document).read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            stale = root / "AGENTS.md"
+            stale.write_text(
+                stale.read_text(encoding="utf-8").replace(
+                    f"{TARGET_BYTES:,} bytes", "33,000 bytes"
+                ),
+                encoding="utf-8",
+            )
+            defects = published_target_defects(root, TARGET_BYTES)
+            self.assertEqual(set(defects), {"AGENTS.md"})
+            self.assertIn("33,000", defects["AGENTS.md"])
+            self.assertIn(f"{TARGET_BYTES:,}", defects["AGENTS.md"])
+
+    def test_a_document_publishing_no_payload_target_is_detected(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for document in BUDGET_REGIONS:
+                (root / document).write_text(
+                    (ROOT / document).read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            silent = root / "README.md"
+            silent.write_text(
+                silent.read_text(encoding="utf-8").replace(
+                    f"target is {TARGET_BYTES:,} bytes", "target is generous"
+                ),
+                encoding="utf-8",
+            )
+            defects = published_target_defects(root, TARGET_BYTES)
+            self.assertEqual(set(defects), {"README.md"})
+
+    def test_the_context_ledger_agrees_with_the_budget_fixture(self) -> None:
+        self.assertEqual(context_ledger_defects(ROOT), [])
+
+    def test_a_moved_fixture_ceiling_reddens_the_context_ledger(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CLAUDE.md").write_text(
+                (ROOT / "CLAUDE.md").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            fixture_path = root.joinpath(*CONTEXT_BUDGET_FIXTURE)
+            fixture_path.parent.mkdir(parents=True, exist_ok=True)
+            fixture = json.loads(
+                ROOT.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8")
+            )
+            moved = fixture["families"]["review"]["ceiling_bytes"] + 1_000
+            fixture["families"]["review"]["ceiling_bytes"] = moved
+            fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
+            defects = context_ledger_defects(root)
+            self.assertEqual(len(defects), 1, defects)
+            self.assertIn("`review` ceiling", defects[0])
+            self.assertIn(f"{moved:,}", defects[0])
+
+    def test_a_ledger_naming_another_raise_commit_is_detected(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture_path = root.joinpath(*CONTEXT_BUDGET_FIXTURE)
+            fixture_path.parent.mkdir(parents=True, exist_ok=True)
+            fixture_path.write_text(
+                ROOT.joinpath(*CONTEXT_BUDGET_FIXTURE).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+            named = CONTEXT_LEDGER_RAISE.search(claude)
+            assert named is not None
+            (root / "CLAUDE.md").write_text(
+                claude.replace(named.group(1), "0" * len(named.group(1)), 1),
+                encoding="utf-8",
+            )
+            defects = context_ledger_defects(root)
+            # Membership rather than a length: this fixture is the live one, so a
+            # concurrent figure defect would otherwise turn a real detection into a
+            # count mismatch and hide which half actually fired.
+            self.assertTrue(
+                any("headroom_rule does not" in defect for defect in defects), defects
             )
 
     def test_every_gate_document_states_the_release_gate(self) -> None:
