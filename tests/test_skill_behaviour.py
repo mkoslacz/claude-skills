@@ -7351,8 +7351,13 @@ def dispatch_instruction_defects(review_text: str) -> list[str]:
         if required not in collapsed
     )
     if re.search(
+        # The third alternative is polarity-aware. Without the lookbehind it matched the
+        # NEGATED sentence this same test requires to be present ("never hosts a verifier"),
+        # and only the character distance kept it green: IMPL-26 compressed "remains only"
+        # to "is only" for 7 bytes, the gap fell 83 -> 76, and the guard fired on the rule
+        # it exists to protect. A distance window is not a substitute for reading polarity.
         r"need not serialize|may share (?:one |a )?checkout|"
-        r"scratch_workspace\.py.{0,80}(?:hosts|provides).{0,40}verifier",
+        r"scratch_workspace\.py.{0,80}(?<!never )(?:hosts|provides).{0,40}verifier",
         review_text,
         re.IGNORECASE | re.DOTALL,
     ):
@@ -7408,9 +7413,17 @@ class WholeBlockReuseBehaviourTests(unittest.TestCase):
                 self.contract_text, self.impl_text, contradictory_actor
             ),
         )
-        contradictory_review = self.review_text.replace(
-            "otherwise\nserialize them", "otherwise\nneed not serialize them", 1
+        # Whitespace-insensitive, and the mutation asserts it actually applied. The literal
+        # "otherwise\nserialize them" stopped existing when IMPL-26 reflowed the sentence
+        # onto one line, which turned this control into a no-op: it mutated nothing and
+        # could no longer fail. A control that cannot fail is not a control.
+        contradictory_review, applied = re.subn(
+            r"otherwise(\s+)serialize them",
+            r"otherwise\1need not serialize them",
+            self.review_text,
+            count=1,
         )
+        self.assertEqual(applied, 1, "the dispatch control mutated nothing")
         self.assertIn(
             "contradictory verifier dispatch",
             dispatch_instruction_defects(contradictory_review),
