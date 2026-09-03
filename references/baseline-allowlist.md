@@ -121,6 +121,12 @@ These are intentionally excluded — never add them by default:
   model-generated commands unsandboxed; refused wherever the flag appears in an argv, not only
   directly after `exec`, enforced by
   `AllowlistContractTests.test_active_and_documented_allowlists_reject_the_delegated_bypass_flag`
+- `codex exec --sandbox danger-full-access*` — the delegated executor's widest sandbox, and
+  the posture the operator's own `~/.codex/config.toml` already sets, so refusing only
+  `--dangerously-bypass-approvals-and-sandbox` above leaves it reachable. A delegated grant
+  pins one exact sandbox value (`--sandbox read-only` in this repository's own
+  `.claude/settings.json`); a launch omitting that value falls outside the granted prefix and
+  prompts
 - `python3 tools/probe_runner.py*` — mutates tracked files by design; excluded from every tier
   (a wrapper or absolute-path spelling too), enforced by
   `AllowlistContractTests.test_active_agent_permission_files_reject_direct_probe_runner_approvals`

@@ -788,6 +788,13 @@ DELEGATED_BYPASS_PERMISSION_PATTERN = re.compile(
 # outside the granted prefix and prompts.
 DELEGATED_LAUNCH_BINARY = "codex"
 DELEGATED_WORKING_DIRECTORY_FLAGS = {"-C", "--cd"}
+# IMPL-19 / IV-07. `approval: never` and `sandbox: danger-full-access` are not CLI
+# defaults — they are set in the operator's own `~/.codex/config.toml`, so a grant that
+# only refuses the bypass flag admits a launch the config already privileges. Passing the
+# sandbox on the invocation is measured to override that config, so the grant pins one
+# exact value and a launch omitting it falls outside the granted prefix.
+DELEGATED_SANDBOX_FLAG = "--sandbox"
+DELEGATED_PINNED_SANDBOX = "read-only"
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
 NOT_INCLUDED_LEADING_COMMAND = re.compile(r"^- `([^`]+)`")
 # CR-26 additionally names a shape no `## NOT included` bullet can express as a
@@ -868,6 +875,22 @@ def delegated_launch_permission_entries(entries: list[str]) -> set[str]:
         if tokens and Path(tokens[0]).name == DELEGATED_LAUNCH_BINARY:
             found.add(entry)
     return found
+
+
+def grant_admits(entry: str, command: str) -> bool:
+    """Whether one `Bash(...)` allowlist entry admits a literal shell command.
+
+    A trailing `*` is the prefix form; without one the entry matches only the exact
+    command.  Modelling the match here is what lets a test construct a launch string and
+    ask whether the checked-in grant covers it, instead of eyeballing the entry.
+    """
+    match = re.fullmatch(r"Bash\((.*)\)", entry)
+    if match is None:
+        return False
+    inner = match.group(1)
+    if inner.endswith("*"):
+        return command.startswith(inner[:-1])
+    return command == inner
 
 
 def _entry_command_tokens(entry: str) -> list[str] | None:
@@ -3768,6 +3791,76 @@ class AllowlistContractTests(unittest.TestCase):
             set(),
             "the delegated-launch grant must not be copied into the template "
             "every new project inherits",
+        )
+
+    def test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path(
+        self,
+    ) -> None:
+        """IMPL-19 / IV-07: the grant pins one exact sandbox value and stays
+        repository-relative.  The absolute home directory it used to carry was one
+        operator's path shipped inside a distributed toolkit, and a grant naming no
+        sandbox inherits whatever `~/.codex/config.toml` sets — measured here as
+        `danger-full-access`.
+        """
+        granted = delegated_launch_permission_entries(live_allowlist_entries())
+        self.assertTrue(granted, "no delegated-launch grant to check")
+        for entry in sorted(granted):
+            with self.subTest(entry=entry):
+                tokens = _entry_command_tokens(entry)
+                assert tokens is not None
+                self.assertIn(
+                    DELEGATED_SANDBOX_FLAG,
+                    tokens,
+                    f"{entry}: the grant pins no sandbox, so it matches a launch that "
+                    "inherits the operator config's own posture",
+                )
+                index = tokens.index(DELEGATED_SANDBOX_FLAG)
+                self.assertEqual(
+                    tokens[index + 1 : index + 2],
+                    [DELEGATED_PINNED_SANDBOX],
+                    f"{entry}: the sandbox flag names no value, or not the pinned one",
+                )
+                self.assertNotIn(
+                    "/Users/",
+                    entry,
+                    f"{entry}: one operator's absolute home path is checked into a "
+                    "distributed toolkit",
+                )
+
+    def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(
+        self,
+    ) -> None:
+        """The grant is checked by constructing both launch strings and asking whether
+        the entry admits them, rather than by reading the entry.  Refusing
+        `--dangerously-bypass-approvals-and-sandbox` by name was measured to buy nothing
+        on this host: the flag is not what grants full access, the config is.
+        """
+        granted = sorted(delegated_launch_permission_entries(live_allowlist_entries()))
+        self.assertEqual(len(granted), 1, f"expected exactly one grant: {granted}")
+        entry = granted[0]
+        tokens = _entry_command_tokens(entry)
+        assert tokens is not None
+        index = tokens.index(DELEGATED_SANDBOX_FLAG)
+        prompt = ' "implement IMPL-1"'
+
+        with_sandbox = " ".join(tokens) + prompt
+        without_sandbox = " ".join(tokens[:index] + tokens[index + 2 :]) + prompt
+        wider = (
+            " ".join(tokens[: index + 1] + ["danger-full-access"] + tokens[index + 2 :])
+            + prompt
+        )
+
+        self.assertTrue(
+            grant_admits(entry, with_sandbox),
+            f"{entry} does not admit its own pinned launch: {with_sandbox}",
+        )
+        self.assertFalse(
+            grant_admits(entry, without_sandbox),
+            f"{entry} admits a launch naming no sandbox: {without_sandbox}",
+        )
+        self.assertFalse(
+            grant_admits(entry, wider),
+            f"{entry} admits a wider sandbox than the pinned one: {wider}",
         )
 
     def test_local_clone_permission_probe_distinguishes_active_config_from_history(

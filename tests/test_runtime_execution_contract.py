@@ -350,6 +350,76 @@ STEP_TWO_OPT_IN_PIN = (
 )
 DELEGATED_WAVE_NOT_MAX = "The `max()` uplift above cannot resolve it"
 DELEGATED_WAVE_INERT = "A wave carrying no delegated card reaches none of this rule"
+# IMPL-18 / OP-01 (…-2154). A live read-only probe answered three questions, returned two
+# correctly, and returned `VERSION=1.0.1` against a true `12.0.1` — after printing the
+# correct value itself one command earlier. Exit status `0`, well-formed output, nothing
+# in the reply distinguishing the wrong field. `impl-verify` already gives an
+# implementation report exactly this standing; nothing gave it to a delegated runtime.
+DELEGATED_EXECUTION_HEADING = "## Delegated execution"
+DELEGATED_CLAIM_SET_RULE = (
+    "A delegated runtime's returned values are a **claim set to re-measure, never "
+    "evidence**"
+)
+# Each clause is asserted on its own: the rule survives being hollowed out one clause at
+# a time, and the clean-exit clause is the one the measured failure actually needed.
+DELEGATED_CLAIM_SET_CLAUSES = (
+    (
+        "re-measurement standing",
+        "the orchestrator's own independent re-measurement is the admissible reading",
+    ),
+    (
+        "clean-exit case",
+        "Exit status `0` and well-formed output in the requested shape are not "
+        "admission",
+    ),
+    (
+        "values, not the task",
+        "Re-measure the **values**, not the delegated task",
+    ),
+    (
+        "unmeasured return is a defect",
+        "A card recording a delegated return without that re-measure is a defect this "
+        "contract names",
+    ),
+)
+# IMPL-19 / IV-07. The bypass flag was never the only exposure: `approval: never` and
+# `sandbox: danger-full-access` live in the operator's own config, so the launch must pin
+# its own sandbox. One exact value, never a list.
+DELEGATED_SANDBOX_PIN = "pins its sandbox explicitly as `--sandbox read-only`"
+DELEGATED_SANDBOX_CORRECTIONS = (
+    (
+        "not-a-CLI-default correction",
+        "are **not** CLI defaults but settings in the operator's own "
+        "`~/.codex/config.toml`",
+    ),
+    (
+        "measured override evidence",
+        "zsh:1: operation not permitted: ps",
+    ),
+)
+
+
+def delegated_execution_defects(text: str) -> list[str]:
+    """IMPL-18 / IMPL-19: delegated returns are a claim set, and the launch pins a
+    sandbox.  Both live in one section and are read separately from the rung rule under
+    `## What the implementation report and verification report must record`.
+    """
+
+    try:
+        body = " ".join(section_body(text, DELEGATED_EXECUTION_HEADING).split())
+    except ValueError:
+        return ["the `## Delegated execution` section is missing"]
+    defects: list[str] = []
+    if " ".join(DELEGATED_CLAIM_SET_RULE.split()) not in body:
+        defects.append("the claim-set rule is missing")
+    for label, clause in DELEGATED_CLAIM_SET_CLAUSES + DELEGATED_SANDBOX_CORRECTIONS:
+        if " ".join(clause.split()) not in body:
+            defects.append(f"the delegated-execution contract omits the {label}")
+    if " ".join(DELEGATED_SANDBOX_PIN.split()) not in body:
+        defects.append("the delegated launch contract pins no exact sandbox value")
+    return defects
+
+
 # IMPL-24 / OP-01 (…-1713). The dispatch reference specified isolation only *inside* one
 # `/start-impl` wave; a heading sweep for concurrency returned `[]` at emission, so the
 # operator-facing question of what may overlap a running invocation had no written answer.
@@ -3620,16 +3690,23 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
 
 DELEGATION_BASELINE_HEADING_PREFIX = "### Delegation cost baseline"
 DELEGATION_BASELINE_DATE = re.compile(
-    r"^### Delegation cost baseline \((?:recorded|measured) \d{4}-\d{2}-\d{2}\)$",
+    r"^### Delegation cost baseline "
+    r"\((?:recorded|measured|none recorded as of) \d{4}-\d{2}-\d{2}\)$",
     re.MULTILINE,
 )
+# IMPL-20 / IV-10. A block that formats eight absences as a table certifies nothing
+# while looking like a record, and `outcome-review` reads the certifying test as the
+# observable. Either the cells carry data or the block says in one sentence that no
+# baseline exists; there is no third shape.
+DELEGATION_BASELINE_NO_RECORD = "No delegation cost baseline exists"
 DELEGATION_BASELINE_HEADER = [
     "Cost dimension",
     "In-session executor",
     "Delegated executor",
 ]
-# Neither a reading nor the literal `unavailable`. `unavailable` is a recorded absence
-# with a rule behind it; these are a blank somebody left behind.
+# Neither a reading nor the literal `unavailable`: these are a blank somebody left
+# behind. `unavailable` is refused separately and by its own name, because a data cell
+# in a baseline carries data.
 DELEGATION_BASELINE_PLACEHOLDERS = (
     "",
     "-",
@@ -3733,6 +3810,15 @@ def delegation_baseline_defects(text: str) -> list[str]:
     if not DELEGATION_BASELINE_DATE.search(block):
         defects.append("the baseline block carries no recording date")
     header, rows = markdown_table(block, "Cost dimension")
+    if not header:
+        # IMPL-20 / IV-10: the honest shape when the A/B has not been authorized. It is
+        # admitted, and it is not a baseline — nothing downstream may read it as one.
+        if DELEGATION_BASELINE_NO_RECORD not in " ".join(block.split()):
+            defects.append(
+                "the block carries neither a baseline table nor the statement that no "
+                "baseline exists"
+            )
+        return defects + delegation_baseline_comparatives(block)
     if header != DELEGATION_BASELINE_HEADER:
         defects.append("the baseline table does not name the two executor sides")
     dimensions = tuple(row[0] for row in rows if len(row) == 3)
@@ -3748,7 +3834,11 @@ def delegation_baseline_defects(text: str) -> list[str]:
         dimension, *sides = row
         for side, cell in zip(DELEGATION_BASELINE_HEADER[1:], sides, strict=True):
             bare = cell.strip("`$ ").casefold()
-            if cell == "`unavailable`":
+            if bare == "unavailable":
+                defects.append(
+                    f"{dimension} on the {side} is `unavailable`: a baseline cell "
+                    "carries data, and a table of absences is not a baseline"
+                )
                 continue
             if bare in DELEGATION_BASELINE_PLACEHOLDERS:
                 defects.append(
@@ -3773,11 +3863,48 @@ def delegation_baseline_defects(text: str) -> list[str]:
         defects.append(
             f"the two sides do not name one identical base commit: {sorted(commits)}"
         )
+    return defects + delegation_baseline_comparatives(block)
+
+
+def delegation_baseline_comparatives(block: str) -> list[str]:
+    """Every sentence in the block that ranks one executor against the other."""
+
+    defects: list[str] = []
     for sentence in re.split(r"(?<=[.;])\s+", " ".join(block.split())):
         lowered = sentence.casefold()
         if any(word in lowered for word in DELEGATION_BASELINE_COMPARATIVES):
             defects.append(f"comparative claim in the baseline block: {sentence}")
     return defects
+
+
+DELEGATION_BASELINE_FIXTURE_ROWS = (
+    "| tokens | 412,088 in / 18,904 out | 388,201 in / 21,447 out |\n"
+    "| money | $6.41 | $5.88 |\n"
+    "| wall clock | 47 min | 61 min |\n"
+    "| coordination | 1 launch, 2 handoffs | 3 launches, 2 handoffs |\n"
+)
+
+
+def delegation_baseline_fixture(rows: str = DELEGATION_BASELINE_FIXTURE_ROWS) -> str:
+    """A minimal document carrying one delegation cost baseline table.
+
+    The reference itself records no baseline, so every table-shape assertion needs a
+    record to mutate.  Building one here keeps those assertions alive without
+    reintroducing a table of nothing into the shipped contract.
+    """
+
+    return (
+        f"{CYCLE_ECONOMICS_HEADING}\n\n"
+        "### Delegation cost baseline (measured 2026-09-02)\n\n"
+        "- Base commit both sides start from: "
+        "`a1638b6d9903e98b638a06666dad3cb2ece33f5f`.\n"
+        "- Workspace mode: isolated workspace, one detached worktree per side.\n\n"
+        "| Cost dimension | In-session executor | Delegated executor |\n"
+        "|---|---|---|\n"
+        f"{rows}"
+        "\nThis block records no comparison and no verdict.\n\n"
+        "## Protected independent admission\n"
+    )
 
 
 class CycleEconomicsReceiptTests(unittest.TestCase):
@@ -3794,16 +3921,69 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         # such a finding has to be compared against; this is the guard that makes its
         # absence, and its malformation, visible.
         self.assertEqual(delegation_baseline_defects(self.reference()), [])
+        self.assertEqual(delegation_baseline_defects(delegation_baseline_fixture()), [])
         self.assertNotEqual(
             delegation_baseline_defects(
                 replace_one_normalized_phrase(
                     self.reference(),
-                    "### Delegation cost baseline (recorded 2026-09-02)",
+                    "### Delegation cost baseline (none recorded as of 2026-09-03)",
                     "### Delegation cost notes",
                 )
             ),
             [],
         )
+
+    def test_a_baseline_of_absences_is_refused_and_the_absence_is_stated_instead(
+        self,
+    ) -> None:
+        # IMPL-20 / IV-10. The shipped block used to be four rows of `unavailable`, and
+        # the guard certified it — so `outcome-review` would read OP-05's observable as
+        # achieved against a record containing no data. Two halves: an all-absent table
+        # is refused, and a table with seven readings and one absence is refused too,
+        # because the rule is that a data cell carries data, not that the majority do.
+        empty = delegation_baseline_fixture(
+            "| tokens | `unavailable` | `unavailable` |\n"
+            "| money | `unavailable` | `unavailable` |\n"
+            "| wall clock | `unavailable` | `unavailable` |\n"
+            "| coordination | `unavailable` | `unavailable` |\n"
+        )
+        defects = delegation_baseline_defects(empty)
+        self.assertEqual(len(defects), 8, defects)
+        self.assertTrue(
+            all(
+                "a table of absences is not a baseline" in defect for defect in defects
+            ),
+            defects,
+        )
+        one_absent = delegation_baseline_fixture(
+            DELEGATION_BASELINE_FIXTURE_ROWS.replace(
+                "| wall clock | 47 min | 61 min |",
+                "| wall clock | 47 min | `unavailable` |",
+            )
+        )
+        self.assertNotEqual(delegation_baseline_defects(one_absent), [])
+
+    def test_the_no_baseline_statement_is_admitted_and_is_not_a_baseline(self) -> None:
+        # The honest artifact while the A/B is unauthorized: one sentence, no table. It
+        # is admitted, it still may not rank the two executors, and dropping the
+        # sentence leaves a block that records nothing and says nothing.
+        reference = self.reference()
+        self.assertEqual(delegation_baseline_defects(reference), [])
+        self.assertNotEqual(
+            delegation_baseline_defects(
+                replace_one_normalized_phrase(
+                    reference,
+                    "No delegation cost baseline exists: the A/B has never been run.",
+                    "The A/B is pending.",
+                )
+            ),
+            [],
+        )
+        # And the single-sample probe reading is labelled as one sample: no test reads
+        # it as the A/B delta the finding's own DoD asks for.
+        block = section_body(reference, CYCLE_ECONOMICS_HEADING)
+        self.assertIn("**Single sample, not an A/B.**", block)
+        self.assertIn("it satisfies no reading that names a delta", block)
 
     def test_a_baseline_side_that_is_neither_reading_nor_unavailable_is_rejected(
         self,
@@ -3811,28 +3991,25 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         # A dimension dropped on one side only is the shape that survives a
         # presence-only check: the row is still there, the vector still has four names,
         # and one executor simply has no money figure. Each mutation targets one cell.
-        reference = self.reference()
         for old, new in (
+            ("| money | $6.41 | $5.88 |", "| money | $6.41 |  |"),
             (
-                "| money | `unavailable` | `unavailable` |",
-                "| money | `unavailable` |  |",
+                "| tokens | 412,088 in / 18,904 out | 388,201 in / 21,447 out |",
+                "| tokens | 412,088 in / 18,904 out | n/a |",
             ),
+            ("| wall clock | 47 min | 61 min |", "| wall clock | 47 min | ~40 min |"),
             (
-                "| tokens | `unavailable` | `unavailable` |",
-                "| tokens | `unavailable` | n/a |",
-            ),
-            (
-                "| wall clock | `unavailable` | `unavailable` |",
-                "| wall clock | `unavailable` | ~40 min |",
-            ),
-            (
-                "| coordination | `unavailable` | `unavailable` |",
-                "| coordination | `unavailable` | derived locally |",
+                "| coordination | 1 launch, 2 handoffs | 3 launches, 2 handoffs |",
+                "| coordination | 1 launch, 2 handoffs | derived locally |",
             ),
         ):
             with self.subTest(cell=new):
                 self.assertNotEqual(
-                    delegation_baseline_defects(reference.replace(old, new, 1)),
+                    delegation_baseline_defects(
+                        delegation_baseline_fixture(
+                            DELEGATION_BASELINE_FIXTURE_ROWS.replace(old, new, 1)
+                        )
+                    ),
                     [],
                 )
 
@@ -3841,28 +4018,26 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         # actions, never typed as a convenient manual zero — becomes an assertion here,
         # and money gets the same treatment. The fifth-dimension case is separate: an
         # extra row would silently fork the cost vector this file fixes at four.
-        reference = self.reference()
-        typed_coordination = reference.replace(
-            "| coordination | `unavailable` | `unavailable` |",
-            "| coordination | 0 | 0 |",
-            1,
+        typed_coordination = delegation_baseline_fixture(
+            DELEGATION_BASELINE_FIXTURE_ROWS.replace(
+                "| coordination | 1 launch, 2 handoffs | 3 launches, 2 handoffs |",
+                "| coordination | 0 | 0 |",
+                1,
+            )
         ).replace(
             "- Workspace mode: isolated workspace, one detached worktree per side.",
             "- Coordination sources: 1 launch, 0 handoffs, 0 waits, 0 retries.",
             1,
         )
         self.assertNotEqual(delegation_baseline_defects(typed_coordination), [])
-        typed_money = reference.replace(
-            "| money | `unavailable` | `unavailable` |",
-            "| money | 0 | 0 |",
-            1,
+        typed_money = delegation_baseline_fixture(
+            DELEGATION_BASELINE_FIXTURE_ROWS.replace(
+                "| money | $6.41 | $5.88 |", "| money | 0 | 0 |", 1
+            )
         )
         self.assertNotEqual(delegation_baseline_defects(typed_money), [])
-        forked = reference.replace(
-            "| coordination | `unavailable` | `unavailable` |",
-            "| coordination | `unavailable` | `unavailable` |\n"
-            "| context bytes | `unavailable` | `unavailable` |",
-            1,
+        forked = delegation_baseline_fixture(
+            DELEGATION_BASELINE_FIXTURE_ROWS + "| context bytes | 41,002 | 38,110 |\n"
         )
         self.assertNotEqual(delegation_baseline_defects(forked), [])
 
@@ -3870,7 +4045,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         # An A/B whose two sides start from different trees measures two trees, not two
         # executors. The defect names the commits it found rather than only failing, so
         # the reader is told which pair broke the comparison.
-        mismatched = self.reference().replace(
+        mismatched = delegation_baseline_fixture().replace(
             "- Workspace mode: isolated workspace, one detached worktree per side.",
             "- Workspace mode: isolated workspace; the delegated side started from "
             "`0123456789abcdef0123456789abcdef01234567`.",
@@ -3886,14 +4061,14 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         # This round records the baseline and nothing else; whether one executor costs
         # what the other does is a later reading taken against these cells. A verdict
         # written here would be that reading asserted before it exists.
-        claimed = self.reference().replace(
-            "This block records no comparison and no verdict:",
-            "The delegated side is cheaper. This block records no verdict:",
-            1,
+        claimed = replace_one_normalized_phrase(
+            self.reference(),
+            "a single observation, and it satisfies no reading that names a delta.",
+            "the delegated side is cheaper.",
         )
         defects = delegation_baseline_defects(claimed)
         self.assertTrue(
-            any("The delegated side is cheaper." in defect for defect in defects),
+            any("the delegated side is cheaper." in defect for defect in defects),
             defects,
         )
 
@@ -5732,6 +5907,84 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     "the report-record list restates the runtime record map instead of "
                     f"citing it: {literal}",
                 )
+
+    def test_delegated_returned_values_are_a_claim_set_never_evidence(self) -> None:
+        # IMPL-18 / OP-01 (…-2154). A delegated answer arrived with exit status `0`, the
+        # requested shape, and one wrong field the reply gave no way to spot — and the
+        # contract said nothing, so recording it verbatim was conforming. It is a claim
+        # set now, and each clause is mutated separately because the rule is exactly as
+        # strong as its weakest surviving clause.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        for label, clause in DELEGATED_CLAIM_SET_CLAUSES:
+            with self.subTest(clause=label):
+                self.assertNotEqual(
+                    delegated_execution_defects(
+                        replace_one_normalized_phrase(
+                            reference, clause, "delegated output is read as given"
+                        )
+                    ),
+                    [],
+                )
+
+    def test_the_claim_set_rule_and_the_rung_rule_are_separately_guarded(self) -> None:
+        # IMPL-18 asks for exactly this separation: the claim-set rule binds the
+        # substance of what a delegated runtime returns, while the delegated-card bullet
+        # under the report-record heading binds the rung it ran at. Deleting either must
+        # redden its own reader and leave the other's green, or one is silently carrying
+        # the other.
+        reference = self.runtime_reference()
+        without_claim_set = replace_one_normalized_phrase(
+            reference, DELEGATED_CLAIM_SET_RULE, "Delegated values are read as given"
+        )
+        self.assertNotEqual(delegated_execution_defects(without_claim_set), [])
+        record = " ".join(
+            section_body(without_claim_set, REPORT_RECORD_HEADING).split()
+        )
+        for fragment in DELEGATED_REPORT_FRAGMENTS:
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, record)
+
+        without_rung_rule = replace_one_normalized_phrase(
+            reference,
+            "the model and effort **that record actually carries**",
+            "the model and effort the plan requested",
+        )
+        self.assertNotIn(
+            "the model and effort **that record actually carries**",
+            " ".join(section_body(without_rung_rule, REPORT_RECORD_HEADING).split()),
+        )
+        self.assertEqual(delegated_execution_defects(without_rung_rule), [])
+
+    def test_the_delegated_launch_contract_pins_one_exact_sandbox_value(self) -> None:
+        # IMPL-19 / IV-07. Refusing `--dangerously-bypass-approvals-and-sandbox` by name
+        # buys nothing when the operator's own `~/.codex/config.toml` already sets
+        # `sandbox: danger-full-access`; a launch that names no sandbox inherits it. The
+        # contract pins one value, and records the two corrections so a later reader does
+        # not restore the CLI-defaults claim.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertNotEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(
+                    reference, DELEGATED_SANDBOX_PIN, "chooses a sandbox"
+                )
+            ),
+            [],
+        )
+        for label, clause in DELEGATED_SANDBOX_CORRECTIONS:
+            with self.subTest(correction=label):
+                self.assertNotEqual(
+                    delegated_execution_defects(
+                        replace_one_normalized_phrase(reference, clause, "are defaults")
+                    ),
+                    [],
+                )
+        # One value, not a list: no other sandbox mode is named as admissible anywhere
+        # in the contract.
+        for wider in ("danger-full-access", "workspace-write"):
+            with self.subTest(mode=wider):
+                self.assertNotIn(f"--sandbox {wider}", reference)
 
     def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
         self,

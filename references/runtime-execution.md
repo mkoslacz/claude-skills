@@ -79,30 +79,18 @@ proposes replacing a default route with a cheaper candidate, read
 `references/optimization-shadow-contract.md`, which owns what a prospective declaration freezes,
 what an observation binds, and who may call a revision eligible. Skip it otherwise.
 
-### Delegation cost baseline (recorded 2026-09-02)
+### Delegation cost baseline (none recorded as of 2026-09-03)
 
-The A/B this block holds: the same cards implemented twice from one base commit, once by the
-orchestrating runtime itself and once by a delegated execution runtime, in separate isolated
-workspaces so neither run sees the other's edits. One result is discarded; the reading is the point.
+No delegation cost baseline exists: the A/B has never been run. It would be the same cards
+implemented twice from one base commit, once by the orchestrating runtime and once by a delegated
+execution runtime, in separate isolated workspaces, and it waits on one operator decision — whether
+a second run's spend at one base commit is authorized. A table of recorded absences stood here and
+was removed: a record carrying no data is not a baseline, and the guard now refuses one.
 
-- Base commit both sides start from: `a1638b6d9903e98b638a06666dad3cb2ece33f5f`.
-- Cards held equal: `IMPL-84` and `IMPL-17` of `merged-review-v5-impl-guide-20260901-1818`.
-- Workspace mode: isolated workspace, one detached worktree per side.
-- Executors: in-session — the orchestrating Claude Code session; delegated — `codex exec`.
-- Neither side ran at this round. The operator decision this record depends on — which cards may be
-  implemented twice at one base commit, and whether that second run's spend is authorized — was not
-  answered, so every dimension below is the literal `unavailable` rather than a reading, exactly as
-  hidden telemetry is recorded everywhere else in this section.
-
-| Cost dimension | In-session executor | Delegated executor |
-|---|---|---|
-| tokens | `unavailable` | `unavailable` |
-| money | `unavailable` | `unavailable` |
-| wall clock | `unavailable` | `unavailable` |
-| coordination | `unavailable` | `unavailable` |
-
-This block records no comparison and no verdict: a later round reads its own values against these
-cells, and no sentence here ranks the two executors.
+**Single sample, not an A/B.** One read-only `codex exec` probe answered three one-line questions in
+118 s wall clock for 35,133 tokens, roughly 90 s of that an unrelated cache-warning detour taken
+after the answer was already in hand. One executor, one trivial task, no second side: a single
+observation, and it satisfies no reading that names a delta.
 
 ## Protected independent admission
 
@@ -322,6 +310,31 @@ verification still closes it here.
   works in the workspace the orchestrating runtime gives it — isolated, shared, or the sequential
   fallback — under that mode's own commit rule. It never runs in a managed mutation probe checkout:
   a probe is a bounded gate, not a place to implement a card.
+
+## Delegated execution
+
+A delegated runtime's returned values are a **claim set to re-measure, never evidence**: the
+orchestrator's own independent re-measurement is the admissible reading, the same standing
+`impl-verify` gives an implementation report. This binds the substance of what comes back; the
+delegated-card bullet under `## What the implementation report and verification report must record`
+binds the rung, and neither stands in for the other.
+
+- Exit status `0` and well-formed output in the requested shape are not admission. Measured: one
+  read-only probe returned two of three facts correctly and `VERSION=1.0.1` against a true
+  `12.0.1`, having printed the correct value itself one command earlier; nothing in the reply
+  distinguished the wrong field.
+- Re-measure the **values**, not the delegated task — a cheap local command satisfies this.
+- A card recording a delegated return without that re-measure is a defect this contract names.
+
+A conforming delegated launch pins its sandbox explicitly as `--sandbox read-only`; a launch
+omitting that exact value is not conforming, and the grant in `.claude/settings.json` pins the same
+value, so such a launch falls outside the granted prefix and prompts. Two corrections measured on
+this host: `approval: never` and `sandbox: danger-full-access` are **not** CLI defaults but settings
+in the operator's own `~/.codex/config.toml`, so refusing
+`--dangerously-bypass-approvals-and-sandbox` by name buys nothing; and passing the pinned value on
+the invocation **does** override that config, proven by `zsh:1: operation not permitted: ps` in the
+probe transcript. Nothing here reads or modifies that config — the override is on the invocation,
+and a wider posture is an operator decision filed where the graph can see it.
 
 ## Step 1 — detect the runtime
 
