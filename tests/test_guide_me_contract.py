@@ -58,6 +58,22 @@ def accepts_bulk(decisions: tuple[Decision, ...]) -> bool:
     )
 
 
+def step_four_slice(text: str) -> str:
+    """The exact Step-4 slice the finding's own reader counts fields inside."""
+    return text.split("## Step 4 — emit the walkthrough", 1)[1].split(
+        "## What this skill never does", 1
+    )[0]
+
+
+def has_step_four_recommendation(text: str) -> bool:
+    """Both recommendation fields must live inside the Step-4 slice itself."""
+    section = step_four_slice(text)
+    return (
+        section.count("Recommendation:") >= 1
+        and section.count("Recommendation reason:") >= 1
+    )
+
+
 def has_answer_surface(text: str) -> bool:
     return all(
         marker in text
@@ -93,19 +109,40 @@ class GuideMeContractTests(unittest.TestCase):
                 self.assertIn(field, SKILL)
 
     def test_renderer_contract_requires_eli5_and_recommendation_reason(self) -> None:
-        decision_block = SKILL.split("## Step 4 — emit the walkthrough", 1)[1].split(
-            "## What this skill never does", 1
-        )[0]
+        decision_block = step_four_slice(SKILL)
         template = decision_block.split("```text", 1)[1].split("```", 1)[0]
+        self.assertIn("Recommendation:", template)
         self.assertIn("Recommendation reason:", template)
         self.assertIn("ELI5:", template)
         self.assertIn("best evidenced cost/benefit", template)
 
-        for removed in ("Recommendation reason:", "ELI5:"):
+        for removed in ("Recommendation:", "Recommendation reason:", "ELI5:"):
             mutated = template.replace(removed, "", 1)
             self.assertFalse(
                 has_answer_surface(mutated), f"mutation must redden: {removed}"
             )
+
+    def test_recommendation_fields_are_pinned_inside_the_step_four_slice(self) -> None:
+        section = step_four_slice(SKILL)
+        self.assertGreaterEqual(section.count("Recommendation:"), 1)
+        self.assertGreaterEqual(section.count("Recommendation reason:"), 1)
+        self.assertTrue(has_step_four_recommendation(SKILL))
+
+        lines = [
+            line
+            for line in section.splitlines()
+            if "Recommendation:" in line or "Recommendation reason:" in line
+        ]
+        self.assertTrue(lines)
+        relocated = SKILL
+        for line in lines:
+            relocated = relocated.replace(line + "\n", "", 1)
+        relocated = relocated.replace(
+            "## Edge cases", "## Edge cases\n\n" + "\n".join(lines) + "\n", 1
+        )
+        self.assertIn("Recommendation:", relocated)
+        self.assertIn("Recommendation reason:", relocated)
+        self.assertFalse(has_step_four_recommendation(relocated))
 
     def test_single_exact_code_resolves_one_option_and_rejects_ambiguity(self) -> None:
         decisions = (
