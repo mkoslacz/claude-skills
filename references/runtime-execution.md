@@ -574,14 +574,23 @@ and permits something that corrupts a measurement.
 **Tree/HEAD collision.** Never let a commit land on the branch a running measurement is reading, and
 never let two writers share one checkout. A measurement is the tree and index it was pointed at; a
 commit, stash, checkout or staged re-run underneath it changes what it measured, and the report then
-describes a tree that never existed. **Remedy: isolation** — one checkout per invocation, pinned to
-its own commit, and the collision cannot occur.
+describes a tree that never existed. Stated as the rule a dispatcher reads: **two measuring runs
+never share one checkout**, because each report's mandated staged re-run makes that checkout's index
+the measurement state, so each run would read the other's uncommitted report as part of its own
+subject. **Remedy: isolation** — one checkout per invocation, pinned to its own commit, and the
+collision cannot occur; serializing the two runs answers this dimension too, at the cost of wall
+clock.
 
 **Machine contention.** Never run two full gate blocks at once, whatever checkout each sits in. The
 gate block saturates this host: the suites starve each other and a bounded command dies on its
-budget rather than on a defect, so the second run fails naming a timeout instead of the code.
-**Isolation does not cure this** — a second worktree buys a second tree, not a second machine.
-**Remedy: serialization** — let one gate block finish before the next starts.
+budget rather than on a defect, so the second run fails naming a timeout instead of the code. Stated
+as the rule a dispatcher reads: **two full gate blocks never run at once regardless of checkout** —
+the cause is the host, not the tree. Measured: a Node gate run overlapped by a second block expired
+against its own named budget — the constant and the wall clock it was sized from live beside
+`NODE_TEST_BUDGET_MS` and `COVERAGE_PACKAGE_BUDGET_MS`, so read the figure there rather than from a
+copy here that would go stale. **Isolation does not cure this** — a second worktree buys a second
+tree, not a second machine. **Remedy: serialization** — let one gate block finish before the next
+starts.
 
 | Invocation pair | Tree/HEAD collision | Machine contention |
 |---|---|---|

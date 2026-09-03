@@ -364,6 +364,23 @@ TREE_COLLISION_REMEDY = "**Remedy: isolation**"
 MACHINE_CONTENTION_LEAD = "**Machine contention.**"
 MACHINE_CONTENTION_REMEDY = "**Remedy: serialization**"
 MACHINE_CONTENTION_ISOLATION_LIMIT = "Isolation does not cure this"
+# IMPL-25 / OP-02 (…-1713). The rule about two measuring runs lived only in
+# `docs/impl-guides/handover-20260819-1630.md`, a session artifact written for one
+# successor, and welded together two causes its own evidence separates. These are the two
+# sentences that carry it, asserted separately so deleting either reddens a test naming
+# that cause alone. The reader below is the finding's own `Read how`, kept verbatim.
+TWO_MEASURING_RUNS_RULE = "two measuring runs never share one checkout"
+TWO_GATE_BLOCKS_RULE = "two full gate blocks never run at once regardless of checkout"
+TWO_MEASURING_RUNS_READER = re.compile(
+    r"two verifications|two measuring runs|second measurement into", re.IGNORECASE
+)
+BINDING_RULE_FILES = ("*/SKILL.md", "references/*.md", "CLAUDE.md", "AGENTS.md")
+# The measured evidence for the machine half, cited by the name of the constant that
+# owns the figure rather than by the figure, which goes stale on the next re-measurement.
+MACHINE_CONTENTION_BUDGET_CONSTANTS = (
+    "NODE_TEST_BUDGET_MS",
+    "COVERAGE_PACKAGE_BUDGET_MS",
+)
 CROSS_INVOCATION_PAIRS = (
     "implementation beside verification",
     "two verifications",
@@ -5845,6 +5862,63 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(MACHINE_CONTENTION_REMEDY, paragraph)
         # Naming isolation as this dimension's remedy is the defect the finding measured.
         self.assertNotIn(TREE_COLLISION_REMEDY, paragraph)
+
+    def test_the_two_measuring_runs_rule_now_lives_in_exactly_one_binding_file(
+        self,
+    ) -> None:
+        """OP-02 (…-1713): the reader that returned `[]` at emission names this reference.
+
+        Run as the finding wrote it, over the same binding-file set, so this stays the
+        finding's observable. More than one hit fails too: a second home is the shape the
+        finding refuses, and the handover's immutable copy under `docs/` is out of scope
+        by construction because `docs/` is not in the swept set.
+        """
+        hits = sorted(
+            path.relative_to(ROOT).as_posix()
+            for pattern in BINDING_RULE_FILES
+            for path in ROOT.glob(pattern)
+            if TWO_MEASURING_RUNS_READER.search(path.read_text(encoding="utf-8"))
+        )
+        self.assertEqual(["references/runtime-execution.md"], hits)
+        # And inside that file it lives in one section: strip the concurrency section and
+        # the reader goes back to its emission value, which is what "appears once" means.
+        reference = self.runtime_reference()
+        without_section = reference.replace(self.cross_invocation_body(), "")
+        self.assertFalse(TWO_MEASURING_RUNS_READER.search(without_section))
+
+    def test_cross_invocation_tree_collision_carries_the_checkout_half_of_the_rule(
+        self,
+    ) -> None:
+        """The checkout cause, named alone: deleting its sentence reddens only this test."""
+        paragraph = cross_invocation_paragraph(
+            self.cross_invocation_body(), TREE_COLLISION_LEAD
+        )
+        self.assertIn(TWO_MEASURING_RUNS_RULE, paragraph)
+        self.assertIn("makes that checkout's index", paragraph)
+        self.assertIn("read the other's uncommitted report", paragraph)
+        # The machine half's sentence is not restated here: one cause per paragraph is
+        # exactly what the welded original sentence failed to do.
+        self.assertNotIn(TWO_GATE_BLOCKS_RULE, paragraph)
+
+    def test_cross_invocation_machine_contention_carries_the_gate_half_and_its_evidence(
+        self,
+    ) -> None:
+        """The machine cause, named alone, with the measurement that produced it.
+
+        The figure itself is deliberately absent: it is cited by the constant that owns
+        it, so a re-measurement does not leave a stale number in the contract.
+        """
+        paragraph = cross_invocation_paragraph(
+            self.cross_invocation_body(), MACHINE_CONTENTION_LEAD
+        )
+        self.assertIn(TWO_GATE_BLOCKS_RULE, paragraph)
+        self.assertIn("the suites starve each other", paragraph)
+        for constant in MACHINE_CONTENTION_BUDGET_CONSTANTS:
+            with self.subTest(constant=constant):
+                self.assertIn(constant, paragraph)
+        self.assertNotIn(TWO_MEASURING_RUNS_RULE, paragraph)
+        # Isolation is never offered as this cause's cure, in this sentence or any other.
+        self.assertNotRegex(paragraph, r"[Ii]solation (?:fixes|cures|answers) this")
 
     def test_cross_invocation_table_classifies_each_pair_under_both_dimensions(
         self,
