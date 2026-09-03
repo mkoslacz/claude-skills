@@ -123,6 +123,8 @@ PRE_ADMISSION_BLOCKED_RUNTIME_FRAGMENTS = (
     "Before semantics, unavailable direct facts permit only:",
     "The missing-coordinate field occurs exactly once and carries one non-blank, backticked top-level",
     "receipt-producing launch-call field occurs exactly once",
+    "- **Missing admission coordinate:** `{exact direct-record or direct_launch_receipt key}`",
+    "- **Receipt-producing launch call:** `{exact selected preflight launch call}`",
     "No direct section/JSON; real 40-hex `Commit`.",
     "Only nonempty `Card verification` table",
     "empty `Probe results`",
