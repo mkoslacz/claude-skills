@@ -50,6 +50,10 @@ Accepts an argument — the path to the source report:
 A loose actionable description in chat is `conversation` input for this procedure, not an unnamed
 report. It therefore follows the same researched-intake gate before any operator finding exists.
 
+A prototype comment dump is not a source report and is no input here: run a `design-prototype`
+workshop round, then `/ux-review`, `/conversion-review` or `/legal-review`, and bring their
+findings report here.
+
 ### Goal-resume input (only with `--goal`)
 
 An exact active implementation guide or verification report may resume an existing Review Cycle:

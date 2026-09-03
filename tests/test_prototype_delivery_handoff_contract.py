@@ -901,5 +901,71 @@ class ActiveMergeProjectionContractTests(unittest.TestCase):
                 self.assertIn(required, route)
 
 
+def intake_dump_refusal_errors(guide: str) -> list[str]:
+    """Report why `impl-guide`'s argument section fails to refuse a comment dump.
+
+    IMPL-45: the refusal has to reach an operator who arrived asking for a goal
+    loop over prototype comments, so it is measured in the `## INPUT` prose that
+    reads the argument -- before the first `###` sub-route -- and it has to name
+    the way out as well as the refusal.
+    """
+
+    errors: list[str] = []
+    start = guide.find("\n## INPUT\n")
+    if start < 0:
+        return ["impl-guide/SKILL.md: no `## INPUT` section"]
+    body = guide[start:]
+    end = body.find("\n### ")
+    if end >= 0:
+        body = body[:end]
+    if "prototype comment dump" not in body:
+        errors.append(
+            "impl-guide/SKILL.md: `## INPUT` never names a prototype comment dump"
+        )
+    if "not a source report" not in body:
+        errors.append(
+            "impl-guide/SKILL.md: `## INPUT` never refuses the dump as a source report"
+        )
+    routes = ("`design-prototype`", "/ux-review", "/conversion-review", "/legal-review")
+    errors.extend(
+        f"impl-guide/SKILL.md: `## INPUT` names no {route} route out of the dump"
+        for route in routes
+        if route not in body
+    )
+    return errors
+
+
+class PrototypeCommentDumpIntakeRefusalTests(unittest.TestCase):
+    """The dump refusal is stated where the argument is read, not at the gate."""
+
+    def setUp(self) -> None:
+        self.guide = IMPL_GUIDE.read_text(encoding="utf-8")
+
+    def test_input_section_refuses_a_comment_dump_and_names_the_review_route(
+        self,
+    ) -> None:
+        self.assertEqual([], intake_dump_refusal_errors(self.guide))
+
+    def test_deleting_the_refusal_sentence_reddens_the_contract(self) -> None:
+        sentence = (
+            "A prototype comment dump is not a source report and is no input here: run a "
+            "`design-prototype`\nworkshop round, then `/ux-review`, `/conversion-review` or "
+            "`/legal-review`, and bring their\nfindings report here.\n"
+        )
+        self.assertIn(sentence, self.guide)
+        errors = intake_dump_refusal_errors(self.guide.replace(sentence, "", 1))
+        self.assertTrue(errors)
+        for error in errors:
+            self.assertIn("impl-guide/SKILL.md", error)
+
+    def test_the_refusal_precedes_every_input_sub_route(self) -> None:
+        start = self.guide.find("\n## INPUT\n")
+        self.assertGreater(start, 0)
+        section = self.guide[start:]
+        first_subheading = section.find("\n### ")
+        self.assertGreater(first_subheading, 0)
+        self.assertLess(section.find("prototype comment dump"), first_subheading)
+
+
 if __name__ == "__main__":
     unittest.main()
