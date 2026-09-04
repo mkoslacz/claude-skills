@@ -519,6 +519,16 @@ Rules:
   taken, and the failure as the escalation reason in its `Reasoning tier applied` field.
 - Where a mapping is genuinely unknown, resolve it at run time or ask. Do not invent a capability
   this repository cannot verify.
+- **The plan's tier is the launch value, not a suggestion.** Before launching, the orchestrator
+  records, per agent, the `(model, effort)` pair it resolved that agent's assigned tier to — the
+  `tier-resolution-v1` record `tools/tier_honouring.py` defines. At the guide-execution-wave
+  boundary, `tools/tier_honouring.py` compares that declared record against each agent's own launch
+  record; a difference **stops the wave**, naming the agent, its assigned tier, and both resolved
+  coordinates. A guide execution wave whose recorded resolution and launch records agree integrates
+  with no additional ceremony, and a deliberately uplifted bundle whose reason is recorded (the
+  mixed-tier-agent rule above) is not a mismatch: that agent's assigned tier is the resolved one.
+  This stays matrix-free — the pair a tier resolves to is still enumerated at run time; what is new
+  is that the resolution is written down before launch and checked after it.
 
 Capability requirements work the same way. `**Requires:** isolated workspace` means the card's files
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, use the

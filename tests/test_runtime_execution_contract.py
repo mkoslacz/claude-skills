@@ -6751,7 +6751,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         The FIRST lowercase `proceed` in the shipped file sits at byte offset 32543,
         line 461, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        604. Both line numbers are re-derived below from the shipped text itself
+        614 (moved from 604 by IMPL-2 of merged-review-v7, whose new Step 2 bullet
+        added ten lines above it). Both line numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
         occurrence twice — see the docstring of `isolated_blocks`.
@@ -6786,7 +6787,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (32543, 461, [604]),
+            (32543, 461, [614]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
@@ -7211,6 +7212,126 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             sentence,
             "start-impl repeats the verifier's claim without saying whose it is",
         )
+
+
+# --- IMPL-2 (merged-review-v7): the plan's tier is the launch value, not a suggestion ---
+#
+# `…-0932#OP-01`'s own sibling finding (`…-0840#OP-01`) built the comparison
+# (`tools/tier_honouring.py`); this card is the written rule that makes the wave boundary
+# actually run it. Two halves, each anchored to its own artifact: `references/
+# runtime-execution.md` `## Step 2` states record-before-launch / compare-at-the-boundary
+# / stop-on-difference plus both invariants (agreement costs nothing extra; a recorded
+# deliberate uplift is not a mismatch); `start-impl/SKILL.md` step 6 runs the tool as its
+# own command, with its own recorded exit status, never chained into the worker-terminal
+# wave gate's own fenced invocation.
+TIER_GATE_INVOCATION = (
+    "python3 <resolved-toolkit>/tools/tier_honouring.py check --guide"
+)
+WORKER_GATE_MARKER = "worker_terminal_record.py --manifest"
+
+
+def tier_gate_chaining_defects(text: str) -> list[str]:
+    """Defects in how `start-impl/SKILL.md` relates the tier gate to the worker gate.
+
+    The only fenced command naming the worker-terminal wave gate must never also name
+    the tier-honouring check: that is exactly what "as its own command" and "never
+    chained" forbid at wave-gate scale, and the fence is the one place a future edit
+    could join them without the prose noticing.
+    """
+
+    defects: list[str] = []
+    fences = re.findall(
+        r"^[ \t]*```(?:text)?\n(.*?)\n[ \t]*```", text, re.DOTALL | re.MULTILINE
+    )
+    worker_fences = [fence for fence in fences if WORKER_GATE_MARKER in fence]
+    if not worker_fences:
+        defects.append("no wave-gate fenced command found")
+    elif any("tier_honouring.py" in fence for fence in worker_fences):
+        defects.append(
+            "the tier gate is chained inside the worker-gate's own fenced command"
+        )
+    return defects
+
+
+class TierEnforcedAtTheWaveTests(unittest.TestCase):
+    """IMPL-2 (merged-review-v7): a launch that ignores its own plan is refused."""
+
+    def runtime_reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    def executor_text(self) -> str:
+        return EXECUTOR_SKILL.read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_step_two_states_the_record_compare_stop_tier_enforcement_clauses(
+        self,
+    ) -> None:
+        """Scoped to `## Step 2` by construction (`section_body`) — never a substring
+        anywhere in the file, per this card's own test scenario."""
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(
+            "The plan's tier is the launch value, not a suggestion.", step_two
+        )
+        # Part 1: record, per agent, before launch.
+        self.assertIn(
+            "the orchestrator records, per agent, the `(model, effort)` pair it "
+            "resolved that agent's assigned tier to",
+            step_two,
+        )
+        self.assertIn("tier-resolution-v1", step_two)
+        self.assertIn("tools/tier_honouring.py", step_two)
+        # Part 2: compare at the wave boundary.
+        self.assertIn(
+            "compares that declared record against each agent's own launch record",
+            step_two,
+        )
+        # Part 3: a difference stops the wave, named.
+        self.assertIn(
+            "a difference **stops the wave**, naming the agent, its assigned tier, "
+            "and both resolved coordinates",
+            step_two,
+        )
+        # Invariant: agreement costs nothing extra.
+        self.assertIn(
+            "A guide execution wave whose recorded resolution and launch records "
+            "agree integrates with no additional ceremony",
+            step_two,
+        )
+        # Invariant: a deliberately recorded uplift is not a mismatch.
+        self.assertIn(
+            "a deliberately uplifted bundle whose reason is recorded (the "
+            "mixed-tier-agent rule above) is not a mismatch: that agent's assigned "
+            "tier is the resolved one",
+            step_two,
+        )
+        # Still matrix-free.
+        self.assertIn("This stays matrix-free", step_two)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_step_six_names_the_tier_gate_separately_with_its_own_exit_status(
+        self,
+    ) -> None:
+        text = self.executor_text()
+        collapsed = " ".join(text.split())
+        self.assertIn(TIER_GATE_INVOCATION, collapsed)
+        self.assertIn("--records <records dir>", collapsed)
+        self.assertIn("as its own command", collapsed)
+        self.assertIn("record its own exit status", collapsed)
+        self.assertEqual(tier_gate_chaining_defects(text), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_version_chaining_the_two_gates_into_one_command_fails(self) -> None:
+        """Negative control: joining the tier check into the worker-gate's own fenced
+        command must be caught rather than read as satisfying "its own command"."""
+        text = self.executor_text()
+        fence_line = next(
+            line for line in text.splitlines() if WORKER_GATE_MARKER in line
+        )
+        chained_line = fence_line.rstrip() + " && " + TIER_GATE_INVOCATION
+        mutated = text.replace(fence_line, chained_line, 1)
+        self.assertNotEqual(tier_gate_chaining_defects(mutated), [])
 
 
 class ExecutionPlanTierTests(unittest.TestCase):

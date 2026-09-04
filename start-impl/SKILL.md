@@ -199,7 +199,8 @@ For each guide execution wave in the execution plan:
    `high`; `standard` uses the mandatory guide profile, while high/economy retain that global
    identity. A disagreeing projection, tier range, or mixed profile is a plan defect. Resolve a
    deliberate mixed bundle via `references/runtime-execution.md` Step 2 and record uplifted cards
-   plus the guide-execution-wave boundary avoided in `Reasoning tier applied`.
+   plus the guide-execution-wave boundary avoided in `Reasoning tier applied`. Before launch, record
+   each agent's resolved pair as `tier-resolution-v1` (Step 2).
  Each agent gets, in this order:
  - The stable material for the admitted route, before volatile task data. Before D2 admission, or
    after any failed shadow, emit `python3 <resolved-toolkit>/tools/context_packet.py full-prefix
@@ -254,6 +255,9 @@ For each guide execution wave in the execution plan:
    status**, one entry per guide execution wave; a compound command's status is not one, and a
    wave carrying no entry there is refused the way a missing worker record is
    (`references/worker-execution-protocol.md`).
+   Then run, as its own command, `python3 <resolved-toolkit>/tools/tier_honouring.py check --guide
+   <exact guide> --records <records dir>`; record its own exit status. A mismatch **stops the
+   wave**, naming the agent, tier, and both coordinates.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
