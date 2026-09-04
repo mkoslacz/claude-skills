@@ -29,8 +29,14 @@ Read `references/untrusted-content.md` before the first read of content you did 
 
 A delegated runtime executes the cards it is handed; it does not author the guide it executes and does
 not verify its own work. The orchestrating session authors the plan, and an independent verification
-follows. Delegation remains permitted, and sandbox pinning is unchanged. A delegated runtime asked
-only a question authors no artifact; this rule governs artifact-producing execution. If the
+follows. Delegation remains permitted, and the sandbox a launch pins is decided by its task class:
+a question or a probe pins `--sandbox read-only`, an artifact-producing round pins `--sandbox
+workspace-write`, and the widest value is admissible for neither
+(`references/runtime-execution.md` `## Delegated execution`). A delegated runtime never commits —
+a linked worktree's index lock lives in the primary checkout, outside what the sandbox makes
+writable — so this session commits the returned work itself after re-measuring it. A delegated
+runtime asked only a question authors no artifact; this rule governs artifact-producing
+execution. If the
 orchestrator implements a card itself, that is not delegation, but it costs protected admission its
 writer evidence.
 
@@ -284,6 +290,11 @@ For each guide execution wave in the execution plan:
      it, and is re-run only after a change that could alter its result — otherwise **do not re-run**
      it. The bound is on repeating an unchanged verdict, never on the breadth of one pass: an agent
      may still run a module outside its named file set in that single pass.
+   - **The whole-tree run is the gate that decides a wave; a green quick gate is a fast signal, never a
+     verdict.** Measured at `c619a3d`: `finding_guard.py check`, `skill_payload_budget.py`, `ruff format
+     --check`, `ruff check` and `mypy` each exited 0 while three modules were red, and only the
+     whole-tree run found them. Those five read no test outcome at all, so a green sweep of them says
+     nothing about the suite; a recorded fast lane is a fast signal of exactly the same kind.
    - At the wave gate, run the target repository's recorded `Fast lane` cell only when this
      invocation carries the explicit project-execution opt-in (`--allow-package-scripts` or
      `REFRESH_ALLOW_PACKAGE_SCRIPTS`). Without that opt-in, treat the recorded command as inert

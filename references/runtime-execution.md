@@ -326,15 +326,24 @@ binds the rung, and neither stands in for the other.
 - Re-measure the **values**, not the delegated task — a cheap local command satisfies this.
 - A card recording a delegated return without that re-measure is a defect this contract names.
 
-A conforming delegated launch pins its sandbox explicitly as `--sandbox read-only`; a launch
-omitting that exact value is not conforming, and the grant in `.claude/settings.json` pins the same
-value, so such a launch falls outside the granted prefix and prompts. Two corrections measured on
+A conforming delegated launch pins its sandbox explicitly, and **the task class decides which
+value is admissible**: a launch that only asks a question or runs a probe pins `--sandbox
+read-only`; a launch that produces artifacts pins `--sandbox workspace-write`; the widest value,
+`danger-full-access`, is admissible for neither. A launch omitting the value its own class pins is
+not conforming, and `.claude/settings.json` carries one grant per admitted value, so such a launch
+falls outside every granted prefix and prompts. Two corrections measured on
 this host: `approval: never` and `sandbox: danger-full-access` are **not** CLI defaults but settings
 in the operator's own `~/.codex/config.toml`, so refusing
 `--dangerously-bypass-approvals-and-sandbox` by name buys nothing; and passing the pinned value on
 the invocation **does** override that config, proven by `zsh:1: operation not permitted: ps` in the
 probe transcript. Nothing here reads or modifies that config — the override is on the invocation,
 and a wider posture is an operator decision filed where the graph can see it.
+
+**A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
+linked worktree's `.git` is a pointer file whose index lock resolves to
+`<primary-checkout>/.git/worktrees/<name>/index.lock`, outside the directory `--sandbox
+workspace-write` makes writable, so `git add` exits 128 by construction. The orchestrator commits
+the returned work itself, after re-measuring it under the claim-set rule above.
 
 ## Step 1 — detect the runtime
 

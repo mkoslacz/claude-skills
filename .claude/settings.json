@@ -71,7 +71,8 @@
       "Bash(python3 tools/concurrent_test_run.py*)",
       "Bash(python3 tools/lifecycle_gate_dispatch.py*)",
       "Bash(python3 tools/git_spawn_census.py*)",
-      "Bash(codex exec --cd . --sandbox read-only*)"
+      "Bash(codex exec --cd . --sandbox read-only*)",
+      "Bash(codex exec --cd . --sandbox workspace-write*)"
     ]
   }
 }

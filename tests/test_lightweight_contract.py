@@ -853,7 +853,12 @@ DELEGATED_WORKING_DIRECTORY_FLAGS = {"-C", "--cd"}
 # sandbox on the invocation is measured to override that config, so the grant pins one
 # exact value and a launch omitting it falls outside the granted prefix.
 DELEGATED_SANDBOX_FLAG = "--sandbox"
-DELEGATED_PINNED_SANDBOX = "read-only"
+# IMPL-1 (…-2155). The pin is now indexed by task class rather than scalar: a question
+# or a probe runs read-only, an artifact-producing round runs workspace-write, and one
+# grant exists per admitted value. The widest value is in neither, so a grant carrying
+# it is refused by this set rather than merely absent from `.claude/settings.json`.
+DELEGATED_PINNED_SANDBOXES = ("read-only", "workspace-write")
+DELEGATED_REFUSED_SANDBOX = "danger-full-access"
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
 NOT_INCLUDED_LEADING_COMMAND = re.compile(r"^- `([^`]+)`")
 # CR-26 additionally names a shape no `## NOT included` bullet can express as a
@@ -934,6 +939,34 @@ def delegated_launch_permission_entries(entries: list[str]) -> set[str]:
         if tokens and Path(tokens[0]).name == DELEGATED_LAUNCH_BINARY:
             found.add(entry)
     return found
+
+
+def delegated_grant_defects(entries: list[str]) -> list[str]:
+    """Every way one allowlist's delegated-launch grants fail the pinning rule.
+
+    Taking the entry list rather than reading `.claude/settings.json` is what lets a
+    test plant a grant pinning the refused widest sandbox and watch this redden, which
+    is the difference between a value being *refused* and merely being absent from the
+    checked-in file.
+    """
+    defects: list[str] = []
+    for entry in sorted(delegated_launch_permission_entries(entries)):
+        tokens = _entry_command_tokens(entry)
+        if tokens is None or DELEGATED_SANDBOX_FLAG not in tokens:
+            defects.append(f"{entry}: the grant pins no sandbox")
+            continue
+        index = tokens.index(DELEGATED_SANDBOX_FLAG)
+        pinned = tokens[index + 1 : index + 2]
+        if not pinned:
+            defects.append(f"{entry}: the sandbox flag names no value")
+        elif pinned[0] not in DELEGATED_PINNED_SANDBOXES:
+            defects.append(
+                f"{entry}: the sandbox flag names {pinned[0]!r}, which is not one of "
+                f"the admitted per-task-class values {DELEGATED_PINNED_SANDBOXES}"
+            )
+        if "/Users/" in entry:
+            defects.append(f"{entry}: one operator's absolute home path is granted")
+    return defects
 
 
 def grant_admits(entry: str, command: str) -> bool:
@@ -4026,73 +4059,93 @@ class AllowlistContractTests(unittest.TestCase):
     def test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path(
         self,
     ) -> None:
-        """IMPL-19 / IV-07: the grant pins one exact sandbox value and stays
-        repository-relative.  The absolute home directory it used to carry was one
-        operator's path shipped inside a distributed toolkit, and a grant naming no
-        sandbox inherits whatever `~/.codex/config.toml` sets — measured here as
-        `danger-full-access`.
+        """IMPL-19 / IV-07, widened by IMPL-1 (…-2155): every grant pins a sandbox
+        value the task-class rule admits, and stays repository-relative.  The absolute
+        home directory it used to carry was one operator's path shipped inside a
+        distributed toolkit, and a grant naming no sandbox inherits whatever
+        `~/.codex/config.toml` sets — measured here as `danger-full-access`.
         """
-        granted = delegated_launch_permission_entries(live_allowlist_entries())
-        self.assertTrue(granted, "no delegated-launch grant to check")
-        for entry in sorted(granted):
-            with self.subTest(entry=entry):
-                tokens = _entry_command_tokens(entry)
-                assert tokens is not None
-                self.assertIn(
-                    DELEGATED_SANDBOX_FLAG,
-                    tokens,
-                    f"{entry}: the grant pins no sandbox, so it matches a launch that "
-                    "inherits the operator config's own posture",
-                )
-                index = tokens.index(DELEGATED_SANDBOX_FLAG)
-                self.assertEqual(
-                    tokens[index + 1 : index + 2],
-                    [DELEGATED_PINNED_SANDBOX],
-                    f"{entry}: the sandbox flag names no value, or not the pinned one",
-                )
-                self.assertNotIn(
-                    "/Users/",
-                    entry,
-                    f"{entry}: one operator's absolute home path is checked into a "
-                    "distributed toolkit",
-                )
+        live = live_allowlist_entries()
+        self.assertTrue(
+            delegated_launch_permission_entries(live),
+            "no delegated-launch grant to check",
+        )
+        self.assertEqual(delegated_grant_defects(live), [])
+
+        # Widening the admitted set does not admit the widest value: a grant pinning it,
+        # planted in a copy of the allowlist, is refused by name rather than passing
+        # because no such grant happens to be checked in.
+        planted = f"Bash(codex exec --cd . --sandbox {DELEGATED_REFUSED_SANDBOX}*)"
+        defects = delegated_grant_defects(live + [planted])
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn(planted, defects[0])
+        self.assertIn(DELEGATED_REFUSED_SANDBOX, defects[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(
         self,
     ) -> None:
-        """The grant is checked by constructing both launch strings and asking whether
-        the entry admits them, rather than by reading the entry.  Refusing
+        """The grants are checked by constructing launch strings and asking whether an
+        entry admits them, rather than by reading the entry.  Refusing
         `--dangerously-bypass-approvals-and-sandbox` by name was measured to buy nothing
         on this host: the flag is not what grants full access, the config is.
+
+        IMPL-1 (…-2155): there is one grant per admitted task class, so the count is
+        pinned against `DELEGATED_PINNED_SANDBOXES` rather than against the literal 1 —
+        a third grant, or a missing one, still reddens, and each grant is exercised
+        against all three launch strings on its own.
         """
         granted = sorted(delegated_launch_permission_entries(live_allowlist_entries()))
-        self.assertEqual(len(granted), 1, f"expected exactly one grant: {granted}")
-        entry = granted[0]
-        tokens = _entry_command_tokens(entry)
-        assert tokens is not None
-        index = tokens.index(DELEGATED_SANDBOX_FLAG)
+        pinned_by_value = {}
+        for entry in granted:
+            tokens = _entry_command_tokens(entry)
+            assert tokens is not None
+            index = tokens.index(DELEGATED_SANDBOX_FLAG)
+            pinned_by_value.setdefault(tokens[index + 1], []).append(entry)
+        self.assertEqual(
+            sorted(pinned_by_value),
+            sorted(DELEGATED_PINNED_SANDBOXES),
+            f"expected exactly one grant per admitted sandbox value: {granted}",
+        )
+        self.assertEqual(
+            [value for value, entries in pinned_by_value.items() if len(entries) != 1],
+            [],
+            f"one grant per admitted value, never two: {granted}",
+        )
+
         prompt = ' "implement IMPL-1"'
+        for value, entries in sorted(pinned_by_value.items()):
+            entry = entries[0]
+            with self.subTest(sandbox=value):
+                tokens = _entry_command_tokens(entry)
+                assert tokens is not None
+                index = tokens.index(DELEGATED_SANDBOX_FLAG)
 
-        with_sandbox = " ".join(tokens) + prompt
-        without_sandbox = " ".join(tokens[:index] + tokens[index + 2 :]) + prompt
-        wider = (
-            " ".join(tokens[: index + 1] + ["danger-full-access"] + tokens[index + 2 :])
-            + prompt
-        )
+                with_sandbox = " ".join(tokens) + prompt
+                without_sandbox = (
+                    " ".join(tokens[:index] + tokens[index + 2 :]) + prompt
+                )
+                wider = (
+                    " ".join(
+                        tokens[: index + 1]
+                        + [DELEGATED_REFUSED_SANDBOX]
+                        + tokens[index + 2 :]
+                    )
+                    + prompt
+                )
 
-        self.assertTrue(
-            grant_admits(entry, with_sandbox),
-            f"{entry} does not admit its own pinned launch: {with_sandbox}",
-        )
-        self.assertFalse(
-            grant_admits(entry, without_sandbox),
-            f"{entry} admits a launch naming no sandbox: {without_sandbox}",
-        )
-        self.assertFalse(
-            grant_admits(entry, wider),
-            f"{entry} admits a wider sandbox than the pinned one: {wider}",
-        )
+                self.assertTrue(
+                    grant_admits(entry, with_sandbox),
+                    f"{entry} does not admit its own pinned launch: {with_sandbox}",
+                )
+                self.assertFalse(
+                    any(grant_admits(other, without_sandbox) for other in granted),
+                    f"a grant admits a launch naming no sandbox: {without_sandbox}",
+                )
+                self.assertFalse(
+                    any(grant_admits(other, wider) for other in granted),
+                    f"a grant admits the refused widest sandbox: {wider}",
+                )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_local_clone_permission_probe_distinguishes_active_config_from_history(
@@ -4678,6 +4731,63 @@ GATE_BREADTH_PERMISSION = re.compile(
 )
 
 
+# OP-02 (…-2115): measured at `c619a3d`, `finding_guard.py check`,
+# `skill_payload_budget.py`, `ruff format --check`, `ruff check` and `mypy` each exited 0
+# while `python3 tools/concurrent_test_run.py` read five failing modules against an
+# expected two. `start-impl` already separated a worker's green run from the integrated
+# one, but that contrast is between two *trees*; it never said the whole-tree run outranks
+# the quick gate *set*, and neither file named a single quick gate. Both halves are read
+# here, in both copies, because a sentence praising the whole-tree run while naming
+# nothing it outranks is the verdict-of-record rule under a new name.
+WHOLE_TREE_DECIDES = re.compile(r"whole-tree[^.]{0,80}\bdecides\b", re.IGNORECASE)
+WHOLE_TREE_FAST_SIGNAL = re.compile(
+    r"quick gate is a fast signal, never a verdict", re.IGNORECASE
+)
+# The five the repository's own `## Quality gates` block actually runs, never an invented
+# list: `test_the_named_quick_gates_are_the_repository_s_own` reads each one back out of
+# that block.
+WHOLE_TREE_QUICK_GATES = (
+    "finding_guard.py check",
+    "skill_payload_budget.py",
+    "ruff format --check",
+    "ruff check",
+    "mypy",
+)
+# The rule is one passage. Looking for the gate names anywhere in a 24 kB file would let a
+# bare "the whole-tree run decides" pass on names written pages away, so the window is
+# bounded to the passage the ranking clause opens.
+WHOLE_TREE_PASSAGE_CHARS = 400
+
+
+def whole_tree_verdict_defects(texts: dict[str, str]) -> list[str]:
+    """Defects in the deciding-gate rule as carried by one file set.
+
+    Soft wraps are collapsed first, exactly as `gate_repetition_defects` does: both copies
+    wrap, and a Markdown soft wrap is one line to a reader.
+    """
+    defects: list[str] = []
+    for name, raw in sorted(texts.items()):
+        text = " ".join(raw.split())
+        match = WHOLE_TREE_DECIDES.search(text)
+        if match is None:
+            defects.append(
+                f"{name} never names the whole-tree run as the gate that decides"
+            )
+            continue
+        passage = text[match.start() : match.end() + WHOLE_TREE_PASSAGE_CHARS]
+        if not WHOLE_TREE_FAST_SIGNAL.search(passage):
+            defects.append(
+                f"{name} does not call a green quick gate a fast signal rather than a "
+                "verdict"
+            )
+        missing = [gate for gate in WHOLE_TREE_QUICK_GATES if gate not in passage]
+        if missing:
+            defects.append(
+                f"{name} names no quick gate beside the deciding one: {missing}"
+            )
+    return defects
+
+
 def gate_repetition_defects(texts: dict[str, str]) -> list[str]:
     """Defects in the gate-repetition bound as carried by one file set.
 
@@ -4778,6 +4888,88 @@ class GateRepetitionBoundTests(unittest.TestCase):
                     "result",
                     gate_repetition_defects(texts),
                 )
+
+
+class WholeTreeVerdictTests(unittest.TestCase):
+    """OP-02: the deciding gate and the fast signal travel as one, in both copies."""
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            name: " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            for name in GATE_BOUND_FILES
+        }
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_both_copies_carry_the_deciding_gate_rule(self) -> None:
+        self.assertEqual(whole_tree_verdict_defects(self.shipped()), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_finding_s_own_reader_now_returns_both_files(self) -> None:
+        """`OP-02`'s own `Read how` counted zero files at emission; both copies are
+        inside the paths it globs, so it must now return both."""
+        naming = [
+            name
+            for name in GATE_BOUND_FILES
+            if WHOLE_TREE_DECIDES.search((ROOT / name).read_text(encoding="utf-8"))
+        ]
+        self.assertEqual(sorted(naming), sorted(GATE_BOUND_FILES), naming)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_deleting_the_rule_from_either_copy_reddens_only_this_reader(self) -> None:
+        """The bound and the ranking are separate rules, so removing one must leave the
+        other's reader green — otherwise one is silently carrying the other."""
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = WHOLE_TREE_DECIDES.sub("the run is optional", texts[name])
+                self.assertEqual(
+                    whole_tree_verdict_defects(texts),
+                    [f"{name} never names the whole-tree run as the gate that decides"],
+                )
+                self.assertEqual(gate_repetition_defects(texts), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_rule_naming_no_quick_gate_does_not_satisfy_the_reader(self) -> None:
+        """The finding is about the contrast, not about praising one command: strip the
+        named gates and the ranking clause alone must not carry it."""
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                stripped = texts[name]
+                for gate in WHOLE_TREE_QUICK_GATES:
+                    stripped = stripped.replace(gate, "a gate")
+                texts[name] = stripped
+                defects = whole_tree_verdict_defects(texts)
+                self.assertTrue(
+                    any(
+                        defect.startswith(f"{name} names no quick gate")
+                        for defect in defects
+                    ),
+                    defects,
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_fast_signal_half_reddens(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = WHOLE_TREE_FAST_SIGNAL.sub(
+                    "quick gate is also worth running", texts[name]
+                )
+                self.assertIn(
+                    f"{name} does not call a green quick gate a fast signal rather than "
+                    "a verdict",
+                    whole_tree_verdict_defects(texts),
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_named_quick_gates_are_the_repository_s_own(self) -> None:
+        """The five must be the ones `## Quality gates` runs, read back out of that
+        block, so the rule cannot name a plausible invented set."""
+        block = read_gate_blocks(ROOT)["CLAUDE.md"]
+        for gate in WHOLE_TREE_QUICK_GATES:
+            with self.subTest(gate=gate):
+                self.assertIn(gate, block)
 
 
 if __name__ == "__main__":

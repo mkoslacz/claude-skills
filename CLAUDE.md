@@ -299,10 +299,16 @@ Local vault availability never implies MCP/network health.
 - **A delegated runtime's returned values are a claim set, not evidence**, and only the
   orchestrator's own independent re-measurement is an admissible reading — exit status `0` and
   well-formed output are not admission. `## Delegated execution` in
-  `references/runtime-execution.md` owns that rule, its four clauses, and the launch that pins its
-  sandbox explicitly as `--sandbox read-only`. Reader: `delegated_execution_defects` in
+  `references/runtime-execution.md` owns that rule, its four clauses, and the launch whose pinned
+  sandbox its **task class** decides: `--sandbox read-only` for a question or a probe,
+  `--sandbox workspace-write` for artifact-producing execution, the widest value for neither. The
+  same section owns the rule that a delegated runtime **never commits** — a linked worktree's index
+  lock resolves under the primary checkout, outside what `workspace-write` makes writable, so `git
+  add` exits 128 by construction and the orchestrating session commits on its behalf. Reader:
+  `delegated_execution_defects` in
   `tests/test_runtime_execution_contract.py`, which reads the rule and each clause separately so
-  hollowing out any one of them reddens by name; the settings-side grant is read apart from it by
+  hollowing out any one of them reddens by name; the settings-side grants — one per admitted value —
+  are read apart from it by
   `test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path` in
   `tests/test_lightweight_contract.py`.
 - Gate execution is bounded to **once per artifact**, and the orchestrator's integrated run is the
@@ -438,8 +444,10 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   an equality was deleted first. Both have since grown back and been re-floored: commit `3d8e8bf`
   raised four family ceilings on an operator decision
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
-  `94310f2` last re-recorded the maxima from a live re-derivation, so `review` is 146,602 B against
-  a 214,000 B ceiling and `delivery` is 173,555 B against a 255,000 B ceiling. Every figure in that
+  the delegated-execution round (`IMPL-1`/`IMPL-2` of
+  `docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md`) last
+  re-recorded the maxima from a live re-derivation, so `review` is 147,299 B against
+  a 214,000 B ceiling and `delivery` is 175,693 B against a 255,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a

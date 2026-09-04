@@ -184,6 +184,12 @@ repeating an unchanged verdict and on nothing else: the breadth of a single pass
 and a worker may run a module outside its named file set in that one pass whenever its own change
 could reach that module.
 
+**The whole-tree run is the gate that decides a wave; a green quick gate is a fast signal, never a
+verdict.** Measured at `c619a3d`: `finding_guard.py check`, `skill_payload_budget.py`, `ruff format
+--check`, `ruff check` and `mypy` each exited 0 while three modules were red, and only the
+whole-tree run found them. Those five read no test outcome at all, so a green sweep of them says
+nothing about the suite; a recorded fast lane is a fast signal of exactly the same kind.
+
 ## HOW TO IMPLEMENT A CARD
 
 These rules apply to every card, whether the orchestrator or a launched worker executes it.

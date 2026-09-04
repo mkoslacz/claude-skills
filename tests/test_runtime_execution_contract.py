@@ -466,8 +466,33 @@ DELEGATED_CLAIM_SET_CLAUSES = (
 )
 # IMPL-19 / IV-07. The bypass flag was never the only exposure: `approval: never` and
 # `sandbox: danger-full-access` live in the operator's own config, so the launch must pin
-# its own sandbox. One exact value, never a list.
-DELEGATED_SANDBOX_PIN = "pins its sandbox explicitly as `--sandbox read-only`"
+# its own sandbox. IMPL-1 (…-2155): one exact value per task class, never a free choice
+# and never the widest one — a delegated round that produces artifacts cannot run under
+# a read-only sandbox at all, which is why the pin is now class-indexed rather than
+# scalar.
+DELEGATED_SANDBOX_PIN = (
+    "pins its sandbox explicitly, and **the task class decides which value is "
+    "admissible**"
+)
+# Each admitted value is read together with the class that may use it, so naming the
+# writing value on its own — or dropping the class it belongs to — reddens by name.
+DELEGATED_SANDBOX_TASK_CLASSES = (
+    (
+        "read-only task class",
+        "a launch that only asks a question or runs a probe pins `--sandbox read-only`",
+    ),
+    (
+        "artifact-producing task class",
+        "a launch that produces artifacts pins `--sandbox workspace-write`",
+    ),
+)
+# IMPL-1 (…-2155). A linked worktree's index lock lives in the primary checkout, outside
+# what `--sandbox workspace-write` makes writable, so the executor cannot commit even
+# when it can write. The orchestrator commits on its behalf.
+DELEGATED_NEVER_COMMITS = (
+    "A delegated runtime never commits, and the orchestrating session commits on its "
+    "behalf"
+)
 DELEGATED_SANDBOX_CORRECTIONS = (
     (
         "not-a-CLI-default correction",
@@ -499,6 +524,11 @@ def delegated_execution_defects(text: str) -> list[str]:
             defects.append(f"the delegated-execution contract omits the {label}")
     if " ".join(DELEGATED_SANDBOX_PIN.split()) not in body:
         defects.append("the delegated launch contract pins no exact sandbox value")
+    for label, clause in DELEGATED_SANDBOX_TASK_CLASSES:
+        if " ".join(clause.split()) not in body:
+            defects.append(f"the delegated launch contract omits the {label}")
+    if " ".join(DELEGATED_NEVER_COMMITS.split()) not in body:
+        defects.append("the delegated-execution contract omits the never-commits rule")
     return defects
 
 
@@ -6324,8 +6354,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # IMPL-19 / IV-07. Refusing `--dangerously-bypass-approvals-and-sandbox` by name
         # buys nothing when the operator's own `~/.codex/config.toml` already sets
         # `sandbox: danger-full-access`; a launch that names no sandbox inherits it. The
-        # contract pins one value, and records the two corrections so a later reader does
-        # not restore the CLI-defaults claim.
+        # contract pins one value per task class, and records the two corrections so a
+        # later reader does not restore the CLI-defaults claim.
         reference = self.runtime_reference()
         self.assertEqual(delegated_execution_defects(reference), [])
         self.assertNotEqual(
@@ -6344,11 +6374,49 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     ),
                     [],
                 )
-        # One value, not a list: no other sandbox mode is named as admissible anywhere
-        # in the contract.
-        for wider in ("danger-full-access", "workspace-write"):
-            with self.subTest(mode=wider):
-                self.assertNotIn(f"--sandbox {wider}", reference)
+        # IMPL-1 (…-2155). The writing value is admissible, and only together with the
+        # class that may use it: each class clause is asserted positively and mutated
+        # separately, because a contract naming `--sandbox workspace-write` with no
+        # class attached is exactly the free choice this rule refuses.
+        for label, clause in DELEGATED_SANDBOX_TASK_CLASSES:
+            with self.subTest(task_class=label):
+                self.assertIn(
+                    " ".join(clause.split()),
+                    " ".join(
+                        section_body(reference, DELEGATED_EXECUTION_HEADING).split()
+                    ),
+                )
+                self.assertNotEqual(
+                    delegated_execution_defects(
+                        replace_one_normalized_phrase(
+                            reference, clause, "a launch pins whatever it likes"
+                        )
+                    ),
+                    [],
+                )
+        # The widest value stays inadmissible, and no launch spelling of it appears.
+        self.assertNotIn("--sandbox danger-full-access", reference)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_delegated_runtime_never_commits_and_the_orchestrator_does(
+        self,
+    ) -> None:
+        # IMPL-1 (…-2155). Measured on 2026-09-04: a linked worktree's `.git` is a
+        # pointer file whose index lock resolves under the primary checkout, outside the
+        # directory `--sandbox workspace-write` makes writable, so `git add` exits 128 by
+        # construction. Widening the sandbox without carrying this rule would leave a
+        # delegated round failing at its commit step with nothing in the contract to
+        # explain it, so deleting the rule reddens here by name.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(
+                    reference, DELEGATED_NEVER_COMMITS, "A delegated runtime commits"
+                )
+            ),
+            ["the delegated-execution contract omits the never-commits rule"],
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
@@ -6748,11 +6816,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at byte offset 32543,
-        line 461, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at byte offset 33240,
+        line 470, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        614 (moved from 604 by IMPL-2 of merged-review-v7, whose new Step 2 bullet
-        added ten lines above it). Both line numbers are re-derived below from the shipped text itself
+        623 (moved from 614 by IMPL-1 of the …-2155 guide, whose task-class
+        sandbox rule and never-commits rule added nine lines above it). Both line numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
         occurrence twice — see the docstring of `isolated_blocks`.
@@ -6787,7 +6855,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (32543, 461, [614]),
+            (33240, 470, [623]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
