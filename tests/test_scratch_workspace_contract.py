@@ -961,7 +961,26 @@ with ScratchWorkspace(
         "worktree removal this measures is a Darwin filesystem behaviour",
     )
     def test_real_git_teardown_removes_a_checkout_holding_host_metadata(self) -> None:
-        """Real Git, no patch: the recorded 255 `Directory not empty` teardown path."""
+        """Real Git, no patch: the recorded 255 `Directory not empty` teardown path.
+
+        Host-conditional form of this card's falsifiability bullet.  Reverting the
+        `clean -ffdx` in `_remove_registered_path` reddens this test only on a host
+        whose real `git worktree remove --force` refuses while untracked host
+        metadata remains inside the checkout — the host that produced the recorded
+        255.  Anywhere else it is a green control, and that is a property of Git
+        rather than a gap in these assertions: the removal has to delete a strict
+        superset of what the clean deletes, so every obstruction that stops the
+        clean stops the removal too, and every obstruction that stops only the
+        removal sits on content the clean cannot help with.  Measured on Apple Git
+        2.50.1 over eleven untracked shapes — plain metadata, nested repository,
+        nested gitfile, unreadable empty directory, owner-unwritable directory with
+        a file, `uchg` file, `uchg` directory, `uappnd` directory, socket, FIFO,
+        registered nested worktree — there is none where the clean succeeds and the
+        removal fails, so no assertion added here can make that mutation observable
+        on this host.  The half of the same teardown that *is* observable on every
+        host is `_restore_owner_directory_access`, which the owner-unwritable
+        directory planted below reddens.
+        """
         identity = resolve_repository(self.repository)
         root = managed_root_for(identity, self.platform_temp)
         family = root.parent
