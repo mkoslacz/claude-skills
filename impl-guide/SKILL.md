@@ -541,11 +541,7 @@ another agent.
 
 ## GUIDELINES
 
-- **Direction > code.** Point to files and patterns, not code.
-- **Small fix = short card.**
-- **Workstreams must be TRULY independent.** Same file = same workstream.
 - **Estimate complexity, not time.** S/M/L/XL.
-- **DoD must be verifiable.** Not "cleaner code" — "consistent error format across endpoints."
 
 ## NEXT STEP
 
