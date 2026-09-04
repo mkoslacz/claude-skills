@@ -704,7 +704,8 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
         status, out, err = self.run_cli(
             "report", "--guide", str(guide), "--records", str(self.records)
         )
-        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertEqual(status, TIER.EXIT_MISMATCH)
+        self.assertIn(TIER.HALF_PAIR, out)
         self.assertIn("states no effort", out + err)
         self.assertNotIn("states no model", out + err)
 
@@ -719,6 +720,64 @@ class UnassignedAndRefusalTests(TierHonouringFixture):
         )
         self.assertEqual(status, TIER.EXIT_REFUSED)
         self.assertIn("states no model", out + err)
+
+    def test_half_pair_fails_check_without_borrowing_declared_effort(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", model="opus", effort=None, description="IMPL-1")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "opus", "xhigh")]
+        )
+        status, out, err = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        row = json.loads(out)["rows"][0]
+        self.assertEqual(status, 1, err)
+        self.assertEqual(row["verdict"], "half-pair")
+        self.assertEqual(row["resolved_model"], "opus")
+        self.assertEqual(row["declared_effort"], "xhigh")
+        self.assertIsNone(row["resolved_effort"])
+        self.assertEqual(json.loads(out)["counts"]["half-pair"], 1)
+
+    def test_neither_coordinate_is_a_refusal_distinct_from_half_pair(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", model=None, effort=None, description="IMPL-1")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        row = json.loads(out)["rows"][0]
+        self.assertEqual(status, 2, err)
+        self.assertEqual(row["verdict"], TIER.REFUSED)
+        self.assertIsNone(row["resolved_model"])
+        self.assertIsNone(row["resolved_effort"])
+
+    def test_codex_complete_pair_still_agrees(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        record = self.records / "one.jsonl"
+        record.write_text(
+            json.dumps(
+                {
+                    "type": "turn_context",
+                    "timestamp": "2026-09-04T10:00:00Z",
+                    "payload": {"model": "model-a", "effort": "effort-1"},
+                }
+            )
+            + "\n"
+        )
+        entry = self.declared("Agent 1", "one", "high", "model-a", "effort-1")
+        entry["runtime"] = "codex"
+        self.write_declaration([entry])
+        status, out, err = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        row = json.loads(out)["rows"][0]
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            (row["resolved_model"], row["resolved_effort"], row["verdict"]),
+            ("model-a", "effort-1", TIER.AGREE),
+        )
 
     def test_a_record_whose_cards_no_agent_owns_is_unmatched_not_compared(self) -> None:
         guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))

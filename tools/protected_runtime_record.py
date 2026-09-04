@@ -20,6 +20,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.worker_terminal_record import (  # noqa: E402
+    WorkerReceiptError,
+    validate_writer_provenance,
+)
+
 
 SCHEMA = "direct-protected-admission-v1"
 PRE_ADMISSION_SCHEMA = "pre-admission-blocked-v1"
@@ -178,6 +186,7 @@ def validate_record(
     admitted_head: str | None = None,
     full_envelope: Mapping[str, str] | None = None,
     require_envelope: bool = False,
+    root: Path | None = None,
 ) -> list[str]:
     """Return semantic defects in one direct protected-admission object.
 
@@ -281,11 +290,12 @@ def validate_record(
     if not raw_rows:
         errors.append("direct protected-admission record has no writer rows")
     row_owners: list[str] = []
+    provenance: list[Mapping[str, Any]] = []
     for row in raw_rows:
         if not isinstance(row, Mapping):
             errors.append("admitted writer row is not an object")
             continue
-        if set(row) != WRITER_FIELDS:
+        if set(row) not in (WRITER_FIELDS, WRITER_FIELDS | {"terminal_receipt"}):
             errors.append("admitted writer row fields are not exact")
         owner = row.get("owner")
         if not _text(owner):
@@ -297,6 +307,22 @@ def validate_record(
         final_head = row.get("final_head")
         if not isinstance(final_head, str) or HEAD_RE.fullmatch(final_head) is None:
             errors.append("writer final HEAD is not a full lowercase HEAD")
+        elif "terminal_receipt" in row:
+            terminal = row["terminal_receipt"]
+            if not isinstance(terminal, Mapping) or any(
+                terminal.get(field) != row.get(field)
+                for field in (
+                    "owner",
+                    "final_head",
+                    "terminal_state",
+                    "workspace_closeout",
+                )
+            ):
+                errors.append(
+                    f"writer {owner!r} final HEAD or identity differs from its terminal receipt"
+                )
+            else:
+                provenance.append(terminal)
         elif expected_base is not None and final_head != expected_base:
             errors.append("writer final HEAD differs from expected/admitted HEAD")
         joined = _instant(row.get("joined_at"))
@@ -310,6 +336,18 @@ def validate_record(
         errors.append("writer rows are not sorted uniquely by owner")
     if owners is not None and tuple(row_owners) != owners:
         errors.append("writer rows do not equal admitted writer owners")
+    if provenance:
+        if len(provenance) != len(raw_rows):
+            errors.append(
+                "writer provenance requires a terminal receipt for every admitted writer"
+            )
+        elif expected_base is not None:
+            try:
+                validate_writer_provenance(
+                    root or Path.cwd(), provenance, expected_base
+                )
+            except (WorkerReceiptError, UnicodeDecodeError) as error:
+                errors.append(str(error))
     if owners is not None and isinstance(receipt, Mapping):
         protected = {
             value
@@ -1224,6 +1262,8 @@ def produce_record(
                 "workspace_closeout": state_row.get("workspace_closeout"),
             }
         )
+        if "terminal_receipt" in state_row:
+            rows[-1]["terminal_receipt"] = state_row["terminal_receipt"]
     owners = sorted(row["owner"] for row in rows)
     record: dict[str, Any] = {
         "admission_started_at": admitted_state["admission_started_at"],
@@ -1244,6 +1284,9 @@ def produce_record(
     }
     errors = validate_record(
         record,
+        root=Path(admitted_state["canonical_cwd"])
+        if "canonical_cwd" in admitted_state
+        else None,
         admitted_head=admitted_state["expected_base"],
         full_envelope={
             "resolved_model": admitted_state["verifier_resolved_model"],

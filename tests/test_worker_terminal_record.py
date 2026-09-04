@@ -14,10 +14,172 @@ from tools.worker_terminal_record import (
     canonical_json,
     collect_receipts,
     parse_changed_paths,
+    validate_writer_provenance,
 )
 
 
 HEAD = "a" * 40
+
+
+class WriterHistory:
+    """Real isolated commit, distinct cherry-pick, then an evidence writer."""
+
+    def __init__(self, directory: Path) -> None:
+        self.root = directory / "repo"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Worker")
+        self.paths = [f"owned-{number}.txt" for number in range(10)]
+        for path in self.paths:
+            (self.root / path).write_text("before\n")
+        self.base = self.commit("base")
+        worker = directory / "worker"
+        self.git("worktree", "add", "--detach", str(worker), self.base)
+        for path in self.paths:
+            (worker / path).write_text("worker output\n")
+        self.git("add", ".", root=worker)
+        self.git("commit", "-qm", "worker", root=worker)
+        self.worker_head = self.git("rev-parse", "HEAD", root=worker)
+        self.git("-c", "user.name=Integrator", "cherry-pick", self.worker_head)
+        self.integrated_head = self.git("rev-parse", "HEAD")
+        (self.root / "report.md").write_text("delivery evidence\n")
+        self.report_head = self.commit("report")
+
+    def git(self, *args: str, root: Path | None = None) -> str:
+        return subprocess.run(
+            ["git", "-C", str(root or self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, message: str) -> str:
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def receipt(self, *, report: bool = False) -> dict[str, object]:
+        owner = "writer-report" if report else "writer-a"
+        paths = ["report.md"] if report else self.paths
+        base = self.integrated_head if report else self.base
+        head = self.report_head if report else self.worker_head
+        return collect_receipts(
+            {"workers": [{"owner": owner, "cards": [], "owned_paths": paths}]},
+            base,
+            "isolated",
+            [
+                {
+                    "owner": owner,
+                    "actual_changed_paths": paths,
+                    "final_head": head,
+                    "collector_status": "normal",
+                    "terminal_state": "complete",
+                    "workspace_closeout": "clean",
+                }
+            ],
+            paths,
+            root=self.root,
+        )[0]
+
+
+class CommittedWriterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = WriterHistory(Path(temporary.name))
+
+    def test_isolated_commit_and_report_are_accounted_for_after_cherry_pick(
+        self,
+    ) -> None:
+        history = self.history
+        self.assertEqual(
+            history.git("rev-parse", f"{history.worker_head}^"), history.base
+        )
+        self.assertNotEqual(history.worker_head, history.integrated_head)
+        self.assertEqual(
+            history.git("rev-parse", f"{history.worker_head}^{{tree}}"),
+            history.git("rev-parse", f"{history.integrated_head}^{{tree}}"),
+        )
+        receipts = [history.receipt(), history.receipt(report=True)]
+        self.assertEqual(receipts[0]["schema"], SCHEMA)
+        self.assertEqual(receipts[0]["expected_base"], history.base)
+        validate_writer_provenance(history.root, receipts, history.report_head)
+
+    def test_unreachable_commit_names_the_worker(self) -> None:
+        history = self.history
+        receipt = history.receipt()
+        receipt["expected_base"] = history.report_head
+        with self.assertRaisesRegex(WorkerReceiptError, "writer-a.*unreachable"):
+            validate_writer_provenance(history.root, [receipt])
+
+    def test_wave_cli_admits_the_committed_worker_and_refuses_unreachable_head(
+        self,
+    ) -> None:
+        history = self.history
+        directory = history.root.parent
+        ownership = {
+            "workers": [
+                {"owner": "writer-a", "owned_paths": history.paths, "cards": []}
+            ]
+        }
+        record = history.receipt()
+        (directory / "manifest.json").write_text(json.dumps(ownership))
+        (directory / "inventory").write_bytes(
+            b"\0".join(path.encode() for path in history.paths) + b"\0"
+        )
+        for head, status in ((history.worker_head, 0), (history.base, 1)):
+            record["final_head"] = head
+            (directory / "terminal.json").write_text(json.dumps([record]))
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(
+                        Path(__file__).resolve().parents[1]
+                        / "tools/worker_terminal_record.py"
+                    ),
+                    "--manifest",
+                    str(directory / "manifest.json"),
+                    "--terminal-records",
+                    str(directory / "terminal.json"),
+                    "--changed-inventory",
+                    str(directory / "inventory"),
+                    "--expected-base",
+                    history.base,
+                    "--workspace-mode",
+                    "isolated",
+                    "--root",
+                    str(history.root),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, status, result.stderr)
+            if status == 0:
+                self.assertEqual(json.loads(result.stdout)[0]["schema"], SCHEMA)
+            else:
+                self.assertIn("writer-a", result.stderr)
+                self.assertIn("changed paths differ", result.stderr)
+
+    def test_same_owned_path_with_unproduced_bytes_is_refused(self) -> None:
+        history = self.history
+        receipts = [history.receipt(), history.receipt(report=True)]
+        (history.root / history.paths[0]).write_text("unattributed edit\n")
+        head = history.commit("unattributed")
+        with self.assertRaisesRegex(WorkerReceiptError, "owned-0.txt.*not produced"):
+            validate_writer_provenance(history.root, receipts, head)
+
+    def test_later_report_needs_its_own_writer_and_commit_paths_are_exact(self) -> None:
+        history = self.history
+        receipt = history.receipt()
+        with self.assertRaisesRegex(WorkerReceiptError, "terminal writer union"):
+            validate_writer_provenance(history.root, [receipt], history.report_head)
+        receipt["actual_changed_paths"] = history.paths[:-1]
+        with self.assertRaisesRegex(
+            WorkerReceiptError, "writer-a.*changed paths differ"
+        ):
+            validate_writer_provenance(history.root, [receipt])
 
 
 def manifest() -> dict[str, object]:

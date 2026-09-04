@@ -30,6 +30,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
+from tests.test_worker_terminal_record import WriterHistory
 from tools.protected_runtime_record import (
     ADAPTERS,
     ClaudeNativeRecordAdapter,
@@ -62,6 +63,63 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # fixtures
     # ------------------------------------------------------------------
+
+    def test_round_one_isolated_writer_cherry_pick_and_report_reach_admission(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = WriterHistory(Path(directory))
+            native_records = self.legacy_claude_records()
+            native_records.append(
+                {
+                    "agentId": "writer-report",
+                    "timestamp": self.WRITER_JOIN,
+                    "type": "result",
+                }
+            )
+            native = self.write(Path(directory), "writers", native_records)
+            state = self.state("run-1")
+            state["expected_base"] = history.report_head
+            state["canonical_cwd"] = str(history.root)
+            receipts = [history.receipt(), history.receipt(report=True)]
+            state["writers"] = [
+                {
+                    "owner": receipt["owner"],
+                    "final_head": receipt["final_head"],
+                    "workspace_closeout": "clean",
+                    "terminal_receipt": receipt,
+                }
+                for receipt in receipts
+            ]
+            result = json.loads(produce_record("claude", native, state))
+            self.assertEqual(
+                result["admitted_writer_rows"][0]["final_head"], history.worker_head
+            )
+            self.assertEqual(
+                validate_record(
+                    result, admitted_head=history.report_head, root=history.root
+                ),
+                [],
+            )
+            self.assertNotEqual(history.worker_head, history.integrated_head)
+            self.assertEqual(
+                history.git("rev-parse", f"{history.worker_head}^"), history.base
+            )
+
+    def test_writer_cannot_name_a_commit_other_than_its_terminal_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = WriterHistory(Path(directory))
+            native = self.native_file("claude", Path(directory))
+            state = self.state("run-1")
+            state["expected_base"] = history.report_head
+            state["canonical_cwd"] = str(history.root)
+            state["writers"][0].update(
+                final_head=history.report_head, terminal_receipt=history.receipt()
+            )
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "writer-a.*differs from its terminal receipt"
+            ):
+                produce_record("claude", native, state)
 
     def claude_native_records(
         self,

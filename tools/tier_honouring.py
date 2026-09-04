@@ -29,9 +29,12 @@ table:
    directly.  This needs no declaration and no table at all -- it is the exact
    shape of the measured failure.
 
-Absent evidence never reads as agreement.  A missing declaration, a record that
-carries a model and no effort, a record whose cards match no agent in the plan,
-and an unreadable plan are each a refusal that names what is missing.
+Absent evidence never reads as agreement. Workflow runtime records can expose
+only half the pair: a model and no effort. This is the named ``half-pair``
+outcome and fails the gate (exit 1), even when the model agrees; the tier is a
+pair and R1's mandatory comparison cannot establish it from one coordinate.
+No effort is inferred or substituted. Neither coordinate, unreadable input,
+or a missing declaration remains a refusal (exit 2).
 
 The reading is stateless: it writes no cache, no registry and no receipt, and it
 changes no lifecycle state.
@@ -122,6 +125,7 @@ MISMATCH = "mismatch"
 UNASSIGNED = "unassigned"
 UNMATCHED = "unmatched"
 REFUSED = "refused"
+HALF_PAIR = "half-pair"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
@@ -220,7 +224,9 @@ class Comparison:
 
     @property
     def counts(self) -> dict[str, int]:
-        tally = dict.fromkeys((AGREE, MISMATCH, UNASSIGNED, UNMATCHED, REFUSED), 0)
+        tally = dict.fromkeys(
+            (AGREE, MISMATCH, UNASSIGNED, UNMATCHED, REFUSED, HALF_PAIR), 0
+        )
         for row in self.rows:
             tally[row.verdict] = tally.get(row.verdict, 0) + 1
         tally["agents"] = len(self.rows)
@@ -228,6 +234,8 @@ class Comparison:
 
     @property
     def exit_code(self) -> int:
+        if any(row.verdict == HALF_PAIR for row in self.rows):
+            return EXIT_MISMATCH
         if self.refusals:
             return EXIT_REFUSED
         if self.findings or any(row.verdict == MISMATCH for row in self.rows):
@@ -749,9 +757,13 @@ def compare(
             continue
 
         if record.missing:
-            row.verdict = REFUSED
+            row.verdict = HALF_PAIR if record.model and not record.effort else REFUSED
             absent = ", ".join(record.missing)
             notes.append(f"launch record states no {absent}")
+            if row.verdict == HALF_PAIR:
+                notes.append(
+                    f"runtime {record.runtime} exposes only half the pair; tier agreement is unproven, gate fails"
+                )
             refusals.append(f"{record.label}: launch record states no {absent}")
             row.notes = tuple(notes)
             rows.append(row)
@@ -884,7 +896,7 @@ def render(comparison: Comparison) -> list[str]:
     counts = comparison.counts
     lines.append(
         "agents={agents} agree={agree} mismatch={mismatch} unassigned={unassigned} "
-        "unmatched={unmatched} refused={refused}".format(**counts)
+        "unmatched={unmatched} refused={refused} half-pair={half-pair}".format(**counts)
     )
     return lines
 

@@ -519,6 +519,127 @@ def _record_paths(
     return _path_list(value, f"changed paths for {owner!r}", errors)
 
 
+def _commit_tree(root: Path, commit: str, owner: str) -> dict[str, bytes]:
+    if not isinstance(commit, str) or FULL_SHA.fullmatch(commit) is None:
+        raise WorkerReceiptError([f"writer {owner!r} provenance commit is malformed"])
+    result = _git_bytes(root, "ls-tree", "-rz", "--full-tree", f"{commit}^{{commit}}")
+    if result.returncode:
+        raise WorkerReceiptError([f"writer {owner!r} provenance commit is unreadable"])
+    return {
+        path.decode("utf-8"): entry
+        for token in result.stdout.split(b"\0")
+        if token
+        for entry, path in [token.split(b"\t", 1)]
+    }
+
+
+def _ancestor(root: Path, base: str, head: str, owner: str) -> None:
+    if _git_bytes(root, "merge-base", "--is-ancestor", base, head).returncode:
+        raise WorkerReceiptError(
+            [f"writer {owner!r} provenance HEAD is unreachable from expected base"]
+        )
+
+
+def _tree_paths(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> set[str]:
+    return {
+        path
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+    }
+
+
+def validate_writer_provenance(
+    root: Path,
+    receipts: Sequence[Mapping[str, object]],
+    admitted_head: str | None = None,
+) -> None:
+    """Bind terminal commits to exact path changes, then account for integration.
+
+    Compare mode/type/object IDs as well as paths: a cherry-pick may change the
+    commit identity, never the bytes attributed to its writer. Report commits
+    need their own terminal writer receipt; documentation is no exception.
+    """
+    produced: dict[str, set[bytes | None]] = {}
+    bases: list[str] = []
+    for receipt in receipts:
+        owner = str(receipt.get("owner"))
+        errors: list[str] = []
+        paths = _path_list(
+            receipt.get("actual_changed_paths"), f"writer {owner!r}", errors
+        )
+        if receipt.get("schema") != SCHEMA:
+            errors.append(f"writer {owner!r} terminal receipt schema is missing")
+        if (
+            receipt.get("terminal_state") not in TERMINAL_STATES
+            or receipt.get("workspace_closeout") != "clean"
+        ):
+            errors.append(f"writer {owner!r} terminal receipt is not closed cleanly")
+        status = receipt.get("collector_status")
+        state = receipt.get("terminal_state")
+        if (
+            status not in COLLECTOR_STATUSES
+            or (status == "normal" and state != "complete")
+            or (status == "bounded-shutdown" and state != "blocked")
+            or (status == "no-op" and (state != "complete" or paths))
+        ):
+            errors.append(
+                f"writer {owner!r} terminal receipt collector status is inconsistent"
+            )
+        _string_list(receipt.get("cards"), f"writer {owner!r} cards", errors)
+        if errors:
+            raise WorkerReceiptError(errors)
+        base = receipt.get("expected_base")
+        head = receipt.get("final_head")
+        before = _commit_tree(root, base, owner)  # type: ignore[arg-type]
+        after = _commit_tree(root, head, owner)  # type: ignore[arg-type]
+        assert isinstance(base, str) and isinstance(head, str)
+        _ancestor(root, base, head, owner)
+        if _tree_paths(before, after) != set(paths):
+            raise WorkerReceiptError(
+                [
+                    f"writer {owner!r} provenance changed paths differ from terminal commit"
+                ]
+            )
+        bases.append(base)
+        for path in paths:
+            produced.setdefault(path, set()).add(after.get(path))
+        if admitted_head is not None:
+            _ancestor(root, base, admitted_head, owner)
+    if admitted_head is None:
+        return
+    if not bases:
+        raise WorkerReceiptError(["writer provenance has no terminal receipts"])
+    base = next(
+        (
+            candidate
+            for candidate in bases
+            if all(
+                _git_bytes(
+                    root, "merge-base", "--is-ancestor", candidate, other
+                ).returncode
+                == 0
+                for other in bases
+            )
+        ),
+        None,
+    )
+    if base is None:
+        raise WorkerReceiptError(
+            ["writer provenance bases have no common admitted origin"]
+        )
+    before = _commit_tree(root, base, "integration")
+    after = _commit_tree(root, admitted_head, "integration")
+    if _tree_paths(before, after) != set(produced):
+        raise WorkerReceiptError(
+            ["admitted tree changed paths differ from terminal writer union"]
+        )
+    for path, entries in produced.items():
+        if after.get(path) not in entries:
+            raise WorkerReceiptError(
+                [f"admitted tree at {path!r} was not produced by any admitted writer"]
+            )
+
+
 def collect_receipts(
     manifest: object,
     expected_base: str,
@@ -528,6 +649,7 @@ def collect_receipts(
     *,
     shared_serial: bool = False,
     authoritative_attribution: bool = False,
+    root: Path | None = None,
 ) -> tuple[dict[str, object], ...]:
     """Validate one complete worker batch and return canonical receipt objects."""
 
@@ -578,8 +700,10 @@ def collect_receipts(
         final_head = record.get("final_head")
         if not isinstance(final_head, str) or not FULL_SHA.fullmatch(final_head):
             errors.append(f"worker {owner!r} final HEAD is malformed")
-        elif final_head != expected_base:
-            errors.append(f"worker {owner!r} final HEAD differs from expected base")
+        elif final_head != expected_base and root is None:
+            errors.append(
+                f"worker {owner!r} final HEAD differs: provenance requires repository root"
+            )
         if record.get("workspace_closeout") != "clean":
             errors.append(f"worker {owner!r} workspace closeout is not clean")
 
@@ -634,6 +758,7 @@ def collect_receipts(
                 "actual_changed_paths": sorted(actual_by_owner[owner]),
                 "cards": sorted(ownership[owner]["cards"]),
                 "collector_status": record["collector_status"],
+                "expected_base": expected_base,
                 "final_head": record["final_head"],
                 "owner": owner,
                 "schema": SCHEMA,
@@ -641,6 +766,8 @@ def collect_receipts(
                 "workspace_closeout": record["workspace_closeout"],
             }
         )
+    if root is not None:
+        validate_writer_provenance(root, receipts)
     return tuple(receipts)
 
 
@@ -713,6 +840,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--expected-base", required=True)
     parser.add_argument(
+        "--root", type=Path, help="target repository for committed writer provenance"
+    )
+    parser.add_argument(
         "--workspace-mode", choices=("isolated", "shared"), required=True
     )
     parser.add_argument("--shared-serial", action="store_true")
@@ -730,6 +860,7 @@ def main(argv: list[str] | None = None) -> int:
             inventory,
             shared_serial=args.shared_serial,
             authoritative_attribution=args.authoritative_attribution,
+            root=args.root,
         )
     except (OSError, json.JSONDecodeError, WorkerReceiptError) as error:
         print(f"worker terminal receipt blocked: {error}", file=sys.stderr)

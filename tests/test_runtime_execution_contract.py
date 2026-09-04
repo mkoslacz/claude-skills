@@ -253,7 +253,7 @@ DIRECT_PROTECTED_REQUIRED_FRAGMENTS = (
     "no missing, extra, duplicate, or shared row",
     "terminal state `complete` or `blocked`",
     "`expected_base` and every `final_head` are full lowercase 40-character commit SHAs",
-    "`final_head` equals the receipt `expected_base` and the verifier's admitted HEAD",
+    "`final_head` is bound to the writer's own terminal receipt, not the integrated commit's SHA.",
     "RFC 3339 `joined_at` strictly before `admission_started_at`",
     "clean `workspace_closeout`.",
     "The existing `Protected admission` line carries exactly one parseable, backticked value for each of",
@@ -504,6 +504,26 @@ DELEGATED_SANDBOX_CORRECTIONS = (
         "zsh:1: operation not permitted: ps",
     ),
 )
+
+
+def writer_provenance_defects(runtime: str, executor: str) -> list[str]:
+    """Read each provenance obligation, including the caller's commit barrier."""
+    clauses = {
+        "barrier": "No commit may land between the last writer's terminal event and admission",
+        "writer binding": "`final_head` is bound to the writer's own terminal receipt",
+        "complete union": "must equal the union of terminal writer paths",
+        "produced bytes": "path's mode, type and object ID",
+        "report writer": "Report and stage-table commits need their own terminal evidence writers",
+    }
+    body = " ".join(section_body(runtime, PROTECTED_ADMISSION_HEADING).split())
+    errors = [
+        f"writer provenance omits {name}"
+        for name, clause in clauses.items()
+        if clause not in body
+    ]
+    if clauses["barrier"] not in " ".join(executor.split()):
+        errors.append("executor omits writer provenance barrier")
+    return errors
 
 
 def delegated_execution_defects(text: str) -> list[str]:
@@ -5241,6 +5261,34 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             body,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_writer_provenance_barrier_and_each_guarantee_are_read(self) -> None:
+        runtime = self.runtime_reference()
+        executor = (ROOT / "start-impl/SKILL.md").read_text()
+        self.assertEqual(writer_provenance_defects(runtime, executor), [])
+        for fragment in (
+            "No commit may land between the last writer",
+            "`final_head` is bound to the writer's own terminal receipt",
+            "must equal the union of terminal writer paths",
+            "path's mode, type and object ID",
+            "Report and stage-table commits need their own",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertTrue(
+                    writer_provenance_defects(
+                        runtime.replace(fragment, "omitted", 1), executor
+                    )
+                )
+        self.assertEqual(
+            writer_provenance_defects(
+                runtime,
+                executor.replace(
+                    "No commit may land between the last writer", "omitted", 1
+                ),
+            ),
+            ["executor omits writer provenance barrier"],
+        )
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_no_intervening_commit_barrier_is_a_caller_checked_precondition(
         self,
@@ -6816,11 +6864,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at byte offset 33240,
-        line 470, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 34847,
+        line 487, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        623 (moved from 614 by IMPL-1 of the …-2155 guide, whose task-class
-        sandbox rule and never-commits rule added nine lines above it). Both line numbers are re-derived below from the shipped text itself
+        640 (re-measured after IMPL-1's writer provenance contract). Both line
+        numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
         occurrence twice — see the docstring of `isolated_blocks`.
@@ -6855,7 +6903,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (33240, 470, [623]),
+            (34847, 487, [640]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",

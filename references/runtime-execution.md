@@ -179,7 +179,7 @@ keys are `admission_started_at`, `admitted_writer_rows`, `direct_launch_receipt`
 `direct-protected-admission-v1`. The receipt's sorted keys are `accepted_effort`, `accepted_model`,
 `admitted_writer_owners`, `execution_owner`, `expected_base`, `issued_at`, `no_history_run_id`, and
 `verdict_owner`; each writer row's sorted keys are `final_head`, `joined_at`, `owner`,
-`terminal_state`, and `workspace_closeout`.
+`terminal_state`, and `workspace_closeout`; provenance rows additionally carry `terminal_receipt`.
 
 `direct_launch_receipt` is the verbatim code-owned receipt of the direct launch, not report prose or
 an implementation report. It supplements, never narrows or replaces, the existing complete
@@ -189,9 +189,24 @@ launched implementation/evidence writers. `admitted_writer_rows` are sorted uniq
 their owner set equals that receipt set exactly: no missing, extra, duplicate, or shared row can
 stand in for another writer, and no writer may be the execution or verdict owner. `expected_base`
 and every `final_head` are full lowercase 40-character commit SHAs; every row has terminal state
-`complete` or `blocked`, `final_head` equals the receipt `expected_base` and the verifier's admitted
-HEAD, an RFC 3339 `joined_at` strictly before `admission_started_at`, and clean
-`workspace_closeout`.
+`complete` or `blocked`, an RFC 3339 `joined_at` strictly before `admission_started_at`, and clean
+`workspace_closeout`. `final_head` is bound to the writer's own terminal receipt, not the
+integrated commit's SHA. The embedded `terminal_receipt` is the wave gate's canonical
+`worker-terminal-receipt-v1`, including its `expected_base`, owner, cards, exact
+`actual_changed_paths`, final HEAD, terminal state, collector status and closeout. The row's
+owner, final HEAD, state and closeout must equal that receipt. Git proves the writer's base
+is an ancestor of its final HEAD and the receipt's paths exactly equal that commit's changes.
+
+For provenance admission every writer supplies that receipt. The verifier's admitted HEAD
+must descend from every writer base; the bases have a common earliest member. The diff from
+that base to admission must equal the union of terminal writer paths, and every delivered
+path's mode, type and object ID (including absence for deletion) must match a producing
+writer. Cherry-picks preserve this proof. Report and stage-table commits need their own
+terminal evidence writers: no path class is exempt. `produce_record` reads Git at the
+admitted state's `canonical_cwd`; report validation runs in that target checkout. A missing
+receipt or either provenance half failing blocks by name. Historical rows without a receipt
+retain the narrower rule: their final HEAD must equal the admitted HEAD; they cannot be mixed
+with provenance rows or establish cherry-pick provenance.
 
 The existing `Protected admission` line carries exactly one parseable, backticked value for each of
 `resolved_model`, `resolved_effort`, `expected_base`, `no_history_run_id`, `execution_owner`, and
@@ -249,18 +264,20 @@ After that writer barrier, global gates that read one checkout's tree/index run 
 same tree: no same-tree global gate overlaps a writer or another global gate. Their exact ordered
 logs remain evidence; an economy runner still cannot own their meaning or final verdict.
 
-No commit may land between the last writer's terminal event and admission: it becomes the admitted
-HEAD, but no admitted writer row can then satisfy the required HEAD equality. Recover with a fresh
-implementation report from a writer, restoring an implementation writer as the terminal producer
-of that HEAD; never edit a committed report.
+No commit may land between the last writer's terminal event and admission if its changes are
+unaccounted for by terminal writer provenance. Integration may change the SHA while preserving
+the produced tree; a report commit requires its own evidence writer and terminal receipt.
+Recover with a fresh implementation report from a writer and collect the missing provenance,
+then revalidate the complete union against the new admitted HEAD; never edit a committed report.
 
 That barrier is a precondition its caller checks, not only a prohibition the verifier discovers
 once it is too late. The caller is the session about to commit — the orchestrator integrating a
 wave, or any other session committing into the same checkout while a protected verification is
 pending. Before committing, that caller checks whether a protected verification is pending on this
-checkout and whether its writers have already reached their terminal state; when both hold it
-refuses the commit and waits for admission to finish, rather than committing and forcing the repair
-above. The precondition stands beside that repair and does not replace it.
+checkout and whether its writers have already reached their terminal state. When both hold and
+the proposed tree lacks terminal writer provenance, it refuses the commit and waits for admission
+to finish or collects the missing writer evidence before retrying. The precondition stands beside
+that repair and does not replace it. Once protected measurement starts, the checkout stays frozen.
 
 Every generated worker prompt's mechanical envelope carries this exact sentence verbatim:
 

@@ -259,7 +259,7 @@ For each guide execution wave in the execution plan:
    chained, and its exit status is this wave's own result:
 
    ```text
-   python3 <resolved-toolkit>/tools/worker_terminal_record.py --manifest <ownership manifest> --terminal-records <terminal records> --changed-inventory <NUL-safe inventory> --expected-base <exact-40-character-commit-sha> --workspace-mode <isolated|shared>
+   python3 <resolved-toolkit>/tools/worker_terminal_record.py --manifest <ownership manifest> --terminal-records <terminal records> --changed-inventory <NUL-safe inventory> --expected-base <exact-40-character-commit-sha> --workspace-mode <isolated|shared> --root <target-repository>
    ```
 
    It emits one canonical `worker-terminal-receipt-v1` per worker on stdout and exits zero, or
@@ -271,8 +271,17 @@ For each guide execution wave in the execution plan:
    wave carrying no entry there is refused the way a missing worker record is
    (`references/worker-execution-protocol.md`).
    Then run, as its own command, `python3 <resolved-toolkit>/tools/tier_honouring.py check --guide
-   <exact guide> --records <records dir>`; record its own exit status. A mismatch **stops the
-   wave**, naming the agent, tier, and both coordinates.
+   <exact guide> --records <records dir>`; record its own exit status. A mismatch or `half-pair` outcome **stops the
+   wave**, naming the agent, tier, and the coordinates actually present.
+   No commit may land between the last writer's terminal event and admission if its changes lack
+   terminal writer provenance (`references/runtime-execution.md`, protected admission). Retain
+   each worker's base and receipt across cherry-pick; verify the integrated tree against the union
+   of their exact paths and produced objects. Report/stage-table commits need their own terminal
+   evidence writer receipts too. Before committing, check pending protected verification and this
+   provenance barrier; freeze the checkout once measurement starts. For delegated uncommitted work,
+   the orchestrator first measures and commits the owned output, then collects its receipt against
+   that commit and retains the native executor's terminal identity. Do not claim clean closeout
+   for uncommitted output. Embed these receipts in the direct admission's writer rows.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)

@@ -444,10 +444,10 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   an equality was deleted first. Both have since grown back and been re-floored: commit `3d8e8bf`
   raised four family ceilings on an operator decision
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
-  the delegated-execution round (`IMPL-1`/`IMPL-2` of
-  `docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 147,299 B against
-  a 214,000 B ceiling and `delivery` is 175,693 B against a 255,000 B ceiling. Every figure in that
+  the writer-evidence round (`IMPL-1`/`IMPL-2` of
+  `docs/impl-guides/operator-findings-20260904-2255-writer-evidence-impl-guide-20260904-2300.md`) last
+  re-recorded the maxima from a live re-derivation, so `review` is 148,906 B against
+  a 214,000 B ceiling and `delivery` is 178,234 B against a 255,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a
