@@ -41,6 +41,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.gate_depth import GateDepthRefused, modules_for_depth
+from tools.lifecycle_gate_dispatch import GATE_SCOPE_ENVIRONMENT
 
 #: `unittest discover`'s own default pattern. Discovery here must collect the
 #: same set the serial command did, so the pattern is the loader's, not a
@@ -123,9 +124,19 @@ def child_command(module: str, *, python: str = sys.executable) -> list[str]:
 
 
 def child_environment(root: Path, module: str) -> dict[str, str]:
-    """This process's environment with the module's own shard selected."""
+    """This process's environment with the module's own shard selected.
 
-    return {**os.environ, "COVERAGE_FILE": str(shard_file(root, module))}
+    `GATE_SCOPE_ENVIRONMENT` is dropped before the shard override below: this
+    is the whole-tree run, the one selection that must never be narrowed by
+    ambient state, and this variable narrows by design when the dispatcher
+    sets it for one child — so an operator who exported it in the parent
+    shell must not have it silently inherited here.
+    """
+
+    environment = dict(os.environ)
+    environment.pop(GATE_SCOPE_ENVIRONMENT, None)
+    environment["COVERAGE_FILE"] = str(shard_file(root, module))
+    return environment
 
 
 def clear_shards(root: Path) -> None:

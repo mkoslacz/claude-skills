@@ -205,6 +205,33 @@ class ChildContractTests(unittest.TestCase):
                 )
             self.assertIn("PATH", environment)
 
+    def test_the_whole_tree_run_never_inherits_a_gate_scope_selector(self) -> None:
+        """`#IV-06`: an exported `LIFECYCLE_GATE_SCOPE` must not narrow this run.
+
+        Both directions are asserted in the same test: the selector must be
+        absent from the child environment (an over-broad "copy `os.environ`
+        wholesale" build fails here), and `COVERAGE_FILE` must still be present
+        with its own shard path (an over-broad "return an empty environment"
+        build fails here instead) — so neither wrong fix can pass silently.
+        """
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    runner.GATE_SCOPE_ENVIRONMENT: "staged-artifact",
+                    "COVERAGE_FILE": str(root / ".coverage"),
+                },
+                clear=False,
+            ):
+                environment = runner.child_environment(root, "tests.test_a")
+                self.assertNotIn(runner.GATE_SCOPE_ENVIRONMENT, environment)
+                self.assertEqual(
+                    environment["COVERAGE_FILE"],
+                    str(runner.shard_file(root, "tests.test_a")),
+                )
+
     def test_a_module_reports_the_tests_its_child_ran(self) -> None:
         result = runner.ModuleResult(
             module="tests.test_a",
