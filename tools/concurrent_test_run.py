@@ -26,13 +26,16 @@ and nothing else.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # `python tools/concurrent_test_run.py` puts only `tools/` on `sys.path`; make
@@ -54,7 +57,29 @@ DISCOVER_PATTERN = "test*.py"
 #: strictly more than none.
 MODULE_TIMEOUT_SECONDS = 1800.0
 
+#: Default location for the persisted per-module timing log, kept outside the
+#: repository per this project's own rule on generated caches.
+DEFAULT_TIMING_LOG = (
+    Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    / "plumbrule"
+    / "gate-timings.jsonl"
+)
+
 _RAN_TESTS = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+
+#: Tracks how many module children are currently running, so each module can
+#: record how many siblings it started alongside.
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT_COUNT = 0
+
+
+def _load_average() -> float | None:
+    """The one-minute load average, or `None` on a platform without one."""
+
+    try:
+        return os.getloadavg()[0]
+    except (AttributeError, OSError):  # pragma: no cover - platform-dependent
+        return None
 
 
 @dataclass(frozen=True)
@@ -65,6 +90,11 @@ class ModuleResult:
     returncode: int
     seconds: float
     output: str
+    load_before: float | None = None
+    load_after: float | None = None
+    cpu_seconds: float | None = None
+    cpu_count: int | None = None
+    inflight_at_start: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -155,34 +185,120 @@ def clear_shards(root: Path) -> None:
 def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
     """Run one module in its own interpreter and return what it did."""
 
+    global _INFLIGHT_COUNT
+    with _INFLIGHT_LOCK:
+        inflight_at_start = _INFLIGHT_COUNT
+        _INFLIGHT_COUNT += 1
+
+    load_before = _load_average()
+    cpu_before = time.process_time()
     started = time.monotonic()
     try:
-        completed = subprocess.run(
-            child_command(module),
-            cwd=root,
-            env=child_environment(root, module),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as expired:
-        elapsed = time.monotonic() - started
-        partial = expired.output or ""
-        if isinstance(partial, bytes):  # pragma: no cover - text=True keeps str
-            partial = partial.decode("utf-8", "replace")
+        try:
+            completed = subprocess.run(
+                child_command(module),
+                cwd=root,
+                env=child_environment(root, module),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as expired:
+            elapsed = time.monotonic() - started
+            partial = expired.output or ""
+            if isinstance(partial, bytes):  # pragma: no cover - text=True keeps str
+                partial = partial.decode("utf-8", "replace")
+            return ModuleResult(
+                module=module,
+                returncode=-1,
+                seconds=elapsed,
+                output=f"{partial}\nTIMEOUT: killed after {timeout:g}s",
+                load_before=load_before,
+                load_after=_load_average(),
+                cpu_seconds=time.process_time() - cpu_before,
+                cpu_count=os.cpu_count(),
+                inflight_at_start=inflight_at_start,
+            )
         return ModuleResult(
             module=module,
-            returncode=-1,
-            seconds=elapsed,
-            output=f"{partial}\nTIMEOUT: killed after {timeout:g}s",
+            returncode=completed.returncode,
+            seconds=time.monotonic() - started,
+            output=(completed.stdout or "") + (completed.stderr or ""),
+            load_before=load_before,
+            load_after=_load_average(),
+            cpu_seconds=time.process_time() - cpu_before,
+            cpu_count=os.cpu_count(),
+            inflight_at_start=inflight_at_start,
         )
-    return ModuleResult(
-        module=module,
-        returncode=completed.returncode,
-        seconds=time.monotonic() - started,
-        output=(completed.stdout or "") + (completed.stderr or ""),
-    )
+    finally:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT_COUNT -= 1
+
+
+def repository_commit(root: Path) -> str:
+    """The repository's own commit, `unknown` when it cannot be read, never guessed."""
+
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):  # pragma: no cover - environment
+        return "unknown"
+    if completed.returncode != 0:
+        return "unknown"
+    commit = completed.stdout.strip()
+    return commit or "unknown"
+
+
+def timing_record(
+    result: ModuleResult, *, commit: str, depth: str, jobs: int
+) -> dict[str, object]:
+    """The exact fields persisted for one module — data, never a gate."""
+
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "commit": commit,
+        "depth": depth,
+        "jobs": jobs,
+        "module": result.module,
+        "seconds": result.seconds,
+        "tests": result.tests,
+        "returncode": result.returncode,
+        "load_before": result.load_before,
+        "load_after": result.load_after,
+        "cpu_seconds": result.cpu_seconds,
+        "cpu_count": result.cpu_count,
+        "inflight_at_start": result.inflight_at_start,
+    }
+
+
+def write_timing_log(
+    path: Path, results: list[ModuleResult], *, commit: str, depth: str, jobs: int
+) -> None:
+    """Append one JSON Lines record per module. Never truncates.
+
+    A log that cannot be written warns on stderr; the caller's exit status stays
+    a function of the test results alone.
+    """
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            for result in results:
+                record = timing_record(result, commit=commit, depth=depth, jobs=jobs)
+                handle.write(json.dumps(record, sort_keys=True))
+                handle.write("\n")
+    except OSError as error:
+        print(
+            f"WARNING: could not write timing log to {path}: {error}",
+            file=sys.stderr,
+        )
 
 
 def run_modules(
@@ -249,6 +365,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs", type=int, default=default_jobs())
     parser.add_argument("--timeout", type=float, default=MODULE_TIMEOUT_SECONDS)
     parser.add_argument("--depth", default="full")
+    parser.add_argument(
+        "--timing-log",
+        type=str,
+        default=str(DEFAULT_TIMING_LOG),
+        help=(
+            "Where to append one JSON Lines timing record per module. Pass an "
+            "empty string to turn logging off. Data only — never read back to "
+            "decide anything."
+        ),
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -280,6 +406,15 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     results = run_modules(root, modules, jobs=args.jobs, timeout=args.timeout)
     elapsed = time.monotonic() - started
+
+    if args.timing_log:
+        write_timing_log(
+            Path(args.timing_log),
+            results,
+            commit=repository_commit(root),
+            depth=args.depth,
+            jobs=args.jobs,
+        )
 
     lost = missing_shards(root, modules)
     report(results, elapsed)

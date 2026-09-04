@@ -104,7 +104,9 @@ class ConcurrentRunnerHarness(unittest.TestCase):
             redirect_stdout(out),
             redirect_stderr(err),
         ):
-            code = runner.main(["--root", str(root), "--jobs", "2", *extra])
+            code = runner.main(
+                ["--root", str(root), "--jobs", "2", "--timing-log", "", *extra]
+            )
         return code, out.getvalue(), err.getvalue()
 
 
@@ -325,6 +327,81 @@ class RunTests(ConcurrentRunnerHarness):
             code = runner.main(["--root", str(root), "--timeout", "0"])
         self.assertEqual(code, 2)
         self.assertIn("--timeout 0", err.getvalue())
+
+
+class TimingLogTests(ConcurrentRunnerHarness):
+    """The persisted per-module record: a duration beside a contention indicator."""
+
+    def test_a_run_writes_one_record_per_module_with_a_contention_indicator(
+        self,
+    ) -> None:
+        root = self.make_root()
+        log_path = root / "timings.jsonl"
+        fake = FakeSubprocess()
+        code, _, _ = self.drive(root, fake, "--timing-log", str(log_path))
+        self.assertEqual(code, 0)
+        lines = log_path.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            record = __import__("json").loads(line)
+            self.assertIn("seconds", record)
+            contention_fields = (
+                "load_before",
+                "load_after",
+                "cpu_seconds",
+                "cpu_count",
+                "inflight_at_start",
+            )
+            self.assertTrue(
+                any(record.get(field) is not None for field in contention_fields)
+            )
+        self.assertNotIn(
+            "--durations", Path(runner.__file__).read_text(encoding="utf-8")
+        )
+
+    def test_a_directory_at_the_log_path_warns_but_does_not_change_exit_status(
+        self,
+    ) -> None:
+        root = self.make_root()
+        log_path = root / "timings-dir"
+        log_path.mkdir()
+        fake = FakeSubprocess()
+        code_off, _, _ = self.drive(root, fake)
+        fake = FakeSubprocess()
+        code_on, _, err = self.drive(root, fake, "--timing-log", str(log_path))
+        self.assertEqual(code_on, code_off)
+        self.assertIn(str(log_path), err)
+
+    def test_the_runner_never_names_the_flag_durations(self) -> None:
+        source = Path(runner.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("--durations", source)
+
+    def test_a_second_run_appends_and_keeps_the_first_runs_records(self) -> None:
+        root = self.make_root()
+        log_path = root / "timings.jsonl"
+        self.drive(root, FakeSubprocess(), "--timing-log", str(log_path))
+        first_count = len(log_path.read_text(encoding="utf-8").strip().splitlines())
+        self.drive(root, FakeSubprocess(), "--timing-log", str(log_path))
+        lines = log_path.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), first_count * 2)
+
+    def test_nothing_in_the_repository_reads_the_timing_log_back(self) -> None:
+        tracked = subprocess.run(
+            ["git", "ls-files", "*.py"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        offenders = []
+        for relative in tracked:
+            path = ROOT / relative
+            if path == Path(runner.__file__) or path == Path(__file__):
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if "gate-timings" in text or "timing_log" in text or "timing-log" in text:
+                offenders.append(relative)
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":  # pragma: no cover
