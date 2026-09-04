@@ -66,7 +66,7 @@ Five rules bind every record in that table, present and future:
 
 **The tier a guide's execution plan assigns to an agent is the launch value, not a suggestion.**
 Before each guide execution wave the orchestrator records, per agent, the `(model, effort)` pair it
-resolved that agent's assigned tier to, and at the wave boundary runs `tools/tier_honouring.py` as
+resolved that agent's assigned tier to, and at the wave boundary runs `<resolved-toolkit>/tools/tier_honouring.py` as
 its own command to compare that declared resolution against each agent's own launch record. A
 mismatch stops the wave, naming the agent, its assigned tier and both resolved coordinates.
 `references/runtime-execution.md` owns the rule; this mode only makes running it non-optional,

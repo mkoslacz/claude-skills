@@ -20,6 +20,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import os
+import re
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -385,6 +386,28 @@ class TimingLogTests(ConcurrentRunnerHarness):
         lines = log_path.read_text(encoding="utf-8").strip().splitlines()
         self.assertEqual(len(lines), first_count * 2)
 
+    # What IMPL-5 forbade is a code path that reads the log back and decides something
+    # from it. The first version of this guard swept for the log's NAME, which cannot tell
+    # that apart from a contract test asserting that a document names the log -- and IMPL-6
+    # and IMPL-7, whose whole subject is documenting the record's consumers, tripped it while
+    # opening nothing. A mention is not a read, so the guard now looks for a read: the log
+    # named on a line that also performs one, or on the line immediately above it.
+    _READ_CALL = re.compile(
+        r"\b(?:open|read_text|read_bytes|readlines|readline|load|loads)\s*\("
+    )
+    _LOG_NEEDLES = ("gate-timings", "timing_log", "timing-log")
+
+    @classmethod
+    def _reads_the_log_back(cls, text: str) -> bool:
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if not any(needle in line for needle in cls._LOG_NEEDLES):
+                continue
+            window = line + "\n" + (lines[index + 1] if index + 1 < len(lines) else "")
+            if cls._READ_CALL.search(window):
+                return True
+        return False
+
     def test_nothing_in_the_repository_reads_the_timing_log_back(self) -> None:
         tracked = subprocess.run(
             ["git", "ls-files", "*.py"],
@@ -398,10 +421,27 @@ class TimingLogTests(ConcurrentRunnerHarness):
             path = ROOT / relative
             if path == Path(runner.__file__) or path == Path(__file__):
                 continue
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            if "gate-timings" in text or "timing_log" in text or "timing-log" in text:
+            if self._reads_the_log_back(
+                path.read_text(encoding="utf-8", errors="ignore")
+            ):
                 offenders.append(relative)
         self.assertEqual(offenders, [])
+
+    def test_the_read_back_guard_still_catches_a_real_reader(self) -> None:
+        # The negative control the narrowing owes: naming the log stays legal, opening it
+        # does not. Without this pair the guard above could be satisfied by a rule that
+        # never fires.
+        names_only = (
+            'GATE_TIMING_LOG = "$HOME/.local/state/plumbrule/gate-timings.jsonl"\n'
+            "self.assertIn(GATE_TIMING_LOG, document)\n"
+        )
+        self.assertFalse(self._reads_the_log_back(names_only))
+        for reader in (
+            'records = Path(timing_log).read_text(encoding="utf-8")\n',
+            "with open(timing_log) as handle:\n    pass\n",
+            'rows = [json.loads(line) for line in\n    open("gate-timings.jsonl")]\n',
+        ):
+            self.assertTrue(self._reads_the_log_back(reader), reader)
 
 
 if __name__ == "__main__":  # pragma: no cover

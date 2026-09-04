@@ -118,7 +118,7 @@ and it does not itself add timing instrumentation to a target repository; it rea
 already exists rather than manufacturing one.
 
 - **Read a persisted record first, where one exists.** This toolkit's own gate runner is such a
-  case: `python3 tools/concurrent_test_run.py --timing-log <path>` appends one JSON Lines record per
+  case: `python3 <resolved-toolkit>/tools/concurrent_test_run.py --timing-log <path>` appends one JSON Lines record per
   module, defaulting to `${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl`. Where a
   target repository's own runner persists an equivalent record, name its exact default path and the
   flag that writes it, and read it instead of asking an agent to re-measure a command that already ran.

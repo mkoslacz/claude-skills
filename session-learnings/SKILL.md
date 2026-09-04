@@ -94,7 +94,7 @@ never renumbers this list.
 ### Gate duplication and the persisted timing record
 
 Before asking an agent to re-measure how long a gate command took, read the persisted record it may
-already have written: `python3 tools/concurrent_test_run.py --timing-log <path>` appends one JSON
+already have written: `python3 <resolved-toolkit>/tools/concurrent_test_run.py --timing-log <path>` appends one JSON
 Lines record per module, defaulting outside the repository to
 `${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl`. Read each record's duration
 together with the contention indicator recorded beside it — never the duration alone, because the
