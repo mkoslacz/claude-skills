@@ -233,12 +233,12 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
-A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the three logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
+A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the four logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
 An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
 
-**Three relations file ownership cannot see.** Derive each one for every pair of cards before
+**Four relations file ownership cannot see.** Derive each one for every pair of cards before
 packing, from what a card already declares — its `- Files:` list, its Definition of Done, and its
-`#### Test scenarios`:
+`#### Test scenarios` — and, for the fourth, from what this repository binds to those paths:
 
 1. **A card's test reads a file it does not own** — its `#### Test scenarios` name a path absent from
    its own `- Files:` that a sibling owns, so the reading card takes a **later wave** than the
@@ -250,6 +250,11 @@ packing, from what a card already declares — its `- Files:` list, its Definiti
    a later wave, because a later wave means committed and a committed lifecycle artifact is
    immutable; the DoD that adds a row to a report another card's DoD creates is how a planner sees
    it.
+4. **A card's edit moves a value recorded elsewhere** — this repository binds recorded byte counts,
+   fixtures and baselines to the files they measure, so the paths its tests actually touch
+   beyond its declared list are that card's too, and two cards forced to rewrite one recorded
+   value take an **ordered wave**. Derive it by running the reader that writes the value; no
+   card's prose names it.
 
 **Fail closed.** A pair whose relation cannot be derived from those declarations shares one agent or
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are

@@ -7508,6 +7508,19 @@ STEP_FOUR_FAIL_CLOSED_SENTENCE = (
     "**Fail closed.** A pair whose relation cannot be derived from those declarations "
     "shares one agent or"
 )
+# The fourth relation. `docs/audits/operator-findings-20260904-0559-guards-that-look-alive.md#OP-03`:
+# `IMPL-45` and `IMPL-61` of the `…-1818` guide both wrote
+# `tests/fixtures/skill-behaviour/context-budget.json`, which neither card names anywhere, so a
+# packer reading only declarations called them disjoint and they collided on cherry-pick.
+STEP_FOUR_BOUND_MEASUREMENT_SENTENCE = (
+    "4. **A card's edit moves a value recorded elsewhere** — this repository binds "
+    "recorded byte counts,\n"
+    "   fixtures and baselines to the files they measure, so the paths its tests "
+    "actually touch\n"
+    "   beyond its declared list are that card's too, and two cards forced to rewrite "
+    "one recorded\n"
+    "   value take an **ordered wave**."
+)
 MIXED_TIER_TABLE_HEADER = (
     "| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile "
     "| Dependencies | Target repository | Fast lane | Wave lane | Full lane |\n"
@@ -7546,6 +7559,8 @@ def step_four_relation_reading(planner: str) -> dict[str, int]:
         "same_agent_packing_rule": count(r"same agent[^.]{0,120}extend")
         + count(r"extend[^.]{0,120}same agent")
         + count(r"same agent[^.]{0,120}immutab"),
+        "binds_a_recorded_measurement": count(r"bind[^.]{0,90}measure")
+        + count(r"actually touch[^.]{0,60}declared"),
         "fail_closed": count("fail clos"),
     }
 
@@ -7599,6 +7614,22 @@ class WaveAxisRelationTests(unittest.TestCase):
         without_fail_closed = planner.replace(STEP_FOUR_FAIL_CLOSED_SENTENCE, "", 1)
         self.assertEqual(
             step_four_relation_reading(without_fail_closed)["fail_closed"], 0
+        )
+
+    def test_the_bound_measurement_sentence_is_load_bearing(self) -> None:
+        # The relation a declaration-only packer cannot reach: the card's own text names
+        # no fixture, so only the binding between a file and the value recorded over it
+        # puts the two cards in an order. Deleting the sentence must lose the key, not
+        # leave it standing on some other paragraph's wording.
+        planner = self.planner()
+        self.assertIn(STEP_FOUR_BOUND_MEASUREMENT_SENTENCE, planner)
+        self.assertGreater(
+            step_four_relation_reading(planner)["binds_a_recorded_measurement"], 0
+        )
+        without_binding = planner.replace(STEP_FOUR_BOUND_MEASUREMENT_SENTENCE, "", 1)
+        self.assertEqual(
+            step_four_relation_reading(without_binding)["binds_a_recorded_measurement"],
+            0,
         )
 
     def test_the_extends_relation_never_resolves_to_a_later_wave(self) -> None:
