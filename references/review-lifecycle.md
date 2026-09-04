@@ -323,6 +323,20 @@ carries a worked findings row and its matching effects row.
   by the time `outcome-review` reads the row the report is immutable, so the broken reader can never
   be repaired in place — carry the corrected reader forward on the finding that supersedes it.
   Executing it is the author's obligation, not the checker's, and it adds no cell.
+- A `Read how` that reaches its observable through a **substring**, regex, first-occurrence or
+  ordinal proxy **declares** in its own cell that it is one and carries a **negative control**: a
+  named input the reading must not match, executed at emission with its result. Both ride in the
+  `Read how` cell after the command, as `proxy: {what it matches}; negative control: {named input}
+  → {result}`, so the row keeps its four cells. An exact structural reading — parsing a table,
+  running a named suite, reading a structured field — is exempt from both, and a reader that
+  demanded them of one would refuse rows that were never at risk. A negative control the reading
+  *does* match is a defect of the row at emission, not a warning. Measured four times in one round,
+  three of them invalidated by a sibling card of the finding's own guide: a classifier keyed on one
+  word that a memoisation moved 17 tests across; a recipe that replaced the first occurrence in a
+  file rather than the block it meant, and passed for the wrong reason from its own base; and two
+  controls that counted a mention of a symbol as an instruction to use it. Each cost a later repair
+  agent a full round, and each was cheap to catch at emission. The rule reaches no row committed
+  before it landed.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys

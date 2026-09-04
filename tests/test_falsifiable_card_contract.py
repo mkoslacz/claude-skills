@@ -362,6 +362,158 @@ def read_how_cells(text: str) -> list[tuple[int, str]]:
     return cells
 
 
+# `OP-02` — a reading that reaches its observable through a proxy declares it and
+# carries a negative control. These readers are structural by construction: argv is
+# split with `shlex`, a `python3 -c` payload is walked as an AST, and the
+# declaration is parsed as labelled fields of the cell. Nothing here asks whether a
+# substring appears in a report, which is the defect class the rule exists to catch.
+PROXY_COMMAND_HEADS = frozenset({"awk", "grep", "head", "rg", "sed", "tail"})
+PROXY_SUBSTRING_METHODS = frozenset(
+    {"count", "endswith", "find", "index", "rfind", "rindex", "startswith"}
+)
+PROXY_ORDINAL_METHODS = frozenset({"partition", "rpartition", "rsplit", "split"})
+PROXY_DECLARATION = re.compile(
+    r"(?i)\bproxy:\s*(?P<matches>[^;]*?)\s*;\s*negative control:\s*(?P<control>.*)",
+    re.DOTALL,
+)
+
+
+def _dash_c_payload(argv: list[str]) -> str | None:
+    """The `-c` payload of a Python invocation, or None when there is not one."""
+    if not argv or argv[0] not in {"python", "python3"}:
+        return None
+    for index, token in enumerate(argv):
+        if token == "-c" and index + 1 < len(argv):
+            return argv[index + 1]
+    return None
+
+
+def proxy_reading_reasons(command: str) -> list[str]:
+    """Why *command* reaches its observable through a proxy, or [] when it is exact.
+
+    A command that will not parse is reported as exact, the direction
+    `read_how_command` already fails in: the obligation is on the author, and a
+    reader that guessed would refuse rows written in good faith.
+    """
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return []
+    if not argv:
+        return []
+    reasons: list[str] = []
+    head = Path(argv[0]).name
+    if head in PROXY_COMMAND_HEADS:
+        reasons.append(f"`{head}` matches text rather than reading a structured value")
+    if head == "git" and any(token.startswith(("-S", "-G")) for token in argv[1:]):
+        reasons.append("`git log -S/-G` searches content for a string")
+    payload = _dash_c_payload(argv)
+    if payload is None:
+        return sorted(dict.fromkeys(reasons))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        try:
+            tree = ast.parse(payload)
+        except SyntaxError:
+            return sorted(dict.fromkeys(reasons))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            attribute = node.func.attr
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == "re":
+                reasons.append(f"`re.{attribute}` is a regular-expression match")
+            elif attribute in PROXY_SUBSTRING_METHODS:
+                reasons.append(f"`.{attribute}(` is a substring reading")
+        elif isinstance(node, ast.Compare) and any(
+            isinstance(operator, (ast.In, ast.NotIn)) for operator in node.ops
+        ):
+            if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                reasons.append("`in` tests for a substring")
+        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Call):
+            function = node.value.func
+            if (
+                isinstance(function, ast.Attribute)
+                and function.attr in PROXY_ORDINAL_METHODS
+                and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, int)
+            ):
+                reasons.append(
+                    f"`.{function.attr}(...)[{node.slice.value}]` takes an ordinal "
+                    "occurrence"
+                )
+    return sorted(dict.fromkeys(reasons))
+
+
+def proxy_declaration_defect(cell: str) -> str | None:
+    """Why *cell* does not carry the declaration the rule asks of a proxy reading."""
+    match = PROXY_DECLARATION.search(cell)
+    if match is None:
+        return (
+            "reaches its observable through a proxy without declaring it as "
+            "`proxy: {what it matches}; negative control: {named input} → {result}`"
+        )
+    if not match.group("matches").strip():
+        return "declares a proxy without saying what the reading matches"
+    named, arrow, result = match.group("control").strip().partition("→")
+    if not arrow:
+        return "names a negative control but records no result from running it"
+    if not named.strip():
+        return "records a negative-control result but names no input it must not match"
+    if not result.strip():
+        return "names a negative control but leaves its result empty"
+    return None
+
+
+def expected_effect_rows(text: str) -> list[tuple[str, str]]:
+    """(`Finding` cell, `Read how` cell) for every unfenced `## Expected effects` row."""
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    rows: list[tuple[str, str]] = []
+    finding: int | None = None
+    reading: int | None = None
+    width = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if index in fenced or not (
+            stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
+        ):
+            finding = reading = None
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if "Read how" in cells and "Finding" in cells:
+            finding = cells.index("Finding")
+            reading = cells.index("Read how")
+            width = len(cells)
+            continue
+        if finding is None or reading is None or len(cells) != width:
+            continue
+        cell = cells[reading]
+        if not cell or set(cell) <= set("-: "):
+            continue
+        rows.append((cells[finding], cell))
+    return rows
+
+
+def proxy_reading_defects(text: str) -> list[str]:
+    """Every `## Expected effects` row whose proxy reading declares nothing.
+
+    The subject is a row and never the file it sits in: the rule is about one
+    author's reading, and a defect naming the report would send a reader looking
+    for the wrong thing.
+    """
+    defects: list[str] = []
+    for finding, cell in expected_effect_rows(text):
+        command = read_how_command(cell)
+        if command is None:
+            continue
+        reasons = proxy_reading_reasons(command)
+        if not reasons:
+            continue
+        defect = proxy_declaration_defect(cell)
+        if defect is not None:
+            defects.append(f"{finding}: {defect} — {'; '.join(reasons)}")
+    return defects
+
+
 def gate_documents() -> dict[str, str]:
     """{document: quality-gate fence} for every active instruction document.
 
@@ -2952,6 +3104,246 @@ class OpenSetDoDBulletTests(unittest.TestCase):
             "open set derived at the guide's own base commit",
             without,
         )
+
+
+class ProxyReadingDeclaresItselfTests(unittest.TestCase):
+    """IMPL-2 / OP-02 — a proxy reading declares itself and names what it must not match.
+
+    `## Expected effects` already asks an author to execute the `Read how` and show
+    it discriminates. Neither obligation notices a reading that reaches its
+    observable through a substring, a regex or an ordinal occurrence: the command
+    runs, returns a plausible number, and keeps returning one after ordinary sibling
+    work has moved what it matches. Four were measured in a single round — a
+    classifier keyed on one word that a memoisation moved 17 tests across, a recipe
+    that replaced the first occurrence rather than the block it meant, and two
+    controls that counted a mention of a symbol as an instruction to use it — and
+    three of the four were invalidated by a sibling card of the finding's own guide.
+    Each cost a later repair agent a full round.
+
+    Two halves, as the class above it. The prose half is the obligation on the
+    author, derived from the bullets of the section that sets the bar, so deleting
+    the rule reddens rather than relocating this guard's target. The mechanical half
+    is a reader for the half a checker can settle: whether a row whose command *is*
+    a proxy carries the declaration and the executed negative control.
+
+    Scope, deliberately: the reader is never pointed at the committed report corpus.
+    The rule is prospective and reaches no row committed before it landed, so every
+    tracked report is out of subject by construction, and the module's census idiom
+    (`ExecutableReadHowTests.CORPUS_DEFECTS`) would only record a pre-rule number
+    that this round's own artifacts then move. Its live subject is the shipped
+    `references/review-lifecycle.md` — the file that carries the rule — beside
+    synthetic rows in both dispositions.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    HEADING = "## Expected effects"
+
+    # One synthetic table in three dispositions. The structural row is the negative
+    # control for the reader itself: it is a command, it is in the same table, and it
+    # must never be named — a reader that flagged it would be refusing exactly the
+    # rows the rule exempts.
+    STRUCTURAL_ROW = (
+        "| `docs/audits/review.md#CR-02` | mandatory invocation bytes | "
+        "`python3 tools/skill_payload_budget.py` | 39,579 B |"
+    )
+    PROXY_COMMAND = (
+        '`python3 -c "import re,pathlib;'
+        "print(len(re.findall(r'launch', pathlib.Path('a/SKILL.md').read_text())))\"`"
+    )
+    DECLARED = (
+        " — proxy: occurrences of `launch` in the file's text; negative control: "
+        "`session-learnings/SKILL.md`, which only reads launch evidence and must not "
+        "match → 0"
+    )
+
+    def table(self, read_how: str) -> str:
+        return "\n".join(
+            [
+                self.HEADING,
+                "| Finding | Observable | Read how | Value at emission |",
+                "|---|---|---|---|",
+                f"| `docs/audits/review.md#CR-01` | files instructing a launch | "
+                f"{read_how} | 3 |",
+                self.STRUCTURAL_ROW,
+                "",
+            ]
+        )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+
+    def rule(self, text: str) -> str:
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(section_outside_fences(text, self.HEADING))
+            if re.search(r"(?i)negative control", bullet)
+        ]
+        self.assertEqual(
+            len(bullets),
+            1,
+            "the admissibility bar carries no single bullet obliging a proxy "
+            "reading to declare itself and name a negative control",
+        )
+        return bullets[0]
+
+    def test_the_rule_names_the_proxy_shapes_and_the_negative_control(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)\*\*substring\*\*, regex, first-occurrence or\s+ordinal proxy",
+            "the rule does not name the reading shapes it applies to, so an "
+            "ordinal reading escapes it by not being called a substring",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)\*\*declares\*\*",
+            "the rule does not ask the reading to declare that it is a proxy",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)named input the reading must not match",
+            "the negative control is not defined as an input the reading must "
+            "not match, so a second positive example would satisfy the words",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)executed at emission with its result",
+            "the control may be named without ever being run, which is the "
+            "unfalsifiable half of the defect this rule exists to end",
+        )
+
+    def test_the_rule_leaves_the_row_at_four_cells(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)keeps its four cells",
+            "the rule does not say where the declaration rides, so a reader may "
+            "add a fifth cell and invalidate every committed report",
+        )
+        lines = self.text.splitlines()
+        fenced = fenced_line_indices(lines)
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if line.strip() == self.HEADING and index not in fenced
+        )
+        end = next(
+            index
+            for index in range(start + 1, len(lines))
+            if index not in fenced and lines[index].startswith("## ")
+        )
+        self.assertEqual(
+            table_header_cells("\n".join(lines[start:end])),
+            ["Finding", "Observable", "Read how", "Value at emission"],
+            "the worked table no longer carries exactly the four mandatory cells",
+        )
+
+    def test_an_exact_structural_reading_is_exempt_by_name(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)structural reading[^.]{0,120}is exempt from both",
+            "the rule does not exempt an exact structural reading, so it will "
+            "start refusing rows that were never at risk",
+        )
+        self.assertRegex(
+            rule,
+            r"(?i)parsing a table",
+            "the exemption names no worked shape a reader can recognise",
+        )
+
+    def test_a_matched_negative_control_is_a_defect_at_emission(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(rule, r"(?i)defect of the row at emission, not a warning")
+
+    def test_the_rule_reaches_no_row_committed_before_it_landed(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)reaches no row committed before it landed",
+            "the rule states no boundary, so it applies to an immutable corpus "
+            "nobody can edit",
+        )
+
+    def test_deleting_the_rule_reddens_this_class(self) -> None:
+        """Falsification: without the two labels, every reader above fails."""
+        without = "\n".join(
+            line
+            for line in self.text.splitlines()
+            if not re.search(r"(?i)negative control", line)
+        )
+        with self.assertRaises(AssertionError):
+            self.rule(without)
+
+    def test_an_undeclared_substring_row_is_the_only_defect_named(self) -> None:
+        table = self.table(self.PROXY_COMMAND)
+        self.assertEqual(
+            len(expected_effect_rows(table)),
+            2,
+            "the synthetic table lost a row, so `exactly one defect` no longer "
+            "says the structural row was spared",
+        )
+        (defect,) = proxy_reading_defects(table)
+        self.assertTrue(
+            defect.startswith("`docs/audits/review.md#CR-01`"),
+            f"the defect does not name the row it belongs to: {defect}",
+        )
+        self.assertIn("re.findall", defect, f"the defect names no proxy: {defect}")
+
+    def test_the_declared_row_with_an_executed_control_yields_no_defect(self) -> None:
+        self.assertEqual(
+            proxy_reading_defects(self.table(self.PROXY_COMMAND + self.DECLARED)), []
+        )
+
+    def test_a_named_control_with_no_executed_result_is_still_a_defect(self) -> None:
+        truncated = self.DECLARED.split(" → ")[0]
+        (defect,) = proxy_reading_defects(self.table(self.PROXY_COMMAND + truncated))
+        self.assertIn("records no result", defect)
+
+    def test_the_reader_reads_the_parsed_command_and_not_the_cell_text(self) -> None:
+        """The reader's own negative control: it must not be the defect it forbids.
+
+        Both rows below carry the word `grep` where a text search would find it,
+        and neither reading is a proxy: one names a suite, the other passes the
+        word as data. A reader keyed on the cell's text would flag both.
+        """
+        for read_how in (
+            "`python3 -m unittest tests.test_grep_contract`",
+            "`python3 tools/gate_depth.py --module grep`",
+        ):
+            with self.subTest(read_how=read_how):
+                self.assertEqual(proxy_reading_defects(self.table(read_how)), [])
+
+    def test_a_manual_observation_is_never_asked_for_a_control(self) -> None:
+        manual = (
+            "the operator's own reading of the repository's Pages settings page, "
+            "recorded by name"
+        )
+        self.assertEqual(proxy_reading_defects(self.table(manual)), [])
+
+    def test_the_documented_worked_row_carries_no_defect(self) -> None:
+        """The one live subject: the worked row the section teaches authors from.
+
+        It is read out of the fenced template block on purpose. `read_how_cells`
+        masks fences, so running the reader over the file as it sits would find no
+        row at all and pass while measuring nothing — the shape this card exists to
+        end. The row count is asserted first for the same reason.
+        """
+        blocks = [
+            block
+            for block in markdown_blocks(self.LIFECYCLE)
+            if "Value at emission" in block
+        ]
+        self.assertEqual(len(blocks), 1, "the worked effects block is not derivable")
+        rows = expected_effect_rows(blocks[0])
+        self.assertEqual(
+            len(rows),
+            1,
+            "the worked block yields no effects row, so the sweep below measures "
+            "nothing",
+        )
+        self.assertEqual(proxy_reading_defects(blocks[0]), [])
 
 
 if __name__ == "__main__":  # pragma: no cover
