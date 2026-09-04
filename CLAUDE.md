@@ -180,6 +180,13 @@ Local vault availability never implies MCP/network health.
   a per-guide ceiling; a staged-new guide has no adding commit, so it can never be a baseline
   key and its ceiling is empty. The newest stamped guide, staged-new included, must remain
   inside that composed scope and match the full execution-plan template header.
+- The wave-dependency reader sweeps that same composed scope, not two named guides:
+  `guide_wave_dependency_reading` in `tests/test_runtime_execution_contract.py` runs over every
+  committed guide addition plus any guide-shaped path staged as new, and each guide's live defect
+  multiset must stay inside its own ceiling in the separate `wave_dependency` mapping of
+  `tests/fixtures/runtime-execution/guide-plan-defect-baseline.json` — its own measurement commit,
+  its own trim command, no cell shared with the plan mapping. A staged-new guide has no adding
+  commit, so it can never be a ceiling key and its ceiling stays empty.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
 - Runtime task-class routes, authority/capability floors, live launch-coordinate resolution,
@@ -249,6 +256,80 @@ Local vault availability never implies MCP/network health.
   `references/protected-delivery-evidence.md#whole-block-evidence-reuse`, whose live-input rule
   reruns the block, plus `start-impl`'s "Run the **full tier**". The Python whole-tree rule is
   unchanged.
+- A guide execution wave is bounded by four **wave relations** that file ownership cannot see, and
+  never by tier: a card's test reads a file it does not own; a card records a measurement over
+  another card's bytes; a card extends an artifact a sibling creates this round; and a card's edit
+  moves a value recorded elsewhere. The third puts both cards in the **same agent**, never a later
+  wave, because a later wave means committed and a committed lifecycle artifact is immutable — which
+  is what keeps a round's one `docs/audits/operator-decisions-YYYYMMDD-HHMM.md` of record
+  (`impl-guide/SKILL.md` Step 6) creatable once and extendable at all. The fourth is derived by
+  running the reader that writes the value, because no card's prose names the byte counts, fixtures
+  and baselines this repository binds to a card's files. A pair whose relation cannot be derived
+  fails closed into one agent or an ordered wave. `impl-guide/SKILL.md` `### Step 4` owns the text
+  and `step_four_relation_reading` in `tests/test_runtime_execution_contract.py` is its reader — key
+  `binds_a_recorded_measurement` is the fourth relation, `same_agent_packing_rule` the third.
+- **Tier is a per-agent property, never a wave boundary.** One wave may carry agents of different
+  tiers; the wave row's named tiers must be an ordered subsequence of its agents' tiers, and an
+  agent running a sequence of cards carries one tier because that sequence resolves to one model and
+  one effort. Reader: `ordered_subsequence` in `tests/test_runtime_execution_contract.py`, used by
+  the execution-plan reader that compares each wave row against its own agent lines.
+- A gate reader module declares which gate runs each of its tests with the `gate_scope(...)`
+  decorator from `tests/gate_scope.py`, carried by the test or by its `TestCase`; membership is
+  declared and never inferred from a test body, so a helper rename cannot silently reclassify a
+  test. The three declared classes are `staged-artifact` (the subject is one artifact's own text),
+  `corpus-sweep` (the subject is a set of live tracked paths — **one** check that runs in both gates
+  over two subjects, the whole corpus in the whole-tree gate and the staged subject alone in the
+  staged gate, which is why it is a declarable class and not a selector a gate may ask for) and
+  `whole-tree` (the subject is the reader itself). An **undeclared** test runs in both gates, never
+  neither, so an incomplete migration is safe and a wrong one is visible in a module's own census.
+  `tools/lifecycle_gate_dispatch.py` narrows a sweep only through its frozen, code-owned `env`
+  overlay — `LIFECYCLE_GATE_SCOPE` plus the already-validated subject in
+  `LIFECYCLE_GATE_STAGED_PATHS` — and `staged_subject_paths` refuses a hand-written value rather
+  than obeying it. The class is closed over the dispatcher's own `GATE_COMMANDS` rather than a
+  written list: `_unscoped_markdown_readers` in `tests/test_lifecycle_gate_dispatch.py` imports
+  every `markdown-*` reader and exercises its real `load_tests`, so an eighth reader shipped without
+  the mechanism is caught the first run after it exists.
+- `tests-review`'s `### 6. Gate scope` subject in `references/tests-review-areas.md` derives the
+  gate set from the target repository's own declaration, in that repository's own names; a
+  hand-written list of module names is the answer that subject exists to refuse, and it may not
+  impose this toolkit's identifiers on a repository the toolkit did not write. Reader:
+  `gate_scope_lens_defects` in `tests/test_tests_review_contract.py`, with `TOOLKIT_ONLY_IDENTIFIERS`
+  naming what the subject may not borrow from here.
+- **A delegated runtime's returned values are a claim set, not evidence**, and only the
+  orchestrator's own independent re-measurement is an admissible reading — exit status `0` and
+  well-formed output are not admission. `## Delegated execution` in
+  `references/runtime-execution.md` owns that rule, its four clauses, and the launch that pins its
+  sandbox explicitly as `--sandbox read-only`. Reader: `delegated_execution_defects` in
+  `tests/test_runtime_execution_contract.py`, which reads the rule and each clause separately so
+  hollowing out any one of them reddens by name; the settings-side grant is read apart from it by
+  `test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path` in
+  `tests/test_lightweight_contract.py`.
+- Gate execution is bounded to **once per artifact**, and the orchestrator's integrated run is the
+  verdict of record — an agent's green run on its own worktree never is. The bound, that verdict and
+  the breadth permission are one rule stated in both `references/worker-execution-protocol.md` and
+  `start-impl/SKILL.md`; `gate_repetition_defects` (class `GateRepetitionBoundTests` in
+  `tests/test_lightweight_contract.py`) reads both copies, so deleting the sentence from either one
+  reddens.
+- Every guide execution wave records the wave gate's own exit status in the round record, under the
+  `**Wave gate exit status:**` field `start-impl/SKILL.md` publishes. A wave with no entry is
+  *missing* exactly as a missing worker record is; `wave {N}: blocked — {exact reason}` is the only
+  legal absence, while a bare `blocked` or a chained invocation's status is *malformed*. The gate is
+  `tools/worker_terminal_record.py`, which emits one canonical `worker-terminal-receipt-v1` per
+  worker. Readers: `published_wave_gate_field` and `wave_gate_record_defects` in
+  `tests/test_worker_terminal_record.py` — the field label is read out of the shipped template and
+  never typed into the module, so renaming the field in the skill moves the reader's subject with it
+  instead of silently disarming it.
+- The whole-tree test reading is a **precondition of the implementation report**, not any card's
+  business: an absent, blank or `unavailable` `Final tests:` is rejected under its own name, and the
+  figure must name its own measurement commit, which must be an ancestor of the reported result.
+  Reader: `whole_tree_reading_errors` in `tests/test_report_content_contract.py`.
+- An expected effect whose `Read how` reaches its observable through a substring, a regex or an
+  ordinal occurrence must declare that inside the same cell, after the command, as
+  `proxy: {what it matches}; negative control: {named input} -> {result}` — the control executed at
+  emission with its result recorded. An exact structural reading is exempt from both halves, and a
+  control the reading does match is a defect of the row. Reader: `proxy_declaration_defect` in
+  `tests/test_falsifiable_card_contract.py`. The rule is prospective by its author's decision and
+  sweeps no committed report, so an older row's undeclared proxy stays undeclared.
 
 ## Quality gates
 
@@ -523,6 +604,31 @@ guard.
 - Medium debt: split `design-prototype/tools/comments.js` (1,622 LOC) and
   `design-prototype/templates/proto-comments.js` (1,903 LOC, the larger of the two); the project
   allowlist is constrained and tested.
+- The retention boundary is **removed** from `references/finding_guard.py`, not documented:
+  `RETENTION_PART`, `_admit_deferred`, `_outbound_refs` and `_discover`'s deferred split are gone,
+  because the boundary's own operator instruction — move a closed cohort under `archive/` — is
+  refused by the module's own immutability guard and could never be carried out. There is no
+  retained-out side. Reader:
+  `test_the_retention_boundary_is_gone_and_nothing_is_deferred` in `tests/test_finding_guard.py`,
+  which asserts the first two names are gone from the module and then that an artifact under
+  `archive/` is parsed like any other and its findings reach `open`.
+- A context receipt's `previous_ceiling_bytes` is read from the base commit's **own** fixture through
+  `git show`, never copied from the predecessor's copy of it, so one wrong link can no longer be
+  carried forward for ever behind a green suite. Reader: the `successor_ceiling_commit` argument of
+  `context_remeasurement_defects`, with `fixture_ceilings_at_commit`, in
+  `tests/test_skill_behaviour.py`.
+- `tools/concurrent_test_run.py`'s `child_environment` now builds each child's environment
+  explicitly and pops `LIFECYCLE_GATE_SCOPE`, so an operator who exported the staged gate's selector
+  in their shell can no longer silently narrow the one gate that must never narrow. Reader:
+  `test_the_whole_tree_run_never_inherits_a_gate_scope_selector` in
+  `tests/test_concurrent_test_run.py`, which asserts both directions in one test — the selector
+  absent, and `COVERAGE_FILE` still pointing at this module's own shard.
+- `tests/test_report_content_contract.py` and `tests/test_gate_reader_scope_contract.py` are red
+  over artifacts that are already committed and therefore immutable. Their disposition is an **open
+  operator decision** and nothing here settles it: do not widen or create a baseline for either, and
+  read their current refs from `python3 references/finding_guard.py open` rather than from a count
+  written down here. A reader named above that lives in one of the two runs on its own; the module
+  around it does not.
 
 ## Gotchas
 
