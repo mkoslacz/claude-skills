@@ -33,6 +33,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
 
@@ -87,11 +88,45 @@ TABLE_MARKDOWN = GUARD.MarkdownIt(GUARD.PRESET).enable("table")
 # another name, and a substring heuristic over the bodies silently reclassified 17 tests
 # INTO the per-artifact class, the dangerous direction. A declaration a rename cannot
 # move is the whole point.
+#
+# OP-01 (`…-0559-guards-that-look-alive.md`) then measured what that split left
+# behind. The corpus sweeps — the checks whose subject is a *set of report paths* —
+# went to the whole-tree gate along with the reader-mutation controls, and only the
+# second kind belonged there. A sweep's subject can be restricted; a reader control's
+# cannot. So a newly staged report passed its own gate carrying defects only the
+# whole-tree run could see, and by the time that run happened the report was committed
+# and immutable: in one night the merged-review-v6 implementation report contributed 8
+# such failures, its verification report 4, and a superseded repair report 2.
+#
+# `CORPUS_SWEEP_SCOPE` is the third declared class for exactly that kind, and it is a
+# third *class*, never a dual declaration — the exactly-one-class rule below stays
+# intact and the census stays readable. It means: the whole corpus in the whole-tree
+# gate, and the staged subject alone in the staged gate. Same rules, one subject; the
+# 261 s → 123 s `IMPL-15` bought is kept, because narrowing is not re-running.
 STAGED_ARTIFACT_SCOPE = "staged-artifact"
 WHOLE_TREE_SCOPE = "whole-tree"
-GATE_SCOPES = frozenset({STAGED_ARTIFACT_SCOPE, WHOLE_TREE_SCOPE})
+CORPUS_SWEEP_SCOPE = "corpus-sweep"
+GATE_SCOPES = frozenset({STAGED_ARTIFACT_SCOPE, WHOLE_TREE_SCOPE, CORPUS_SWEEP_SCOPE})
+# The two gates that can ask for a selection. `corpus-sweep` is a declarable class,
+# not a gate, so it is deliberately absent: a selector naming it is refused the same
+# way any other unknown name is.
+GATE_SELECTORS = frozenset({STAGED_ARTIFACT_SCOPE, WHOLE_TREE_SCOPE})
+SCOPE_GATES = MappingProxyType(
+    {
+        STAGED_ARTIFACT_SCOPE: frozenset({STAGED_ARTIFACT_SCOPE}),
+        WHOLE_TREE_SCOPE: frozenset({WHOLE_TREE_SCOPE}),
+        CORPUS_SWEEP_SCOPE: GATE_SELECTORS,
+    }
+)
 GATE_SCOPE_ATTRIBUTE = "lifecycle_gate_scopes"
 GATE_SCOPE_ENVIRONMENT = "LIFECYCLE_GATE_SCOPE"
+# The staged subject the running gate bound, as a JSON array of repository-relative
+# paths. `tools/lifecycle_gate_dispatch.py` writes it from its own already-validated
+# `--path` set — the one the planner refused foreign, untracked and unstaged work out
+# of before any subprocess started. A malformed or unsafe value is refused here rather
+# than obeyed, so an environment naming a path the dispatcher never validated cannot
+# narrow a sweep; see `staged_subject_paths`.
+STAGED_SUBJECT_ENVIRONMENT = "LIFECYCLE_GATE_STAGED_PATHS"
 
 
 def gate_scope[Subject](*scopes: str) -> Callable[[Subject], Subject]:
@@ -131,10 +166,17 @@ def declared_gate_scopes(test: unittest.TestCase) -> tuple[str, ...]:
 
 
 def gate_scopes_running(test: unittest.TestCase) -> frozenset[str]:
-    """The gates that run this test. Undeclared runs in BOTH — never neither."""
+    """The gates that run this test. Undeclared runs in BOTH — never neither.
+
+    A `corpus-sweep` declaration also resolves to both gates, and that is the whole
+    difference between a class and a gate: the sweep is one check that runs in two
+    gates over two subjects, not two checks.
+    """
 
     declared = frozenset(declared_gate_scopes(test))
-    return declared or GATE_SCOPES
+    if not declared:
+        return GATE_SELECTORS
+    return frozenset().union(*(SCOPE_GATES[scope] for scope in declared))
 
 
 def flatten_suite(suite: unittest.TestSuite) -> list[unittest.TestCase]:
@@ -179,10 +221,10 @@ def load_tests(
     requested = os.environ.get(GATE_SCOPE_ENVIRONMENT, "").strip()
     if not requested:
         return standard_tests
-    if requested not in GATE_SCOPES:
+    if requested not in GATE_SELECTORS:
         raise RuntimeError(
             f"{GATE_SCOPE_ENVIRONMENT}={requested!r} names no declared gate class; "
-            f"expected one of {sorted(GATE_SCOPES)}"
+            f"expected one of {sorted(GATE_SELECTORS)}"
         )
     selected = unittest.TestSuite()
     for test in flatten_suite(standard_tests):
@@ -810,7 +852,7 @@ def assert_staged_blob_reader_is_staged_scoped(
     if test is None:
         return
     declared = frozenset(declared_gate_scopes(test))
-    if declared and STAGED_ARTIFACT_SCOPE not in declared:
+    if declared and STAGED_ARTIFACT_SCOPE not in gate_scopes_running(test):
         raise AssertionError(
             f"{test.id()} reads {sorted(index_only)[0]} from a staged fixture blob "
             f"its HEAD does not carry, but declares {sorted(declared)}; a check that "
@@ -866,6 +908,22 @@ def tracked_report_corpus(
     caller turns that into its own appropriately worded ``skipTest`` rather than
     inventing a corpus.  Predicates and projections stay with callers so this helper has
     one job and cannot silently narrow a rule's subject class.
+
+    OP-01 (`…-0559-guards-that-look-alive.md`): when a gate binds a staged subject and
+    the corpus is this repository's own, both halves are narrowed to it — same rules,
+    one subject. Every other state is byte-identical to the behaviour above: no bound
+    subject, or a fixture repository (``root`` other than `ROOT`, whose corpus the
+    outer gate's subject cannot describe at all, so the eleven staged-artifact checks
+    that build their own repository are untouched).
+
+    A bound subject naming nothing this sweep's class can speak about raises
+    ``SkipTest`` naming the paths and the class. It is never an empty green sweep.
+
+    The ungated floors are the one thing that must not be narrowed — a floor over a
+    set that shrinks to one report is trivially satisfiable, the exact way CLAUDE.md
+    already records a guard being defanged. They are also a property of the *reader*
+    rather than of the staged artifact, so they run in the gate that has a whole
+    corpus and are guarded by `sweeping_the_whole_corpus()` at their call sites.
     """
     inventory = indexed_report_inventory(
         prefix=prefix, role=role, subtree=subtree, root=root
@@ -875,13 +933,26 @@ def tracked_report_corpus(
         return None
     records, texts = inventory
 
-    return partition_report_corpus(
+    post, pre = partition_report_corpus(
         records,
         before,
         prefix=prefix,
         role=role,
         read_text=texts.get,
     )
+    staged = staged_subject_paths() if root.resolve() == ROOT.resolve() else None
+    if staged is None:
+        return post, pre
+    narrowed_post = narrow_to_staged_subject(post, staged)
+    narrowed_pre = narrow_to_staged_subject(pre, staged)
+    if not narrowed_post and not narrowed_pre:
+        raise unittest.SkipTest(
+            f"staged subject {sorted(staged)} names no report this sweep can speak "
+            f"about (prefix {prefix!r}, role "
+            f"{None if role is None else role.pattern!r}, subtree {subtree!r}); "
+            "skipped rather than passing over an empty set"
+        )
+    return narrowed_post, narrowed_pre
 
 
 # --- what a round must re-assert, and what a previous round already settled -----------
@@ -973,6 +1044,93 @@ def settled_report_paths(
         return None
     added = paths_added_before(boundary, subtree=subtree, root=root)
     return None if added is None else frozenset(added)
+
+
+def staged_subject_paths() -> frozenset[str] | None:
+    """The staged subject the running gate bound, or ``None`` when none is bound.
+
+    OP-01 (`…-0559-guards-that-look-alive.md`). ``None`` is the whole-tree answer and
+    is never an empty set: "no subject is bound" and "the bound subject is empty" are
+    different states, and only the first may leave a sweep reading the whole corpus.
+
+    The value is refused rather than obeyed unless it is exactly the shape the
+    dispatcher writes: a non-empty JSON array of relative, non-escaping POSIX paths.
+    Anything else — malformed JSON, a bare string, an absolute path, a `..` segment,
+    a Windows separator, an empty entry — raises here, so a gate launched with a
+    hand-written environment fails closed instead of narrowing every sweep onto a
+    subject nobody validated. This function cannot re-derive the dispatcher's own
+    index validation, so it constrains the shape and says so; the dispatcher remains
+    the authority that the paths were staged, tracked and non-foreign.
+    """
+
+    raw = os.environ.get(STAGED_SUBJECT_ENVIRONMENT, "").strip()
+    if not raw:
+        return None
+    try:
+        decoded = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            f"{STAGED_SUBJECT_ENVIRONMENT} is not JSON; the staged subject must be "
+            "the JSON array the dispatcher writes"
+        ) from error
+    if (
+        not isinstance(decoded, list)
+        or not decoded
+        or not all(isinstance(path, str) for path in decoded)
+    ):
+        raise RuntimeError(
+            f"{STAGED_SUBJECT_ENVIRONMENT} must be a non-empty JSON array of "
+            f"repository-relative paths; got {decoded!r}"
+        )
+    for path in decoded:
+        parts = PurePosixPath(path).parts
+        if (
+            not path
+            or path != path.strip()
+            or "\\" in path
+            or PurePosixPath(path).is_absolute()
+            or ".." in parts
+            or "." in parts
+        ):
+            raise RuntimeError(
+                f"{STAGED_SUBJECT_ENVIRONMENT} names an unsafe subject {path!r}; the "
+                "staged subject is a relative path inside the repository"
+            )
+    return frozenset(decoded)
+
+
+def sweeping_the_whole_corpus() -> bool:
+    """True when this run has a whole corpus to assert a floor over.
+
+    A `corpus-sweep` runs in both gates over two subjects, and its ungated floors —
+    `POST_RULE_REPORT_FLOOR` and its siblings — are the parser-drift alarm, a property
+    of the reader rather than of the staged artifact. They cannot be narrowed without
+    becoming trivially satisfiable, and re-reading the whole 229-report corpus in the
+    staged gate to check them would hand back the cost OP-01 is keeping. So they are
+    asserted in the gate that has the corpus and skipped in the one that does not; the
+    whole-tree gate runs every sweep whole on every push, so no floor is ever lost.
+    """
+
+    return staged_subject_paths() is None
+
+
+def narrow_to_staged_subject[Subject](
+    subjects: list[tuple[str, Subject]], staged: frozenset[str] | None
+) -> list[tuple[str, Subject]]:
+    """`subjects` restricted to the ones `staged` names, in order; ``None`` keeps all.
+
+    The pure seam of OP-01's narrowing, shaped like `narrow_to_unsettled` beside it so
+    both directions are testable without a fixture repository. Membership is by exact
+    record, never by prefix: `…/a.md.bak` is not narrowed in by a staged `…/a.md`.
+
+    An empty result is a real answer and never a silently green sweep — the caller in
+    `tracked_report_corpus` turns it into a worded skip naming the staged paths and
+    the subject class the sweep cannot speak about.
+    """
+
+    if staged is None:
+        return list(subjects)
+    return [(record, value) for record, value in subjects if record in staged]
 
 
 def narrow_to_unsettled[Subject](
@@ -1411,31 +1569,34 @@ class NamedModelInReportsTests(unittest.TestCase):
             )
         return reports.post, reports.pre
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_report_names_the_model_its_tier_resolved_to(self) -> None:
         post, _ = self.reports()
-        self.assertGreaterEqual(
-            len(post),
-            POST_RULE_REPORT_FLOOR,
-            f"the sweep found {len(post)} post-rule report(s) carrying the field, "
-            f"below the {POST_RULE_REPORT_FLOOR} measured — the field shape or the "
-            "report naming convention has moved and this guard is reading nothing",
-        )
         # Both floors read the **ungated** corpus, and both are asserted before the
         # per-subject loop below narrows to what this round has not already settled.
         # They are the parser-drift alarm the sweep exists for, so they must keep a
         # subject set that cannot shrink to the reports one round added — and counting
         # them up front preserves the original ordering property: a defect in one
         # report can never make a floor report a second, spurious failure about the
-        # parser.
-        rows_read = sum(len(rows_resolving_a_tier(rows)) for _record, rows in post)
-        self.assertGreaterEqual(
-            rows_read,
-            POST_RULE_TIER_ROW_FLOOR,
-            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
-            f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
-            "is matching less than it did and the check above is running on air",
-        )
+        # parser. In the staged gate `post` IS one report by construction, so the
+        # floors belong to the gate that still has a corpus; `sweeping_the_whole_corpus`
+        # owns that boundary.
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(post),
+                POST_RULE_REPORT_FLOOR,
+                f"the sweep found {len(post)} post-rule report(s) carrying the field, "
+                f"below the {POST_RULE_REPORT_FLOOR} measured — the field shape or the "
+                "report naming convention has moved and this guard is reading nothing",
+            )
+            rows_read = sum(len(rows_resolving_a_tier(rows)) for _record, rows in post)
+            self.assertGreaterEqual(
+                rows_read,
+                POST_RULE_TIER_ROW_FLOOR,
+                f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
+                f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
+                "is matching less than it did and the check above is running on air",
+            )
         for record, rows in narrow_to_unsettled(post, settled_report_paths()):
             row_waiver = TIER_ROW_EXCEPTIONS.get(record)
             field_waiver = TIER_FIELD_EXCEPTIONS.get(record)
@@ -1904,6 +2065,150 @@ class NamedModelInReportsTests(unittest.TestCase):
             )
         finally:
             globals()["WORKSTREAM_TIER_RESOLVED"] = original
+
+
+class StagedSubjectNarrowingTests(unittest.TestCase):
+    """OP-01 (`…-0559-guards-that-look-alive.md`): a corpus sweep runs in the staged
+    gate over the staged artifact alone — same rules, one subject.
+
+    The order below is the order the argument runs in: the pure seam, the environment
+    the gate binds it from, the fail-closed directions, and the two states in which
+    narrowing must not happen at all — a fixture repository the outer subject cannot
+    describe, and a subject outside the sweep's own class, which skips with a worded
+    reason rather than passing over an empty set.
+    """
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_seam_narrows_by_exact_record_and_keeps_everything_when_unbound(
+        self,
+    ) -> None:
+        subjects = [
+            ("docs/impl-guides/a.md", "first"),
+            ("docs/impl-guides/a.md.bak", "second"),
+        ]
+        self.assertEqual(
+            narrow_to_staged_subject(subjects, frozenset({"docs/impl-guides/a.md"})),
+            [("docs/impl-guides/a.md", "first")],
+        )
+        # `None` is "no subject is bound" and keeps everything — the whole-tree answer.
+        self.assertEqual(narrow_to_staged_subject(subjects, None), subjects)
+        # A subject naming nothing in the list is an empty list, and the caller turns
+        # that into a worded skip. It is never silently green here.
+        self.assertEqual(
+            narrow_to_staged_subject(subjects, frozenset({"docs/impl-guides/z.md"})),
+            [],
+        )
+        self.assertEqual(
+            narrow_to_staged_subject([], frozenset({"docs/impl-guides/a.md"})), []
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_bound_subject_is_read_from_the_environment_the_dispatcher_writes(
+        self,
+    ) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+            self.assertIsNone(staged_subject_paths())
+            self.assertTrue(sweeping_the_whole_corpus())
+        bound = json.dumps(["docs/impl-guides/a.md", "docs/audits/b.md"])
+        with patch.dict(os.environ, {STAGED_SUBJECT_ENVIRONMENT: bound}):
+            self.assertEqual(
+                staged_subject_paths(),
+                frozenset({"docs/impl-guides/a.md", "docs/audits/b.md"}),
+            )
+            # The floors are the parser-drift alarm and belong to the gate that still
+            # has a whole corpus to floor.
+            self.assertFalse(sweeping_the_whole_corpus())
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_environment_the_dispatcher_did_not_write_is_refused_not_obeyed(
+        self,
+    ) -> None:
+        for value in (
+            "not json",
+            '"docs/impl-guides/a.md"',
+            "[]",
+            "[1]",
+            '["/etc/passwd"]',
+            '["../outside.md"]',
+            '["docs\\\\a.md"]',
+            '[" docs/impl-guides/a.md"]',
+            '[""]',
+        ):
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, {STAGED_SUBJECT_ENVIRONMENT: value}),
+                self.assertRaises(RuntimeError),
+            ):
+                staged_subject_paths()
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_fixture_repository_is_never_narrowed_by_the_outer_gates_subject(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = _init_test_git_repository(root)
+            record = "docs/impl-guides/fixture-impl-report-20990101-0000.md"
+            path = root / record
+            path.parent.mkdir(parents=True)
+            path.write_text("# Fixture\n", encoding="utf-8")
+            _test_git(root, "add", record)
+            bound = json.dumps(["docs/impl-guides/somewhere-else.md"])
+            with patch.dict(os.environ, {STAGED_SUBJECT_ENVIRONMENT: bound}):
+                try:
+                    corpus = tracked_report_corpus(
+                        head, role=IMPLEMENTATION_REPORT_ROLE, root=root
+                    )
+                except unittest.SkipTest as narrowed:
+                    # A `skipTest` here would be silent — measured: dropping the
+                    # `root == ROOT` guard turned eleven fixture-building checks into
+                    # skips and no test failed. The skip is converted to a failure so
+                    # that mutation reddens by name.
+                    self.fail(
+                        "a fixture repository was narrowed by the outer gate's "
+                        f"staged subject: {narrowed}"
+                    )
+            self.assertIsNotNone(corpus)
+            assert corpus is not None
+            # The outer gate's subject describes this repository's index, never a
+            # fixture's, so the fixture keeps every subject it had.
+            self.assertEqual(corpus[0], [(record, "# Fixture\n")])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_this_repositorys_corpus_narrows_and_an_out_of_class_subject_skips(
+        self,
+    ) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+            whole = tracked_report_corpus(TIER_RULE_COMMIT)
+        if whole is None:
+            self.skipTest(f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve")
+        post, _pre = whole
+        if not post:
+            self.skipTest("this repository has no post-rule report to narrow to")
+        subject = post[0][0]
+        with patch.dict(
+            os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps([subject])}
+        ):
+            narrowed = tracked_report_corpus(TIER_RULE_COMMIT)
+        self.assertIsNotNone(narrowed)
+        assert narrowed is not None
+        self.assertEqual(narrowed[0], [post[0]])
+        self.assertEqual(narrowed[1], [])
+        self.assertLess(len(narrowed[0]), len(post))
+
+        # A subject this sweep's class cannot speak about is a worded skip naming the
+        # path and the class, never a sweep that passes over an empty set.
+        outside = json.dumps(["docs/audits/operator-findings-20990101-0000.md"])
+        with (
+            patch.dict(os.environ, {STAGED_SUBJECT_ENVIRONMENT: outside}),
+            self.assertRaises(unittest.SkipTest) as raised,
+        ):
+            tracked_report_corpus(TIER_RULE_COMMIT)
+        message = str(raised.exception)
+        self.assertIn("docs/audits/operator-findings-20990101-0000.md", message)
+        self.assertIn("docs/impl-guides/", message)
 
 
 class SettledSubjectGateTests(unittest.TestCase):
@@ -2435,19 +2740,21 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             [record for record, text in pre if CONFIRMATION_CLAIM.search(text)],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_confirmation_claim_carries_checkable_evidence(
         self,
     ) -> None:
         post, _ = self.reports()
-        self.assertGreaterEqual(
-            len(post),
-            POST_RULE_CONFIRMATION_FLOOR,
-            f"the sweep found {len(post)} post-rule report(s) claiming a confirmation-"
-            f"style measurement, below the {POST_RULE_CONFIRMATION_FLOOR} measured — this "
-            "report has stopped carrying the phrase or the trigger no longer matches, and "
-            "the check below is running on air",
-        )
+        # The floors are the ungated parser-drift alarm; see `sweeping_the_whole_corpus`.
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(post),
+                POST_RULE_CONFIRMATION_FLOOR,
+                f"the sweep found {len(post)} post-rule report(s) claiming a confirmation-"
+                f"style measurement, below the {POST_RULE_CONFIRMATION_FLOOR} measured — this "
+                "report has stopped carrying the phrase or the trigger no longer matches, and "
+                "the check below is running on air",
+            )
         scopes_checked = 0
         for record in post:
             text = (ROOT / record).read_text(encoding="utf-8")
@@ -2462,13 +2769,14 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
                         f"quoted sentence nor a recorded command result in its own row or "
                         f"paragraph ({scope[:200]!r})",
                     )
-        self.assertGreaterEqual(
-            scopes_checked,
-            POST_RULE_CONFIRMATION_FLOOR,
-            f"only {scopes_checked} post-rule confirmation-claim scope(s) found, below "
-            f"the {POST_RULE_CONFIRMATION_FLOOR} measured — the scoping function is "
-            "matching less than it did and the check above is running on air",
-        )
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                scopes_checked,
+                POST_RULE_CONFIRMATION_FLOOR,
+                f"only {scopes_checked} post-rule confirmation-claim scope(s) found, below "
+                f"the {POST_RULE_CONFIRMATION_FLOOR} measured — the scoping function is "
+                "matching less than it did and the check above is running on air",
+            )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
@@ -2789,7 +3097,7 @@ class AbsoluteLineRangeInExpectedEffectsTests(unittest.TestCase):
                     target.append((record, cells))
         return post, pre
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_read_how_cell_pins_an_absolute_line_range(self) -> None:
         post, _ = self.reports()
         for record, cells in post:
@@ -3185,7 +3493,7 @@ class BasicRegexAlternationInExpectedEffectsTests(unittest.TestCase):
             [(path, text) for path, text in pre if expected_effects_reader_rows(text)],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_read_how_cell_selects_a_basic_regex_alternation(self) -> None:
         post, _ = self.reports()
         for record, text in post:
@@ -3738,7 +4046,7 @@ class ChainHeadInImplementationReportsTests(unittest.TestCase):
                 target.append((record, head_value, guide_value))
         return post, pre
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_violates_the_chain_head_rule(self) -> None:
         # No longer vacuous, and the prediction the previous version of this comment
         # made came true exactly as written: the first real post-rule subject was the
@@ -4329,7 +4637,7 @@ class SourceIntegrityGitResidueInImplementationReportsTests(unittest.TestCase):
                     target.append((record, cell))
         return post, pre
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_violates_the_source_integrity_rule(self) -> None:
         # Vacuous on the tree committed today — the post-rule set is empty, so all
         # non-vacuity comes from the frozen pre-rule corpus below plus the mutation
@@ -4852,7 +5160,7 @@ class ImplementationReportSourceBindingTests(unittest.TestCase):
             )
         return corpus
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_report_has_bound_standalone_source(self) -> None:
         post, _ = self.reports()
         for record, text in post:
@@ -5143,7 +5451,7 @@ class TotalCardsAgreesWithCardResultsInImplementationReportsTests(unittest.TestC
             [entry for entry in pre if total_cards_value(entry[1]) is not None],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_disagrees_with_its_own_card_results_count(
         self,
     ) -> None:
@@ -6164,7 +6472,7 @@ class ProbeResultsTableInImplementationReportsTests(unittest.TestCase):
             [entry for entry in pre if claims_probe_evidence(entry[1])],
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_claims_a_probe_without_the_mandated_table(
         self,
     ) -> None:
@@ -6604,7 +6912,7 @@ class GoalTupleLabelsInImplementationReportsTests(unittest.TestCase):
             )
         return corpus
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_post_rule_report_omits_a_goal_tuple_label(self) -> None:
         # Vacuous on the tree committed today, live the moment this round's own
         # implementation report is staged — `paths_added_before` sees only committed
@@ -8864,7 +9172,7 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
             )
         return corpus
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_verification_report_has_one_valid_direct_record(
         self,
     ) -> None:
@@ -11269,7 +11577,7 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                     "a discharge must record the commit that made the report immutable",
                 )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_git_derived_post_rule_probe_row_replays_at_its_report_commit(
         self,
     ) -> None:
@@ -11283,11 +11591,21 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
         # keep the ungated counts; only the replay narrows. Measured at `383e13d`: 23
         # post-rule reports replayed in ~11 s, 2 of which this round added.
         settled = settled_report_paths()
+        class_misses: list[str] = []
         for role, pattern in (
             ("implementation", IMPLEMENTATION_REPORT_ROLE),
             ("verification", VERIFICATION_REPORT_ROLE),
         ):
-            corpus = tracked_report_corpus(PAYLOAD_EVIDENCE_RULE_COMMIT, role=pattern)
+            try:
+                corpus = tracked_report_corpus(
+                    PAYLOAD_EVIDENCE_RULE_COMMIT, role=pattern
+                )
+            except unittest.SkipTest as miss:
+                # This sweep reads two subject classes, so a staged subject outside
+                # one of them is a per-role miss and never a whole-test skip: an
+                # implementation report must not silence the verification half.
+                class_misses.append(f"{role}: {miss}")
+                continue
             if corpus is None:
                 self.skipTest("Git report corpus or payload boundary is unavailable")
             post, pre = corpus
@@ -11298,27 +11616,36 @@ class CanonicalProbePayloadEvidenceTests(unittest.TestCase):
                 for record, text in narrow_to_unsettled(post, settled)
             )
             pre_reports.extend(pre)
+        if not post_reports and not pre_reports:
+            self.skipTest("; ".join(class_misses) or "no payload-rule subject resolved")
         head = git_output("rev-parse", "--verify", "HEAD^{commit}")
         if head is None:
             self.skipTest("HEAD cannot be resolved for the payload-report floor")
-        self.assertIsNone(
-            probe_contract_report_floor_error(
-                post_implementation_report_count, head.strip()
+        # Every floor below reads the ungated corpus; see `sweeping_the_whole_corpus`.
+        if sweeping_the_whole_corpus():
+            self.assertIsNone(
+                probe_contract_report_floor_error(
+                    post_implementation_report_count, head.strip()
+                )
             )
-        )
-        self.assertGreaterEqual(len(pre_reports), PRE_RULE_PROBE_CONTRACT_REPORT_FLOOR)
-        noncanonical = {
-            record
-            for record, text in pre_reports
-            if noncanonical_payload_row_count(text)
-        }
-        self.assertGreaterEqual(
-            len(noncanonical), PRE_RULE_NONCANONICAL_PAYLOAD_REPORT_FLOOR
-        )
-        self.assertGreaterEqual(
-            sum(noncanonical_payload_row_count(text) for _record, text in pre_reports),
-            PRE_RULE_NONCANONICAL_PAYLOAD_ROW_FLOOR,
-        )
+            self.assertGreaterEqual(
+                len(pre_reports), PRE_RULE_PROBE_CONTRACT_REPORT_FLOOR
+            )
+            noncanonical = {
+                record
+                for record, text in pre_reports
+                if noncanonical_payload_row_count(text)
+            }
+            self.assertGreaterEqual(
+                len(noncanonical), PRE_RULE_NONCANONICAL_PAYLOAD_REPORT_FLOOR
+            )
+            self.assertGreaterEqual(
+                sum(
+                    noncanonical_payload_row_count(text)
+                    for _record, text in pre_reports
+                ),
+                PRE_RULE_NONCANONICAL_PAYLOAD_ROW_FLOOR,
+            )
         for record, text, role in post_reports:
             with self.subTest(report=record):
                 self.assertEqual(
@@ -12098,7 +12425,7 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                     self.assertIsNotNone(report_section_table(report, contract.heading))
                     self.assertFalse(produced_section_violates(report, contract))
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_each_role_has_a_nonvacuous_clean_post_rule_corpus(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             with self.subTest(role=contract.role):
@@ -12106,7 +12433,9 @@ class ProducedReportSectionContractTests(unittest.TestCase):
                 if corpus is None:
                     self.skipTest(f"{contract.role} structure boundary is unavailable")
                 post, _ = corpus
-                self.assertGreaterEqual(len(post), contract.post_floor)
+                # The non-vacuity floor is ungated; see `sweeping_the_whole_corpus`.
+                if sweeping_the_whole_corpus():
+                    self.assertGreaterEqual(len(post), contract.post_floor)
                 violations = {
                     record
                     for record, text in post
@@ -12900,7 +13229,7 @@ class CostVectorStatesItsNumberTests(unittest.TestCase):
             "run on air",
         )
 
-    @gate_scope(WHOLE_TREE_SCOPE)
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_boundary_report_states_its_prompt_context_number(self) -> None:
         post, _, _ = self.reports()
         for record, field in post:
@@ -14603,8 +14932,9 @@ class GateScopeDeclarationTests(unittest.TestCase):
             undeclared,
             [],
             "these tests declare no gate class; decorate each with "
-            f"@gate_scope({STAGED_ARTIFACT_SCOPE!r}) or "
-            f"@gate_scope({WHOLE_TREE_SCOPE!r})",
+            f"@gate_scope({STAGED_ARTIFACT_SCOPE!r}), "
+            f"@gate_scope({WHOLE_TREE_SCOPE!r}) or "
+            f"@gate_scope({CORPUS_SWEEP_SCOPE!r})",
         )
         doubled = {
             test.id(): sorted(declared_gate_scopes(test))
@@ -14628,11 +14958,26 @@ class GateScopeDeclarationTests(unittest.TestCase):
             def test_nothing(self) -> None:  # pragma: no cover - never executed
                 pass
 
-        self.assertEqual(gate_scopes_running(Undeclared("test_nothing")), GATE_SCOPES)
+        @gate_scope(CORPUS_SWEEP_SCOPE)
+        class Sweep(unittest.TestCase):
+            def test_nothing(self) -> None:  # pragma: no cover - never executed
+                pass
+
+        self.assertEqual(
+            gate_scopes_running(Undeclared("test_nothing")), GATE_SELECTORS
+        )
         self.assertEqual(
             gate_scopes_running(Declared("test_nothing")), frozenset({WHOLE_TREE_SCOPE})
         )
         self.assertEqual(declared_gate_scopes(Undeclared("test_nothing")), ())
+        # A corpus sweep is one declared class that both gates run — the whole corpus
+        # in one, the staged subject in the other. It is never a dual declaration, so
+        # the exactly-one-class rule above still holds for it.
+        self.assertEqual(
+            declared_gate_scopes(Sweep("test_nothing")), (CORPUS_SWEEP_SCOPE,)
+        )
+        self.assertEqual(gate_scopes_running(Sweep("test_nothing")), GATE_SELECTORS)
+        self.assertNotIn(CORPUS_SWEEP_SCOPE, GATE_SELECTORS)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_method_declaration_overrides_its_class_and_an_unknown_name_is_refused(
@@ -14664,7 +15009,7 @@ class GateScopeDeclarationTests(unittest.TestCase):
         module = sys.modules[__name__]
         everything = {test.id() for test in module_test_cases()}
         selections: dict[str, set[str]] = {}
-        for scope in sorted(GATE_SCOPES):
+        for scope in sorted(GATE_SELECTORS):
             with patch.dict(os.environ, {GATE_SCOPE_ENVIRONMENT: scope}):
                 selections[scope] = {
                     test.id()
@@ -14684,10 +15029,17 @@ class GateScopeDeclarationTests(unittest.TestCase):
             everything,
             "every test lands in at least one gate",
         )
+        sweeps = {
+            test.id()
+            for test in module_test_cases()
+            if declared_gate_scopes(test) == (CORPUS_SWEEP_SCOPE,)
+        }
+        self.assertTrue(sweeps, "the corpus-sweep class is empty")
         self.assertEqual(
             selections[STAGED_ARTIFACT_SCOPE] & selections[WHOLE_TREE_SCOPE],
-            set(),
-            "no test is declared into both gates",
+            sweeps,
+            "the only tests both gates run are the declared corpus sweeps, which run "
+            "over the whole corpus in one gate and the staged subject in the other",
         )
         for scope, selected in selections.items():
             with self.subTest(scope=scope):

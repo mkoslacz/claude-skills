@@ -358,6 +358,79 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(dispatch.GATE_SCOPE_ENVIRONMENT, reader.GATE_SCOPE_ENVIRONMENT)
         self.assertEqual(dispatch.STAGED_ARTIFACT_SCOPE, reader.STAGED_ARTIFACT_SCOPE)
         self.assertIn(dispatch.STAGED_ARTIFACT_SCOPE, reader.GATE_SCOPES)
+        # OP-01 (`…-0559-…`): the staged-subject selector is reconciled here too,
+        # rather than in a second copy of the vocabulary. The reader must actually
+        # parse what this dispatcher writes, so the round trip is asserted and not
+        # only the name.
+        self.assertEqual(
+            dispatch.STAGED_SUBJECT_ENVIRONMENT, reader.STAGED_SUBJECT_ENVIRONMENT
+        )
+        subject = dispatch._staged_subject_json(("docs/impl-guides/a.md",))
+        with patch.dict(os.environ, {dispatch.STAGED_SUBJECT_ENVIRONMENT: subject}):
+            self.assertEqual(
+                reader.staged_subject_paths(), frozenset({"docs/impl-guides/a.md"})
+            )
+
+    def test_the_staged_subject_reaches_only_the_report_reader(self) -> None:
+        calls: list[dict[str, object]] = []
+
+        def runner(_argv: tuple[str, ...], **kwargs: object) -> object:
+            calls.append(kwargs)
+            return SimpleNamespace(returncode=0)
+
+        plan = finding_guard.StagedGatePlan(
+            "exact",
+            (dispatch.GateId.LOSSLESS, dispatch.GateId.REPORT_READER),
+            (
+                self.evidence(
+                    "docs/impl-guides/b.md", finding_guard.StagedRole.IMPLEMENTATION
+                ),
+                self.evidence(
+                    "docs/impl-guides/a.md", finding_guard.StagedRole.IMPLEMENTATION
+                ),
+            ),
+        )
+        dispatch.dispatch_plan(Path.cwd(), plan, runner)
+        self.assertNotIn("env", calls[0])
+        environment = calls[1]["env"]
+        assert isinstance(environment, dict)
+        # Sorted and deduplicated, so the same staged set always writes the same
+        # value; two staged reports bind both.
+        self.assertEqual(
+            environment[dispatch.STAGED_SUBJECT_ENVIRONMENT],
+            '["docs/impl-guides/a.md","docs/impl-guides/b.md"]',
+        )
+        self.assertEqual(
+            environment[dispatch.GATE_SCOPE_ENVIRONMENT], "staged-artifact"
+        )
+
+    def test_an_unsafe_staged_subject_ends_the_dispatch_rather_than_being_dropped(
+        self,
+    ) -> None:
+        for unsafe in ("/etc/passwd", "../outside.md", "docs\\a.md", " a.md", ""):
+            with (
+                self.subTest(path=unsafe),
+                self.assertRaisesRegex(dispatch.DispatchRefused, "not safe to bind"),
+            ):
+                dispatch.commands_for_gate_ids(
+                    (dispatch.GateId.REPORT_READER,), None, (unsafe,)
+                )
+
+    def test_the_staged_subject_binding_leaves_the_executed_transcript_unchanged(
+        self,
+    ) -> None:
+        # `_argv_sha256` digests `argv` only, so binding a subject through `env`
+        # cannot move the executed-gate transcript. Asserted rather than assumed.
+        plain = dispatch.commands_for_gate_ids((dispatch.GateId.REPORT_READER,))
+        bound = dispatch.commands_for_gate_ids(
+            (dispatch.GateId.REPORT_READER,), None, ("docs/impl-guides/a.md",)
+        )
+        self.assertEqual(plain[0].argv, bound[0].argv)
+        self.assertEqual(
+            dispatch._argv_sha256(plain[0]), dispatch._argv_sha256(bound[0])
+        )
+        self.assertEqual(plain[0].env, bound[0].env[:1])
+        self.assertEqual(len(bound[0].env), 2)
 
     def evidence(self, path: str, role: finding_guard.StagedRole):
         return finding_guard.StagedPathEvidence(path, "A", role, "shape", "reason")

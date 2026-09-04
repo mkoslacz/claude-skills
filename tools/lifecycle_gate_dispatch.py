@@ -19,7 +19,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Protocol
 
@@ -71,6 +71,12 @@ OPTIMIZATION_OBSERVER_PREFIX = f"{OPTIMIZATION_OBSERVER_SCHEMA} "
 # vocabulary, so the two cannot drift apart silently.
 GATE_SCOPE_ENVIRONMENT = "LIFECYCLE_GATE_SCOPE"
 STAGED_ARTIFACT_SCOPE = "staged-artifact"
+# OP-01 (`…-0559-guards-that-look-alive.md`): the staged subject the report reader
+# narrows its corpus sweeps to. The value is this dispatcher's own validated staged
+# set — the paths the planner already refused foreign, untracked and unstaged work
+# out of — serialised as JSON, never anything a caller supplied. It is bound at the
+# same seam that substitutes `_TARGET_ROOT` into `argv`, and only there.
+STAGED_SUBJECT_ENVIRONMENT = "LIFECYCLE_GATE_STAGED_PATHS"
 
 
 class GatePlan(Protocol):
@@ -225,15 +231,45 @@ class DispatchRefused(RuntimeError):
 Run = Callable[..., Any]
 
 
+def _staged_subject_json(staged_paths: Sequence[str]) -> str:
+    """Serialise the validated staged set for the report reader, or refuse.
+
+    The planner has already rejected foreign, untracked and unstaged paths, so this
+    only re-asserts the shape the reader is willing to parse: relative, non-escaping
+    POSIX paths. A path that fails it ends the dispatch rather than being dropped —
+    a silently shortened subject would narrow a sweep onto less than was staged.
+    """
+
+    for path in staged_paths:
+        pure = PurePosixPath(path)
+        if (
+            not path
+            or path != path.strip()
+            or "\\" in path
+            or pure.is_absolute()
+            or ".." in pure.parts
+            or "." in pure.parts
+        ):
+            raise DispatchRefused(f"staged subject path is not safe to bind: {path!r}")
+    return json.dumps(sorted(set(staged_paths)), separators=(",", ":"))
+
+
 def commands_for_gate_ids(
-    gates: Iterable[Any], target_root: Path | None = None
+    gates: Iterable[Any],
+    target_root: Path | None = None,
+    staged_paths: Sequence[str] = (),
 ) -> tuple[GateCommand, ...]:
     """Validate and bind the whole set before returning any command.
 
-    The table is closed and toolkit-owned. ``target_root`` is the only value
-    substituted into it, and only for commands that explicitly receive target
-    identity. The default keeps the in-process API useful for callers that
-    exercise the command table without a staged repository.
+    The table is closed and toolkit-owned. ``target_root`` and ``staged_paths`` are
+    the only values substituted into it, and only for commands that explicitly
+    receive target or staged identity. The defaults keep the in-process API useful
+    for callers that exercise the command table without a staged repository.
+
+    ``staged_paths`` reaches exactly one command — `REPORT_READER`, whose corpus
+    sweeps narrow to it — and reaches it through `env`, not `argv`: `_argv_sha256`
+    digests `argv` alone, so the executed-gate transcript is unchanged by this
+    binding, deliberately and not by accident.
     """
 
     resolved: list[Any] = []
@@ -249,19 +285,23 @@ def commands_for_gate_ids(
     if missing:
         raise DispatchRefused("unmapped gate ID(s): " + ", ".join(missing))
     target = (target_root or Path.cwd()).resolve()
+    subject = _staged_subject_json(staged_paths) if staged_paths else None
     bound: list[GateCommand] = []
     for gate in resolved:
         command = GATE_COMMANDS[gate]
         argv = tuple(
             str(target) if part == _TARGET_ROOT else part for part in command.argv
         )
+        env = command.env
+        if gate is GateId.REPORT_READER and subject is not None:
+            env = env + ((STAGED_SUBJECT_ENVIRONMENT, subject),)
         bound.append(
             GateCommand(
                 argv,
                 command.cwd,
                 command.workdir,
                 command.executable_root,
-                command.env,
+                env,
             )
         )
     return tuple(bound)
@@ -529,7 +569,9 @@ def dispatch_plan(
             "staged set mixes lifecycle roles: "
             + ", ".join(f"{path} -> {role}" for path, role in mixed)
         )
-    commands = commands_for_gate_ids(plan.gates, root)
+    commands = commands_for_gate_ids(
+        plan.gates, root, tuple(item.path for item in plan.evidence)
+    )
     return _run_fixed(commands, root.resolve(), runner)
 
 
