@@ -322,7 +322,7 @@ class WaveGateIsDocumentedTests(unittest.TestCase):
 
     def test_step_six_names_the_shipped_invocation(self) -> None:
         text = self.collapsed()
-        self.assertIn("tools/worker_terminal_record.py --manifest", text)
+        self.assertIn("tools/worker_terminal_record.py --manifest <", text)
         for flag in (
             "--terminal-records",
             "--changed-inventory",
@@ -330,6 +330,17 @@ class WaveGateIsDocumentedTests(unittest.TestCase):
             "--workspace-mode",
         ):
             self.assertIn(flag, text, f"the wave gate names no {flag}")
+
+    def test_step_six_rejects_a_renamed_manifest_flag(self) -> None:
+        """Negative control for #IMPL-2: a `--manifest` -> `--manifest-path` rename must not
+        satisfy the whole-token check above — `--manifest` is a proper prefix of
+        `--manifest-path`, so a substring check would pass on the renamed, mismatched CLI."""
+        text = self.collapsed()
+        mutated = text.replace(
+            "tools/worker_terminal_record.py --manifest <",
+            "tools/worker_terminal_record.py --manifest-path <",
+        )
+        self.assertNotIn("tools/worker_terminal_record.py --manifest <", mutated)
 
     def test_the_exit_status_is_the_wave_s_own_result(self) -> None:
         text = self.collapsed()
