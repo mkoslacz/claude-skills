@@ -163,7 +163,7 @@ A verifier re-measures only what its cards touch — never the whole suite. The 
 whole-tree reading at a named commit is the suite evidence and is admitted the way a guide's baseline
 is.
 
-When checking an artifact, use `tools/lifecycle_gate_dispatch.py` to narrow the check to that artifact;
+When checking an artifact, use `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` to narrow the check to that artifact;
 this is distinct from the report-staging step below and avoids paying for unrelated artifact checks.
 
 A verification fan-out has a width derived from the target repository's own slowest declared gate, not
