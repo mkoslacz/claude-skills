@@ -372,6 +372,12 @@ node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
 # On Node 22 this command spawns a nested full-suite coverage run bounded at 300000 ms; every other major skips it.
 npm run test
 # Node.js 22 must be selected on PATH for comparable native coverage.
+# The cause is measured rather than assumed: later V8 versions can change branch counters
+# without changing product behaviour, while the recorded floors sit tight, so a downward
+# drift has nowhere to go. `design-prototype/tools/README.md` owns that account; it is
+# cross-referenced, never restated here, because a figure copied into prose goes stale with
+# nothing to redden it. An unsupported major does not quietly skip — it exits
+# `NODE_COVERAGE_RUNTIME_UNSUPPORTED` by name.
 npm run test:coverage
 npm run format:check
 npm run lint

@@ -42,7 +42,12 @@ const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
 const PROTO_TOOLS_PATH = path.join(REPOSITORY_ROOT, 'design-prototype', 'templates', 'proto-tools.js');
 const COVERAGE_INSTRUMENTED =
   process.execArgv.includes('--experimental-test-coverage') || process.env.NODE_V8_COVERAGE !== undefined;
-const NODE_COVERAGE_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[0]) === 22;
+const NODE_MAJOR = Number(process.versions.node.split('.')[0]);
+// The one major this suite measures coverage on. Named rather than inlined so the
+// non-measurement below can state it, which is what makes an unsupported run legible
+// without counting skips.
+const NODE_COVERAGE_MAJOR = 22;
+const NODE_COVERAGE_RUNTIME_SUPPORTED = NODE_MAJOR === NODE_COVERAGE_MAJOR;
 
 // IMPL-05 (docs/audits/operator-findings-20260817-1717-node-gate-unbounded-wait.md#OP-01).
 // The nested `npm run test:coverage` that runCoveragePackageCommand launches carries no bound of
@@ -793,8 +798,23 @@ test('the Node coverage wrapper stays fail-closed on an ENOBUFS child result', t
 // COVERAGE_PACKAGE_BUDGET_MS, applied by runCoveragePackageCommand to each spawn, is the real one.
 test(
   'the local coverage package command emits independently verifiable explicit and default receipts',
-  { skip: COVERAGE_INSTRUMENTED || !NODE_COVERAGE_RUNTIME_SUPPORTED },
+  // Only the COVERAGE_INSTRUMENTED half is a skip: that one is about not recursing into a
+  // nested coverage run, and it fires on the coverage major too, so it is genuinely deliberate.
+  // The runtime half used to be a skip as well, and that is the defect this replaces: on any
+  // other major the measurement simply did not happen and the summary still read green, so
+  // "green" meant two different things depending on which `node` was first on PATH. An
+  // unsupported major now ends in a NAMED non-measurement, following the same shape the Python
+  // resolver already uses -- fail on a present-but-wrong major, skip only on an absent one.
+  { skip: COVERAGE_INSTRUMENTED },
   t => {
+    if (!NODE_COVERAGE_RUNTIME_SUPPORTED) {
+      assert.fail(
+        `not measured: the coverage package command is measured only on Node ${NODE_COVERAGE_MAJOR}, ` +
+          `and this run is on Node ${NODE_MAJOR}. This is a named non-measurement of a runtime ` +
+          `precondition, not a failed assertion about the code under test. Select Node ` +
+          `${NODE_COVERAGE_MAJOR} on PATH and re-run.`
+      );
+    }
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-package-test-'));
     t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
     const explicitFile = path.join(directory, 'explicit.log');
