@@ -63,7 +63,7 @@ each input with `wc -c -- <quoted-path>`, then search it with streaming/bounded 
 Quote paths as data and cap every excerpt command. A measured 9.6 MB transcript is the motivating
 case: its size is a reason to stream, not an invitation to load it and summarize from memory.
 
-## The eight lenses and the holistic pass
+## The five lenses, now eight lenses, and the holistic pass
 
 Run every lens on the evidence actually supplied. Each lens gets either an observed result or an
 explicit `none observed in the supplied evidence` result; omission is not an empty result. The

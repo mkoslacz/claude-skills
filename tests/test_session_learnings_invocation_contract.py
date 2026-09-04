@@ -24,7 +24,17 @@ SKILL = ROOT / "session-learnings" / "SKILL.md"
 # the next level-2 heading), so any future rewording of the heading leaves the reading an
 # integer. `PINNED_LENS_SECTION_HEADING` is what turns red on a rename now.
 READER_SYMBOL = "lens_section_metrics"
-PINNED_LENS_SECTION_HEADING = "## The eight lenses and the holistic pass"
+PINNED_LENS_SECTION_HEADING = (
+    "## The five lenses, now eight lenses, and the holistic pass"
+)
+# IMPL-12 DoD 2: three immutable published `Read how` cells locate this section by
+# `text.index("## The five lenses")` and raise `ValueError` on any heading that loses those
+# bytes — `operator-findings-20260901-0751#OP-04`, the same report's `#OP-06`, and
+# `operator-findings-20260830-1244#OP-15`/`R11`. The prefix is therefore a contract, not
+# wording: it is provenance kept at the front, and the heading's *last* count word is the
+# total. `test_the_lens_heading_keeps_the_prefix_published_readers_slice_on` is the
+# assertion commit `09cab31` should have turned red when it dropped the prefix.
+PUBLISHED_READER_HEADING_PREFIX = "## The five lenses"
 LENS_SECTION_HEADING_RE = re.compile(r"(?m)^## .*\blenses\b.*$")
 LENS_SECTION_END_RE = re.compile(r"(?m)^## ")
 LENS_ITEM_RE = re.compile(r"(?m)^\d+\. \*\*")
@@ -103,7 +113,7 @@ class SessionLearningsInvocationContractTests(unittest.TestCase):
         cls.collapsed = " ".join(cls.skill.split())
 
     def test_source_reading_exposes_eighth_lens_and_heading(self) -> None:
-        self.assertIn("## The eight lenses and the holistic pass", self.skill)
+        self.assertIn(PINNED_LENS_SECTION_HEADING, self.skill)
         self.assertIn("6. **Committed invocation drift**", self.skill)
         names = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
         self.assertEqual(8, len(names))
@@ -276,7 +286,9 @@ class HolisticPassContractTests(unittest.TestCase):
     def test_lens_heading_count_matches_the_numbered_lenses(self) -> None:
         heading = re.search(r"^## The (\w+) lenses\b.*$", self.skill, re.MULTILINE)
         self.assertIsNotNone(heading, "no '## The {n} lenses' heading found")
-        word = heading.group(1)
+        # The first count word is the frozen `## The five lenses` provenance prefix the
+        # published readers slice on; the last one is what this section currently carries.
+        word = re.findall(r"\b(\w+) lenses\b", heading.group(0))[-1]
         self.assertIn(word, self.NUMBER_WORDS, f"unreadable lens count word {word!r}")
         numbered = re.findall(r"^\d+\. \*\*([^*]+)\*\*", self.skill, re.MULTILINE)
         self.assertEqual(
@@ -382,6 +394,32 @@ class PublishedObservableAnchorTests(unittest.TestCase):
 
     def test_the_located_lens_heading_is_the_pinned_one(self) -> None:
         self.assertEqual(PINNED_LENS_SECTION_HEADING, lens_section_heading(self.skill))
+
+    def test_the_lens_heading_keeps_the_prefix_published_readers_slice_on(self) -> None:
+        # IMPL-12 DoD 2. `PINNED_LENS_SECTION_HEADING` above pins the whole heading, so it
+        # reddens on any rewording — including one that keeps the prefix — and goes green
+        # again the moment someone updates the constant, which is exactly what `09cab31`
+        # did. This asserts the half that may never be updated away: the literal bytes the
+        # immutable published readers index on. Both halves are measured here, so a reader
+        # that raises cannot pass by asserting only on the heading text.
+        self.assertTrue(
+            lens_section_heading(self.skill).startswith(
+                PUBLISHED_READER_HEADING_PREFIX
+            ),
+            "the immutable published readers slice on "
+            f"{PUBLISHED_READER_HEADING_PREFIX!r}; the heading no longer starts with it",
+        )
+        sliced = self.skill[
+            self.skill.index(PUBLISHED_READER_HEADING_PREFIX) : self.skill.index(
+                "### Validated emission barrier"
+            )
+        ]
+        self.assertEqual(
+            len(LENS_ITEM_RE.findall(sliced)),
+            lens_section_metrics()["lenses"],
+            "the published literal slice and the re-anchored reader disagree",
+        )
+        self.assertGreater(len(LAUNCH_RUNG_VOCABULARY_RE.findall(sliced)), 0)
 
 
 if __name__ == "__main__":
