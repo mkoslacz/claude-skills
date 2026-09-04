@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.protected_runtime_record import (
+    ADAPTERS,
     ClaudeNativeRecordAdapter,
     CodexNativeRecordAdapter,
     ProtectedAdmissionError,
@@ -38,9 +39,11 @@ from tools.protected_runtime_record import (
     _NativeRecordAdapter,
     canonical_json,
     emit_record,
+    native_runtimes,
     preflight_and_launch,
     preflight_launch,
     produce_record,
+    read_launch_coordinates,
     validate_record,
 )
 
@@ -1327,6 +1330,70 @@ class CapturedNativeRecordTests(unittest.TestCase):
                     status, _, err = self.run_cli(mutated)
                     self.assertEqual(status, 1)
                     self.assertEqual(err.strip(), expected)
+
+
+class LaunchCoordinateReadingTests(unittest.TestCase):
+    """The reading route beside the admission route, and its one parser.
+
+    ``read`` and ``read_verifier`` refuse a record on its first missing
+    coordinate, which is right for admission and wrong for a reader that has to
+    be able to say *this record carries a model and no effort*.  These
+    assertions pin the difference, and pin that the reader still descends
+    through the same adapter rather than a second parser of the same format.
+    """
+
+    def write(self, directory: Path, records: list[Mapping[str, Any]]) -> Path:
+        path = directory / "native.jsonl"
+        path.write_text(
+            "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+        )
+        return path
+
+    def records(self, *, effort: bool) -> list[Mapping[str, Any]]:
+        assistant: dict[str, Any] = {
+            "type": "assistant",
+            "agentId": "reading-fixture",
+            "timestamp": "2026-08-30T10:00:00Z",
+            "message": {"role": "assistant", "model": "accepted-model"},
+        }
+        if effort:
+            assistant["effort"] = "accepted-effort"
+        return [assistant]
+
+    def test_a_record_missing_effort_reads_as_a_model_and_no_effort(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(Path(directory), self.records(effort=False))
+            launch = read_launch_coordinates("claude", path)
+            self.assertEqual(launch["accepted_model"], "accepted-model")
+            self.assertIsNone(launch["accepted_effort"])
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                ClaudeNativeRecordAdapter().read_verifier(path)
+            self.assertIn("accepted_effort", str(raised.exception))
+
+    def test_a_complete_record_reads_both_coordinates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(Path(directory), self.records(effort=True))
+            launch = read_launch_coordinates("claude", path)
+            self.assertEqual(launch["accepted_model"], "accepted-model")
+            self.assertEqual(launch["accepted_effort"], "accepted-effort")
+            self.assertEqual(launch["issued_at"], "2026-08-30T10:00:00Z")
+
+    def test_an_unreadable_record_still_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "native.jsonl"
+            path.write_text("not json\n", encoding="utf-8")
+            with self.assertRaises(ProtectedAdmissionError):
+                read_launch_coordinates("claude", path)
+
+    def test_an_unsupported_runtime_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write(Path(directory), self.records(effort=True))
+            with self.assertRaises(ProtectedAdmissionError) as raised:
+                read_launch_coordinates("nothing-registered", path)
+            self.assertIn("unsupported native runtime", str(raised.exception))
+
+    def test_the_registered_runtimes_are_read_from_the_registry(self) -> None:
+        self.assertEqual(native_runtimes(), tuple(sorted(ADAPTERS)))
 
 
 if __name__ == "__main__":

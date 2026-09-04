@@ -1,0 +1,996 @@
+#!/usr/bin/env python3
+"""Compare the tier a guide's execution plan assigned against the tier launched.
+
+Both halves of that comparison already existed and could not see each other.
+The plan states ``reasoning: <tier>`` per agent; every launch record states the
+model and the effort the agent actually ran at, and
+``tools/protected_runtime_record.py`` already parses exactly those two for
+admission.  Nothing read them together, so a round could -- and once did --
+launch every agent at one pair against a plan naming three distinct tiers.
+
+**There is no tier-to-coordinate table here, and there must never be one.**
+``references/runtime-execution.md`` ``## Step 2`` resolves a tier against the
+options the chosen launch call offers *in this session* and says outright:
+"Enumerate the accepted values at run time; do not carry a list in this file."
+A module that knew which model a tier maps to would be the duplicated matrix the
+repository's root instructions forbid, and it would go stale the first time the
+adapter's options changed.  So the comparison is made twice, never against a
+table:
+
+1. **Against a declared resolution.**  Before launching, the orchestrator
+   records the pair it resolved each agent's assigned tier to.  The record is
+   compared against what the launch record then carried.  The tool never has to
+   know which pair is right for a tier -- only that the pair launched is the
+   pair resolved.
+2. **Against the plan's own distinctions.**  A plan naming *k* distinct tiers
+   across a set of agents whose launch records collapse to fewer than *k*
+   distinct pairs cannot be honouring them all, and any two agents carrying
+   different assigned tiers and one identical pair contradict each other
+   directly.  This needs no declaration and no table at all -- it is the exact
+   shape of the measured failure.
+
+Absent evidence never reads as agreement.  A missing declaration, a record that
+carries a model and no effort, a record whose cards match no agent in the plan,
+and an unreadable plan are each a refusal that names what is missing.
+
+The reading is stateless: it writes no cache, no registry and no receipt, and it
+changes no lifecycle state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+# The shipped CLI is invoked both as ``python -m tools.tier_honouring`` and by
+# its file path.  In the latter form Python puts ``tools/`` (not the repository
+# root) on ``sys.path``; add the resolved root before importing the sibling
+# production module, without relying on the caller's cwd.
+if __package__ in {None, ""}:  # pragma: no cover - exercised by the CLI route
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.protected_runtime_record import (  # noqa: E402
+    ProtectedAdmissionError,
+    native_runtimes,
+    read_launch_coordinates,
+)
+
+
+#: The pre-launch resolution record.  IMPL-2 of the merged-review-v7 guide is
+#: what writes it; this is the only definition of its shape, and
+#: :func:`read_declaration` is the only reader.  Written beside the round's
+#: launch records, ``<records>/tier-resolution.json``::
+#:
+#:     {
+#:       "schema": "tier-resolution-v1",
+#:       "guide": "docs/impl-guides/….md",
+#:       "declared_at": "<RFC3339, strictly before every launch it describes>",
+#:       "runtime": "<native format of the records no entry below names>",
+#:       "agents": [
+#:         {
+#:           "agent": "<exactly as the execution plan names it>",
+#:           "record": "<basename of that agent's launch record>",
+#:           "runtime": "<optional; overrides the top-level one>",
+#:           "assigned_tier": "<one of TIER_WORDS>",
+#:           "start_profile": "<one of PROFILE_WORDS>",
+#:           "declared_model": "<what the launcher resolved, before launching>",
+#:           "declared_effort": "<what the launcher resolved, before launching>",
+#:           "resolution_reason": "<optional; why an uplift was resolved>"
+#:         }
+#:       ]
+#:     }
+#:
+#: Every field but the three marked optional is required, and a cardless agent
+#: is deliberately unrepresentable here: it has no assigned tier to resolve.
+RESOLUTION_SCHEMA = "tier-resolution-v1"
+RESOLUTION_FILENAME = "tier-resolution.json"
+
+#: The plan's own vocabulary, copied from the notation
+#: ``tests/test_runtime_execution_contract.py`` already documents.  These are
+#: tier words a plan writes, not coordinates: nothing here maps one to the
+#: other.
+TIER_WORDS = ("economy", "standard", "high")
+PROFILE_WORDS = ("default", "promoted")
+
+PLAN_SECTION = re.compile(
+    r"^## Execution plan\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+WAVE_HEADING = re.compile(r"^### Guide execution wave\s+(\d+)\b")
+AGENT_ENTRY = re.compile(r"^- \*\*Agent\b")
+AGENT_NAME = re.compile(r"^- \*\*(Agent\s+[0-9A-Za-z.]+)")
+AGENT_CARD_LIST = re.compile(r"\*\*\s+—\s*(IMPL-\d+(?:\s*,\s*IMPL-\d+)*)\s+—")
+PARENTHETICAL = re.compile(r"\([^()]*\)")
+REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
+STARTING_PROFILE_FIELD = re.compile(r"starting profile:\s*(.*)$", re.IGNORECASE)
+GUIDE_START_PROFILE_FIELD = re.compile(
+    r"^\*\*Start profile:\*\*\s*(.*?)\s*$", re.MULTILINE
+)
+CARD_REFERENCE = re.compile(r"\bIMPL-0*(\d+)\b")
+RFC3339 = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
+)
+
+AGREE = "agree"
+MISMATCH = "mismatch"
+UNASSIGNED = "unassigned"
+UNMATCHED = "unmatched"
+REFUSED = "refused"
+
+EXIT_OK = 0
+EXIT_MISMATCH = 1
+EXIT_REFUSED = 2
+
+
+class TierHonouringError(ValueError):
+    """One input cannot be read at all, so no comparison can be attempted."""
+
+
+@dataclass(frozen=True)
+class PlanAgent:
+    """One ``- **Agent …`` bullet, read exactly as the plan notation writes it."""
+
+    name: str
+    wave: int
+    cards: tuple[str, ...]
+    assigned_tier: str | None
+    start_profile: str
+    stated_tier: str
+
+
+@dataclass(frozen=True)
+class LaunchRecord:
+    """One agent's own transcript, reduced to what this comparison reads."""
+
+    path: Path
+    runtime: str
+    cards: tuple[str, ...]
+    description: str | None
+    model: str | None
+    effort: str | None
+    issued_at: str | None
+
+    @property
+    def label(self) -> str:
+        return self.description or self.path.name
+
+    @property
+    def missing(self) -> tuple[str, ...]:
+        absent = []
+        if not self.model:
+            absent.append("model")
+        if not self.effort:
+            absent.append("effort")
+        return tuple(absent)
+
+
+@dataclass
+class Row:
+    """One launched agent's comparison, whatever its verdict."""
+
+    record: str
+    agent: str | None
+    wave: int | None
+    cards: tuple[str, ...]
+    assigned_tier: str | None
+    start_profile: str | None
+    declared_model: str | None
+    declared_effort: str | None
+    model: str | None
+    effort: str | None
+    verdict: str
+    notes: tuple[str, ...] = ()
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "record": self.record,
+            "agent": self.agent,
+            "wave": self.wave,
+            "cards": list(self.cards),
+            "assigned_tier": self.assigned_tier,
+            "start_profile": self.start_profile,
+            "declared_model": self.declared_model,
+            "declared_effort": self.declared_effort,
+            "resolved_model": self.model,
+            "resolved_effort": self.effort,
+            "verdict": self.verdict,
+            "notes": list(self.notes),
+        }
+
+
+@dataclass
+class Comparison:
+    """Every row of one round, its mismatch findings, and its refusals.
+
+    The two lists are kept apart because they mean different things: a finding
+    is a disagreement the evidence establishes, a refusal is evidence that was
+    never there to disagree with.  Both are non-zero exits, and the operator
+    repairs them differently.
+    """
+
+    rows: list[Row]
+    findings: list[str]
+    refusals: list[str]
+
+    @property
+    def counts(self) -> dict[str, int]:
+        tally = dict.fromkeys((AGREE, MISMATCH, UNASSIGNED, UNMATCHED, REFUSED), 0)
+        for row in self.rows:
+            tally[row.verdict] = tally.get(row.verdict, 0) + 1
+        tally["agents"] = len(self.rows)
+        return tally
+
+    @property
+    def exit_code(self) -> int:
+        if self.refusals:
+            return EXIT_REFUSED
+        if self.findings or any(row.verdict == MISMATCH for row in self.rows):
+            return EXIT_MISMATCH
+        return EXIT_OK
+
+
+# ----------------------------------------------------------------------
+# the plan half
+# ----------------------------------------------------------------------
+
+
+def _single_named_value(value: str, vocabulary: tuple[str, ...]) -> str | None:
+    """Return the sole vocabulary token in a field, never a guessed default."""
+
+    named = [word for word in vocabulary if re.search(rf"\b{word}\b", value)]
+    return named[0] if len(named) == 1 else None
+
+
+def normalise_card(identifier: str) -> str:
+    """Return one card id in the plan's own spelling.
+
+    A launch record's description writes ``IMPL-07`` where the plan writes
+    ``IMPL-7``; both name the same card and the zero padding is not identity.
+    """
+
+    match = CARD_REFERENCE.search(identifier)
+    if match is None:
+        return identifier
+    return f"IMPL-{int(match.group(1))}"
+
+
+def cards_named(text: str) -> tuple[str, ...]:
+    """Every card a free-text label names, de-duplicated in reading order."""
+
+    found: list[str] = []
+    for number in CARD_REFERENCE.findall(text):
+        identifier = f"IMPL-{int(number)}"
+        if identifier not in found:
+            found.append(identifier)
+    return tuple(found)
+
+
+def plan_section(guide: str) -> str:
+    """Slice the execution plan, refusing a guide that carries none."""
+
+    section = PLAN_SECTION.search(guide)
+    if section is None:
+        raise TierHonouringError("guide carries no `## Execution plan` section")
+    return section.group(0)
+
+
+def guide_start_profile(guide: str) -> str:
+    """Return the guide's mandatory start profile, refusing an absent one."""
+
+    fields = GUIDE_START_PROFILE_FIELD.findall(guide)
+    profile = (
+        _single_named_value(fields[0], PROFILE_WORDS) if len(fields) == 1 else None
+    )
+    if profile is None:
+        raise TierHonouringError("guide states no single mandatory Start profile")
+    return profile
+
+
+def _agent_entries_by_wave(plan: str) -> list[tuple[int, str]]:
+    """Agent bullets with the numbered wave containing them, in plan order."""
+
+    entries: list[tuple[int, str]] = []
+    current_wave: int | None = None
+    current_entry: str | None = None
+
+    def flush() -> None:
+        nonlocal current_entry
+        if current_wave is not None and current_entry is not None:
+            entries.append((current_wave, current_entry))
+        current_entry = None
+
+    for line in plan.splitlines():
+        heading = WAVE_HEADING.match(line)
+        if heading:
+            flush()
+            current_wave = int(heading.group(1))
+        elif AGENT_ENTRY.match(line):
+            flush()
+            current_entry = line.strip()
+        elif current_entry is not None and line.startswith(" ") and line.strip():
+            current_entry += " " + line.strip()
+        else:
+            flush()
+    flush()
+    return entries
+
+
+def read_plan(guide: str) -> list[PlanAgent]:
+    """Read every agent one guide's execution plan launches.
+
+    The notation is the one ``tests/test_runtime_execution_contract.py`` already
+    documents: a ``- **Agent …`` bullet plus its wrapped continuation lines,
+    whose ``reasoning:`` field names exactly one tier outside parentheses.  A
+    parenthetical is where a knowingly-kept bundle states what it resolved from,
+    so ``high (resolved from standard)`` is an assignment of ``high`` and not a
+    range.
+    """
+
+    plan = plan_section(guide)
+    default_profile = guide_start_profile(guide)
+    agents: list[PlanAgent] = []
+    seen: set[str] = set()
+    for wave, entry in _agent_entries_by_wave(plan):
+        name_match = AGENT_NAME.match(entry)
+        if name_match is None:
+            raise TierHonouringError(
+                f"wave {wave} agent bullet names no agent: {entry}"
+            )
+        name = " ".join(name_match.group(1).split())
+        if name in seen:
+            raise TierHonouringError(f"execution plan names {name} more than once")
+        seen.add(name)
+
+        card_list = AGENT_CARD_LIST.search(entry)
+        cards = (
+            tuple(
+                normalise_card(part)
+                for part in card_list.group(1).replace(" ", "").split(",")
+            )
+            if card_list is not None
+            else ()
+        )
+
+        reasoning = REASONING_FIELD.search(entry)
+        stated = reasoning.group(1).strip() if reasoning is not None else ""
+        tier = (
+            _single_named_value(PARENTHETICAL.sub(" ", stated), TIER_WORDS)
+            if stated
+            else None
+        )
+
+        profile_field = STARTING_PROFILE_FIELD.search(entry)
+        profile = (
+            _single_named_value(profile_field.group(1), PROFILE_WORDS)
+            if profile_field is not None
+            else None
+        )
+        if profile is None:
+            profile = default_profile if tier == "standard" else PROFILE_WORDS[0]
+
+        agents.append(
+            PlanAgent(
+                name=name,
+                wave=wave,
+                cards=cards,
+                assigned_tier=tier,
+                start_profile=profile,
+                stated_tier=stated,
+            )
+        )
+    if not agents:
+        raise TierHonouringError("execution plan lists no agents")
+    return agents
+
+
+# ----------------------------------------------------------------------
+# the launch-record half
+# ----------------------------------------------------------------------
+
+
+def _sidecar_description(path: Path) -> str | None:
+    """Read the record's own sidecar label, when the runtime writes one."""
+
+    sidecar = path.with_suffix(".meta.json")
+    if not sidecar.is_file():
+        return None
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise TierHonouringError(f"cannot read record label: {sidecar}") from error
+    if not isinstance(payload, Mapping):
+        raise TierHonouringError(f"record label is not an object: {sidecar}")
+    label = payload.get("description")
+    return label.strip() if isinstance(label, str) and label.strip() else None
+
+
+def read_record(path: Path, runtime: str) -> LaunchRecord:
+    """Read one launch record through the runtime's own adapter."""
+
+    try:
+        launch = read_launch_coordinates(runtime, path)
+    except ProtectedAdmissionError as error:
+        raise TierHonouringError(
+            f"cannot read launch record {path.name}: {error}"
+        ) from error
+    description = _sidecar_description(path)
+    return LaunchRecord(
+        path=path,
+        runtime=runtime,
+        cards=cards_named(description) if description else (),
+        description=description,
+        model=launch.get("accepted_model"),
+        effort=launch.get("accepted_effort"),
+        issued_at=launch.get("issued_at"),
+    )
+
+
+def collect_record_paths(
+    *, directory: Path | None, explicit: Sequence[Path]
+) -> list[Path]:
+    """Return the record files named, from explicit paths or one directory.
+
+    Nothing is discovered beyond the directory the caller named: there is no
+    search for which round a record belongs to.
+    """
+
+    paths: list[Path] = []
+    for path in explicit:
+        if not path.is_file():
+            raise TierHonouringError(f"launch record is not a file: {path}")
+        paths.append(path)
+    if directory is not None:
+        if not directory.is_dir():
+            raise TierHonouringError(f"records directory does not exist: {directory}")
+        paths.extend(sorted(directory.glob("*.jsonl")))
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(path)
+    if not unique:
+        raise TierHonouringError("no launch records were named")
+    return unique
+
+
+# ----------------------------------------------------------------------
+# the declared resolution
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DeclaredResolution:
+    """One agent's pair, as the orchestrator resolved it before launching."""
+
+    agent: str
+    record: str
+    runtime: str | None
+    assigned_tier: str
+    start_profile: str
+    model: str
+    effort: str
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class Declaration:
+    """The whole pre-launch resolution record for one round."""
+
+    guide: str | None
+    declared_at: datetime
+    agents: tuple[DeclaredResolution, ...]
+    runtime: str | None = None
+    """The format of the records no agent entry names.
+
+    A cardless agent has no assigned tier, so it can never appear in
+    :attr:`agents` -- and eleven of the twenty-three measured agents were that
+    shape.  Without this field every real round would have to be read with an
+    explicit ``--runtime`` on the command line.  It is stated by the launcher,
+    never inferred: a round with neither this nor ``--runtime`` still refuses
+    and names the record.
+    """
+
+    def by_record(self, name: str) -> DeclaredResolution | None:
+        for entry in self.agents:
+            if Path(entry.record).name == name:
+                return entry
+        return None
+
+
+def _instant(value: object, field: str) -> datetime:
+    if not isinstance(value, str) or RFC3339.fullmatch(value) is None:
+        raise TierHonouringError(
+            f"declared resolution {field} is not an RFC3339 instant"
+        )
+    text = f"{value[:-1]}+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise TierHonouringError(
+            f"declared resolution {field} is not an RFC3339 instant"
+        ) from error
+    if parsed.tzinfo is None:
+        raise TierHonouringError(f"declared resolution {field} carries no offset")
+    return parsed.astimezone(UTC)
+
+
+def _required_text(entry: Mapping[str, Any], key: str, where: str) -> str:
+    value = entry.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise TierHonouringError(f"declared resolution {where} states no {key}")
+    return value.strip()
+
+
+def read_declaration(path: Path) -> Declaration:
+    """Read and validate one pre-launch resolution record.
+
+    Every field is required.  A declaration is only worth comparing against if
+    it was written before the launch it describes, so it carries the instant it
+    was written and :func:`compare` refuses one that is not strictly earlier
+    than the record it is compared with -- a declaration derived afterwards from
+    the launch record would otherwise compare a value with itself and always
+    agree.
+    """
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise TierHonouringError(f"cannot read declared resolution: {path}") from error
+    except json.JSONDecodeError as error:
+        raise TierHonouringError(
+            f"declared resolution is not valid JSON: {path}"
+        ) from error
+    if not isinstance(payload, Mapping):
+        raise TierHonouringError(f"declared resolution is not an object: {path}")
+    if payload.get("schema") != RESOLUTION_SCHEMA:
+        raise TierHonouringError(
+            f"declared resolution schema is not {RESOLUTION_SCHEMA}"
+        )
+    entries = payload.get("agents")
+    if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)):
+        raise TierHonouringError("declared resolution lists no agents")
+
+    resolutions: list[DeclaredResolution] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise TierHonouringError("declared resolution agent is not an object")
+        agent = _required_text(entry, "agent", "entry")
+        tier = _required_text(entry, "assigned_tier", agent)
+        if tier not in TIER_WORDS:
+            raise TierHonouringError(
+                f"declared resolution for {agent} states an unknown tier {tier!r}"
+            )
+        profile = _required_text(entry, "start_profile", agent)
+        if profile not in PROFILE_WORDS:
+            raise TierHonouringError(
+                f"declared resolution for {agent} states an unknown profile {profile!r}"
+            )
+        runtime = entry.get("runtime")
+        reason = entry.get("resolution_reason")
+        resolutions.append(
+            DeclaredResolution(
+                agent=agent,
+                record=_required_text(entry, "record", agent),
+                runtime=runtime.strip() if isinstance(runtime, str) else None,
+                assigned_tier=tier,
+                start_profile=profile,
+                model=_required_text(entry, "declared_model", agent),
+                effort=_required_text(entry, "declared_effort", agent),
+                reason=reason.strip() if isinstance(reason, str) else None,
+            )
+        )
+    if not resolutions:
+        raise TierHonouringError("declared resolution lists no agents")
+    names = [entry.agent for entry in resolutions]
+    if len(set(names)) != len(names):
+        raise TierHonouringError("declared resolution names an agent more than once")
+    guide = payload.get("guide")
+    default_runtime = payload.get("runtime")
+    if default_runtime is not None and (
+        not isinstance(default_runtime, str) or not default_runtime.strip()
+    ):
+        raise TierHonouringError("declared resolution states an empty runtime")
+    return Declaration(
+        guide=guide if isinstance(guide, str) else None,
+        declared_at=_instant(payload.get("declared_at"), "declared_at"),
+        agents=tuple(resolutions),
+        runtime=default_runtime.strip() if isinstance(default_runtime, str) else None,
+    )
+
+
+def find_declaration(
+    *, directory: Path | None, explicit: Path | None
+) -> Declaration | None:
+    """Locate the declaration at its exact path, or at its name in the directory."""
+
+    if explicit is not None:
+        return read_declaration(explicit)
+    if directory is not None:
+        candidate = directory / RESOLUTION_FILENAME
+        if candidate.is_file():
+            return read_declaration(candidate)
+    return None
+
+
+# ----------------------------------------------------------------------
+# the comparison
+# ----------------------------------------------------------------------
+
+
+def _bind(
+    record: LaunchRecord,
+    plan: Sequence[PlanAgent],
+    declaration: Declaration | None,
+) -> tuple[PlanAgent | None, DeclaredResolution | None, str | None]:
+    """Bind one record to the plan agent it was launched for.
+
+    The declaration binds by exact record name and wins.  Without one, the
+    record's own label is the only evidence available, and it binds by the cards
+    it names -- the shape every measured record of this repository carries.  A
+    record naming no card was launched for no card, and a record naming cards no
+    single agent owns is unmatched rather than quietly compared to nothing.
+    """
+
+    declared = declaration.by_record(record.path.name) if declaration else None
+    if declared is not None:
+        for agent in plan:
+            if agent.name == declared.agent:
+                return agent, declared, None
+        return (
+            None,
+            declared,
+            f"declared resolution names {declared.agent}, which the plan does not",
+        )
+    if not record.cards:
+        return None, None, None
+    owners = [agent for agent in plan if set(record.cards) & set(agent.cards)]
+    if len(owners) == 1:
+        return owners[0], None, None
+    if not owners:
+        return (
+            None,
+            None,
+            f"names {', '.join(record.cards)}, which no agent in the plan owns",
+        )
+    return (
+        None,
+        None,
+        f"names {', '.join(record.cards)}, which {len(owners)} agents in the plan own",
+    )
+
+
+def _collapse_mismatches(rows: Sequence[Row]) -> tuple[set[int], list[str]]:
+    """Apply the plan's own distinctions, with no table of any kind.
+
+    A plan naming *k* distinct tiers whose agents launched at fewer than *k*
+    distinct pairs cannot have honoured them all; and any two agents carrying
+    different assigned tiers and one identical pair contradict each other
+    outright.  Neither statement needs to know which pair belongs to which tier.
+    """
+
+    comparable = [
+        (index, row)
+        for index, row in enumerate(rows)
+        if row.assigned_tier is not None and row.model and row.effort
+    ]
+    tiers = {row.assigned_tier for _, row in comparable}
+    if len(tiers) < 2:
+        return set(), []
+
+    flagged: set[int] = set()
+    findings: list[str] = []
+    for position, (index, row) in enumerate(comparable):
+        for other_index, other in comparable[position + 1 :]:
+            if row.assigned_tier == other.assigned_tier:
+                continue
+            if (row.model, row.effort) != (other.model, other.effort):
+                continue
+            flagged.update({index, other_index})
+            findings.append(
+                f"{row.agent} ({row.assigned_tier}) and {other.agent} "
+                f"({other.assigned_tier}) both launched at "
+                f"model={row.model} effort={row.effort}"
+            )
+    pairs = {(row.model, row.effort) for _, row in comparable}
+    if len(pairs) < len(tiers):
+        noun = "pair" if len(pairs) == 1 else "pairs"
+        findings.append(
+            f"the plan names {len(tiers)} distinct tiers across these agents and "
+            f"their launch records carry {len(pairs)} distinct model/effort {noun}"
+        )
+    return flagged, findings
+
+
+def compare(
+    plan: Sequence[PlanAgent],
+    records: Sequence[LaunchRecord],
+    declaration: Declaration | None,
+    *,
+    wave: int | None = None,
+) -> Comparison:
+    """Compare one round's plan against its launch records, both ways."""
+
+    rows: list[Row] = []
+    refusals: list[str] = []
+
+    for record in records:
+        agent, declared, binding_error = _bind(record, plan, declaration)
+        if wave is not None and agent is not None and agent.wave != wave:
+            continue
+        row = Row(
+            record=record.path.name,
+            agent=agent.name if agent else None,
+            wave=agent.wave if agent else None,
+            cards=agent.cards if agent else record.cards,
+            assigned_tier=agent.assigned_tier if agent else None,
+            start_profile=agent.start_profile if agent else None,
+            declared_model=declared.model if declared else None,
+            declared_effort=declared.effort if declared else None,
+            model=record.model,
+            effort=record.effort,
+            verdict=UNASSIGNED,
+        )
+        notes: list[str] = []
+
+        if binding_error is not None:
+            row.verdict = UNMATCHED
+            notes.append(binding_error)
+            refusals.append(f"{record.label}: {binding_error}")
+            row.notes = tuple(notes)
+            rows.append(row)
+            continue
+
+        if record.missing:
+            row.verdict = REFUSED
+            absent = ", ".join(record.missing)
+            notes.append(f"launch record states no {absent}")
+            refusals.append(f"{record.label}: launch record states no {absent}")
+            row.notes = tuple(notes)
+            rows.append(row)
+            continue
+
+        if declared is not None:
+            if agent is not None and declared.assigned_tier != agent.assigned_tier:
+                row.verdict = MISMATCH
+                notes.append(
+                    f"declared tier {declared.assigned_tier} is not the plan's "
+                    f"{agent.assigned_tier}"
+                )
+            issued = _record_instant(record)
+            if issued is None:
+                row.verdict = REFUSED
+                notes.append("launch record states no issued_at to order against")
+                refusals.append(
+                    f"{record.label}: launch record states no issued_at to order against"
+                )
+            elif declaration is not None and declaration.declared_at >= issued:
+                row.verdict = REFUSED
+                notes.append(
+                    "declared resolution is not earlier than the launch it describes"
+                )
+                refusals.append(
+                    f"{record.label}: declared resolution is not earlier than the "
+                    "launch it describes"
+                )
+            elif (declared.model, declared.effort) != (record.model, record.effort):
+                row.verdict = MISMATCH
+                notes.append(
+                    f"declared model={declared.model} effort={declared.effort}, "
+                    f"launched model={record.model} effort={record.effort}"
+                )
+            elif row.verdict == UNASSIGNED:
+                row.verdict = AGREE
+        elif row.assigned_tier is not None:
+            row.verdict = AGREE
+
+        if declared is not None and declared.reason:
+            notes.append(f"resolution reason: {declared.reason}")
+        row.notes = tuple(notes)
+        rows.append(row)
+
+    flagged, findings = _collapse_mismatches(rows)
+    for index in sorted(flagged):
+        flagged_row = rows[index]
+        if flagged_row.verdict == AGREE:
+            flagged_row.verdict = MISMATCH
+        flagged_row.notes = (
+            *flagged_row.notes,
+            "the plan's tiers collapse to fewer distinct model/effort pairs",
+        )
+    if declaration is None:
+        refusals.append(
+            "no declared resolution: nothing states the pair each assigned tier "
+            "was resolved to before launch"
+        )
+    return Comparison(rows=rows, findings=findings, refusals=refusals)
+
+
+def _record_instant(record: LaunchRecord) -> datetime | None:
+    if record.issued_at is None or RFC3339.fullmatch(record.issued_at) is None:
+        return None
+    text = (
+        f"{record.issued_at[:-1]}+00:00"
+        if record.issued_at.endswith("Z")
+        else record.issued_at
+    )
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+
+
+# ----------------------------------------------------------------------
+# rendering
+# ----------------------------------------------------------------------
+
+
+def _cell(value: object) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, tuple):
+        return ",".join(str(part) for part in value) or "-"
+    text = str(value)
+    return text or "-"
+
+
+HEADERS = (
+    "AGENT",
+    "WAVE",
+    "CARDS",
+    "TIER",
+    "PROFILE",
+    "MODEL",
+    "EFFORT",
+    "VERDICT",
+)
+
+
+def render(comparison: Comparison) -> list[str]:
+    """Render one row per launched agent, then the summary counts."""
+
+    table = [list(HEADERS)]
+    table.extend(
+        [
+            _cell(row.agent or row.record),
+            _cell(row.wave),
+            _cell(row.cards),
+            _cell(row.assigned_tier),
+            _cell(row.start_profile),
+            _cell(row.model),
+            _cell(row.effort),
+            _cell(row.verdict),
+        ]
+        for row in comparison.rows
+    )
+    widths = [
+        max(len(line[column]) for line in table) for column in range(len(HEADERS))
+    ]
+    lines = [
+        "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(line)).rstrip()
+        for line in table
+    ]
+    for row in comparison.rows:
+        lines.extend(f"    {row.agent or row.record}: {note}" for note in row.notes)
+    lines.extend(f"    {finding}" for finding in comparison.findings)
+    counts = comparison.counts
+    lines.append(
+        "agents={agents} agree={agree} mismatch={mismatch} unassigned={unassigned} "
+        "unmatched={unmatched} refused={refused}".format(**counts)
+    )
+    return lines
+
+
+def _emit(comparison: Comparison, *, as_json: bool, quiet: bool) -> None:
+    if as_json:
+        payload = {
+            "rows": [row.as_json() for row in comparison.rows],
+            "findings": list(comparison.findings),
+            "refusals": list(comparison.refusals),
+            "counts": comparison.counts,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    elif not quiet or comparison.exit_code != EXIT_OK:
+        for line in render(comparison):
+            print(line)
+    for finding in comparison.findings:
+        print(f"tier honouring: {finding}", file=sys.stderr)
+    for refusal in comparison.refusals:
+        print(f"tier honouring: {refusal}", file=sys.stderr)
+
+
+# ----------------------------------------------------------------------
+# CLI
+# ----------------------------------------------------------------------
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tier_honouring.py",
+        description=(
+            "Compare the tier a guide's execution plan assigned to each agent "
+            "against the model and effort its launch record carries."
+        ),
+    )
+    parser.add_argument(
+        "mode",
+        choices=("report", "check"),
+        help="report prints every row; check prints only a failing round",
+    )
+    parser.add_argument("--guide", type=Path, required=True, help="exact guide path")
+    parser.add_argument(
+        "--records", type=Path, help="one directory holding the round's launch records"
+    )
+    parser.add_argument(
+        "--record",
+        type=Path,
+        action="append",
+        default=[],
+        help="one exact launch-record path; repeatable",
+    )
+    parser.add_argument(
+        "--resolution",
+        type=Path,
+        help=f"the pre-launch resolution record (default: <records>/{RESOLUTION_FILENAME})",
+    )
+    parser.add_argument(
+        "--runtime",
+        choices=native_runtimes(),
+        help="the native record format, when the declared resolution does not name it",
+    )
+    parser.add_argument("--wave", type=int, help="restrict the comparison to one wave")
+    parser.add_argument("--json", action="store_true", help="emit the rows as JSON")
+    return parser
+
+
+def _runtime_for(
+    record: Path, declaration: Declaration | None, fallback: str | None
+) -> str:
+    if declaration is not None:
+        entry = declaration.by_record(record.name)
+        if entry is not None and entry.runtime:
+            return entry.runtime
+        if declaration.runtime:
+            return declaration.runtime
+    if fallback:
+        return fallback
+    raise TierHonouringError(
+        f"no runtime for {record.name}: name it in the declared resolution or pass --runtime"
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(list(argv) if argv is not None else sys.argv[1:])
+    try:
+        guide = args.guide.read_text(encoding="utf-8")
+    except OSError as error:
+        print(
+            f"tier honouring: cannot read guide {args.guide}: {error}", file=sys.stderr
+        )
+        return EXIT_REFUSED
+    try:
+        plan = read_plan(guide)
+        declaration = find_declaration(directory=args.records, explicit=args.resolution)
+        paths = collect_record_paths(directory=args.records, explicit=args.record)
+        records = [
+            read_record(path, _runtime_for(path, declaration, args.runtime))
+            for path in paths
+        ]
+    except TierHonouringError as error:
+        print(f"tier honouring: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+    comparison = compare(plan, records, declaration, wave=args.wave)
+    _emit(comparison, as_json=args.json, quiet=args.mode == "check")
+    return comparison.exit_code
+
+
+if __name__ == "__main__":  # pragma: no cover - CLI entry point
+    raise SystemExit(main())

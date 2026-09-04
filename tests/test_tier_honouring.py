@@ -1,0 +1,1051 @@
+"""Contract for `tools/tier_honouring.py`, the assigned-versus-launched reading.
+
+Every assertion below drives one comparison: the tier a plan assigned an agent,
+against the model and the effort that agent's own launch record carries.
+
+The failure this reading exists for is a *non-measurement*: twenty-three agents
+launched at one literal against a plan naming three distinct tiers, with every
+half of the comparison already written down and nothing reading them together.
+So the assertions that matter most here are the ones proving the tool cannot
+report agreement it has not established -- a records directory with no declared
+resolution, a record carrying a model and no effort, a record whose cards no
+agent owns, and a declaration written *after* the launch it claims to have
+resolved are each a refusal rather than a green row.
+
+Every model and effort literal in this module is synthetic (``model-a``,
+``effort-1``).  That is not decoration: the tool must never know which pair
+belongs to which tier, and a fixture written in real coordinates would let an
+implementation that quietly grew a table keep passing.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import re
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import tier_honouring as TIER  # noqa: E402
+from tools.protected_runtime_record import native_runtimes  # noqa: E402
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "tools" / "tier_honouring.py"
+
+#: The guide this repository's own wave 1 was launched from.  Reading it here
+#: ties the plan parser to a real artifact rather than to fixtures alone.
+REAL_GUIDE = ROOT / "docs/impl-guides/merged-review-v7-impl-guide-20260904-1216.md"
+
+#: Model families a tier could be mapped to.  None may appear in the module:
+#: the mapping is enumerated at run time and lives in
+#: `references/runtime-execution.md`.
+VENDOR_MODEL_TOKENS = (
+    "opus",
+    "sonnet",
+    "haiku",
+    "gpt",
+    "gemini",
+    "llama",
+    "mistral",
+    "grok",
+)
+
+#: Effort points outside the plan's tier vocabulary.  `high` is deliberately
+#: absent from this list: it is a word a *plan* writes and the module has to
+#: read plans.  What it must not carry is a value it could only have got from
+#: an effort scale.
+EFFORT_VALUES_OUTSIDE_THE_TIER_VOCABULARY = (
+    "xhigh",
+    "xlow",
+    "verylow",
+    "medium",
+    "minimal",
+    "low",
+)
+
+
+def guide_text(agents: str, *, start_profile: str = "default") -> str:
+    """One guide carrying only what the plan reader consumes."""
+
+    return (
+        "# Implementation guide — fixture\n\n"
+        f"**Start profile:** {start_profile}\n\n"
+        "## Execution plan\n\n"
+        f"{agents}\n"
+        "## Notes\n\nnothing else is read.\n"
+    )
+
+
+def wave(number: int, *lines: str) -> str:
+    return f"### Guide execution wave {number} (parallel)\n" + "".join(
+        f"{line}\n" for line in lines
+    )
+
+
+def agent_line(
+    name: str,
+    cards: str,
+    tier: str,
+    *,
+    files: str = "`src/*`",
+    complexity: str = "M",
+    extra: str = "",
+) -> str:
+    cards_cell = f" — {cards}" if cards else ""
+    return (
+        f"- **{name} — Workstream X: fixture**{cards_cell} — files: {files} — "
+        f"complexity: {complexity} — reasoning: {tier}{extra}"
+    )
+
+
+def native_records(
+    *, model: str | None, effort: str | None, issued_at: str = "2026-09-04T10:00:00Z"
+) -> list[dict[str, Any]]:
+    """A reduction of the transcript shape the launch adapter already reads."""
+
+    message: dict[str, Any] = {
+        "id": "msg_fixture",
+        "role": "assistant",
+        "type": "message",
+        "content": [{"type": "text", "text": "answer"}],
+    }
+    if model is not None:
+        message["model"] = model
+    assistant: dict[str, Any] = {
+        "parentUuid": None,
+        "isSidechain": True,
+        "agentId": "fixture",
+        "sessionId": "11111111-2222-4333-8444-555555555555",
+        "type": "assistant",
+        "timestamp": issued_at,
+        "message": message,
+    }
+    if effort is not None:
+        assistant["effort"] = effort
+    return [
+        {
+            "parentUuid": None,
+            "isSidechain": True,
+            "agentId": "fixture",
+            "type": "user",
+            "timestamp": "2026-09-04T09:59:00Z",
+            "message": {"role": "user", "content": "brief"},
+        },
+        assistant,
+    ]
+
+
+class TierHonouringFixture(unittest.TestCase):
+    """A temporary round: one guide, its records, and an optional declaration."""
+
+    RUNTIME = native_runtimes()[0]
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.records = self.root / "records"
+        self.records.mkdir()
+
+    def write_guide(self, plan: str, *, start_profile: str = "default") -> Path:
+        path = self.root / "guide.md"
+        path.write_text(guide_text(plan, start_profile=start_profile), encoding="utf-8")
+        return path
+
+    def write_record(
+        self,
+        stem: str,
+        *,
+        model: str | None = "model-a",
+        effort: str | None = "effort-1",
+        description: str | None = None,
+        issued_at: str = "2026-09-04T10:00:00Z",
+    ) -> Path:
+        path = self.records / f"{stem}.jsonl"
+        path.write_text(
+            "".join(
+                f"{json.dumps(record)}\n"
+                for record in native_records(
+                    model=model, effort=effort, issued_at=issued_at
+                )
+            ),
+            encoding="utf-8",
+        )
+        if description is not None:
+            (self.records / f"{stem}.meta.json").write_text(
+                json.dumps(
+                    {"agentType": "general-purpose", "description": description}
+                ),
+                encoding="utf-8",
+            )
+        return path
+
+    def write_declaration(
+        self,
+        entries: list[dict[str, Any]],
+        *,
+        declared_at: str = "2026-09-04T09:00:00Z",
+        schema: str = TIER.RESOLUTION_SCHEMA,
+        name: str = TIER.RESOLUTION_FILENAME,
+        runtime: Any = None,
+    ) -> Path:
+        path = self.records / name
+        payload: dict[str, Any] = {
+            "schema": schema,
+            "guide": "guide.md",
+            "declared_at": declared_at,
+            "agents": entries,
+        }
+        if runtime is not None:
+            payload["runtime"] = runtime
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def declared(
+        self,
+        agent: str,
+        stem: str,
+        tier: str,
+        model: str,
+        effort: str,
+        *,
+        profile: str = "default",
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "agent": agent,
+            "record": f"{stem}.jsonl",
+            "runtime": self.RUNTIME,
+            "assigned_tier": tier,
+            "start_profile": profile,
+            "declared_model": model,
+            "declared_effort": effort,
+        }
+        if reason is not None:
+            entry["resolution_reason"] = reason
+        return entry
+
+    def run_cli(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = TIER.main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    def three_tier_plan(self) -> Path:
+        return self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "economy"),
+                agent_line("Agent 2", "IMPL-2", "standard"),
+                agent_line("Agent 3", "IMPL-3", "high"),
+            )
+        )
+
+
+class ReportModeTests(TierHonouringFixture):
+    def test_report_prints_a_row_per_agent_and_exits_zero_when_all_agree(self) -> None:
+        guide = self.three_tier_plan()
+        self.write_record("one", model="model-a", effort="effort-1")
+        self.write_record("two", model="model-b", effort="effort-2")
+        self.write_record("three", model="model-c", effort="effort-3")
+        self.write_declaration(
+            [
+                self.declared("Agent 1", "one", "economy", "model-a", "effort-1"),
+                self.declared("Agent 2", "two", "standard", "model-b", "effort-2"),
+                self.declared("Agent 3", "three", "high", "model-c", "effort-3"),
+            ]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+        for name, tier, model, effort in (
+            ("Agent 1", "economy", "model-a", "effort-1"),
+            ("Agent 2", "standard", "model-b", "effort-2"),
+            ("Agent 3", "high", "model-c", "effort-3"),
+        ):
+            row = next(line for line in out.splitlines() if line.startswith(name))
+            self.assertIn(tier, row)
+            self.assertIn(model, row)
+            self.assertIn(effort, row)
+        self.assertIn("agents=3 agree=3 mismatch=0", out)
+
+    def test_the_summary_counts_sum_to_the_agent_count(self) -> None:
+        guide = self.three_tier_plan()
+        self.write_record("one", model="model-a", effort="effort-1")
+        self.write_record("two", model="model-b", effort="effort-2")
+        self.write_record("three", model="model-c", effort="effort-3")
+        self.write_declaration(
+            [
+                self.declared("Agent 1", "one", "economy", "model-a", "effort-1"),
+                self.declared("Agent 2", "two", "standard", "model-b", "effort-2"),
+                self.declared("Agent 3", "three", "high", "model-c", "effort-3"),
+            ]
+        )
+        status, out, _ = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records), "--json"
+        )
+        payload = json.loads(out)
+        counts = payload["counts"]
+        self.assertEqual(status, 0)
+        self.assertEqual(len(payload["rows"]), counts["agents"])
+        self.assertEqual(counts["agree"] + counts["mismatch"], counts["agents"])
+
+    def test_check_mode_is_silent_when_every_row_agrees(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "")
+
+    def test_check_mode_prints_the_rows_when_the_round_fails(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-b", "effort-9")]
+        )
+        status, out, err = self.run_cli(
+            "check", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_MISMATCH)
+        self.assertIn("Agent 1", out)
+        self.assertIn("effort-9", out + err)
+
+
+class CollapseRuleTests(TierHonouringFixture):
+    """The comparison that needs no declaration and no table at all."""
+
+    def one_pair_round(self) -> Path:
+        guide = self.three_tier_plan()
+        for stem, cards in (("one", "IMPL-1"), ("two", "IMPL-2"), ("three", "IMPL-3")):
+            self.write_record(
+                stem, model="model-a", effort="effort-1", description=f"{cards} work"
+            )
+        return guide
+
+    def test_the_measured_shape_exits_non_zero_and_names_every_mismatch(self) -> None:
+        guide = self.one_pair_round()
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+        )
+        self.assertNotEqual(status, 0)
+        combined = out + err
+        for name, tier in (
+            ("Agent 1", "economy"),
+            ("Agent 2", "standard"),
+            ("Agent 3", "high"),
+        ):
+            row = next(line for line in out.splitlines() if line.startswith(name))
+            self.assertIn(tier, row)
+            self.assertIn("model-a", row)
+            self.assertIn("effort-1", row)
+            self.assertIn(TIER.MISMATCH, row)
+            self.assertIn(name, combined)
+        self.assertIn("3 distinct tiers", combined)
+        self.assertIn("1 distinct model/effort pair", combined)
+
+    def test_three_tiers_at_three_pairs_produce_no_mismatch_rows(self) -> None:
+        guide = self.three_tier_plan()
+        for stem, cards, model, effort in (
+            ("one", "IMPL-1", "model-a", "effort-1"),
+            ("two", "IMPL-2", "model-b", "effort-2"),
+            ("three", "IMPL-3", "model-c", "effort-3"),
+        ):
+            self.write_record(
+                stem, model=model, effort=effort, description=f"{cards} work"
+            )
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+            "--json",
+        )
+        payload = json.loads(out)
+        self.assertEqual([row["verdict"] for row in payload["rows"]], [TIER.AGREE] * 3)
+        self.assertEqual(payload["findings"], [])
+        # Distinct pairs are not agreement on their own: without a declaration
+        # nothing states what the pairs were supposed to be, and that stays a
+        # refusal rather than a silent pass.
+        self.assertEqual(status, TIER.EXIT_REFUSED, msg=err)
+        self.assertIn("no declared resolution", err)
+
+    def test_one_tier_at_one_pair_is_agreement(self) -> None:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "high"),
+                agent_line("Agent 2", "IMPL-2", "high"),
+            )
+        )
+        self.write_record("one", description="IMPL-1 work")
+        self.write_record("two", description="IMPL-2 work")
+        self.write_declaration(
+            [
+                self.declared("Agent 1", "one", "high", "model-a", "effort-1"),
+                self.declared("Agent 2", "two", "high", "model-a", "effort-1"),
+            ]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+        self.assertIn("agree=2 mismatch=0", out)
+
+    def test_an_uplifted_tier_stated_in_a_parenthetical_is_the_assigned_tier(
+        self,
+    ) -> None:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "high"),
+                agent_line("Agent 2", "IMPL-2", "high (resolved from standard)"),
+            )
+        )
+        self.write_record("one", description="IMPL-1 work")
+        self.write_record("two", description="IMPL-2 work")
+        self.write_declaration(
+            [
+                self.declared("Agent 1", "one", "high", "model-a", "effort-1"),
+                self.declared(
+                    "Agent 2",
+                    "two",
+                    "high",
+                    "model-a",
+                    "effort-1",
+                    reason="mixed bundle resolved upward",
+                ),
+            ]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+        self.assertIn("mixed bundle resolved upward", out)
+
+
+class DeclaredResolutionTests(TierHonouringFixture):
+    def test_a_declared_pair_that_differs_from_the_launch_fails_and_names_both(
+        self,
+    ) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", model="model-a", effort="effort-2")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_MISMATCH)
+        combined = out + err
+        self.assertIn("Agent 1", combined)
+        self.assertIn("high", combined)
+        self.assertIn("effort-1", combined)
+        self.assertIn("effort-2", combined)
+
+    def test_a_records_directory_with_no_declaration_refuses_by_name(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", description="IMPL-1 work")
+        status, _, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("no declared resolution", err)
+
+    def test_a_declaration_not_earlier_than_the_launch_is_refused(self) -> None:
+        """A declaration derived from the record it is compared with is not one.
+
+        It would compare a value with itself and always agree -- the reading
+        invariant under the property it names.  The instant is what makes the
+        derivation impossible to hide.
+        """
+
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", issued_at="2026-09-04T10:00:00Z")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")],
+            declared_at="2026-09-04T10:00:00Z",
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("not earlier than the launch", out + err)
+
+    def test_a_declared_tier_that_is_not_the_plans_is_a_mismatch(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "economy", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_MISMATCH)
+        self.assertIn("declared tier economy is not the plan's high", out + err)
+
+    def test_a_declaration_naming_an_agent_the_plan_does_not_is_unmatched(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one")
+        self.write_declaration(
+            [self.declared("Agent 9", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn(TIER.UNMATCHED, out)
+        self.assertIn("Agent 9", out + err)
+
+    def test_the_declaration_refuses_a_foreign_schema(self) -> None:
+        self.write_declaration([], schema="something-else-v1")
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn(TIER.RESOLUTION_SCHEMA, str(raised.exception))
+
+    def test_the_declaration_refuses_a_missing_coordinate(self) -> None:
+        entry = self.declared("Agent 1", "one", "high", "model-a", "effort-1")
+        del entry["declared_effort"]
+        self.write_declaration([entry])
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("declared_effort", str(raised.exception))
+
+    def test_the_declaration_refuses_an_unknown_tier(self) -> None:
+        entry = self.declared("Agent 1", "one", "urgent", "model-a", "effort-1")
+        self.write_declaration([entry])
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("urgent", str(raised.exception))
+
+    def test_the_declaration_refuses_an_unknown_profile(self) -> None:
+        entry = self.declared(
+            "Agent 1", "one", "high", "model-a", "effort-1", profile="turbo"
+        )
+        self.write_declaration([entry])
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("turbo", str(raised.exception))
+
+    def test_the_declaration_refuses_a_repeated_agent(self) -> None:
+        entry = self.declared("Agent 1", "one", "high", "model-a", "effort-1")
+        self.write_declaration([entry, dict(entry)])
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("more than once", str(raised.exception))
+
+    def test_the_declaration_refuses_a_clockless_instant(self) -> None:
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")],
+            declared_at="2026-09-04 09:00",
+        )
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("declared_at", str(raised.exception))
+
+    def test_the_declaration_refuses_invalid_json(self) -> None:
+        path = self.records / TIER.RESOLUTION_FILENAME
+        path.write_text("{not json", encoding="utf-8")
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(path)
+        self.assertIn("not valid JSON", str(raised.exception))
+
+    def test_the_declaration_refuses_an_empty_roster(self) -> None:
+        self.write_declaration([])
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("no agents", str(raised.exception))
+
+    def test_an_explicit_resolution_path_is_read(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        record = self.write_record("one")
+        declaration = self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")],
+            name="elsewhere.json",
+        )
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--record",
+            str(record),
+            "--resolution",
+            str(declaration),
+        )
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+
+    def test_a_declaration_level_runtime_covers_the_cardless_records(self) -> None:
+        """Without it the measured shape could not be read without a flag.
+
+        A cardless agent has no assigned tier, so it can never be an entry in
+        ``agents`` and can never carry a per-agent runtime -- yet eleven of the
+        twenty-three measured agents were exactly that.  The launcher states one
+        format for the round, and ``report --guide … --records …`` then reads a
+        real round with nothing added on the command line.
+        """
+
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "economy"),
+                agent_line("Agent 2", "IMPL-2", "high"),
+                agent_line("Agent 3", "", "standard"),
+            )
+        )
+        self.write_record("one", model="model-a", description="IMPL-1 worker")
+        self.write_record(
+            "two", model="model-b", effort="effort-2", description="IMPL-2 worker"
+        )
+        self.write_record("three", model="model-c", description="report agent")
+        self.write_declaration(
+            [
+                self.declared("Agent 1", "one", "economy", "model-a", "effort-1"),
+                self.declared("Agent 2", "two", "high", "model-b", "effort-2"),
+            ],
+            runtime=self.RUNTIME,
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+        self.assertIn("three.jsonl", out)
+        self.assertIn("unassigned=1", out)
+
+    def test_a_declaration_level_empty_runtime_refuses(self) -> None:
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")],
+            runtime="   ",
+        )
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertIn("empty runtime", str(raised.exception))
+
+    def test_a_per_agent_runtime_wins_over_the_declaration_level_one(self) -> None:
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")],
+            runtime="not-a-registered-runtime",
+        )
+        declaration = TIER.read_declaration(self.records / TIER.RESOLUTION_FILENAME)
+        self.assertEqual(
+            TIER._runtime_for(self.records / "one.jsonl", declaration, None),
+            self.RUNTIME,
+        )
+        self.assertEqual(
+            TIER._runtime_for(self.records / "other.jsonl", declaration, None),
+            "not-a-registered-runtime",
+        )
+
+
+class UnassignedAndRefusalTests(TierHonouringFixture):
+    def test_an_agent_with_no_card_is_neither_agreement_nor_mismatch(self) -> None:
+        """Eleven of the twenty-three measured agents were exactly this shape."""
+
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("carded", description="IMPL-1 work")
+        self.write_record("cardless", description="verification round 6")
+        self.write_record("unlabelled")
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+            "--json",
+        )
+        payload = json.loads(out)
+        verdicts = {row["record"]: row["verdict"] for row in payload["rows"]}
+        self.assertEqual(verdicts["cardless.jsonl"], TIER.UNASSIGNED)
+        self.assertEqual(verdicts["unlabelled.jsonl"], TIER.UNASSIGNED)
+        self.assertEqual(verdicts["carded.jsonl"], TIER.AGREE)
+        self.assertEqual(payload["counts"]["unassigned"], 2)
+        self.assertEqual(payload["counts"]["agents"], 3)
+        for row in payload["rows"]:
+            if row["verdict"] == TIER.UNASSIGNED:
+                self.assertIsNone(row["assigned_tier"])
+        self.assertEqual(status, TIER.EXIT_REFUSED, msg=err)
+
+    def test_a_record_with_a_model_and_no_effort_refuses_and_names_effort(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", model="model-a", effort=None, description="IMPL-1")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("states no effort", out + err)
+        self.assertNotIn("states no model", out + err)
+
+    def test_a_record_with_no_model_names_model(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", model=None, effort="effort-1", description="IMPL-1")
+        self.write_declaration(
+            [self.declared("Agent 1", "one", "high", "model-a", "effort-1")]
+        )
+        status, out, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("states no model", out + err)
+
+    def test_a_record_whose_cards_no_agent_owns_is_unmatched_not_compared(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("stray", description="IMPL-42 from another round")
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn(TIER.UNMATCHED, out)
+        self.assertIn("IMPL-42", err)
+
+    def test_a_record_whose_cards_two_agents_own_is_unmatched(self) -> None:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "high"),
+                agent_line("Agent 2", "IMPL-2", "standard"),
+            )
+        )
+        self.write_record("both", description="IMPL-1 and IMPL-2 together")
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn(TIER.UNMATCHED, out)
+        self.assertIn("2 agents", err)
+
+    def test_a_record_with_no_runtime_refuses_naming_runtime(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one", description="IMPL-1")
+        status, _, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("no runtime for one.jsonl", err)
+
+    def test_a_malformed_record_label_refuses(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        self.write_record("one")
+        (self.records / "one.meta.json").write_text("{oops", encoding="utf-8")
+        status, _, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("cannot read record label", err)
+
+    def test_a_record_label_that_is_not_an_object_refuses(self) -> None:
+        self.write_record("one")
+        (self.records / "one.meta.json").write_text("[]", encoding="utf-8")
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_record(self.records / "one.jsonl", self.RUNTIME)
+        self.assertIn("not an object", str(raised.exception))
+
+    def test_an_unreadable_launch_record_refuses(self) -> None:
+        path = self.records / "broken.jsonl"
+        path.write_text("not json\n", encoding="utf-8")
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.read_record(path, self.RUNTIME)
+        self.assertIn("broken.jsonl", str(raised.exception))
+
+    def test_an_absent_guide_refuses(self) -> None:
+        status, _, err = self.run_cli(
+            "report",
+            "--guide",
+            str(self.root / "missing.md"),
+            "--records",
+            str(self.records),
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("cannot read guide", err)
+
+    def test_a_guide_with_no_execution_plan_refuses(self) -> None:
+        path = self.root / "guide.md"
+        path.write_text("# no plan here\n", encoding="utf-8")
+        status, _, err = self.run_cli(
+            "report", "--guide", str(path), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("`## Execution plan`", err)
+
+    def test_a_guide_with_no_start_profile_refuses(self) -> None:
+        path = self.root / "guide.md"
+        path.write_text(
+            "# fixture\n\n## Execution plan\n\n"
+            + wave(1, agent_line("Agent 1", "IMPL-1", "high")),
+            encoding="utf-8",
+        )
+        status, _, err = self.run_cli(
+            "report", "--guide", str(path), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("Start profile", err)
+
+    def test_a_plan_with_no_agents_refuses(self) -> None:
+        guide = self.write_guide("### Guide execution wave 1 (parallel)\n- nothing\n")
+        status, _, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("lists no agents", err)
+
+    def test_a_plan_naming_one_agent_twice_refuses(self) -> None:
+        guide = self.write_guide(
+            wave(
+                1,
+                agent_line("Agent 1", "IMPL-1", "high"),
+                agent_line("Agent 1", "IMPL-2", "standard"),
+            )
+        )
+        status, _, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("more than once", err)
+
+    def test_a_missing_records_directory_refuses(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        status, _, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.root / "absent")
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("does not exist", err)
+
+    def test_an_empty_records_directory_refuses(self) -> None:
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-1", "high")))
+        status, _, err = self.run_cli(
+            "report", "--guide", str(guide), "--records", str(self.records)
+        )
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+        self.assertIn("no launch records were named", err)
+
+    def test_an_explicit_record_path_that_is_not_a_file_refuses(self) -> None:
+        with self.assertRaises(TIER.TierHonouringError) as raised:
+            TIER.collect_record_paths(
+                directory=None, explicit=[self.records / "nowhere.jsonl"]
+            )
+        self.assertIn("not a file", str(raised.exception))
+
+    def test_a_record_named_twice_is_read_once(self) -> None:
+        record = self.write_record("one")
+        paths = TIER.collect_record_paths(
+            directory=self.records, explicit=[record, record]
+        )
+        self.assertEqual(paths, [record])
+
+
+class PlanReadingTests(TierHonouringFixture):
+    def test_a_zero_padded_card_reference_binds_to_the_plans_spelling(self) -> None:
+        """A record label writes ``IMPL-07`` where the plan writes ``IMPL-7``."""
+
+        guide = self.write_guide(wave(1, agent_line("Agent 1", "IMPL-7", "high")))
+        self.write_record("one", description="IMPL-07 the guards")
+        status, out, _ = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+            "--json",
+        )
+        payload = json.loads(out)
+        self.assertEqual(payload["rows"][0]["agent"], "Agent 1")
+        self.assertEqual(payload["rows"][0]["cards"], ["IMPL-7"])
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+
+    def test_a_wave_filter_scopes_the_comparison(self) -> None:
+        guide = self.write_guide(
+            wave(1, agent_line("Agent 1", "IMPL-1", "high"))
+            + "\n"
+            + wave(2, agent_line("Agent 2", "IMPL-2", "standard"))
+        )
+        self.write_record("one", description="IMPL-1 work")
+        self.write_record("two", description="IMPL-2 work")
+        status, out, _ = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--runtime",
+            self.RUNTIME,
+            "--wave",
+            "2",
+            "--json",
+        )
+        payload = json.loads(out)
+        self.assertEqual([row["agent"] for row in payload["rows"]], ["Agent 2"])
+        self.assertEqual(payload["rows"][0]["wave"], 2)
+        self.assertEqual(status, TIER.EXIT_REFUSED)
+
+    def test_a_wrapped_agent_bullet_is_read_as_one_entry(self) -> None:
+        plan = (
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream A: fixture** — IMPL-1 — files: `src/*` —\n"
+            "  complexity: M — reasoning: economy\n"
+        )
+        agents = TIER.read_plan(guide_text(plan))
+        self.assertEqual(len(agents), 1)
+        self.assertEqual(agents[0].assigned_tier, "economy")
+        self.assertEqual(agents[0].cards, ("IMPL-1",))
+
+    def test_an_agent_line_naming_two_tiers_outside_a_parenthetical_has_none(
+        self,
+    ) -> None:
+        agents = TIER.read_plan(
+            guide_text(wave(1, agent_line("Agent 1", "IMPL-1", "economy → high")))
+        )
+        self.assertIsNone(agents[0].assigned_tier)
+
+    def test_a_promoted_standard_agent_carries_the_guides_start_profile(self) -> None:
+        agents = TIER.read_plan(
+            guide_text(
+                wave(1, agent_line("Agent 1", "IMPL-1", "standard")),
+                start_profile="promoted",
+            )
+        )
+        self.assertEqual(agents[0].start_profile, "promoted")
+
+    def test_an_explicit_starting_profile_on_the_agent_line_wins(self) -> None:
+        agents = TIER.read_plan(
+            guide_text(
+                wave(
+                    1,
+                    agent_line(
+                        "Agent 1",
+                        "IMPL-1",
+                        "standard",
+                        extra=" — starting profile: promoted",
+                    ),
+                )
+            )
+        )
+        self.assertEqual(agents[0].start_profile, "promoted")
+
+    def test_the_real_guide_plan_reads_every_agent_with_its_tier(self) -> None:
+        agents = TIER.read_plan(REAL_GUIDE.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [(agent.name, agent.wave, agent.assigned_tier) for agent in agents],
+            [
+                ("Agent 1", 1, "high"),
+                ("Agent 2", 1, "economy"),
+                ("Agent 3", 2, "standard"),
+                ("Agent 4", 3, "high"),
+                ("Agent 5", 3, "standard"),
+                ("Agent 6", 4, "high"),
+            ],
+        )
+        self.assertEqual(agents[4].cards, ("IMPL-6", "IMPL-7"))
+
+
+class MatrixFreedomTests(unittest.TestCase):
+    """The module must carry no tier-to-coordinate mapping, in any form."""
+
+    def source(self) -> str:
+        return MODULE.read_text(encoding="utf-8")
+
+    def string_constants(self) -> list[str]:
+        tree = ast.parse(self.source())
+        return [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        ]
+
+    def test_the_module_names_no_vendor_model_string(self) -> None:
+        source = self.source()
+        for token in VENDOR_MODEL_TOKENS:
+            self.assertIsNone(
+                re.search(rf"\b{token}\b", source, re.IGNORECASE),
+                msg=f"{MODULE} names the model family {token!r}",
+            )
+
+    def test_the_module_names_no_effort_value(self) -> None:
+        source = self.source()
+        for token in EFFORT_VALUES_OUTSIDE_THE_TIER_VOCABULARY:
+            self.assertIsNone(
+                re.search(rf"\b{token}\b", source, re.IGNORECASE),
+                msg=f"{MODULE} names the effort value {token!r}",
+            )
+
+    def test_the_module_names_no_runtime_the_registry_enumerates(self) -> None:
+        """The ``--runtime`` choices are read from the adapter registry itself."""
+
+        source = self.source().casefold()
+        for runtime in native_runtimes():
+            self.assertNotIn(runtime.casefold(), source)
+
+    def test_no_tier_word_is_a_key_of_any_mapping_in_the_module(self) -> None:
+        tree = ast.parse(self.source())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Dict):
+                continue
+            for key in node.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    self.assertNotIn(
+                        key.value,
+                        TIER.TIER_WORDS,
+                        msg="a tier used as a mapping key is the forbidden matrix",
+                    )
+
+    def test_the_runtime_choices_come_from_the_registry(self) -> None:
+        parser = TIER._parser()
+        runtime_action = next(
+            action for action in parser._actions if action.dest == "runtime"
+        )
+        self.assertEqual(tuple(runtime_action.choices or ()), native_runtimes())
+
+
+if __name__ == "__main__":  # pragma: no cover - direct invocation
+    unittest.main()

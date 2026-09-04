@@ -740,6 +740,8 @@ class NativeAdapter(Protocol):
 
     def read_writers(self, path: Path) -> Mapping[str, Any]: ...
 
+    def launch_coordinates(self, path: Path) -> dict[str, str | None]: ...
+
 
 def _records(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(path, Path):
@@ -1040,6 +1042,19 @@ class _NativeRecordAdapter:
         _, writers = self._read(path, frozenset({WRITER_COORDINATE}))
         return {"writers": writers}
 
+    def launch_coordinates(self, path: Path) -> dict[str, str | None]:
+        """Return the launch half, leaving a coordinate the record omits ``None``.
+
+        ``read_verifier`` refuses the whole record on the first missing
+        coordinate, which is what admission needs and the opposite of what a
+        reading needs: a reader has to be able to say *this record carries a
+        model and no effort* rather than decline to say anything.  Both routes
+        descend through this class and through :func:`_records`, so exposing
+        this adds no second reader of the native format.
+        """
+
+        return self._launch(_records(path))
+
 
 class ClaudeNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "claude"
@@ -1101,6 +1116,29 @@ def _adapter(runtime: str) -> NativeAdapter:
     if adapter is None:
         raise ProtectedAdmissionError(f"unsupported native runtime: {runtime}")
     return adapter
+
+
+def native_runtimes() -> tuple[str, ...]:
+    """Return the registered native runtime names, read at call time.
+
+    A caller that offers these as a choice enumerates them here rather than
+    carrying its own list, so a runtime added to :data:`ADAPTERS` is offered
+    without a second edit and a removed one stops being offered at once.
+    """
+
+    return tuple(sorted(ADAPTERS))
+
+
+def read_launch_coordinates(runtime: str, native_path: Path) -> dict[str, str | None]:
+    """Read one native record's launch coordinates without demanding them all.
+
+    This is the reading route beside the admission route: it returns whatever
+    the record states and leaves the rest ``None`` for the caller to name.  It
+    reuses the runtime's own adapter, so there is still exactly one parser of
+    each native format in this repository.
+    """
+
+    return _adapter(runtime).launch_coordinates(native_path)
 
 
 def produce_record(
