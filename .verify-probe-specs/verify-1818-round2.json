@@ -1,0 +1,109 @@
+{
+ "probes": [
+  {
+   "probe_id": "VPROBE-01",
+   "card": "IMPL-9",
+   "target_path": "references/review-lifecycle.md",
+   "payload_old": "rest consume it \u2014 a caller rule bound to that pass, never a stored result.",
+   "payload_new": "rest consume it \u2014 a caller rule bound to that pass, never a stored result.\nA probe batch measures one baseline and every later probe in that batch reuses it.",
+   "command": "python3 -m unittest tests.test_falsifiable_card_contract",
+   "predicted_reddened_tests": [
+    "test_the_cost_bound_does_not_restate_the_probe_batch_baseline_rule"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-02",
+   "card": "IMPL-12",
+   "target_path": "session-learnings/SKILL.md",
+   "payload_old": "## The five lenses, now eight lenses, and the holistic pass",
+   "payload_new": "## The eight lenses and the holistic pass",
+   "command": "python3 -m unittest tests.test_session_learnings_invocation_contract",
+   "predicted_reddened_tests": [
+    "test_the_lens_heading_keeps_the_prefix_published_readers_slice_on",
+    "test_the_located_lens_heading_is_the_pinned_one",
+    "test_source_reading_exposes_eighth_lens_and_heading"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-03",
+   "card": "IMPL-12",
+   "target_path": "session-learnings/SKILL.md",
+   "payload_old": "## The five lenses, now eight lenses, and the holistic pass",
+   "payload_new": "## The five lenses, now seven lenses, and the holistic pass",
+   "command": "python3 -m unittest tests.test_session_learnings_invocation_contract",
+   "predicted_reddened_tests": [
+    "test_lens_heading_count_matches_the_numbered_lenses",
+    "test_the_located_lens_heading_is_the_pinned_one",
+    "test_source_reading_exposes_eighth_lens_and_heading"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-04",
+   "card": "IMPL-29",
+   "target_path": "tests/node_runtime.py",
+   "payload_old": "    return executable\n",
+   "payload_new": "    return executable\n\n\nresolve_node_22 = resolve_supported_node\n",
+   "command": "python3 -m unittest tests.test_node_runtime_contract",
+   "predicted_reddened_tests": [
+    "test_no_defined_identifier_carries_a_version_number"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-05",
+   "card": "IMPL-61",
+   "target_path": "start-impl/SKILL.md",
+   "payload_old": "`python3 tools/concurrent_test_run.py --depth full`; in a target repository it is that",
+   "payload_new": "`python3 tools/concurrent_test_run.py --depth full`; run it wherever you are",
+   "command": "python3 -m unittest tests.test_lifecycle_gate_dispatch",
+   "predicted_reddened_tests": [
+    "test_every_must_not_resolve_row_cites_its_scoping_evidence"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-06",
+   "card": "IMPL-61",
+   "target_path": "outcome-review/SKILL.md",
+   "payload_old": "| `python3 <resolved-toolkit>/tools/skill_payload_budget.py --root <target-repository>` |\n",
+   "payload_new": "| run `python3 tools/skill_payload_budget.py --root .` |\n",
+   "command": "python3 -m unittest tests.test_lifecycle_gate_dispatch",
+   "predicted_reddened_tests": [
+    "test_tracked_recipes_resolve_toolkit_executables_from_the_toolkit",
+    "test_the_three_protected_actor_recipes_are_resolved"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-07",
+   "card": "IMPL-81",
+   "target_path": "brain-memory/setup/doctor.sh",
+   "payload_old": "jq -e '.brain_memory != null' \"$CONFIG\"",
+   "payload_new": "jq -e '. != null' \"$CONFIG\"",
+   "command": "python3 -m unittest tests.test_brain_memory_contract",
+   "predicted_reddened_tests": [
+    "test_the_fallback_guard_no_longer_keys_on_file_existence",
+    "test_doctor_falls_back_to_legacy_when_the_shared_config_has_no_namespace"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-08",
+   "card": "IMPL-81",
+   "target_path": "brain-memory/setup/templates/claude-session-start.sh",
+   "payload_old": "if [ -z \"$VAULT\" ] && [ -f \"$LEGACY_CONFIG_FILE\" ]; then",
+   "payload_new": "if [ -f \"$LEGACY_CONFIG_FILE\" ]; then",
+   "command": "python3 -m unittest tests.test_brain_memory_setup_contract",
+   "predicted_reddened_tests": [
+    "test_hooks_fall_back_to_the_legacy_config_when_the_namespace_is_absent"
+   ]
+  },
+  {
+   "probe_id": "VPROBE-09",
+   "card": "IMPL-81",
+   "target_path": "brain-memory/setup/templates/codex-session-start.sh",
+   "payload_old": "if [ -z \"$VAULT\" ] && [ -f \"$LEGACY_CONFIG_FILE\" ]; then",
+   "payload_new": "if [ -f \"$LEGACY_CONFIG_FILE\" ]; then",
+   "command": "python3 -m unittest tests.test_brain_memory_setup_contract",
+   "predicted_reddened_tests": [
+    "test_hooks_fall_back_to_the_legacy_config_when_the_namespace_is_absent"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+{
+ "probes": [
+  {
+   "probe_id": "VPROBE-10",
+   "card": "IMPL-23",
+   "target_path": "references/scratch_workspace.py",
+   "payload_old": "    clean_error: ScratchWorkspaceError | None = None\n    try:\n        _run_git(path, [*_TRUSTED_MUTATION_CONFIG, \"clean\", \"-ffdx\"])\n",
+   "payload_new": "    clean_error: ScratchWorkspaceError | None = None\n    try:\n        pass\n",
+   "command": "python3 -m unittest tests.test_scratch_workspace_contract.ScratchWorkspaceContractTests.test_real_git_teardown_removes_a_checkout_holding_host_metadata",
+   "predicted_reddened_tests": [],
+   "green_control": "IMPL-23 DoD 5 re-measured independently: reverting the clean -ffdx call in _remove_registered_path is expected to redden NOTHING on this host, because git worktree remove --force already deletes a strict superset of what the clean deletes. A non-empty red set here would falsify the card's recorded host-conditional claim."
+  }
+ ]
+}
