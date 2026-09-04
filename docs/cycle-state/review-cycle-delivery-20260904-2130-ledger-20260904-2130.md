@@ -52,3 +52,13 @@ At or above the `medium` floor: **105** of 177. Below it: **72**.
 | unplanned | 125 |
 | verification open | 45 |
 | not verified | 7 |
+
+## Round 1 — implementation, not yet an admissible observation
+
+`R14/P1`: an `O(n)` taken after an implementation and before its fresh verification is
+**inadmissible** and is not written to the ledger table above. Round 1's implementation landed at
+`8669d92` with its report at `8ad34d6`; the next ledger row is written after the verification that
+closes the round, not now.
+
+Executor: the harness, not Codex — `F-02`/`D-05` record why, and the operator's CLI upgrade landed
+during the round, so every wave from the next one on is delegated.
