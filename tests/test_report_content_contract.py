@@ -4863,6 +4863,13 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Attempted card subset": "measurable",
     "Worker terminal receipts": "measurable",
     "Ownership result": "measurable",
+    # The exit status a wave's gate returned when that wave ran. Like the other
+    # execution-time cells below, re-running today would not reproduce it: the tree has
+    # moved on, and this host's own readings for one unchanged module have spanned
+    # 292.3, 158.8, 101.5 and 111.5 seconds. What the status is evidence *of* — that the
+    # gate ran and what it said — is exactly the obligation `IV-08` added, and that
+    # obligation is enforced by `wave_gate_record_defects` rather than by re-derivation.
+    "Wave gate exit status": "narrative",
     # Per-machine state no committed artifact records: the counts cannot be
     # re-derived later on another host, which is the very reason IV-02 exists.
     "Installation": "narrative",
