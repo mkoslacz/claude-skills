@@ -388,10 +388,12 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-`SKILL.md` target: 37,000 bytes, raised from 33,000 at commit `18ede85`
-(`docs/audits/operator-findings-20260903-0825-payload-target-saturated.md#OP-01`), with the
-measurement that justified it — and both of that measurement's cited inputs, re-measured on the
-delivered tree — recorded beside `TARGET_BYTES`. `tests.test_version_consistency` fails when this
+`SKILL.md` target: 43,900 bytes, raised from 37,000 on 2026-09-04
+(`docs/audits/operator-findings-20260904-1619-payload-target-blocks-work.md#OP-01`), an operator
+decision taken against the measurement: both formula inputs reproduce and both give 41,000. The
+reasons — that 41,000 buys about the hours the last raise's headroom lasted, that 43,900 sits
+deliberately 42 B below the cliff where `design-prototype`'s exemption goes stale, and the answer
+to the standing objection against a third raise — are recorded beside `TARGET_BYTES`. `tests.test_version_consistency` fails when this
 figure and `TARGET_BYTES` disagree, so no copy of it is hand-maintained any more. Hard cap: 50,000 bytes, no waivers. The target's reviewed
 exemptions are recorded with their measurement and reason in `tools/skill_payload_budget.py`
 (`TARGET_EXEMPTIONS`) — that file, not this paragraph, is the source of truth for which skills are

@@ -109,9 +109,11 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-`SKILL.md` target: 37,000 bytes, raised from 33,000 at commit `18ede85`; the measurement that
-justified it, with its cited inputs re-measured on the delivered tree, is recorded beside
-`TARGET_BYTES`, and `tests.test_version_consistency` fails when the two disagree. Hard cap: 50,000 bytes with no waivers. The target's reviewed
+`SKILL.md` target: 43,900 bytes, raised from 37,000 on 2026-09-04
+(`docs/audits/operator-findings-20260904-1619-payload-target-blocks-work.md#OP-01`); it is an operator
+decision taken against the measurement — both formula inputs give 41,000 — and its full reasoning,
+including why it stops 42 B below the exemption cliff, is recorded beside `TARGET_BYTES`.
+`tests.test_version_consistency` fails when the two disagree. Hard cap: 50,000 bytes with no waivers. The target's reviewed
 exemptions are recorded with their measurement in `tools/skill_payload_budget.py`
 (`TARGET_EXEMPTIONS`), which is the source of truth for which skills are exempt and their current
 byte counts — the tool fails when a recorded exemption goes stale. Put detailed multi-area

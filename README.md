@@ -221,9 +221,10 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-The skill-body target is 37,000 bytes — raised from 33,000 at commit `18ede85`, with the
-measurement that justified it and its re-measured inputs recorded beside `TARGET_BYTES`, and
-checked against that constant by `tests.test_version_consistency` — and the hard cap is 50,000 bytes. The hard cap is
+The skill-body target is 43,900 bytes — raised from 37,000 on 2026-09-04
+(`docs/audits/operator-findings-20260904-1619-payload-target-blocks-work.md#OP-01`), an operator decision
+taken against the measurement, with its full reasoning recorded beside `TARGET_BYTES` and the
+figure checked against that constant by `tests.test_version_consistency` — and the hard cap is 50,000 bytes. The hard cap is
 waiver-free; the target's reviewed exemptions are recorded with their measurement in
 `tools/skill_payload_budget.py` (`TARGET_EXEMPTIONS`), which is the source of truth for which
 skills are exempt and their current byte counts — the tool fails when a recorded exemption goes

@@ -72,7 +72,58 @@ from pathlib import Path
 # its single entry: design-prototype is 43,942 B, which stays ABOVE 37,000, so the exemption does
 # not go stale -- checked rather than assumed, because `stale_exemptions` fails the run on an
 # entry whose skill has dropped back under the target.
-TARGET_BYTES = 37_000
+#
+# Raised 37,000 -> 43,900 on 2026-09-04 by IMPL-1 of
+# docs/impl-guides/operator-findings-20260904-1619-payload-target-impl-guide-20260904-1624.md,
+# sourced to docs/audits/operator-findings-20260904-1619-payload-target-blocks-work.md#OP-01.
+#
+# THIS NUMBER IS AN OPERATOR DECISION TAKEN AGAINST THE MEASUREMENT, in the same sense the
+# 30,000 -> 33,000 entry above uses those words. Both inputs of the formula reproduce today and
+# BOTH GIVE 41,000, not 43,900:
+#   (a) the live largest non-exempt skill:
+#       python3 tools/skill_payload_budget.py --json -> start-impl 36,985 B
+#       36,985 * 1.10 = 40,683.5 -> 41,000
+#   (b) affordability, the binding context family:
+#       python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes,load_fixture;f=load_fixture('families.json')['families'];b=load_fixture('context-budget.json')['families'];m=max((invocation_bytes(s),s) for s in f['delivery']['skills']);print(b['delivery']['ceiling_bytes'],m,b['delivery']['ceiling_bytes']-m[0])"
+#       -> 255000 (172876, 'start-impl') 82124
+# 41,000 was rejected for a measured reason, not a preference: it buys start-impl 4,015 B, and the
+# 3,989 B the previous raise bought was consumed in 31.0 hours (32,996 B at 18ede85 to 36,985 B at
+# f81958a, 128.6 B/h). 43,900 buys 6,915 B, about 54 hours at that rate.
+#
+# THE STANDING OBJECTION ABOVE IS ANSWERED, NOT DELETED. That line -- "the next occurrence should
+# split the delivery family instead" -- is left exactly as written, because it records what was
+# believed then. What was measured against it, by four independent lenses each re-run by an
+# adversarial refuter: splitting the delivery family addresses the per-FAMILY context ceiling, the
+# summed bytes of a skill's whole mandatory invocation set, while this constraint is the byte length
+# of ONE FILE. `delivery` sits at 172,876 B against a 255,000 B ceiling, 67.8%, the loosest of the
+# five families; splitting it relieves no bytes of a per-file target. This repository already
+# recorded that same conflation as IV-11 and guards against it in `per_file_claim_defects`, so the
+# instruction commits the error the codebase elsewhere defends against. Its warning against a third
+# raise stands; only its proposed remedy is wrong.
+#
+# WHY 43,900 AND NOT MORE. `design-prototype` is 43,942 B and is the single TARGET_EXEMPTIONS entry.
+# `stale_exemptions` fails the run on `item.bytes <= TARGET_BYTES`, so any target at or above 43,942
+# makes that entry stale, forces its deletion, and makes design-prototype the binding non-exempt
+# skill -- the one file recorded here as unable to shrink, whose historical maximum is 44,021 B.
+# Simulated over tests.test_skill_payload_budget, tests.test_version_consistency and
+# tests.test_tests_review_contract (124 tests, 2 pre-existing failures): 41,000 and 43,900 each give
+# 5, while 44,400 gives 11 and 44,400 with the exemption emptied gives 15.
+#   KNOWN FRAGILITY, recorded rather than left to be discovered: 43,900 leaves design-prototype only
+#   42 B above the target. If that file ever loses 43 bytes the exemption goes stale and the run
+#   fails naming it. That is the mechanism working, not a false alarm -- below the target the
+#   exemption is genuinely unnecessary -- but the fix is then to delete the entry, and the 15-test
+#   cascade above is what that costs.
+#
+# What did not move. HARD_CAP_BYTES stays 50,000, still with no waivers. TARGET_EXEMPTIONS keeps its
+# single entry: design-prototype at 43,942 B stays ABOVE 43,900, checked rather than assumed.
+#
+# What this raise does NOT discharge. It is a stopgap and is recorded as one. OP-02 of the same
+# source books the extraction that would make it unnecessary -- 3,647 B of explicitly conditional
+# level-3 sections in impl-guide/SKILL.md and 0 B in start-impl/SKILL.md, re-measured after a
+# fence-blind heading slicer had inflated the same quantity to 17,271 B -- deferred to its own
+# round. Nor does it discharge docs/audits/operator-decisions-20260903-0839.md's committed `landed`
+# row, which names the delivery-family refactor as the answer to this trigger.
+TARGET_BYTES = 43_900
 HARD_CAP_BYTES = 50_000
 
 # The one format a `TARGET_EXEMPTIONS` reason is allowed to record its figure in:
