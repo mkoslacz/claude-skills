@@ -57,9 +57,24 @@ from tests.contract_support import (
     section_body,
     tracked_markdown_records,
 )
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    staged_subject_paths,
+    sweeping_the_whole_corpus,
+)
 from tests.support import load_guard
 
 GUARD = load_guard("finding_guard_goal_loop_contract")
+
+# IMPL-6 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md#OP-01`):
+# this module opts into the shared declared-class gate-scope mechanism in one line.
+# With no selector bound (`tools/concurrent_test_run.py` sets none), this returns the
+# standard suite untouched — every test below still runs, exactly as it does today.
+load_tests = gate_scope_load_tests()
 
 GOAL_LOOP_REFERENCE = ROOT / "references" / "goal-loop.md"
 REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
@@ -783,7 +798,20 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             cls.goal_loop_text, "Condition-string template"
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_filled_condition_template_stays_under_the_bound(self) -> None:
+        # IMPL-6: the worst case is a MAX over every tracked goal-doc, not a
+        # per-artifact reading — narrowing it to one staged doc would silently
+        # understate the true worst case (this repository's recorded guard-defect
+        # shape). This floor stays ungated, exactly like the report-reader's own
+        # `sweeping_the_whole_corpus()`-guarded floors: it runs whole in the
+        # whole-tree gate and is skipped, worded, in the staged gate.
+        if not sweeping_the_whole_corpus():
+            self.skipTest(
+                "the worst-case substitution is a MAX over the whole tracked "
+                "goal-doc corpus and cannot be narrowed to one staged artifact "
+                "without understating it; this floor runs in the whole-tree gate"
+            )
         goal_docs = _tracked_goal_docs()
         if not goal_docs:
             self.skipTest("no tracked goal-doc to derive worst-case substitutions from")
@@ -806,6 +834,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "not a reason to loosen the substitution — record the measured figure.",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bloated_filled_template_is_caught(self) -> None:
         """Control case, entirely in memory: proves the assertion above can fail, so
         it is not this repository's recorded guard-defect shape 2 (a sweep that only
@@ -822,6 +851,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             bloated = bloated.replace(placeholder, value)
         self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_tracked_goal_condition_artifacts_stay_under_the_bound(self) -> None:
         """IV-04: the class the finding named — an *emitted* condition string, not
         the template above. `grep -rn "goal-condition" tests/` returned zero
@@ -831,13 +861,26 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             self.skipTest(
                 "no Git work tree; cannot enumerate emitted goal-condition artifacts"
             )
-        self.assertGreater(
-            len(artifacts),
-            0,
-            "no tracked docs/impl-guides/*-goal-condition.txt artifact found — a "
-            "pattern that quietly stopped matching must fail here, not pass on "
-            "nothing",
-        )
+        # IMPL-6: the "pattern still matches" floor is a property of the sweep
+        # itself, so it stays ungated (whole-tree only); the per-artifact loop
+        # below is narrowed to the bound staged subject.
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(artifacts),
+                0,
+                "no tracked docs/impl-guides/*-goal-condition.txt artifact found — a "
+                "pattern that quietly stopped matching must fail here, not pass on "
+                "nothing",
+            )
+        staged = staged_subject_paths()
+        if staged is not None:
+            artifacts = [record for record in artifacts if record in staged]
+            if not artifacts:
+                self.skipTest(
+                    f"staged subject {sorted(staged)} names no tracked "
+                    "docs/impl-guides/*-goal-condition.txt artifact this sweep can "
+                    "speak about"
+                )
         for record in artifacts:
             text = (ROOT / record).read_text(encoding="utf-8")
             self.assertLess(
@@ -848,6 +891,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
                 "emitted condition string",
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bloated_tracked_artifact_would_be_caught(self) -> None:
         """Control case, entirely in memory: proves the sweep above is capable of
         failing on an oversized *emitted* condition string, not only on the
@@ -858,6 +902,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         bloated = self.template + ("padding " * 600)
         self.assertGreater(len(bloated), GOAL_CONDITION_CHAR_BOUND)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_char_bound_has_exactly_one_home(self) -> None:
         # OP-01: `grep -rn "4000" tests/` returned zero matches, and
         # `review-cycle/SKILL.md` states the number nowhere despite citing the
@@ -870,14 +915,43 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
         paths = active_instruction_markdown(records)
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        staged = staged_subject_paths()
+        if staged is None:
+            self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        else:
+            # IMPL-6: narrowed to the staged subject, by exact record. The "at
+            # least 20 files" floor is a property of the whole corpus and is
+            # skipped here rather than asserted against a one-file subject.
+            paths = [
+                path for path in paths if path.relative_to(ROOT).as_posix() in staged
+            ]
+            if not paths:
+                self.skipTest(
+                    f"staged subject {sorted(staged)} names no active-instruction "
+                    "markdown this sweep can speak about"
+                )
         homes = sorted(
             path.relative_to(ROOT).as_posix()
             for path in paths
             if BOUND_WORDING.search(path.read_text(encoding="utf-8"))
         )
-        self.assertEqual(homes, ["references/goal-loop.md"])
+        if staged is None:
+            self.assertEqual(homes, ["references/goal-loop.md"])
+        else:
+            # Narrowed to a subset of the corpus, so the reference's own absence
+            # from a one-file subject is not itself a defect — only a home this
+            # bound does not expect is.
+            unexpected_homes = [
+                home for home in homes if home != "references/goal-loop.md"
+            ]
+            self.assertEqual(
+                unexpected_homes,
+                [],
+                f"the char bound's wording appears in {unexpected_homes}, which is "
+                "not references/goal-loop.md",
+            )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_goal_loop_reference_states_the_bound_the_constant_carries(self) -> None:
         # Provenance, both ways: this constant is not invented, and a harness change
         # that updates the reference but not this file (or the reverse) fails loudly
@@ -891,6 +965,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "reference dropped one of its two statements",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_review_cycle_states_the_reason_without_the_number(self) -> None:
         text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
         self.assertNotRegex(
@@ -914,6 +989,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "states — a reason, not a number",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_impl_guide_goal_summary_keeps_outcome_after_cumulative_clean(self) -> None:
         planner = " ".join(
             (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -926,6 +1002,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             ),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_goal_profile_is_recorded_and_preserved_without_inference(self) -> None:
         self.assertIn(
             "**Start profile:** {default | promoted, copied from the first guide}",
@@ -958,6 +1035,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             profile_clause,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_second_generation_verification_resume_resolves_original_goal_package(
         self,
     ) -> None:
@@ -1177,6 +1255,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             loop,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_unattempted_lcr_package_has_an_explicit_canonical_successor(self) -> None:
         """LCR-05: repair package shape by reissuing, never rewriting 11:55 history."""
         goal_loop = " ".join(self.goal_loop_text.split())
@@ -1262,6 +1341,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         ):
             _resolve_goal_package_surfaces(legacy, surfaces=FIRST_GENERATION_SURFACES)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_lcr_successor_execution_plan_has_single_tier_waves_and_serial_handoff(
         self,
     ) -> None:
@@ -1470,6 +1550,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertIn("orchestrator-owned IMPL-02", parent_plan)
         self.assertIn("three launched card workstreams", parent_plan)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_lcr_successor_run_plan_has_one_activated_direct_driver_package(
         self,
     ) -> None:
@@ -1549,9 +1630,37 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             with self.subTest(snapshot_ref=ref):
                 self.assertIn(ref, snapshot)
 
+        # IMPL-6: 636 files live under docs/impl-guides/ at this writing, and
+        # re-globbing and re-reading all of them on every staged-gate dispatch is
+        # exactly the whole-corpus cost this guide exists to remove. The pinned
+        # LCR legacy and successor roots below are always required — the
+        # assertions that follow depend on them being present in the corpus fed
+        # to `_require_unique_active_migration_successors` — so when a staged
+        # subject is bound, the corpus this test reads narrows to exactly those
+        # required roots plus whatever `docs/impl-guides/*.md` path was staged,
+        # never the full directory. This still exercises the real check a newly
+        # staged guide is judged by: if the staged file's own "**Migration
+        # predecessor:**" row conflicted with one of the pinned predecessors
+        # below, `_require_unique_active_migration_successors` would raise here,
+        # unguarded, exactly as it does today over the full corpus.
+        staged = staged_subject_paths()
+        if staged is None:
+            candidate_paths = sorted((ROOT / "docs" / "impl-guides").glob("*.md"))
+        else:
+            required = set(LCR_LEGACY_PACKAGE_PATHS.values()) | set(
+                LCR_SUCCESSOR_PACKAGE_PATHS.values()
+            )
+            wanted = {
+                record
+                for record in staged
+                if record.startswith("docs/impl-guides/") and record.endswith(".md")
+            } | required
+            candidate_paths = sorted(
+                ROOT / record for record in wanted if (ROOT / record).is_file()
+            )
         all_impl_guide_artifacts: dict[str, str] = {}
         migration_artifacts: dict[str, str] = {}
-        for path in sorted((ROOT / "docs" / "impl-guides").glob("*.md")):
+        for path in candidate_paths:
             markdown = path.read_text(encoding="utf-8")
             relative_path = path.relative_to(ROOT).as_posix()
             all_impl_guide_artifacts[relative_path] = markdown
@@ -1723,6 +1832,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         ):
             _require_unique_active_migration_successors(same_tuple_clone)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_parent_review_cycle_activates_goal_without_a_second_user_prompt(
         self,
     ) -> None:
@@ -1770,6 +1880,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             with self.subTest(activation_obligation=obligation):
                 self.assertIn(obligation, activation_payload)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_full_pipeline_condition_carries_the_closing_code_rereview(self) -> None:
         collapsed = " ".join(self.goal_loop_text.split())
         activation_payload = " ".join(self.template.split())
@@ -1790,6 +1901,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
         self.assertIn("accept_full_reaudit", activation_payload)
         self.assertIn("dopiero wtedy state=success", activation_payload)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_review_cycle_goal_directive_carries_per_turn_multi_agent_opt_in(
         self,
     ) -> None:
@@ -1805,6 +1917,7 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             "later explicit operator activation is a new run request", runtime
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_phase_delivery_dispatch_keeps_bootstrap_and_blocked_state_visible(
         self,
     ) -> None:
@@ -1823,9 +1936,19 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             with self.subTest(obligation=obligation):
                 self.assertIn(obligation, collapsed)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_filled_delivery_condition_delegates_every_transition_to_phase_machine(
         self,
     ) -> None:
+        # IMPL-6: same MAX-over-the-whole-corpus shape as
+        # `test_the_filled_condition_template_stays_under_the_bound` above; see
+        # that test for why this cannot be narrowed to one staged goal-doc.
+        if not sweeping_the_whole_corpus():
+            self.skipTest(
+                "the worst-case substitution is a MAX over the whole tracked "
+                "goal-doc corpus and cannot be narrowed to one staged artifact "
+                "without understating it; this floor runs in the whole-tree gate"
+            )
         goal_docs = _tracked_goal_docs()
         if not goal_docs:
             self.skipTest("no tracked goal-doc to derive substitutions from")
@@ -1906,7 +2029,24 @@ class GoalConditionLengthContractTests(unittest.TestCase):
 class LcrOpenSetBaselineContractTests(unittest.TestCase):
     """The emitted delivery plan keeps its exact global O(0), not a count claim."""
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_successor_plan_persists_the_canonical_emission_open_set(self) -> None:
+        # IMPL-6: the two live artifacts this test can speak about, so a staged
+        # subject naming neither is a worded skip rather than a whole re-read of
+        # `_open_refs_at_commit`'s pinned historical commit (unaffected by any
+        # currently staged file — it re-derives history, not today's tree).
+        relevant_paths = frozenset(
+            {
+                LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"],
+                LCR_SUCCESSOR_OPEN_SET_BASELINE_PATH,
+            }
+        )
+        staged = staged_subject_paths()
+        if staged is not None and not (staged & relevant_paths):
+            self.skipTest(
+                f"staged subject {sorted(staged)} names no O(0) baseline artifact "
+                f"this sweep can speak about ({sorted(relevant_paths)})"
+            )
         plan = (ROOT / LCR_SUCCESSOR_PACKAGE_PATHS["parent cycle"]).read_text(
             encoding="utf-8"
         )
@@ -2464,12 +2604,14 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             "escalation": "block when unavailable",
         }
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_independent_measurements_share_one_fail_closed_admission(self) -> None:
         self.assertEqual(
             protected_admission_contract_defects(self.runtime, self.actors, self.goal),
             [],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_schema_and_each_actor_wiring_are_mutation_sensitive(self) -> None:
         for field in PROTECTED_ADMISSION_FIELDS:
             with self.subTest(field=field):
@@ -2497,6 +2639,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     )
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_protected_execution_needs_no_economy_runner(self) -> None:
         self.assertEqual(
             protected_owner_defects("protected-direct", "verifier-1", "verifier-1"),
@@ -2509,6 +2652,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
             protected_owner_defects("economy", "verifier-1", "verifier-1"), []
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_live_envelope_recomputes_every_admission_predicate(self) -> None:
         control = self.envelope()
         self.assertEqual(
@@ -2592,6 +2736,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     )
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_protected_measurement_class_and_capability_is_exact(self) -> None:
         control = self.envelope()
         cases = (
@@ -2689,6 +2834,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_capability_and_recovery_are_explicit_blockers(self) -> None:
         for old, new in (
             ("Missing/stale capability", "Optional capability"),
@@ -2703,6 +2849,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority(
         self,
     ) -> None:
@@ -2751,6 +2898,7 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_each_verify_outcome_and_rereview_dispatch_is_no_history_and_strength_bounded(
         self,
     ) -> None:
@@ -2880,8 +3028,28 @@ class IndependentMeasurementRoutingTests(unittest.TestCase):
                 )
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class MarkdownLinkDestinationCacheTests(unittest.TestCase):
-    """IMPL-07: the memoized parse answers identically and hands out no shared state."""
+    """IMPL-07: the memoized parse answers identically and hands out no shared state.
+
+    IMPL-6 (`…-0800-gate-readers-run-whole-impl-guide-…md#IMPL-6`): declared
+    `whole-tree`, not `corpus-sweep`, on a measured demonstration rather than an
+    assertion. All four tests below feed `_markdown_link_destinations` /
+    `_parsed_markdown_link_destinations` nothing but literal strings held in
+    `MARKDOWN` or typed inline — none reads `ROOT`, a tracked path, or any file
+    from disk. Measured: `grep -n "ROOT\\|read_text\\|Path(" ` over this class's
+    body returns nothing. A staged artifact's content therefore cannot change
+    what any of these four tests assert — mutating a real tracked file, staged
+    or not, leaves every one of them byte-for-byte the same, because none of
+    them ever looks at one. The card's own escape hatch for this class
+    ("unless you can show their verdict cannot change when a file is staged —
+    and if you show that, record the demonstration rather than asserting it")
+    is what authorizes this declaration; the class name still carries the
+    corpus-shaped subject (link destinations across tracked Markdown) that
+    `_markdown_link_destinations` computes for *other*, real, live callers
+    elsewhere in this module — this class merely unit-tests the memoization
+    primitive those callers share, with synthetic input.
+    """
 
     MARKDOWN: ClassVar[str] = (
         "See [guide](docs/impl-guides/a.md) and [report](./docs/audits/b.md).\n"
@@ -2919,8 +3087,20 @@ class MarkdownLinkDestinationCacheTests(unittest.TestCase):
         )
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class MechanicalTerminalAttestationTests(unittest.TestCase):
-    """B6: Goal's cheap evaluator can only match a protected frozen v1 marker."""
+    """B6: Goal's cheap evaluator can only match a protected frozen v1 marker.
+
+    IMPL-6: every test here either mints/mutates a synthetic terminal
+    attestation via `tests.test_review_cycle_phase_contract`'s own fixture
+    machinery, or (`test_active_generators_persist_full_evidence_before_
+    compact_terminal_output`) duplicates a direct check already covered as
+    `staged-artifact` by `IndependentMeasurementRoutingTests.
+    test_the_binary_goal_evaluator_is_mechanical_not_lifecycle_authority`
+    (same `terminal_projection_integration_defects(self.goal, self.review,
+    self.prototype)` call) before mutating in-memory copies. No signal is lost
+    by keeping this class off the staged path.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
