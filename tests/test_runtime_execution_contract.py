@@ -25,6 +25,32 @@ resolution. They live in this module rather than in
 `test_lightweight_contract.py` because that file was owned by another workstream in the
 round that added them; if this module is ever split again, they belong wherever the
 probe contract's readers do.
+
+### Gate scope
+
+`tools/lifecycle_gate_dispatch.py` launches this module for a staged guide package,
+implementation report or verification report. Every test below therefore declares, on
+itself, which gate runs it — the vocabulary lives once in `tests/gate_scope.py` and is
+imported, never restated here (`OP-01`,
+`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
+
+- `staged-artifact` — the test reads one artifact's own text, so a file that was just
+  staged can change its verdict. This module's contract-text readings over
+  `references/runtime-execution.md`, the delivery skills and the top-level entrypoints
+  are all of this class: any of them can itself be the staged file under the
+  documentation role.
+- `corpus-sweep` — the test's subject is a *set* of live tracked paths. It runs in both
+  gates: whole in the whole-tree gate, narrowed to the staged subject in the staged
+  gate, by exact record. The guide-plan sweeps are the headline members — their composed
+  scope (committed additions **plus** guide-shaped paths staged as new in the index) is
+  narrowed as a subject list and never as a rule, so a staged-new guide is still read
+  against the full execution-plan template header, the empty-cell rule and its own
+  per-guide ceiling, which stays empty for a subject with no adding commit.
+- `whole-tree` — the test's subject is the reader itself: synthetic plan fixtures,
+  mutation controls, and the pre-rule floors over the immutable committed corpus.
+  Nothing it asserts changes because a file was staged.
+
+An undeclared test runs in BOTH gates, never neither.
 """
 
 from __future__ import annotations
@@ -48,6 +74,17 @@ from typing import Any, NamedTuple, cast
 from markdown_it import MarkdownIt
 
 from references import scratch_workspace
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    STAGED_SUBJECT_ENVIRONMENT,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    narrow_to_staged_subject,
+    staged_subject_paths,
+    sweeping_the_whole_corpus,
+)
 from tests.contract_support import (
     ROOT,
     TEMPLATE_MARKERS,
@@ -59,6 +96,45 @@ from tests.contract_support import (
     tracked_records,
 )
 from tools import probe_runner, protected_runtime_record, worker_terminal_record
+
+# The one line that installs the shared selection. With no selector bound the standard
+# suite is returned untouched, so `tools/concurrent_test_run.py` keeps running all of it.
+load_tests = gate_scope_load_tests()
+
+
+def narrowed_records(records: list[str]) -> list[str]:
+    """`records` restricted to the bound staged subject, order preserved.
+
+    The pure seam every `corpus-sweep` below reads. With no subject bound the list comes
+    back unchanged — "no subject is bound" and "the bound subject is empty" are different
+    states, and only the first may leave a sweep reading the whole corpus. Membership is
+    by exact record, so a staged `docs/impl-guides/a.md` never narrows in `a.md.bak` or a
+    longer path sharing its prefix.
+    """
+
+    return [
+        record
+        for record, _ in narrow_to_staged_subject(
+            [(record, record) for record in records], staged_subject_paths()
+        )
+    ]
+
+
+def empty_staged_subject_reason(kind: str) -> str:
+    """The worded skip a sweep owes when its narrowed subject holds no subject at all.
+
+    Never an empty green: the staged path and the declared class are both named, so a
+    reader of the gate log can tell "this sweep had nothing of its kind staged" from
+    "this sweep passed".
+    """
+
+    staged = staged_subject_paths()
+    return (
+        f"the staged subject {sorted(staged) if staged else []} holds no {kind}, so "
+        f"this {CORPUS_SWEEP_SCOPE} has nothing to read in the staged gate; the "
+        "whole-tree gate still sweeps the corpus"
+    )
+
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
@@ -508,6 +584,13 @@ AUTHORISED_RECOVERY = re.compile(r"merge\s+--ff-only")
 # on a list.
 WORKER_PROTOCOL_HEADING = "## HOW TO IMPLEMENT A CARD"
 WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
+# The single home each of the two one-home sweeps below asserts. Held as a name
+# because both gates now read it: the staged gate asks whether any subject in view
+# is a *second* home, the whole-tree gate that the home itself is still there.
+UPLIFT_RULE_HOME = "references/runtime-execution.md"
+EFFORT_RULE_HOME = "references/runtime-execution.md"
+# The one active instruction allowed to mention `git clone`, for the same reason.
+CLONE_MENTION_HOME = "references/review-lifecycle.md"
 EXECUTOR_SKILL = ROOT / "start-impl" / "SKILL.md"
 VERIFIER_SKILL = ROOT / "impl-verify" / "SKILL.md"
 TESTING_SUBJECT = re.compile(r"\b(tests?|testing|suites?|coverage)\b", re.IGNORECASE)
@@ -3174,9 +3257,11 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_policy_names_each_task_class_exactly_once(self) -> None:
         self.assertEqual(task_class_policy_defects(self.reference()), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_protected_work_starts_promoted_and_preserves_stronger_rungs(self) -> None:
         reference = self.reference()
         self.assertEqual(task_class_policy_defects(reference), [])
@@ -3192,6 +3277,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
             with self.subTest(task_class=task_class):
                 self.assertIn("`standard/promoted`", cells[task_class])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_economy_cannot_become_a_protected_verdict_owner(self) -> None:
         reference = self.reference()
         mutated = reference.replace(
@@ -3201,6 +3287,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_wall_clock_waits_do_not_change_the_reasoning_floor(self) -> None:
         reference = self.reference()
         mutated = reference.replace(
@@ -3210,6 +3297,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_missing_capability_records_a_fallback_or_blocks(self) -> None:
         reference = self.reference()
         mutated = reference.replace(
@@ -3219,6 +3307,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         )
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_semantic_inadequacy_escalates_to_a_fresh_stronger_reviewer(
         self,
     ) -> None:
@@ -3226,6 +3315,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
         mutated = reference.replace("seeded-defect miss", "seeded-defect pass", 1)
         self.assertNotEqual(task_class_policy_defects(mutated), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_measurement_waits_for_writers_and_serializes_same_tree_global_gates(
         self,
     ) -> None:
@@ -3252,6 +3342,7 @@ class TaskClassRoutingPolicyTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_top_level_entrypoints_are_neutral_pointers_not_routing_tables(
         self,
     ) -> None:
@@ -3341,6 +3432,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
             implementation_rung=self.implementation_rung(),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_documented_direct_record_and_verifier_template_are_complete(self) -> None:
         self.assertEqual(
             direct_protected_admission_document_defects(
@@ -3350,6 +3442,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
             [],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documented_schema_names_the_key_the_producer_added(self) -> None:
         """A producer key the document never gained is named, not merely counted."""
         block = "\n".join(
@@ -3380,6 +3473,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
         assert defect is not None
         self.assertIn("issued_by", defect)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_pre_admission_block_is_narrow_and_mutually_exclusive(self) -> None:
         reference = RUNTIME_REFERENCE.read_text(encoding="utf-8")
         verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
@@ -3408,6 +3502,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_compaction_retains_the_prior_verifier_obligations(self) -> None:
         verifier = VERIFIER_SKILL.read_text(encoding="utf-8")
         self.assertEqual(retained_impl_verify_contract_defects(verifier), [])
@@ -3423,6 +3518,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                         [],
                     )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_static_contract_rejects_missing_receipt_fields_or_resealed_r2(
         self,
     ) -> None:
@@ -3524,9 +3620,11 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_complete_direct_record_passes(self) -> None:
         self.assertEqual(self.record_defects(self.record()), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_implementation_values_cannot_mask_missing_verifier_coordinates(
         self,
     ) -> None:
@@ -3540,6 +3638,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                 defects = self.record_defects(record)
                 self.assertIn(expected, defects)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_missing_late_duplicate_or_shared_writer_evidence_refuses(self) -> None:
         first, second = self.writer_rows()
         free_text_receipt = self.record()
@@ -3611,6 +3710,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
             with self.subTest(mutation=name):
                 self.assertIn(expected, self.record_defects(record))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_receipt_binds_current_envelope_and_admission_start(self) -> None:
         receipt = self.record()["direct_launch_receipt"]
         self.assertIsInstance(receipt, dict)
@@ -3655,6 +3755,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                     expected, self.record_defects(record, full_envelope=envelope)
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_verifier_coordinates_must_match_the_current_envelope(self) -> None:
         for field, value, expected in (
             (
@@ -3675,6 +3776,7 @@ class DirectProtectedAdmissionRecordTests(unittest.TestCase):
                     expected, self.record_defects(self.record(), full_envelope=envelope)
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_writer_final_head_must_equal_the_admitted_base(self) -> None:
         first, second = self.writer_rows()
         record = self.record()
@@ -3911,9 +4013,11 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_receipt_keeps_four_budgets_as_a_vector(self) -> None:
         self.assertEqual(cycle_economics_defects(self.reference()), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_delegation_baseline_is_recorded_and_well_formed(self) -> None:
         # IMPL-17 / OP-05. Nothing asserted that a delegation cost baseline exists, so a
         # later finding could claim "delegation is cheaper" against no recorded prior
@@ -3933,6 +4037,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             [],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_of_absences_is_refused_and_the_absence_is_stated_instead(
         self,
     ) -> None:
@@ -3963,6 +4068,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_baseline_defects(one_absent), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_no_baseline_statement_is_admitted_and_is_not_a_baseline(self) -> None:
         # The honest artifact while the A/B is unauthorized: one sentence, no table. It
         # is admitted, it still may not rank the two executors, and dropping the
@@ -3985,6 +4091,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         self.assertIn("**Single sample, not an A/B.**", block)
         self.assertIn("it satisfies no reading that names a delta", block)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_side_that_is_neither_reading_nor_unavailable_is_rejected(
         self,
     ) -> None:
@@ -4013,6 +4120,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_typed_zero_and_a_fifth_dimension_are_rejected(self) -> None:
         # The section's own rule — coordination is derived from local launches and
         # actions, never typed as a convenient manual zero — becomes an assertion here,
@@ -4041,6 +4149,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_baseline_defects(forked), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_baseline_with_two_base_commits_is_rejected_by_name(self) -> None:
         # An A/B whose two sides start from different trees measures two trees, not two
         # executors. The defect names the commits it found rather than only failing, so
@@ -4057,6 +4166,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             defects,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_baseline_carrying_a_comparative_claim_names_the_sentence(self) -> None:
         # This round records the baseline and nothing else; whether one executor costs
         # what the other does is a later reading taken against these cells. A verdict
@@ -4072,11 +4182,13 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
             defects,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_hidden_telemetry_is_unavailable_and_never_guessed(self) -> None:
         reference = self.reference()
         mutated = reference.replace("never estimate.", "estimate when hidden.", 1)
         self.assertNotEqual(cycle_economics_defects(mutated), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_retries_and_aborted_actions_are_always_counted(self) -> None:
         reference = self.reference()
         for old, new in (
@@ -4090,6 +4202,7 @@ class CycleEconomicsReceiptTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_every_forbidden_d2_shortcut_is_rejected(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4133,9 +4246,11 @@ class OptimizationShadowContractTests(unittest.TestCase):
     def reference(self) -> str:
         return OPTIMIZATION_SHADOW_REFERENCE.read_text(encoding="utf-8")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_surviving_b0_procedure_is_closed(self) -> None:
         self.assertEqual(optimization_shadow_contract_defects(self.reference()), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_contract_left_the_mandatory_invocation_path(self) -> None:
         """A file-content trim, not a reconditioned citation.
 
@@ -4158,6 +4273,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
         self.assertIn("Skip it otherwise.", collapsed)
         self.assertTrue(OPTIMIZATION_SHADOW_REFERENCE.is_file())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_no_deleted_apparatus_is_described_as_if_it_still_ran(self) -> None:
         """Relocating dead text is the failure this card exists to avoid.
 
@@ -4192,6 +4308,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
             with self.subTest(deleted=absent):
                 self.assertNotIn(absent, reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_two_surviving_observer_splitters_are_still_named(self) -> None:
         """The one half of the apparatus that outlived it is code, so it is checked
         against the code rather than against the prose that describes it."""
@@ -4208,6 +4325,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                 self.assertIn(f"def {symbol}(", source)
                 self.assertIn(symbol, reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_missing_b0_route_primary_metric_or_tolerance_refuses(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4237,6 +4355,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_comparator_and_candidate_overhead_cannot_be_described_away(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4274,6 +4393,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_semantic_projection_cannot_become_a_caller_assertion(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4303,6 +4423,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_retry_or_post_result_binding_cannot_be_relaxed(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4332,6 +4453,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_successful_observation_requires_external_raw_result_handoff(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4361,6 +4483,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_protected_verifier_recomputes_the_clean_base_and_seed_bindings(
         self,
     ) -> None:
@@ -4392,6 +4515,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_report_head_is_derived_after_commit_not_self_referential(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4417,6 +4541,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_producer_observer_lines_cannot_be_hidden_or_malformed(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4446,6 +4571,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_economy_and_candidate_cannot_own_the_verdict_or_default(self) -> None:
         reference = self.reference()
         mutations = (
@@ -4475,6 +4601,7 @@ class OptimizationShadowContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_lifecycle_second_policy_left_with_the_contract(self) -> None:
         """`### V3 shadow-result handoff` described a helper, a marker reader and an
         eight-row fallback table that no longer exist. It was the second home for a
@@ -4494,8 +4621,22 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def runtime_reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_post_rule_guide_satisfies_header_contract(self) -> None:
-        """Every editable guide stays at or below its recorded defect ceiling."""
+        """Every editable guide stays at or below its recorded defect ceiling.
+
+        The composed scope — committed additions plus guide-shaped paths staged as new
+        in the index — is derived whole and then narrowed as a **subject list**: the
+        rules each surviving subject is read against are untouched, and so is the
+        per-guide ceiling, which `recorded_guides.get(record, [])` still resolves. A
+        staged-new guide has no adding commit and therefore no fixture key, so its
+        ceiling is empty in both gates; narrowing cannot turn that empty ceiling into
+        an unchecked one, because the comparison still runs over it.
+
+        The fixture-integrity half is the opposite kind of check: it asks whether every
+        *recorded* key is still inside the live scope, which is only answerable against
+        the whole corpus. It stays in the gate that has one.
+        """
         additions = tracked_guide_additions()
         guides = tracked_guides_added_after(
             GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
@@ -4514,21 +4655,30 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         measured_at = baseline.get("measured_at_commit")
         if not isinstance(measured_at, str) or not measured_at:
             self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
-        measured_ancestors = git_lines("rev-list", measured_at)
-        if measured_ancestors is None:
-            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
         self.assertEqual(
             measured_at,
             GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT,
             "baseline must retain the exact historical measurement commit",
         )
-        fixture_errors = guide_plan_baseline_fixture_errors(
-            baseline, guides, additions, measured_ancestors
-        )
-        self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
-        self.assertGreater(
-            len(guides), 0, "the post-rule guide corpus must be non-empty"
-        )
+        if sweeping_the_whole_corpus():
+            measured_ancestors = git_lines("rev-list", measured_at)
+            if measured_ancestors is None:
+                self.fail(
+                    f"baseline measured_at_commit {measured_at!r} cannot be resolved"
+                )
+            fixture_errors = guide_plan_baseline_fixture_errors(
+                baseline, guides, additions, measured_ancestors
+            )
+            self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
+            self.assertGreater(
+                len(guides), 0, "the post-rule guide corpus must be non-empty"
+            )
+
+        subjects = narrowed_records(guides)
+        if not subjects:
+            self.skipTest(
+                empty_staged_subject_reason("guide inside the post-rule composed scope")
+            )
 
         recorded_guides = baseline["guides"]
         self.assertIsInstance(recorded_guides, dict)
@@ -4536,15 +4686,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             record: guide_card_plan_assignments(
                 (ROOT / record).read_text(encoding="utf-8")
             )[2]
-            for record in guides
+            for record in subjects
         }
-        for record in guides:
+        for record in subjects:
             with self.subTest(record=record):
                 failures = guide_plan_baseline_failures(
                     record, live_by_guide[record], recorded_guides.get(record, [])
                 )
                 self.assertEqual(failures, [], "\n".join(failures))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_subject_derivation_admits_a_staged_new_guide(self) -> None:
         commit = "a" * 40
         committed = "docs/impl-guides/old-impl-guide-20260101-0000.md"
@@ -4557,6 +4708,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # One derivation, so the execution-plan anchor sees the staged guide too.
         self.assertEqual(newest_tracked_guides(subjects), [staged_guide])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_subject_derivation_excludes_untracked_unstaged_guides(self) -> None:
         untracked = "docs/impl-guides/draft-impl-guide-20260902-1000.md"
         self.assertEqual(guide_additions_from_git_records([], []), {})
@@ -4566,6 +4718,52 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             guide_additions_from_git_records([], [untracked]), {untracked: None}
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_sweep_subjects_narrow_to_the_staged_records_and_never_by_prefix(
+        self,
+    ) -> None:
+        """The seam every `corpus-sweep` above reads, without a fixture repository.
+
+        Three cases, because each is a different way the narrowing can go wrong: an
+        unbound subject that silently narrows to nothing would delete the whole-tree
+        sweep; a bound subject that keeps a non-member would hand back the cost; and a
+        prefix match would pull `…-impl-guide-20260904-0820.md.bak` in behind the real
+        guide and read a file the gate was never launched about.
+        """
+        committed = "docs/impl-guides/old-impl-guide-20260101-0000.md"
+        staged_guide = "docs/impl-guides/new-impl-guide-20260904-0939.md"
+        backup = f"{staged_guide}.bak"
+        composed = [committed, staged_guide, backup]
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+            self.assertIsNone(staged_subject_paths())
+            self.assertTrue(sweeping_the_whole_corpus())
+            self.assertEqual(narrowed_records(composed), composed)
+
+        with mock.patch.dict(
+            os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps([staged_guide])}
+        ):
+            self.assertEqual(staged_subject_paths(), frozenset({staged_guide}))
+            self.assertFalse(sweeping_the_whole_corpus())
+            self.assertEqual(narrowed_records(composed), [staged_guide])
+            reason = empty_staged_subject_reason("newest stamped tracked guide")
+            self.assertIn(staged_guide, reason)
+            self.assertIn(CORPUS_SWEEP_SCOPE, reason)
+
+        # A staged subject holding no member of the sweep's own kind narrows to the
+        # empty list, which every sweep above turns into that worded skip.
+        with mock.patch.dict(
+            os.environ,
+            {
+                STAGED_SUBJECT_ENVIRONMENT: json.dumps(
+                    ["docs/audits/operator-findings-20260904-0800-report.md"]
+                )
+            },
+        ):
+            self.assertEqual(narrowed_records(composed), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_staged_guide_is_never_accepted_as_a_baseline_ceiling(self) -> None:
         staged = "docs/impl-guides/new-impl-guide-20260902-0939.md"
         defect = "guide has no single mandatory Start profile"
@@ -4586,6 +4784,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             errors,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_plan_baseline_comparator_counts_multiplicity(self) -> None:
         self.assertEqual(
             guide_plan_baseline_failures("g.md", ["a", "b"], ["a", "b", "c"]),
@@ -4600,6 +4799,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         missing = guide_plan_baseline_failures("g.md", ["a"], [])
         self.assertEqual(len(missing), 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_trimmed_guide_plan_baseline_drops_only_absent_defects(self) -> None:
         self.assertEqual(
             trimmed_guide_plan_baseline({"g": ["a", "b"]}, {"g": ["a"]}),
@@ -4607,6 +4807,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertEqual(trimmed_guide_plan_baseline({"g": ["a"]}, {"g": []}), {})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_plan_baseline_fixture_guard_rejects_scope_and_ancestry_drift(
         self,
     ) -> None:
@@ -4628,6 +4829,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertTrue(any(unreachable in error for error in errors), errors)
         self.assertTrue(any("not reachable" in error for error in errors), errors)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_guide_plan_fixture_loader_rejects_duplicate_guide_keys(self) -> None:
         duplicate = '{\n  "guides": {\n    "g.md": ["a"],\n    "g.md": ["b"]\n  }\n}'
         with self.assertRaisesRegex(ValueError, r"duplicate JSON key 'g\.md'"):
@@ -4653,11 +4855,13 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         return dict(RUNTIME_LABELS)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_runtime_adapter_exists_and_is_reachable(self) -> None:
         self.assertTrue(RUNTIME_REFERENCE.is_file())
         start_impl = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("references/runtime-execution.md", start_impl)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_impl_verify_requires_a_launched_verifier_with_explicit_selectors(
         self,
     ) -> None:
@@ -4673,6 +4877,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             body,
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_admission_mandating_skill_requires_a_launched_sub_agent(
         self,
     ) -> None:
@@ -4688,8 +4893,11 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         records = tracked_records("*/SKILL.md")
         if records is None:
             self.skipTest("no Git work tree")
+        narrowed = narrowed_records(records)
+        if not narrowed:
+            self.skipTest(empty_staged_subject_reason("tracked `*/SKILL.md`"))
         subjects: dict[str, str] = {}
-        for record in records:
+        for record in narrowed:
             text = (ROOT / record).read_text(encoding="utf-8")
             if PROTECTED_ADMISSION_HEADING not in text:
                 continue
@@ -4711,14 +4919,17 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # A floor, not an equality: the set grows the moment another skill starts
         # mandating admission. What the floor still catches is the failure this whole
         # test exists to prevent — a derivation that quietly stops matching and leaves
-        # every assertion below iterating nothing.
-        self.assertGreaterEqual(
-            len(subjects),
-            3,
-            f"only {len(subjects)} skill(s) resolved as mandating "
-            f"`{PROTECTED_ADMISSION_HEADING}` — the derivation has stopped matching "
-            "and this guard is reading nothing",
-        )
+        # every assertion below iterating nothing. It is a property of the corpus, so
+        # it is asserted in the gate that has one; a narrowed subject of one staged
+        # skill can never reach three and the floor would only be a false refusal.
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(subjects),
+                3,
+                f"only {len(subjects)} skill(s) resolved as mandating "
+                f"`{PROTECTED_ADMISSION_HEADING}` — the derivation has stopped "
+                "matching and this guard is reading nothing",
+            )
         for record, body in subjects.items():
             with self.subTest(skill=record):
                 for phrase in LAUNCHED_ADMISSION_PHRASES:
@@ -4739,6 +4950,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                             "states a fresh session without stating the launch",
                         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_every_declared_runtime_gets_a_tier_mapping(self) -> None:
         reference = self.runtime_reference()
         for directory, label in self.declared_runtimes().items():
@@ -4750,6 +4962,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 ]
                 self.assertTrue(rows, f"{label} has no tier-mapping row")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_covers_every_execution_path(self) -> None:
         # Structural, not literal: each path is a section of its own, so deleting
         # one from the reference turns this red.
@@ -4772,6 +4985,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             None,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_resolves_tiers_against_the_live_environment(self) -> None:
         reference = self.runtime_reference()
         # A hardcoded model list is exactly what LCR-01 was about; the mapping
@@ -4791,6 +5005,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("run time", reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_calibrates_three_tiers_with_a_dated_table(self) -> None:
         # OP-02: the vocabulary gains `economy`, and the calibration is dated
         # advisory that never overrides what the runtime enumerates.
@@ -4837,6 +5052,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("enumerated", body)
         self.assertIn("always win", body)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_economy_codex_row_is_runtime_neutral_and_keeps_both_tiers(self) -> None:
         reference = self.runtime_reference()
         heading = self.advisory_heading(reference)
@@ -4856,6 +5072,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(codex, "Luna at its strongest accepted effort")
         self.assertNotRegex(codex, r"`(?:low|medium|high|xhigh|max)`")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_direct_admission_maps_both_runtimes_without_vendor_models(self) -> None:
         reference = self.runtime_reference()
         body = direct_protected_admission_body(reference)
@@ -4869,6 +5086,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the dated runtime record map must not become a second model calibration table",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_admission_forbids_a_commit_between_writer_barrier_and_admission(
         self,
     ) -> None:
@@ -4884,6 +5102,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             body,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_no_intervening_commit_barrier_is_a_caller_checked_precondition(
         self,
     ) -> None:
@@ -4919,6 +5138,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the precondition, not replace it",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_standard_start_profile_is_explicit_runtime_neutral_and_bounded(
         self,
     ) -> None:
@@ -4935,6 +5155,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("standard/default", reference)
         self.assertIn("standard/promoted", reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_standard_retry_ladder_is_unique_and_matches_every_runtime_rung(
         self,
     ) -> None:
@@ -5024,6 +5245,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     standard_failure_defects,
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_promoted_guide_with_zero_standard_cards_keeps_global_profile(
         self,
     ) -> None:
@@ -5071,6 +5293,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             execution_plan_assignments(missing_metadata)[2],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_duplicate_guide_start_profile_is_a_plan_defect(self) -> None:
         """LCR-04: a repeated guide field must not silently select either value."""
         duplicate_metadata = PROMOTED_GUIDE_WITHOUT_STANDARD.replace(
@@ -5084,6 +5307,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             execution_plan_assignments(duplicate_metadata)[2],
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delivery_skills_speak_the_three_tier_vocabulary(self) -> None:
         # OP-02: cards are authored, executed, and verified by three skills;
         # any one of them missing the vocabulary makes the tier dead text.
@@ -5102,6 +5326,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("tier/start-profile/model/effort", verifier)
         self.assertIn("never `economy`", verifier)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_states_the_verification_tier_floor(self) -> None:
         # OP-02: the citation in impl-verify/SKILL.md must resolve to real text here,
         # not just to the file that owns tier resolution in general. Normalized before
@@ -5131,6 +5356,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one verification-report template, no more")
         return " ".join(blocks[0].split())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_reasoning_tier_applied_label_matches_across_both_templates(
         self,
     ) -> None:
@@ -5155,6 +5381,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertEqual(len(verify_labels), 1, verification)
         self.assertEqual(impl_labels[0], verify_labels[0])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_every_runtime_row_resolves_both_coordinates_per_agent(self) -> None:
         # S. Structural on purpose: the coordinate names come out of Step 2's own
         # sentence and the row set out of `install.sh`, so this cannot be satisfied by
@@ -5181,6 +5408,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     SELECTOR_GRANULARITY, cell, f"{label} resolves neither coordinate"
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_inherited_effort_is_a_resolution_the_orchestrator_owns(self) -> None:
         # P. The rule, its carve-out, where the value comes from (OP-01), what happens
         # when it cannot be observed, and the prohibition that keeps a missing effort
@@ -5199,6 +5427,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("stays missing and is recorded", reference)
         self.assertIn("never licenses substituting a different model", reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
         self,
     ) -> None:
@@ -5229,6 +5458,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     "a single sentence",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_effort_coordinate_resolves_per_card_or_states_its_fallback(
         self,
     ) -> None:
@@ -5254,6 +5484,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("a single-tier guide execution wave needs no check", step_two)
         self.assertIn("name which cards resolve off-table and to what", step_two)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
         # P. OP-04. A failure is the strongest evidence a card is harder than its tier
         # assumed, so it is a named escalation reason — bounded to one step per round,
@@ -5286,6 +5517,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_an_implementation_card_resolves_downward_with_the_ladder_as_recovery(
         self,
     ) -> None:
@@ -5328,6 +5560,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_two_keeps_five_upward_clauses_against_a_live_downward_one(
         self,
     ) -> None:
@@ -5362,6 +5595,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertGreater(downward_hits, 0, "Step 2 owes at least one downward clause")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_report_records_both_coordinates_and_which_was_inherited(self) -> None:
         # P. The adapter states the obligation; `start-impl`'s template is where it is
         # actually filled in, so both must ask for the same two named coordinates. The
@@ -5404,6 +5638,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             verification_template,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
         # P. The orchestrating session's own effort is the effort half of every agent a
         # call without an effort parameter launches, so the executor must resolve and
@@ -5432,6 +5667,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             worker_protocol,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_start_impl_announces_wave_place_and_reprints_progress_at_boundaries(
         self,
     ) -> None:
@@ -5457,6 +5693,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             executor,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_start_impl_stages_its_own_report_before_re_running_gates(self) -> None:
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -5475,6 +5712,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("never executes Markdown", executor)
         self.assertNotIn("grep -l tracked_markdown_records", executor)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_impl_verify_stages_its_own_report_before_re_running_gates(self) -> None:
         verifier = " ".join(
             (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -5492,6 +5730,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("never executes Markdown", verifier)
         self.assertNotIn("grep -l tracked_markdown_records", verifier)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_impl_verify_remeasures_report_claims_against_current_evidence(
         self,
     ) -> None:
@@ -5553,6 +5792,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             verifier_claim_evidence_defects(contradictory_step),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_published_launch_brief_reader_is_positive_and_bounded(self) -> None:
         executor = EXECUTOR_SKILL.read_text(encoding="utf-8")
         items, names_host_fact = effect_reader_launch_brief(executor)
@@ -5609,6 +5849,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             operative_workspace_verification_item(fenced_marker)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_two_emitters_share_one_pointer_and_the_reference_owns_detail(
         self,
     ) -> None:
@@ -5630,6 +5871,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("maps closed IDs to frozen argv", detail)
         self.assertIn("`shell=False`", detail)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_lifecycle_artifact_staging_derives_its_markdown_reader_gate(self) -> None:
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
@@ -5647,6 +5889,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("Markdown (including `Read how`) is inert data", section)
         self.assertNotIn("grep -l tracked_markdown_records", section)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
         # C, two-sided. The enumeration is plural and per call, and the retired singular
         # framing is asserted *absent*: a presence-only check stays green on a file that
@@ -5690,6 +5933,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "no enumerated launch call is recorded as carrying no effort parameter",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_one_names_a_launch_call_for_every_mapped_runtime(self) -> None:
         # IMPL-80. Step 1 obliges a session to enumerate its launch calls and then
         # discharged that obligation with one worked example, while the Step 2
@@ -5735,6 +5979,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             section_body(self.runtime_reference(), EXECUTOR_AXIS_HEADING).split()
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_names_an_execution_runtime_beside_the_one_it_detects(
         self,
     ) -> None:
@@ -5763,6 +6008,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_STEP_ONE_SENTENCE, step_one)
         self.assertIn("never the execution runtime a card is dispatched to", step_one)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_executor_axis_scopes_delegation_by_operator_choice(self) -> None:
         # IMPL-84 / OP-04 (…-1656) replaces IMPL-14's fixed ceiling in place. The whole
         # scope contract is derived at once — both values, the default, the
@@ -5784,6 +6030,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the executor axis must not become a second model calibration",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_narrow_scope_is_the_default_and_the_ceiling_cannot_return(
         self,
     ) -> None:
@@ -5813,6 +6060,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(restored), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delegation_selects_the_process_and_never_the_rung(self) -> None:
         # IMPL-84 / OP-04. The wrong resolution a widened scope invites is running a
         # delegated card at a lower rung than its tier calibrates to. Both halves are
@@ -5832,6 +6080,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(moved), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_two_pins_the_unrelated_per_turn_opt_in_bullet(self) -> None:
         # IMPL-84 / OP-04. After this card the only `never does` left inside the span
         # the finding's ceiling reader slices belongs to Step 2's multi-agent opt-in
@@ -5851,6 +6100,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertNotEqual(delegation_scope_defects(reworded), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_executor_choice_lasts_one_invocation_and_never_start_profile(
         self,
     ) -> None:
@@ -5868,6 +6118,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(EXECUTOR_START_PROFILE_PROHIBITION, axis)
         self.assertIn("corrupts package agreement on resume", axis)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_executor_keeps_step_three_and_stays_out_of_a_probe(
         self,
     ) -> None:
@@ -5880,6 +6131,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("works in the workspace the orchestrating runtime gives it", axis)
         self.assertIn("never runs in a managed mutation probe checkout", axis)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_card_report_cites_the_records_that_prove_its_rung(
         self,
     ) -> None:
@@ -5908,6 +6160,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     f"citing it: {literal}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delegated_returned_values_are_a_claim_set_never_evidence(self) -> None:
         # IMPL-18 / OP-01 (…-2154). A delegated answer arrived with exit status `0`, the
         # requested shape, and one wrong field the reply gave no way to spot — and the
@@ -5927,6 +6180,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_claim_set_rule_and_the_rung_rule_are_separately_guarded(self) -> None:
         # IMPL-18 asks for exactly this separation: the claim-set rule binds the
         # substance of what a delegated runtime returns, while the delegated-card bullet
@@ -5956,6 +6210,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertEqual(delegated_execution_defects(without_rung_rule), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_delegated_launch_contract_pins_one_exact_sandbox_value(self) -> None:
         # IMPL-19 / IV-07. Refusing `--dangerously-bypass-approvals-and-sandbox` by name
         # buys nothing when the operator's own `~/.codex/config.toml` already sets
@@ -5986,6 +6241,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(mode=wider):
                 self.assertNotIn(f"--sandbox {wider}", reference)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
         self,
     ) -> None:
@@ -6025,6 +6281,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # constraint on every wave.
         self.assertIn(DELEGATED_WAVE_INERT, step_two)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_detection_escape_hatch_fires_on_a_concluded_absence(self) -> None:
         # IMPL-80. The shipped hatch fired only on ambiguity, and a session that
         # *concludes* there is no launch call is not ambiguous — so the branch never
@@ -6043,6 +6300,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("a wrong negative is never discovered at all", step_one)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_one_separates_a_launch_call_name_from_a_model_name(self) -> None:
         # IMPL-80. Naming concrete launch calls sits next to this file's opening rule
         # against vendor model names, so the distinction has to be written down rather
@@ -6066,6 +6324,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "the live-session instruction no longer covers all of the worked examples",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_two_resolves_a_rung_for_an_agent_that_carries_no_card(self) -> None:
         # IMPL-11. Every rule in Step 2 resolved the tier of a *card*; a review,
         # research or evidence fan-out carries none, so the orchestrator launching it
@@ -6090,6 +6349,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "as a Step 2 rule",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_cardless_read_only_agent_routes_through_the_mechanical_row(self) -> None:
         # IMPL-11. The routing table already carried the row such a fan-out needs, so
         # the rule wires it rather than adding a ninth class. Two halves are asserted:
@@ -6109,6 +6369,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             step_two,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_an_inherited_rung_is_recorded_as_a_resolution(self) -> None:
         # IMPL-11. The rung half is given the treatment the effort half already had:
         # where the chosen call cannot carry a per-agent rung, what every agent
@@ -6125,6 +6386,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "exactly as the inherited effort one coordinate over already is", step_two
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
         # C. Enumerating the calls is worthless if the choice between them is silent:
         # Step 2 carries the three-branch rule, including the branch that asks for
@@ -6156,6 +6418,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         record = " ".join(section_body(reference, REPORT_RECORD_HEADING).split())
         self.assertIn("which sub-agent launch call was used, and why", record)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
         self.assertFalse(
@@ -6166,6 +6429,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("**Requires:**", planner)
         self.assertIn("| Reasoning |", planner)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_shared_directory_path_is_a_first_class_option(self) -> None:
         reference = self.runtime_reference()
         shared = section_body(reference, "## Shared working directory")
@@ -6175,6 +6439,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("serially", shared.lower())
         self.assertIn("first-class", shared.lower())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_workspace_mode_binds_verification_and_launch_environment(self) -> None:
         step_three = " ".join(
             section_body(
@@ -6210,6 +6475,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("explicit bounds above the harness default", collapsed_launch)
         self.assertIn("a bound-kill is not a gate failure", collapsed_launch)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_isolated_workspace_owns_stale_base_and_build_input_setup(self) -> None:
         isolated_body = section_body(self.runtime_reference(), "## Isolated workspace")
         isolated = " ".join(re.sub(r"(?m)^> ?", "", isolated_body).split())
@@ -6252,6 +6518,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             blocks.append("\n".join(current))
         return blocks
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_isolated_workspace_carries_the_agent_facing_recovery_block(self) -> None:
         """OP-04 (…-1713): the one recovery the agent was never given.
 
@@ -6323,6 +6590,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("remote tracking ref", section)
         self.assertIn("expected case here and not an anomaly", section)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_findings_own_reader_now_returns_true(self) -> None:
         """OP-04's expected effect, run exactly as the report wrote it (`False` then)."""
         text = self.runtime_reference()
@@ -6339,6 +6607,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
     def cross_invocation_body(self) -> str:
         return section_body(self.runtime_reference(), CROSS_INVOCATION_HEADING)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_section_answers_the_findings_own_reader(self) -> None:
         """OP-01 (…-1713): the reader that returned `[]` at emission now names the section.
 
@@ -6356,6 +6625,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn(CROSS_INVOCATION_HEADING, headings)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_tree_collision_is_remedied_by_isolation(self) -> None:
         """The first dimension, pinned alone: deleting its paragraph reddens only this."""
         paragraph = cross_invocation_paragraph(
@@ -6369,6 +6639,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Its remedy is the one the other dimension does not have.
         self.assertNotIn(MACHINE_CONTENTION_REMEDY, paragraph)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_machine_contention_is_not_cured_by_isolation(
         self,
     ) -> None:
@@ -6389,6 +6660,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Naming isolation as this dimension's remedy is the defect the finding measured.
         self.assertNotIn(TREE_COLLISION_REMEDY, paragraph)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_two_measuring_runs_rule_now_lives_in_exactly_one_binding_file(
         self,
     ) -> None:
@@ -6412,6 +6684,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         without_section = reference.replace(self.cross_invocation_body(), "")
         self.assertFalse(TWO_MEASURING_RUNS_READER.search(without_section))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_tree_collision_carries_the_checkout_half_of_the_rule(
         self,
     ) -> None:
@@ -6426,6 +6699,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # exactly what the welded original sentence failed to do.
         self.assertNotIn(TWO_GATE_BLOCKS_RULE, paragraph)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_machine_contention_carries_the_gate_half_and_its_evidence(
         self,
     ) -> None:
@@ -6446,6 +6720,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Isolation is never offered as this cause's cure, in this sentence or any other.
         self.assertNotRegex(paragraph, r"[Ii]solation (?:fixes|cures|answers) this")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_table_classifies_each_pair_under_both_dimensions(
         self,
     ) -> None:
@@ -6473,6 +6748,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "unsafe", by_pair["two verifications"][header.index("Machine contention")]
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_cross_invocation_section_does_not_restate_per_agent_isolation(
         self,
     ) -> None:
@@ -6484,6 +6760,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertNotIn("git tag impl-save/", body)
         self.assertIn("`## Isolated workspace`", body)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_head_precondition_is_mandatory_and_evidenced(self) -> None:
         precondition = section_body(
             self.runtime_reference(), "## Mandatory HEAD precondition"
@@ -6492,6 +6769,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # The incident that made this mandatory rather than advisory.
         self.assertIn(STALE_BASE_COMMIT, precondition)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_head_precondition_prescribes_pre_dispatch_verification_and_recovery(
         self,
     ) -> None:
@@ -6574,6 +6852,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # insufficient; the recurrence is the evidence for the recovery half.
         self.assertIn(SECOND_INCIDENT_EVIDENCE, precondition)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_worker_protocol_scopes_every_testing_instruction(self) -> None:
         """OP-02 (…-2339): a wave of N agents must not run the whole suite N times.
 
@@ -6630,6 +6909,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "skill does not have",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_workstream_report_derives_one_run_versus_integration_gate_field(
         self,
     ) -> None:
@@ -6655,6 +6935,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split()),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_executor_and_verifier_agree_the_verifier_measures_the_whole_tree(
         self,
     ) -> None:
@@ -6714,6 +6995,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(len(blocks), 1, "one implementation-card template, no more")
         return blocks[0]
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_card_template_records_an_optional_test_baseline(self) -> None:
         template = self.implementation_card_template()
         fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
@@ -6727,6 +7009,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             template,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_start_impl_reads_baselines_and_falls_back_for_legacy_guides(self) -> None:
         executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
         before_start = executor[
@@ -6744,6 +7027,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertNotIn("Run the existing tests; record count", before_start)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_start_impl_admits_a_recorded_baseline_on_exactly_two_conditions(
         self,
     ) -> None:
@@ -6783,6 +7067,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             collapsed,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_wave_reconcile_names_the_admitted_baseline_as_its_before_side(
         self,
     ) -> None:
@@ -6807,6 +7092,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         write_cells = re.findall(r"(?m)^- \*\*Baseline[^*]*:\*\*", executor)
         self.assertEqual(write_cells, ["- **Baseline tests:**"], write_cells)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_worker_protocol_separates_integrator_reuse_from_fresh_verification(
         self,
     ) -> None:
@@ -6832,6 +7118,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             collapsed,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_baseline_reader_counts_across_the_three_role_facing_contracts(
         self,
     ) -> None:
@@ -6890,6 +7177,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(reading["card_baseline_fields"], 1, reading)
         self.assertEqual(reading["impl_report_baseline_write_cells"], 1, reading)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_execution_plan_template_records_all_target_test_lanes(self) -> None:
         template = self.execution_plan_template()
         for cell in ("Target repository", "Fast lane", "Wave lane", "Full lane"):
@@ -6901,6 +7189,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertIn("records `full` plus the reason", planner)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_newest_tracked_guides_are_inside_the_composed_scope_and_match_template(
         self,
     ) -> None:
@@ -6912,13 +7201,20 @@ class ExecutionPlanTierTests(unittest.TestCase):
             self.skipTest("no Git work tree; cannot enumerate tracked guides")
 
         newest = newest_tracked_guides(additions)
-        self.assertTrue(newest, "no stamped tracked guide was discovered")
+        if sweeping_the_whole_corpus():
+            self.assertTrue(newest, "no stamped tracked guide was discovered")
+        # `scope` stays the whole composed scope: it is the membership set this rule
+        # tests each subject against, not a subject list. Narrowing it would make
+        # "inside the composed scope" trivially true for whatever was staged.
+        subjects = narrowed_records(newest)
+        if not subjects:
+            self.skipTest(empty_staged_subject_reason("newest stamped tracked guide"))
         template_header, template_rows = markdown_table(
             self.execution_plan_template(), "Guide execution wave"
         )
         self.assertTrue(template_header, "execution-plan template has no wave table")
         self.assertTrue(template_rows, "execution-plan template has no data rows")
-        for record in newest:
+        for record in subjects:
             with self.subTest(record=record):
                 text = (ROOT / record).read_text(encoding="utf-8")
                 failures = guide_execution_plan_anchor_failures(
@@ -6926,6 +7222,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 )
                 self.assertEqual(failures, [], "\n".join(failures))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_newest_tracked_guide_selector_keeps_same_stamp_ties(self) -> None:
         newest = "docs/impl-guides/new-impl-guide-20260901-1905.md"
         tie = "docs/impl-guides/other-impl-guide-20260901-1905.md"
@@ -6935,6 +7232,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             [newest, tie],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_newest_guide_anchor_names_a_boundary_exclusion(self) -> None:
         record = "docs/impl-guides/new-impl-guide-20260901-1905.md"
         failures = guide_execution_plan_anchor_failures(
@@ -6949,6 +7247,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             failures,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_newest_guide_anchor_rejects_missing_fast_lane_and_empty_cells(
         self,
     ) -> None:
@@ -7001,6 +7300,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             empty_failures,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_fast_lane_requires_opt_in_and_falls_back_without_it(self) -> None:
         executor = " ".join(
             (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
@@ -7017,17 +7317,20 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertIn("`--allow-package-scripts`", executor)
         self.assertIn("`REFRESH_ALLOW_PACKAGE_SCRIPTS`", executor)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bare_tier_range_in_an_agent_line_is_a_plan_defect(self) -> None:
         defects = bare_tier_ranges(PLAN_WITH_TIER_RANGE)
         self.assertEqual(len(defects), 1, defects)
         self.assertIn("Workstream A", defects[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_tier_first_plan_carries_no_bare_range(self) -> None:
         # Non-vacuity: the fixture must actually contain agent lines, or "no
         # defects" would be true of any text at all.
         self.assertEqual(len(agent_entries(PLAN_TIER_FIRST)), 3)
         self.assertEqual(bare_tier_ranges(PLAN_TIER_FIRST), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_plan_resolves_one_tier_profile_pair_per_agent_and_wave(self) -> None:
         waves, agents, defects = execution_plan_assignments(PLAN_TIER_FIRST)
         self.assertEqual(defects, [])
@@ -7043,14 +7346,17 @@ class ExecutionPlanTierTests(unittest.TestCase):
             },
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_mixed_start_profiles_in_one_wave_are_a_plan_defect(self) -> None:
         _, _, defects = execution_plan_assignments(PLAN_WITH_MIXED_START_PROFILE)
         self.assertIn("wave 1 mixes agent start profiles", defects)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_promoted_standard_agent_cannot_omit_its_profile(self) -> None:
         _, _, defects = execution_plan_assignments(PLAN_WITH_MISSING_PROMOTED_PROFILE)
         self.assertIn("wave 1 promoted standard agent omits Starting profile", defects)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_agent_and_table_start_profiles_must_be_exact_values(self) -> None:
         qualified_agent_profile = PLAN_WITH_MISSING_PROMOTED_PROFILE.replace(
             "  complexity: S — reasoning: standard\n",
@@ -7069,6 +7375,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         _, _, table_defects = execution_plan_assignments(qualified_table_profile)
         self.assertIn("wave 1 has no single start profile", table_defects)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_metadata_reconciles_with_its_agent_and_wave(self) -> None:
         cards, planned_cards, defects = guide_card_plan_assignments(
             PROMOTED_GUIDE_CARD_ASSIGNMENTS
@@ -7091,6 +7398,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             },
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_must_name_one_tier_and_cannot_project_promoted_to_high(self) -> None:
         ambiguous_tier = PROMOTED_GUIDE_CARD_ASSIGNMENTS.replace(
             "**Reasoning tier:** economy",
@@ -7124,6 +7432,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             high_defects,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_shipped_plan_template_resolves_one_tier_per_agent(self) -> None:
         template = self.execution_plan_template()
         self.assertTrue(agent_entries(template), "the template shows no agent line")
@@ -7154,6 +7463,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             },
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_planner_conditions_tier_boundaries_on_the_launch_call(
         self,
     ) -> None:
@@ -7183,6 +7493,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             planner,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_published_wave_reader_stays_inside_ownership_first_planning(self) -> None:
         planner = self.planner()
         self.assertGreater(effect_reader_per_agent_count(planner), 0)
@@ -7265,6 +7576,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         )
         self.assertEqual(effect_reader_per_agent_count(session_wide_clause), 0)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_planner_and_adapter_share_the_tier_boundary_policy(self) -> None:
         planner = " ".join(self.planner().split())
         adapter = " ".join(
@@ -7289,6 +7601,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "Default and `promoted` standard cards are distinct pairs", adapter
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_card_template_carries_the_source_reading_and_emission_value(self) -> None:
         template = self.implementation_card_template()
         headings = re.findall(r"(?m)^#### (.+)$", template)
@@ -7361,6 +7674,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         self.assertEqual(hits, 1, f"expected exactly one {clause!r} to splice out")
         return mutated
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_card_format_span_binds_both_context_and_definition_of_done(self) -> None:
         planner = self.planner()
         self.assert_card_format_binds_context_and_dod(planner)
@@ -7380,6 +7694,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             with self.assertRaises(AssertionError, msg=clause):
                 self.assert_card_format_binds_context_and_dod(relocated)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:
         planner = " ".join(self.planner().split())
         self.assertIn("extra guide-execution-wave boundary", planner)
@@ -7387,6 +7702,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         # The escape clause OP-01 (1413) removed: ownership never forces the mixture.
         self.assertIn("may **not** cite file ownership as the reason", planner)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_guide_execution_waves_do_not_consume_delivery_rounds(self) -> None:
         planner = " ".join(self.planner().split())
         executor = " ".join(
@@ -7409,6 +7725,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             executor,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_runtime_uses_guide_execution_waves_not_rounds_for_scheduling(self) -> None:
         reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         required = (
@@ -7430,6 +7747,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, reference)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_uplift_rule_has_exactly_one_home(self) -> None:
         # Planner, adapter and executor must agree with one statement and two
         # citations. Derived from the invariant, so a fourth home anywhere in the
@@ -7438,16 +7756,24 @@ class ExecutionPlanTierTests(unittest.TestCase):
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
-        paths = active_instruction_markdown(records)
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        paths = active_instruction_markdown(narrowed_records(records))
+        if not paths:
+            self.skipTest(empty_staged_subject_reason("active-instruction Markdown"))
+        if sweeping_the_whole_corpus():
+            self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
         wording = re.compile(r"max\(\)|take the highest", re.IGNORECASE)
         homes = sorted(
             path.relative_to(ROOT).as_posix()
             for path in paths
             if wording.search(path.read_text(encoding="utf-8"))
         )
-        self.assertEqual(homes, ["references/runtime-execution.md"])
+        # Narrowed, the answerable half is "no subject in view is a second home"; the
+        # existence half needs the corpus and is asserted where the corpus is.
+        self.assertEqual([home for home in homes if home != UPLIFT_RULE_HOME], [])
+        if sweeping_the_whole_corpus():
+            self.assertEqual(homes, [UPLIFT_RULE_HOME])
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_effort_rule_has_exactly_one_home(self) -> None:
         # IV-01. The adapter *states* how the effort coordinate resolves; `start-impl`
         # *acts* on it. Two touchpoints are legitimate, two statements are not — and the
@@ -7460,8 +7786,11 @@ class ExecutionPlanTierTests(unittest.TestCase):
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
-        paths = active_instruction_markdown(records)
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        paths = active_instruction_markdown(narrowed_records(records))
+        if not paths:
+            self.skipTest(empty_staged_subject_reason("active-instruction Markdown"))
+        if sweeping_the_whole_corpus():
+            self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
         wording = re.compile(
             r"inherited effort is a resolution decision|the effort half of every agent",
             re.IGNORECASE,
@@ -7473,8 +7802,11 @@ class ExecutionPlanTierTests(unittest.TestCase):
             # matching raw text would pin a line break rather than the rule (IMPL-7).
             if wording.search(" ".join(path.read_text(encoding="utf-8").split()))
         )
-        self.assertEqual(homes, ["references/runtime-execution.md"])
+        self.assertEqual([home for home in homes if home != EFFORT_RULE_HOME], [])
+        if sweeping_the_whole_corpus():
+            self.assertEqual(homes, [EFFORT_RULE_HOME])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_adapter_owns_the_kept_bundle_resolution(self) -> None:
         reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertIn("runs at the strongest tier among its cards", reference)
@@ -7482,6 +7814,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
             "the guide-execution-wave boundary the split would have cost", reference
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_planner_and_executor_cite_the_adapter_for_a_kept_bundle(self) -> None:
         # The two citations. Each must reach the section that carries the statement,
         # not just the file that owns tier resolution in general.
@@ -7596,12 +7929,14 @@ class WaveAxisRelationTests(unittest.TestCase):
     def planner(self) -> str:
         return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_step_four_names_three_derivable_wave_relations(self) -> None:
         reading = step_four_relation_reading(self.planner())
         for key, value in reading.items():
             with self.subTest(relation=key):
                 self.assertGreater(value, 0, reading)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_same_agent_and_fail_closed_sentences_are_load_bearing(self) -> None:
         planner = self.planner()
         self.assertIn(STEP_FOUR_EXTENDS_SENTENCE, planner)
@@ -7616,6 +7951,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             step_four_relation_reading(without_fail_closed)["fail_closed"], 0
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_bound_measurement_sentence_is_load_bearing(self) -> None:
         # The relation a declaration-only packer cannot reach: the card's own text names
         # no fixture, so only the binding between a file and the value recorded over it
@@ -7632,6 +7968,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             0,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_extends_relation_never_resolves_to_a_later_wave(self) -> None:
         section = self.planner().split("### Step 4:")[1].split("### Step 5:")[0]
         extends = section[section.index("**A card extends an artifact") :]
@@ -7640,6 +7977,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertIn("never", extends[: extends.index("later wave")])
         self.assertIn("immutable", extends)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_emitted_plan_names_the_relation_that_forced_each_ordering(
         self,
     ) -> None:
@@ -7672,6 +8010,7 @@ class WaveAxisRelationTests(unittest.TestCase):
                     lines[index + 1],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_template_wave_headings_no_longer_carry_a_tier(self) -> None:
         blocks = [
             block
@@ -7689,6 +8028,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             with self.subTest(heading=heading):
                 self.assertEqual(named_value_sequence(heading, TIER_WORDS), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wave_carries_its_agent_tiers_in_agent_order(self) -> None:
         single = execution_plan_assignments(
             mixed_tier_plan("standard", "standard", "standard")
@@ -7705,6 +8045,7 @@ class WaveAxisRelationTests(unittest.TestCase):
                     agents, {1: [("standard", "default"), ("high", "default")]}
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wave_cell_out_of_agent_order_is_a_plan_defect(self) -> None:
         _, _, defects = execution_plan_assignments(
             mixed_tier_plan("economy", "standard", "standard, economy")
@@ -7715,6 +8056,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             defects,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wave_cell_naming_a_tier_no_agent_carries_is_a_plan_defect(self) -> None:
         _, _, defects = execution_plan_assignments(
             mixed_tier_plan("economy", "standard", "high")
@@ -7725,6 +8067,7 @@ class WaveAxisRelationTests(unittest.TestCase):
             defects,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_agent_line_still_resolves_to_exactly_one_tier(self) -> None:
         _, _, defects = execution_plan_assignments(
             mixed_tier_plan("standard, high", "standard", "standard")
@@ -7737,12 +8080,14 @@ class WaveAxisRelationTests(unittest.TestCase):
             1,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wave_cell_naming_no_tier_at_all_is_still_a_plan_defect(self) -> None:
         _, _, defects = execution_plan_assignments(
             mixed_tier_plan("economy", "standard", "mixed — see below")
         )
         self.assertIn("wave 1 has no single reasoning tier", defects)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_wave_dependency_reading_counts_the_1818_inversions(self) -> None:
         record = "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818.md"
         reading = guide_wave_dependency_reading(
@@ -7755,6 +8100,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(len(reading.inverted_edges), 21)
         self.assertEqual(len(reading.asymmetric_edges), 11)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_this_guide_declares_no_inverted_dependency(self) -> None:
         record = "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md"
         reading = guide_wave_dependency_reading(
@@ -7763,6 +8109,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(reading.inverted_occurrences, ())
         self.assertEqual(reading.inverted_edges, ())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_blocks_only_inversion_is_one_defect_naming_both_cards(self) -> None:
         reading = guide_wave_dependency_reading(SYNTHETIC_DEPENDENCY_GUIDE)
         self.assertEqual(reading.inverted_occurrences, ())
@@ -7772,6 +8119,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertIn("IMPL-12", inversions[0])
         self.assertIn("IMPL-9", inversions[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_none_and_nothing_declare_no_edge_and_one_wave_is_no_inversion(
         self,
     ) -> None:
@@ -7920,6 +8268,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             errors="replace",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_lifecycle_contract_has_all_mechanical_boundaries(self) -> None:
         lifecycle = self.lifecycle_contract()
         for clause in MANAGED_PROBE_CLAUSES:
@@ -7932,6 +8281,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         self.assertIn("Distinct owners may execute concurrently", lifecycle)
         self.assertIn("refusal never falls back", lifecycle)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_worker_and_verifier_receive_distinct_owner_invocations(self) -> None:
         worker = self.worker_protocol_section()
         verifier = self.verifier_section()
@@ -7961,12 +8311,16 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             with self.subTest(verifier_clause=clause):
                 self.assertIn(clause, verifier)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_active_instructions_expose_no_lower_level_probe_route(self) -> None:
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(narrowed_records(records))
+        if not paths:
+            self.skipTest(empty_staged_subject_reason("active-instruction Markdown"))
         defects = {}
-        for path in active_instruction_markdown(records):
+        for path in paths:
             found = self.active_probe_route_defects(path.read_text(encoding="utf-8"))
             if found:
                 defects[path.relative_to(ROOT).as_posix()] = found
@@ -8004,19 +8358,30 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
         self.assertIn("clone-route", self.active_probe_route_defects(same_section))
         self.assertNotIn("clone-route", self.active_probe_route_defects(split_sections))
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_documented_managed_route_uses_the_fixed_grammar(self) -> None:
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(narrowed_records(records))
+        if not paths:
+            self.skipTest(empty_staged_subject_reason("active-instruction Markdown"))
         routes = []
-        for path in active_instruction_markdown(records):
+        for path in paths:
             text = " ".join(path.read_text(encoding="utf-8").split())
             routes.extend(MANAGED_RUN_PROBES_ROUTE.findall(text))
-        self.assertEqual(
-            set(routes),
-            {MANAGED_PROBE_COMMAND, INTEGRATOR_PROBE_COMMAND, VERIFIER_PROBE_COMMAND},
-        )
+        grammar = {
+            MANAGED_PROBE_COMMAND,
+            INTEGRATOR_PROBE_COMMAND,
+            VERIFIER_PROBE_COMMAND,
+        }
+        # Narrowed, a subject may legitimately document none of the three; what it may
+        # never do is document a fourth spelling. The equality needs the corpus.
+        self.assertEqual(set(routes) - grammar, set())
+        if sweeping_the_whole_corpus():
+            self.assertEqual(set(routes), grammar)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_owner_local_closeout_precedes_the_post_join_global_audit(self) -> None:
         worker = self.worker_protocol_section()
         join_marker = (
@@ -8056,6 +8421,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             verifier.index(GLOBAL_PROBE_AUDIT_COMMAND),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delivery_report_templates_retain_probe_capacity_and_closeout(self) -> None:
         for skill in ("start-impl", "impl-verify"):
             text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
@@ -8076,11 +8442,14 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
                 self.assertIn("observed pre/post bytes", " ".join(text.split()))
                 self.assertIn("live-owner concurrency", " ".join(text.split()))
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_active_instruction_contains_an_executable_clone_route(self) -> None:
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
-        paths = active_instruction_markdown(records)
+        paths = active_instruction_markdown(narrowed_records(records))
+        if not paths:
+            self.skipTest(empty_staged_subject_reason("active-instruction Markdown"))
         mentions = {
             path.relative_to(ROOT).as_posix(): " ".join(
                 path.read_text(encoding="utf-8").split()
@@ -8088,15 +8457,17 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             for path in paths
             if "`git clone`" in path.read_text(encoding="utf-8")
         }
-        self.assertEqual(set(mentions), {"references/review-lifecycle.md"})
-        self.assertEqual(
-            mentions["references/review-lifecycle.md"].count(
-                "Never invoke `git clone`"
-            ),
-            1,
-        )
+        self.assertEqual(set(mentions) - {CLONE_MENTION_HOME}, set())
+        if sweeping_the_whole_corpus():
+            self.assertEqual(set(mentions), {CLONE_MENTION_HOME})
+        if CLONE_MENTION_HOME in mentions:
+            self.assertEqual(
+                mentions[CLONE_MENTION_HOME].count("Never invoke `git clone`"),
+                1,
+            )
         self.assertNotIn("git clone --", "\n".join(mentions.values()))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_managed_route_preserves_the_shared_directory_boundary(self) -> None:
         adapter = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
         self.assertTrue(
@@ -8111,6 +8482,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
             "common git administration is shared", self.lifecycle_contract().casefold()
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_fresh_worker_and_verifier_batches_close_owned_metadata_only(
         self,
     ) -> None:
@@ -8218,6 +8590,7 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
 class HarnessConstraintInstructionTests(unittest.TestCase):
     """IMPL-06 — refusal evidence has one explicit target-owned carrier route."""
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_worker_and_fresh_verifier_contracts_carry_the_carrier_gate(self) -> None:
         protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
             encoding="utf-8"
@@ -8245,6 +8618,7 @@ class HarnessConstraintInstructionTests(unittest.TestCase):
                 for clause in required:
                     self.assertIn(clause.casefold(), collapsed.casefold(), clause)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_carrier_receipt_schema_names_every_identity_and_row_field(self) -> None:
         self.assertEqual(
             worker_terminal_record.HARNESS_CONSTRAINT_COLUMNS,
@@ -8260,6 +8634,7 @@ class HarnessConstraintInstructionTests(unittest.TestCase):
             "harness-constraint-receipt-v1",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_mutating_the_carrier_gate_text_is_not_silent(self) -> None:
         protocol = (ROOT / "references" / "worker-execution-protocol.md").read_text(
             encoding="utf-8"
@@ -8311,6 +8686,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         return headers["start-impl"]
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_documented_columns_cannot_collapse(self) -> None:
         # The pair itself, first. `DELIVERY_TEMPLATES` is what "both delivery templates"
         # means for the column rule and for the two prose rules below, so a tuple that
@@ -8349,6 +8725,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     f"one; header is {header}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_four_column_probe_table_is_a_defect(self) -> None:
         # Non-vacuity, and the card's own words: a report emitting four columns must
         # fail. The fixture is the committed artifact IV-12 measured, read rather than
@@ -8371,6 +8748,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         self.assertEqual(len(offenders), 2, offenders)
         self.assertTrue(all(row[0].startswith("`PROBE-P") for row in offenders))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cell_naming_only_a_refusal_code_is_rejected(self) -> None:
         """`IV-01` of `…-verify-report-20260818-2233.md`, the measured cell verbatim.
 
@@ -8384,6 +8762,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         row = ["`P1`", "the provenance test for the `mutation-failed:` path"]
         self.assertEqual(rows_recording_a_count(header, [row]), [row])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_correctly_formatted_row_is_still_accepted(self) -> None:
         """The accepting-direction fixture: one real test name in backticks passes."""
         header = ["Probe", "Reddened (set difference)"]
@@ -8393,6 +8772,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         ]
         self.assertEqual(rows_recording_a_count(header, [row]), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_bare_count_control_still_flags(self) -> None:
         """Widening `NAMED_MEMBER` must not narrow the rule it widens.
 
@@ -8404,6 +8784,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         row = ["`P1`", "14 reddened, 9 predicted"]
         self.assertEqual(rows_recording_a_count(header, [row]), [row])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_named_member_accepts_every_form_probe_runner_reports(self) -> None:
         """`NAMED_MEMBER`'s test-id shape is exercised through the runner's own
         vocabulary rather than a second, independently-typed one.
@@ -8434,6 +8815,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         "escapes the prototype root through a symlink`"
     )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_node_test_row_may_name_its_reddened_titles(self) -> None:
         """`IV-04` — both directions of the second vocabulary, each on its own.
 
@@ -8452,6 +8834,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             with self.subTest(row=label):
                 self.assertEqual(rows_recording_a_count(header, [row]), expected)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_node_vocabulary_reaches_only_a_node_test_row(self) -> None:
         """The key is the row's own `Command` cell, not the reader's charity.
 
@@ -8489,6 +8872,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     len(rows_recording_a_count(header, [row])), expected_offenders
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_node_vocabulary_narrows_nothing_it_widens(self) -> None:
         """The three controls `IMPL-37` and `IV-12` left behind, re-run on a Node row.
 
@@ -8511,6 +8895,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                 row = ["`N1`", self.NODE_COMMAND_CELL, reddened]
                 self.assertEqual(rows_recording_a_count(header, [row]), [row])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_python_direction_is_byte_identical_to_what_shipped(self) -> None:
         """`NAMED_MEMBER` is asserted as a constant, not exercised and assumed.
 
@@ -8564,6 +8949,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             )
         return sites
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_receiver_binds_only_within_the_calls_own_line(self) -> None:
         """`IV-01` of `…-verify-report-20260819-0700.md`, both directions, as fixtures.
 
@@ -8606,6 +8992,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         self.assertEqual(nested[0].line, 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_root_subtest_split_agrees_with_each_calls_own_source_line(
         self,
     ) -> None:
@@ -8647,6 +9034,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             f"receiver half of the split is asserting nothing: {receivers}",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_reddened_test_set_the_node_runner_prints_has_an_admitted_member(
         self,
     ) -> None:
@@ -8699,6 +9087,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             "is back to what the source literals say rather than what the runner prints",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_module_that_throws_on_load_is_refused_not_reddened(self) -> None:
         """The class the anchor's old name covered and its body never checked.
 
@@ -8748,6 +9137,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     "to, so the scope stated above is a promise nothing keeps",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_one_word_title_is_refused_and_prints_under_an_admitted_root(
         self,
     ) -> None:
@@ -8779,6 +9169,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     f"{ancestors[-1].path}:{ancestors[-1].line}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_documented_template_row_passes_both_predicates(self) -> None:
         # The other direction, without which the two predicates could simply refuse
         # everything: the worked row the templates ship must be clean under both.
@@ -8849,6 +9240,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         return prose, table[0], table[1]
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_probe_row_names_the_run_probes_invocation_that_produced_it(
         self,
     ) -> None:
@@ -8894,6 +9286,7 @@ class ProbeResultsReportTests(unittest.TestCase):
                     with self.subTest(clause=clause):
                         self.assertIn(clause, collapsed)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_probe_row_whose_set_moves_with_the_index_records_the_tree_state(
         self,
     ) -> None:
@@ -8930,6 +9323,7 @@ class ProbeResultsReportTests(unittest.TestCase):
             found.append((record, table[0], table[1]))
         return found
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_committed_corpus_carries_the_defect_this_rule_post_dates(self) -> None:
         """Real subjects, and the reason this rule can only run forward.
 
@@ -8959,6 +9353,7 @@ class ProbeResultsReportTests(unittest.TestCase):
         self.assertIn(IV12_REPORT, column_defective)
         self.assertIn(IV12_REPORT, count_defective)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_a_probe_table_written_since_head_carries_the_documented_columns(
         self,
     ) -> None:
@@ -8982,8 +9377,14 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         if added is None or untracked is None:
             self.skipTest("no Git work tree; cannot enumerate new artifacts")
+        subjects = narrowed_records(sorted(set(added) | set(untracked)))
+        # An empty subject is normal here with no selector bound — the docstring above
+        # says so — but with one bound it means nothing of this kind was staged, and
+        # that is a worded skip rather than a green over nothing.
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("new `docs/*.md` artifact"))
         required = column_keywords(self.documented_probe_columns())
-        for record in sorted(set(added) | set(untracked)):
+        for record in subjects:
             table = probe_table((ROOT / record).read_text(encoding="utf-8"))
             if table is None:
                 continue
