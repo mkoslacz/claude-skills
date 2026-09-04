@@ -39,6 +39,16 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    narrow_to_staged_subject,
+    staged_subject_paths,
+    sweeping_the_whole_corpus,
+)
 from tests.support import GUARD_SOURCE, load_guard
 from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
 from tests.test_review_cycle_phase_contract import CONTRACT as PHASE_CONTRACT
@@ -51,6 +61,55 @@ from tests.test_skill_behaviour import (
 from tests.test_version_consistency import read_gate_blocks
 
 GUARD = load_guard("finding_guard_contract")
+load_tests = gate_scope_load_tests()
+
+
+def narrow_paths(paths: list[str]) -> list[str]:
+    """`paths` restricted to the ones the running gate bound as its staged subject.
+
+    The pure `narrow_to_staged_subject` seam from `tests/gate_scope.py`, adapted for a
+    plain list of repository-relative paths: each path is its own key, so membership is
+    by exact record, never by prefix. `None` (no subject bound) keeps every path.
+    """
+    paired = [(path, path) for path in paths]
+    return [
+        path for path, _ in narrow_to_staged_subject(paired, staged_subject_paths())
+    ]
+
+
+def narrow_skill_names(skills: list[str]) -> list[str]:
+    """`skills` restricted to the ones whose `{skill}/SKILL.md` is the staged subject.
+
+    Several corpus sweeps below key their subject by skill *name* rather than by path
+    (`skill_texts()`, `findings_emitters()`), so the name is paired with the path its
+    text actually lives at before narrowing, then unwrapped back to the name the rest of
+    the test expects.
+    """
+    paired = [(f"{skill}/SKILL.md", skill) for skill in skills]
+    return [
+        skill
+        for _path, skill in narrow_to_staged_subject(paired, staged_subject_paths())
+    ]
+
+
+def narrow_or_skip[Subject](
+    test: unittest.TestCase, subjects: list[Subject], *, kind: str
+) -> list[Subject]:
+    """`subjects`, already narrowed, converted to a worded skip when it emptied out.
+
+    A narrowed subject with no member of the sweep's kind is a worded skip, never a
+    sweep silently iterating zero times — the staged gate's own answer that this
+    particular staged path carries none of what the sweep checks. The whole-tree gate
+    binds no subject at all, so an empty `subjects` there is a real floor failure and
+    must never be converted into a skip.
+    """
+    if not subjects and staged_subject_paths() is not None:
+        test.skipTest(
+            f"the staged subject names no {kind}; this sweep has nothing to narrow to"
+        )
+    return subjects
+
+
 WORKFLOW_SKILLS = {
     "extended-code-review",
     "redo-code-review",
@@ -1003,8 +1062,20 @@ class LightweightContractTests(unittest.TestCase):
     def skill_files(self) -> list[Path]:
         return sorted(ROOT.glob("*/SKILL.md"))
 
+    def narrowed_skill_files(self) -> list[Path]:
+        """`skill_files()`, restricted to the staged subject in the staged gate."""
+        by_path = {
+            skill_file.relative_to(ROOT).as_posix(): skill_file
+            for skill_file in self.skill_files()
+        }
+        narrowed = narrow_or_skip(
+            self, narrow_paths(list(by_path)), kind="a skill file"
+        )
+        return [by_path[path] for path in narrowed]
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_skill_has_frontmatter_and_shared_reference_link(self) -> None:
-        for skill_file in self.skill_files():
+        for skill_file in self.narrowed_skill_files():
             with self.subTest(skill=skill_file.parent.name):
                 text = skill_file.read_text(encoding="utf-8")
                 self.assertTrue(text.startswith("---\n"))
@@ -1014,13 +1085,15 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertTrue(link.is_symlink(), f"missing symlink: {link}")
                 self.assertEqual(link.readlink(), Path("../references"))
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_active_skills_do_not_reference_removed_runtime(self) -> None:
-        for skill_file in self.skill_files():
+        for skill_file in self.narrowed_skill_files():
             text = skill_file.read_text(encoding="utf-8")
             for term in REMOVED_RUNTIME_TERMS:
                 with self.subTest(skill=skill_file.parent.name, term=term):
                     self.assertNotIn(term, text)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_workflow_skills_use_one_text_lifecycle(self) -> None:
         for name in WORKFLOW_SKILLS:
             with self.subTest(skill=name):
@@ -1033,6 +1106,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("stores no graph", lifecycle)
         self.assertTrue((ROOT / "references" / "finding_guard.py").is_file())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_finding_producers_use_stable_rows_and_lossless_check(self) -> None:
         expectations = {
             "extended-code-review": "CR-nn",
@@ -1051,6 +1125,7 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertIn(prefix, text)
                 self.assertIn("lossless check", text)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_product_review_emits_only_the_current_product_prefix(self) -> None:
         text = (ROOT / "product-review" / "SKILL.md").read_text(encoding="utf-8")
         producer_directive = text.split("Read `references/untrusted-content.md`", 1)[0]
@@ -1064,6 +1139,7 @@ class LightweightContractTests(unittest.TestCase):
             "product-review must not teach legacy PR IDs in a new-report template",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_session_wrap_up_derives_the_open_set_before_closing(self) -> None:
         # OP-01: the wrap-up is the mandated checkpoint that keeps open findings
         # visible; a session in a lifecycle repository must not end without
@@ -1077,6 +1153,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("path#ID", text)
         self.assertIn("/open-threads", text)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_open_threads_sweeps_unmerged_lifecycle_branches(self) -> None:
         # OP-02: lifecycle artifacts that exist only on unmerged branches must
         # surface in the snapshot instead of vanishing from every derivation.
@@ -1093,6 +1170,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("visibility only", text)
         self.assertIn("write `none` in place of", text)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_review_cycle_loop_measure_reads_parked_delivery(self) -> None:
         # OP-05: the loop's progress measure took `O(0)` from a working-tree-only
         # reader, so delivery parked on an unmerged branch was invisible to it and
@@ -1115,13 +1193,15 @@ class LightweightContractTests(unittest.TestCase):
             "step 3 must say a parked ref is reported, not silently re-planned",
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_all_literal_markdown_references_exist(self) -> None:
-        for skill_file in self.skill_files():
+        for skill_file in self.narrowed_skill_files():
             text = skill_file.read_text(encoding="utf-8")
             for reference in REFERENCE_PATTERN.findall(text):
                 with self.subTest(skill=skill_file.parent.name, reference=reference):
                     self.assertTrue((ROOT / "references" / reference).is_file())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_impl_guide_package_admission_has_one_explicit_rooted_input_contract(
         self,
     ) -> None:
@@ -1154,6 +1234,7 @@ class LightweightContractTests(unittest.TestCase):
             "a package must keep its own rooted argument rather than masquerading as a report",
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_reference_is_cited_by_an_active_instruction(self) -> None:
         """CR-19: the reverse of `test_all_literal_markdown_references_exist` above.
         A guard that only checks "every citation resolves" cannot see a reference
@@ -1170,22 +1251,40 @@ class LightweightContractTests(unittest.TestCase):
         pair of dead references citing each other. See `reachable_reference_names`, and
         `test_a_self_citing_reference_cluster_is_reported_uncited` for the two fixtures
         this test could not fail on before.
+
+        Reachability is a closure over the *whole* corpus — a staged file's own
+        citations alone cannot answer it — so `active_paths` and `cited` are always
+        computed unnarrowed; only the per-reference loop below narrows to what the
+        staged gate can speak about, and the two floors that guard the closure itself
+        stay in the gate that still holds the whole corpus.
         """
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
         active_paths = active_instruction_markdown(records)
-        self.assertGreater(
-            len(active_paths), 20, "the sweep found suspiciously few active files"
-        )
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(active_paths), 20, "the sweep found suspiciously few active files"
+            )
         cited = reachable_reference_names(active_paths, ROOT / "references")
         all_references = sorted(p.name for p in (ROOT / "references").glob("*.md"))
-        self.assertTrue(all_references, "no references discovered; sweep is vacuous")
-        for name, reason in REFERENCE_CITATION_EXEMPTIONS.items():
-            with self.subTest(exemption=name):
-                self.assertIn(name, all_references, f"{name} names no real reference")
-                self.assertTrue(reason, f"{name}'s exemption needs a stated reason")
-        for name in all_references:
+        if sweeping_the_whole_corpus():
+            self.assertTrue(
+                all_references, "no references discovered; sweep is vacuous"
+            )
+            for name, reason in REFERENCE_CITATION_EXEMPTIONS.items():
+                with self.subTest(exemption=name):
+                    self.assertIn(
+                        name, all_references, f"{name} names no real reference"
+                    )
+                    self.assertTrue(reason, f"{name}'s exemption needs a stated reason")
+        narrowed = narrow_or_skip(
+            self,
+            narrow_paths([f"references/{name}" for name in all_references]),
+            kind="a reference file",
+        )
+        for record in narrowed:
+            name = record.removeprefix("references/")
             with self.subTest(reference=name):
                 if name in REFERENCE_CITATION_EXEMPTIONS:
                     continue
@@ -1198,6 +1297,7 @@ class LightweightContractTests(unittest.TestCase):
                     "cite it or name the exemption",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_self_citing_reference_cluster_is_reported_uncited(self) -> None:
         """The two cases `IV-02` measured green, as fixtures the sweep above can fail on.
 
@@ -1258,6 +1358,7 @@ class LightweightContractTests(unittest.TestCase):
                 "assertions above hold for a fixture that is simply unreadable",
             )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_reference_citation_inside_a_reference_resolves(self) -> None:
         """IMPL-03 repair: the forward direction, one hop further than
         `test_all_literal_markdown_references_exist` above walks.
@@ -1270,7 +1371,14 @@ class LightweightContractTests(unittest.TestCase):
         and the reverse sweep above only proves the pointer exists, never that its
         target does. Sweep every reference file's own citations the same forward way.
         """
-        for reference_file in sorted((ROOT / "references").glob("*.md")):
+        all_references = sorted(p.name for p in (ROOT / "references").glob("*.md"))
+        narrowed = narrow_or_skip(
+            self,
+            narrow_paths([f"references/{name}" for name in all_references]),
+            kind="a reference file",
+        )
+        for record in narrowed:
+            reference_file = ROOT / record
             text = reference_file.read_text(encoding="utf-8")
             for cited in REFERENCE_PATTERN.findall(text):
                 with self.subTest(reference=reference_file.name, cited=cited):
@@ -1280,6 +1388,7 @@ class LightweightContractTests(unittest.TestCase):
                         f"references/{cited}, which does not exist",
                     )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_committed_artifact_repair_quotes_match_the_guard(self) -> None:
         """IMPL-03 repair (`VPROBE-02`): a quote is only checkable if something reads
         the guard to confirm it, not just the reference that repeats it.
@@ -1350,6 +1459,7 @@ class LightweightContractTests(unittest.TestCase):
             "_validate_scope actually returns",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_ci_runs_the_lossless_guard(self) -> None:
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         self.assertIn(
@@ -1479,6 +1589,7 @@ class LightweightContractTests(unittest.TestCase):
         )
         self.assertIn('!= "true"', fail_block)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_coverage_source_pins_tools_and_references(self) -> None:
         """IV-08: nothing in the suite pinned `[tool.coverage.run] source`, so
         deleting those two lines left all 362 tests AND both coverage-floor gates
@@ -1497,6 +1608,7 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("tools", source)
         self.assertIn("references", source)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_mypy_files_pins_tools_and_references(self) -> None:
         """IMPL-16: the mypy strict gate must open every .py file under tools/
         and references/. The `files` config was narrowed to only
@@ -1522,6 +1634,7 @@ class LightweightContractTests(unittest.TestCase):
             "the directory form can reach hyphenated names",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_coverage_floor_inventory_is_derived_not_published(self) -> None:
         """CR-08: v13's CR-03 closed the floor *enforcement* half — four
         `--include=` patterns, byte-identical across CLAUDE.md/AGENTS.md/README.md,
@@ -1567,6 +1680,7 @@ class LightweightContractTests(unittest.TestCase):
             f"published coverage --include= patterns matching nothing on disk: {sorted(unused)}",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_coverage_floor_inventory_check_is_not_vacuous(self) -> None:
         """Companion to the check above: proves the unmatched-set assertion would
         actually catch an unfloored module, without touching the filesystem —
@@ -2043,12 +2157,14 @@ class LearningWorkflowContractTests(unittest.TestCase):
             encoding="utf-8"
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_both_learning_workflows_carry_every_source_constraint(self) -> None:
         self.assertEqual(
             learning_workflow_contract_defects(self.session_text, self.ingest_text),
             set(),
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_load_bearing_clause_has_a_non_inert_mutation(self) -> None:
         mutations = (
             (
@@ -2236,6 +2352,7 @@ class LearningWorkflowContractTests(unittest.TestCase):
                     f"mutation of {old!r} stayed green",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_contradictory_overrides_fail_closed(self) -> None:
         """A later affirmative owner unit cannot neutralize an earlier prohibition."""
         overrides = (
@@ -2367,16 +2484,23 @@ class LearningWorkflowContractTests(unittest.TestCase):
             )
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_learning_corpus_has_no_unshaped_sample_artifact(self) -> None:
         corpus = ROOT / "docs" / "learnings"
         self.assertTrue(corpus.is_dir())
+        entries = {
+            path.relative_to(ROOT).as_posix(): path.name for path in corpus.iterdir()
+        }
+        narrowed = narrow_or_skip(
+            self, narrow_paths(list(entries)), kind="a learning-corpus entry"
+        )
         unexpected = [
-            path.name
-            for path in corpus.iterdir()
-            if path.name != ".gitkeep"
+            entries[record]
+            for record in narrowed
+            if entries[record] != ".gitkeep"
             and not re.fullmatch(
                 r"session-learnings-\d{8}-\d{4}-[a-z0-9][a-z0-9-]*\.md",
-                path.name,
+                entries[record],
             )
         ]
         self.assertEqual(
@@ -2432,6 +2556,7 @@ class DocumentedTemplateTests(unittest.TestCase):
             fill(templates["verification-report"]),
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_documented_templates_pass_the_lossless_check(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2441,6 +2566,7 @@ class DocumentedTemplateTests(unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_only_the_guide_template_defines_cards(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2455,6 +2581,7 @@ class DocumentedTemplateTests(unittest.TestCase):
                 [f"{FIXTURE_GUIDE_PATH}#IMPL-01", f"{FIXTURE_GUIDE_PATH}#IMPL-02"],
             )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_card_identity_is_created_only_by_the_planning_skill(self) -> None:
         # The guide's heading only becomes a card once `{NR}` is a number, so the
         # positive case is asserted on the rendered template.
@@ -2475,6 +2602,7 @@ class DocumentedTemplateTests(unittest.TestCase):
                     [],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_every_delivery_template_table_has_a_separator_row(self) -> None:
         """`IV-07`: the separator predicate ran over the emitters only.
 
@@ -2592,10 +2720,20 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                 write(root, self.report_fixture_path(skill), mutate(content))
             return list(GUARD.analyze(root).errors)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_template_skills_unions_the_emitters_with_the_delivery_chain(self) -> None:
         """The trap CR-05's remedy carries: `findings_emitters()` excludes `impl-guide`
         and `start-impl`, so a replacement rather than a union would drop two delivery
-        templates that were already covered."""
+        templates that were already covered.
+
+        Pure floor and set-membership over the derived corpus, no per-artifact subject
+        to narrow to — asserted only in the gate that still holds the whole corpus.
+        """
+        if not sweeping_the_whole_corpus():
+            self.skipTest(
+                "this assertion is a whole-corpus floor; it is skipped in the staged "
+                "gate, which holds no corpus to measure it against"
+            )
         emitters = set(report_template_skills())
         self.assertNotIn("impl-guide", emitters)
         self.assertNotIn("start-impl", emitters)
@@ -2608,6 +2746,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             "is a parser that stopped matching, not a corpus that got smaller",
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_documented_report_template_carries_its_own_handoff(self) -> None:
         """v12 CR-15 — the same rule as `test_each_family_carries_the_five_field_handoff`,
         read off the text that actually becomes the report.
@@ -2630,13 +2769,17 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         input this gate used to pass.
         """
         skills = report_template_skills()
-        self.assertGreaterEqual(
-            len(skills),
-            10,
-            "the emitting set shrank; a sweep with fewer subjects than CR-05 measured "
-            "is a parser that stopped matching, not a corpus that got smaller",
-        )
-        for skill in skills:
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(skills),
+                10,
+                "the emitting set shrank; a sweep with fewer subjects than CR-05 "
+                "measured is a parser that stopped matching, not a corpus that got "
+                "smaller",
+            )
+        for skill in narrow_or_skip(
+            self, narrow_skill_names(skills), kind="a report-template skill"
+        ):
             with self.subTest(skill=skill):
                 template = self.report_template(skill)
                 fields = handoff_fields(template)
@@ -2649,6 +2792,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "the graph, `open` reports 0 and `check` exits 0",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_handoff_gate_reads_what_the_graph_reads(self) -> None:
         """v12 `IV-01`: the gate above and the graph must answer one question once.
 
@@ -2745,6 +2889,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "instead of calling it",
                 )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_materialized_report_template_is_an_active_artifact(self) -> None:
         """The property `SYNTHESIZED_HANDOFF` used to manufacture, now measured.
 
@@ -2765,7 +2910,9 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         on its own. `active` has no such dependency — it is the Handoff and nothing
         else — which is why this one assertion can take the wider set today.
         """
-        for skill in report_template_skills():
+        for skill in narrow_or_skip(
+            self, narrow_skill_names(report_template_skills()), kind="an emitter skill"
+        ):
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.materialize_report(root, skill)
@@ -2779,20 +2926,31 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "below then passes on an artifact the graph does not contain",
                 )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_documented_report_template_passes_the_lossless_check(self) -> None:
         skills = self.report_skills()
-        self.assertTrue(skills, "no report template discovered; the sweep is vacuous")
-        for skill in skills:
+        if sweeping_the_whole_corpus():
+            self.assertTrue(
+                skills, "no report template discovered; the sweep is vacuous"
+            )
+        for skill in narrow_or_skip(
+            self, narrow_skill_names(skills), kind="a report-template skill"
+        ):
             with self.subTest(skill=skill):
                 self.assertEqual(self.report_errors(skill), [])
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_template_pairs_each_finding_row_with_an_expected_effect(
         self,
     ) -> None:
         """The specific rule CR-05 found broken, asserted as a count rather than as an
         absence of errors, so a template that documents no findings at all cannot pass
         this by having nothing to pair."""
-        for skill in self.report_skills():
+        for skill in narrow_or_skip(
+            self,
+            narrow_skill_names(self.report_skills()),
+            kind="a report-template skill",
+        ):
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.materialize_report(root, skill)
@@ -2808,6 +2966,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     sorted(f"{fixture}#{finding}" for finding in artifact.findings),
                 )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_findings_and_effects_table_has_a_separator_row(self) -> None:
         """IV-22: three templates gained a worked `## Findings` row with no GFM
         separator, so a report written verbatim from them renders as two lines of
@@ -2817,7 +2976,11 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         headings, run across every report template this class materializes, so the
         templates that are correct today do not pass only by accident either.
         """
-        for skill in self.report_skills():
+        for skill in narrow_or_skip(
+            self,
+            narrow_skill_names(self.report_skills()),
+            kind="a report-template skill",
+        ):
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 content = self.materialize_report(root, skill)
@@ -2838,6 +3001,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                             "table",
                         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_dropping_one_expected_effect_row_reddens_every_template(self) -> None:
         """Non-vacuity, once per template: each row is load-bearing on its own.
 
@@ -2846,7 +3010,11 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         corpus could lose its effects rows with the suite green, which is exactly how four
         templates shipped a table the check they mandate rejects.
         """
-        for skill in self.report_skills():
+        for skill in narrow_or_skip(
+            self,
+            narrow_skill_names(self.report_skills()),
+            kind="a report-template skill",
+        ):
             with self.subTest(skill=skill):
                 errors = self.report_errors(skill, mutate=drop_last_effect_row)
                 self.assertTrue(
@@ -2855,11 +3023,16 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     f"check quiet: {errors}",
                 )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_only_the_guide_template_defines_cards_in_a_report(self) -> None:
         """The `### IMPL-nn:` colon rule, swept over the newly covered templates too: a
         report that discusses a card writes `### IMPL-nn — …`, because the colon form
         creates card identity and would demand a source finding the report cannot own."""
-        for skill in self.report_skills():
+        for skill in narrow_or_skip(
+            self,
+            narrow_skill_names(self.report_skills()),
+            kind="a report-template skill",
+        ):
             with self.subTest(skill=skill), TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.materialize_report(root, skill)
@@ -2928,6 +3101,7 @@ class TriageVerdictDecayContractTests(unittest.TestCase):
         )
         return " ".join("\n".join(lines[start + 1 : end]).split())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_triage_step_says_a_verdict_is_a_timestamped_measurement(self) -> None:
         element = self.open_set_element()
         self.assertRegex(
@@ -2954,20 +3128,24 @@ class TriageVerdictDecayContractTests(unittest.TestCase):
 class ObservableProhibitionContractTests(unittest.TestCase):
     """`OP-01` — the four rules reach every skill that authors the table."""
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_expected_effects_author_reaches_all_four_prohibitions(self) -> None:
         authors = sorted(
             skill
             for skill, text in skill_texts().items()
             if "## Expected effects" in text
         )
-        self.assertGreaterEqual(
-            len(authors),
-            13,
-            "the set of skills authoring a `## Expected effects` table shrank; a sweep "
-            "with fewer subjects than `OP-01` measured is a parser that stopped "
-            "matching, not a corpus that got smaller",
-        )
-        for skill in authors:
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(authors),
+                13,
+                "the set of skills authoring a `## Expected effects` table shrank; a "
+                "sweep with fewer subjects than `OP-01` measured is a parser that "
+                "stopped matching, not a corpus that got smaller",
+            )
+        for skill in narrow_or_skip(
+            self, narrow_skill_names(authors), kind="an expected-effects author"
+        ):
             reachable = " ".join(invocation_text(skill).split())
             for rule, token in OBSERVABLE_PROHIBITIONS.items():
                 with self.subTest(skill=skill, rule=rule):
@@ -2989,31 +3167,35 @@ class HandoffTemplateContractTests(unittest.TestCase):
     without minting a finding of its own, and two of them do.
     """
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_documented_handoff_template_carries_all_five_fields(self) -> None:
         skills = handoff_template_skills()
-        self.assertGreaterEqual(
-            len(skills),
-            15,
-            "the set of skills documenting a Handoff-bearing template shrank; a sweep "
-            "with fewer subjects than `IV-17` measured is a parser that stopped "
-            "matching, not a corpus that got smaller",
-        )
-        self.assertLessEqual(
-            set(TEMPLATE_SKILLS),
-            set(skills),
-            "a skill whose template is materialized by the findings-keyed sweeps "
-            "documents no Handoff-bearing fenced block; the two sets have drifted and "
-            "this one no longer covers what it is the superset of",
-        )
-        self.assertGreater(
-            len(skills),
-            len(TEMPLATE_SKILLS),
-            "this set is the findings-keyed one again; the hole `IV-17` measured is a "
-            "skill that emits an active report without minting a finding, so a set "
-            "that adds none of them proves nothing the sweeps above do not",
-        )
+        if sweeping_the_whole_corpus():
+            self.assertGreaterEqual(
+                len(skills),
+                15,
+                "the set of skills documenting a Handoff-bearing template shrank; a "
+                "sweep with fewer subjects than `IV-17` measured is a parser that "
+                "stopped matching, not a corpus that got smaller",
+            )
+            self.assertLessEqual(
+                set(TEMPLATE_SKILLS),
+                set(skills),
+                "a skill whose template is materialized by the findings-keyed sweeps "
+                "documents no Handoff-bearing fenced block; the two sets have drifted "
+                "and this one no longer covers what it is the superset of",
+            )
+            self.assertGreater(
+                len(skills),
+                len(TEMPLATE_SKILLS),
+                "this set is the findings-keyed one again; the hole `IV-17` measured "
+                "is a skill that emits an active report without minting a finding, so "
+                "a set that adds none of them proves nothing the sweeps above do not",
+            )
         texts = skill_texts()
-        for skill in skills:
+        for skill in narrow_or_skip(
+            self, narrow_skill_names(skills), kind="a Handoff-template skill"
+        ):
             with self.subTest(skill=skill):
                 blocks = handoff_template_blocks(texts[skill])
                 self.assertEqual(
@@ -3200,6 +3382,7 @@ class RepeatableArtifactTests(unittest.TestCase):
             self.assertTrue((root / second).is_file())
             return list(errors)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_two_minute_stamped_runs_keep_both_artifacts(self) -> None:
         for role, spec in REPEATABLE_ROLES.items():
             with self.subTest(role=role):
@@ -3208,6 +3391,7 @@ class RepeatableArtifactTests(unittest.TestCase):
                 errors = self.second_run_errors(spec, *stamped)
                 self.assertEqual([e for e in errors if "immutable" in e], [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_fixed_name_still_deadlocks_every_role(self) -> None:
         # Non-vacuity: the same fixture with a fixed output name must fail, or the
         # test above would pass for a workflow that still overwrites its predecessor.
@@ -3221,6 +3405,7 @@ class RepeatableArtifactTests(unittest.TestCase):
                     f"{role}: a rewritten fixed name should deadlock, got {errors}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_repeatable_producers_document_a_minute_stamp(self) -> None:
         stamped_output = {
             "impl-guide": "-impl-guide-YYYYMMDD-HHMM.md",
@@ -3247,11 +3432,24 @@ class RepeatableArtifactTests(unittest.TestCase):
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
         return active_instruction_markdown(records)
 
+    def narrowed_tracked_instruction_markdown(self, *, kind: str) -> list[Path]:
+        """`tracked_instruction_markdown()`, restricted to the staged subject."""
+        by_path = {
+            path.relative_to(ROOT).as_posix(): path
+            for path in self.tracked_instruction_markdown()
+        }
+        narrowed = narrow_or_skip(self, narrow_paths(list(by_path)), kind=kind)
+        return [by_path[record] for record in narrowed]
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_active_instruction_names_a_fixed_output_path(self) -> None:
         fixed_names = ("-impl-guide.md", "-impl-report.md", "-verify-report.md")
         paths = self.tracked_instruction_markdown()
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
-        for path in paths:
+        if sweeping_the_whole_corpus():
+            self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        for path in self.narrowed_tracked_instruction_markdown(
+            kind="an active-instruction file"
+        ):
             text = path.read_text(encoding="utf-8")
             relative = path.relative_to(ROOT).as_posix()
             for name in fixed_names:
@@ -3278,11 +3476,18 @@ class RepeatableArtifactTests(unittest.TestCase):
             if CHAINED_STEM.search(line)
         ]
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_active_instruction_mints_a_name_from_its_predecessor(self) -> None:
-        paths = self.tracked_instruction_markdown()
-        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(self.tracked_instruction_markdown()),
+                20,
+                "the sweep found suspiciously few files",
+            )
         violations: list[str] = []
-        for path in paths:
+        for path in self.narrowed_tracked_instruction_markdown(
+            kind="an active-instruction file"
+        ):
             violations += self.chained_stem_violations(
                 path.read_text(encoding="utf-8"), path.relative_to(ROOT).as_posix()
             )
@@ -3296,6 +3501,7 @@ class RepeatableArtifactTests(unittest.TestCase):
             "is carried by `**Source:**` and `## Handoff` `Source:`.",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_chained_stem_sweep_is_measuring_something(self) -> None:
         # Non-vacuity: a broken enumeration or a predicate that matched nothing would
         # pass the sweep above in silence. The synthetic line is the exact shape the
@@ -3310,6 +3516,7 @@ class RepeatableArtifactTests(unittest.TestCase):
         minted = chained.replace("{guide-name}", "{scope-stem}")
         self.assertEqual(self.chained_stem_violations(minted, "synthetic.md"), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stem_minted_name_still_carries_its_role_marker(self) -> None:
         """A dropped marker would make every marker gate go quiet, not red."""
         for marker, path in STEM_MINTED_REPORTS.items():
@@ -3325,6 +3532,7 @@ class RepeatableArtifactTests(unittest.TestCase):
                         UNMARKED_NAME, kind="stem-minted report", marker=marker
                     )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_stem_minted_name_still_carries_its_minute_stamp(self) -> None:
         for path in (*STEM_MINTED_REPORTS.values(), STEM_MINTED_GUIDE):
             with self.subTest(path=path):
@@ -3352,6 +3560,7 @@ class RepeatableArtifactTests(unittest.TestCase):
             )
         return exempt
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_tracked_path_component_exceeds_the_write_path_ceiling(self) -> None:
         """v12 `IV-01`: the naming chain outgrew what the filesystem will store.
 
@@ -3366,8 +3575,14 @@ class RepeatableArtifactTests(unittest.TestCase):
         components stay exempt because they are immutable and referenced by name from 11
         tracked files. Everything added after the boundary — this repository's next
         chained name included — is in scope.
+
+        The staged gate narrows `records` to the staged subject alone — a component's
+        length is a property of that one path, never of the corpus around it, so no
+        floor is owed here beyond the ordinary empty-narrow skip.
         """
-        records = self.tracked_path_records()
+        records = narrow_or_skip(
+            self, narrow_paths(self.tracked_path_records()), kind="a tracked path"
+        )
         breaches = over_ceiling_components(records, self.exempt_long_paths())
         self.assertEqual(
             breaches,
@@ -3379,6 +3594,7 @@ class RepeatableArtifactTests(unittest.TestCase):
             "has no length limit (CLAUDE.md, Gotchas).",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_path_component_ceiling_is_measuring_something(self) -> None:
         """Non-vacuity, both directions.
 
@@ -3421,6 +3637,7 @@ class AllowlistContractTests(unittest.TestCase):
     entry surviving in either is a live grant, not a stale example.
     """
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_no_allowlist_entry_matches_the_documented_destructive_set(self) -> None:
         sources = {
             ".claude/settings.json": live_allowlist_entries(),
@@ -3442,6 +3659,7 @@ class AllowlistContractTests(unittest.TestCase):
                     "work with no reflog entry a normal recovery reaches",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_destructive_allowlist_entries_are_derived_not_a_six_item_denylist(
         self,
     ) -> None:
@@ -3499,6 +3717,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{sorted(offending)}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_destructive_prefixes_are_parsed_from_every_not_included_bullet(
         self,
     ) -> None:
@@ -3523,6 +3742,7 @@ class AllowlistContractTests(unittest.TestCase):
             "the subject set loudly, not shrink it silently",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_find_is_narrowed_to_the_used_shapes_in_both_files(self) -> None:
         sources = {
             ".claude/settings.json": set(live_allowlist_entries()),
@@ -3537,6 +3757,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{source} is missing the narrowed find shape(s) {sorted(missing)}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_git_stash_is_narrowed_to_reversible_subcommands_in_both_files(
         self,
     ) -> None:
@@ -3553,6 +3774,7 @@ class AllowlistContractTests(unittest.TestCase):
                     f"{source} is missing the narrowed git stash shape(s) {sorted(missing)}",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_baseline_allowlist_documents_the_stash_drop_and_clear_exclusion(
         self,
     ) -> None:
@@ -3567,6 +3789,7 @@ class AllowlistContractTests(unittest.TestCase):
             "(`git checkout*`/`git clean*`) carry, not just a bare listing",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_baseline_allowlist_tier2_carries_the_still_undone_cr39_cr54_additions(
         self,
     ) -> None:
@@ -3588,6 +3811,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"references/baseline-allowlist.md is missing {sorted(missing)}",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_documented_allowlist_rejects_direct_probe_runner_approvals(
         self,
     ) -> None:
@@ -3620,6 +3844,7 @@ class AllowlistContractTests(unittest.TestCase):
             {"Bash(python3 tools/probe_runner.py*)"},
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_baseline_allowlist_documents_the_probe_runner_exclusion(self) -> None:
         text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
         not_included = text.split("## NOT included", 1)[1]
@@ -3631,6 +3856,7 @@ class AllowlistContractTests(unittest.TestCase):
             "convention its `git stash drop`/`clear` neighbours carry",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_active_agent_permission_files_reject_clone_approvals(self) -> None:
         sources = agent_permission_entries()
         self.assertTrue(
@@ -3649,6 +3875,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"clones: {sorted(offending)}",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_active_agent_permission_files_reject_direct_probe_runner_approvals(
         self,
     ) -> None:
@@ -3669,6 +3896,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"probe runner: {sorted(offending)}",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_active_and_documented_allowlists_reject_the_delegated_bypass_flag(
         self,
     ) -> None:
@@ -3745,6 +3973,7 @@ class AllowlistContractTests(unittest.TestCase):
             delegated_bypass_permission_entries(live_allowlist_entries()), set()
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_delegated_launch_grant_is_pinned_and_lives_only_in_settings(
         self,
     ) -> None:
@@ -3793,6 +4022,7 @@ class AllowlistContractTests(unittest.TestCase):
             "every new project inherits",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path(
         self,
     ) -> None:
@@ -3827,6 +4057,7 @@ class AllowlistContractTests(unittest.TestCase):
                     "distributed toolkit",
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(
         self,
     ) -> None:
@@ -3863,6 +4094,7 @@ class AllowlistContractTests(unittest.TestCase):
             f"{entry} admits a wider sandbox than the pinned one: {wider}",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_local_clone_permission_probe_distinguishes_active_config_from_history(
         self,
     ) -> None:
@@ -3984,6 +4216,7 @@ class PolishOutputProfileContractTests(unittest.TestCase):
     *położyć→połóż*, *wrócić→wróć*); `wdroż` is not a word.
     """
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_profile_prescribes_the_correct_imperative_not_the_misspelling(
         self,
     ) -> None:
@@ -4257,9 +4490,11 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
                 errors.append("summary block omits the substitution obligation")
         return errors
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_shipped_repair_contract_is_complete_and_bootstrapped(self) -> None:
         self.assertEqual(self.contract_errors(self.skill_text()), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_summary_invocation_must_live_inside_the_summary_block(self) -> None:
         """Moving the line to NEXT STEP satisfies the old rules and fails the new one."""
         text = self.skill_text()
@@ -4276,6 +4511,7 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             "the move must fail the summary branch, not the NEXT STEP rules",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_interface_and_admission_mutations_fail_the_contract(self) -> None:
         text = self.skill_text()
         mutations = {
@@ -4378,6 +4614,7 @@ class ReportStagingBulletTests(unittest.TestCase):
     def collapsed(self) -> str:
         return " ".join((ROOT / "CLAUDE.md").read_text(encoding="utf-8").split())
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_retired_grep_recipe_is_absent(self) -> None:
         self.assertEqual(
             [],
@@ -4386,6 +4623,7 @@ class ReportStagingBulletTests(unittest.TestCase):
             "the staged-role dispatcher replaced it",
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_staged_role_dispatcher_is_named(self) -> None:
         self.assertTrue(
             self.DISPATCHER.search(self.collapsed()),
@@ -4393,6 +4631,7 @@ class ReportStagingBulletTests(unittest.TestCase):
             "`### Staged role gate` contract that owns report staging",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reintroducing_the_retired_recipe_reddens(self) -> None:
         mutated = self.collapsed().replace(
             "Stage the report by exact path",
@@ -4479,9 +4718,11 @@ class GateRepetitionBoundTests(unittest.TestCase):
             for name in GATE_BOUND_FILES
         }
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_both_copies_carry_the_whole_rule(self) -> None:
         self.assertEqual(gate_repetition_defects(self.shipped()), [])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_finding_s_own_reader_returns_a_non_zero_repetition_bound(self) -> None:
         protocol = (ROOT / GATE_BOUND_FILES[0]).read_text(encoding="utf-8")
         self.assertGreater(
@@ -4490,6 +4731,7 @@ class GateRepetitionBoundTests(unittest.TestCase):
             "`OP-01`'s own reader still counts zero repetition bounds in the protocol",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_removing_the_bound_from_the_protocol_names_it(self) -> None:
         texts = self.shipped()
         texts[GATE_BOUND_FILES[0]] = GATE_REPETITION_BOUND.sub(
@@ -4498,6 +4740,7 @@ class GateRepetitionBoundTests(unittest.TestCase):
         defects = gate_repetition_defects(texts)
         self.assertIn(f"{GATE_BOUND_FILES[0]} bounds gate repetition nowhere", defects)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_deleting_the_verdict_sentence_from_either_copy_reddens(self) -> None:
         for name in GATE_BOUND_FILES:
             with self.subTest(name=name):
@@ -4508,6 +4751,7 @@ class GateRepetitionBoundTests(unittest.TestCase):
                     gate_repetition_defects(texts),
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_narrowing_breadth_reddens_the_permission(self) -> None:
         for name in GATE_BOUND_FILES:
             with self.subTest(name=name):
@@ -4521,6 +4765,7 @@ class GateRepetitionBoundTests(unittest.TestCase):
                     gate_repetition_defects(texts),
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_licensing_clause_is_what_admits_a_second_run(self) -> None:
         for name in GATE_BOUND_FILES:
             with self.subTest(name=name):
