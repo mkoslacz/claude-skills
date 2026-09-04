@@ -114,6 +114,7 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | delivery | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
 | delivery | outcome-review | verify that a closed finding's expected effect actually landed |
 | delivery | review-cycle | orchestrate the bounded review-to-delivery cycle; explicit `plan-only` stops before implementation |
+| delivery | add-to-cycle | admit, queue or refuse new scope for a running cycle, by a stated condition per outcome |
 | delivery | progress-status | one read-only derived table locating a guide: wave, rounds, cards done of total |
 | unassigned | toolkit-help / session-learnings | answer toolkit questions or capture an evidence-only session retrospective; neither starts delivery |
 | delivery | guide-me | walk the operator through pending decisions and operator-side work, with consequences |
@@ -429,11 +430,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   an equality was deleted first. Both have since grown back and been re-floored: commit `3d8e8bf`
   raised four family ceilings on an operator decision
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
-  `94442c6` re-recorded the maxima on the wave-4 tree, so `review` is 145,643 B against a 214,000 B
-  ceiling and `delivery` is 171,581 B against a 255,000 B ceiling. Every figure in that sentence is
-  checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of truth for all
-  five families — by `tests.test_version_consistency`, which also fails when the raise commit named
-  here is not the one that fixture's `headroom_rule` names. That rule is now a floor, ceiling >=
+  `94310f2` last re-recorded the maxima from a live re-derivation, so `review` is 146,602 B against
+  a 214,000 B ceiling and `delivery` is 172,876 B against a 255,000 B ceiling. Every figure in that
+  sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
+  truth for all five families — by `tests.test_version_consistency`, which also fails when the
+  raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a
+  floor, ceiling >=
   measured maximum * 1.10 rounded up to the next 1,000 B, and no longer the equality it once stated. `references/optimization-shadow-contract.md` holds what survived, cited
   conditionally and on no mandatory path, pinned by membership-shape assertions so a relocation
   cannot be replaced by a reclassification.
@@ -530,7 +532,7 @@ guard.
   parses the YAML and is the first test that ever read it; migration for an existing prototype needs
   a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
   carry, which is what makes 7.0.0 breaking.
-- 30 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
+- 31 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on

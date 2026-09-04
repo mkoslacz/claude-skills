@@ -1,25 +1,25 @@
 {
   "version": 8,
-  "measured_at_commit": "2026-09-03 working tree, base 116b750 (IMPL-66: tests-review installed, 30 installed)",
+  "measured_at_commit": "2026-09-04 working tree, base 4413076 (IMPL-4 of merged-review-v7: add-to-cycle installed, 31 installed)",
   "matcher": "Inverse-description-frequency token overlap over the description: frontmatter of every installed skill. Defined in full in the module docstring of tests/test_skill_behaviour.py; it is deterministic and uses no model.",
   "language_rule": "Every brief declares language as en or pl; that explicit field is the only language classifier, and counts plus family coverage derive from it. Unicode/non-ASCII characters and punctuation, including em dashes, never infer a brief's language.",
   "claim_threshold": 0.5,
   "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
   "known_limit_rule": "CR-38: a brief may carry `paraphrase: true` — deliberately built to avoid the expected owner's own description vocabulary rather than echo it, so the suite tests robustness to real phrasing, not just description separability. When such a paraphrase is honestly measured to lose the ranking outright, it carries `known_limit` instead of a clean win: the actual winner, the expected owner's own score and its ratio to the winner, and a non-empty reason. This is never resolved by rewording the brief, lowering claim_threshold, or adding a global tolerance — `test_known_limit_briefs_stay_accurately_measured` re-measures every one on each run, so an improvement or a further regression cannot drift silently under an unreviewed label. `measured_winner` doubles as that brief's sole allowance for the false-positive sweep. See `routing_escalation_trigger` in families.json for when this stops being tolerable. IMPL-29 admits the second shape, measured rather than assumed: a NON-paraphrase brief whose expected owner loses the ranking outright to document-frequency compression alone — a new skill's description legitimately reusing a token that was carrying the owner, with no description of the owner or the winner edited (verified by diffing every `description:` against the round's base commit). Such a brief carries the same `known_limit` record, for the same reason: its wording is the contract it measures, so rewording it would destroy the case, and a declared second owner would claim an ambiguity the brief does not have. It is re-measured on every run like any other, and its repair is a description-level decision on the skill files, not a fixture edit. Two were recorded under IMPL-29 (`explicit-plan-only-en` and `direct-change-en`, both losing review-cycle -> impl-guide after `cycle` went from document frequency 1 to 3) and both were promoted out again by IMPL-58, which took the description-level repair their own reasons named; none of this second shape is recorded today. That exit is the shape's intended one: a non-paraphrase known limit is a standing repair order on a skill's `description:`, not a permanent tolerance, and it is discharged by editing the description and deleting the block — never by rewording the brief or moving claim_threshold.",
   "measured": {
-    "briefs": 67,
-    "single_owner_briefs": 65,
-    "polish_briefs": 26,
+    "briefs": 69,
+    "single_owner_briefs": 67,
+    "polish_briefs": 27,
     "language_counts": {
-      "en": 41,
-      "pl": 26
+      "en": 42,
+      "pl": 27
     },
     "paraphrase_briefs": 7,
     "known_limits": 5,
     "omissions": 0,
     "false_claims": 0,
-    "strongest_competitor_ratio": 0.481,
-    "note": "IMPL-66 re-derivation over the live 30-skill corpus after tests-review was installed. A new `description:` changes every token's document frequency, so the whole fixture was re-measured rather than edited. Two registration briefs were added (one English, one Polish), taking the corpus 65 -> 67 briefs, 63 -> 65 single-owner and 25 -> 26 Polish; omissions and false claims remain zero. Four leaking tokens were removed from tests-review's own description rather than tolerated, because each was incidental prose that claimed briefs on accidental overlap: `right` and `own` (from \"as the subject in its own right\" and \"the reviewed repository's own docs/audits/\") made tests-review win the impl-guide roadmap known-limit brief outright at 1.5385 and tie handover at 0.5385; `good` (from the trigger \"are my tests any good\") made it win the outcome-review known-limit brief at 2.3285; and `przejrzyj` (from the trigger \"przejrzyj suite testow\") made it claim both prototype-comment briefs at ratio 1.000 and 0.500. The surviving collision is the bare token `test`, which is distinctive to this skill across the corpus and cannot be spelled away by a tests skill: it is declared as a named allowance on the two Polish Review Cycle briefs that themselves name `test regresji` as a deliverable, at ratio 0.642 each, and left unallowed on the plan-only sibling where it reads 0.455, below the threshold. Every known limit was re-measured and none changed hands, so none is promoted out: handover 1.0385/0.0/0.0, toolkit-help 0.9963/0.0861/0.086, design-prototype 2.1554/0.3285/0.152, pragmatic-review 3.2154/0.1385/0.043, impl-guide 2.5855/1.6239/0.628. The strongest non-allowed competitor moves brain-memory 0.488 -> latest-changes-review 0.481, on the impl-guide roadmap brief. The global threshold is unchanged and no pre-existing brief string was touched."
+    "strongest_competitor_ratio": 0.482,
+    "note": "IMPL-4 re-derivation over the live 31-skill corpus after add-to-cycle was installed. A new `description:` changes every token's document frequency, so the whole fixture was re-measured rather than edited. Two mid-cycle scope briefs were added (one English, one Polish), taking the corpus 67 -> 69 briefs, 65 -> 67 single-owner and 26 -> 27 Polish; omissions and false claims remain zero. add-to-cycle wins both of its own briefs outright and needs no allowance on either: English 3.8629 against handover at 1.0296 (ratio 0.267), Polish 5.7000 against design-prototype at 0.5000 (ratio 0.088). No token was removed from the new description, because none of it leaks: every known limit was re-measured and none changed hands, so none is promoted out — handover 1.0370/0.0/0.0, toolkit-help 0.9873/0.0825/0.084, design-prototype 2.1469/0.3255/0.152, pragmatic-review 3.2085/0.1370/0.043, impl-guide 2.5339/1.6210/0.640. Two of those ratios drifted on document frequency alone and are re-recorded rather than repaired: toolkit-help 0.086 -> 0.084 and impl-guide 0.628 -> 0.640, both with the same winner and neither crossing anything. The strongest non-allowed competitor stays latest-changes-review on the impl-guide roadmap brief, 0.481 -> 0.482. The global threshold is unchanged and no pre-existing brief string was touched."
   },
   "impl_03_measurement": {
     "scope": "Full routing corpus re-measured after the direct-change contract and review-cycle description update.",
@@ -192,7 +192,7 @@
         "measured_winner": "toolkit-help",
         "measured_winner_score": 1.0043,
         "measured_expected_score": 0.0866,
-        "measured_expected_ratio": 0.086,
+        "measured_expected_ratio": 0.084,
         "impl_03_remeasurement": "Current measurement after the Review Cycle executor description update: learn-project remains the winner at 1.4251; ux-review is 0.1394, or 0.098 of the winner. The historical reason below records the prior rounds and mechanism.",
         "reason": "CR-38 paraphrase: uses 'usable'/'accessible'/'responsively' — natural inflections of ux-review's own 'usability'/'accessibility'/'responsiveness' — but the matcher does no stemming, so a different literal word contributes nothing to ux-review's score no matter how close the meaning is; ux-review reaches only 0.15 (0.104 of the winner). learn-project wins (score 1.4357) on accidental overlap with ordinary connective words ('does', 'this', 'actually' style phrasing), not on topic. Four honestly-worded attempts, including two that reused the same root words in a different grammatical form specifically to test this, all failed to route to ux-review; recorded as a real, structural limit of a no-stemming deterministic matcher rather than a fixable brief. Re-measured under IMPL-6 after outcome-review joined the corpus as the 19th skill: the ratio drifts from a previously recorded 0.107 to 0.104 purely from the resulting document-frequency shift on shared connective tokens (e.g. 'and'); learn-project remains the winner and outcome-review's own score on this brief is negligible after its description dropped 'actually' (the one word that gave it any signal here) as part of the same round. This is a re-record of the same finding, not a new one. Re-recorded again under IMPL-2 for the same mechanism and nothing else: review-cycle's arrival as the 20th description drifts the ratio 0.104 to 0.103 (learn-project 1.4357 to 1.4137, ux-review 0.15 to 0.1458) through the shared connective tokens alone; review-cycle itself reaches only 0.1875 here, on `and` + `with`, and is nowhere near the ranking.",
         "impl_29_remeasurement": "IMPL-29, after the seven descriptions this round installed (`toolkit-help`, `operator-brief`, `guide-me`, `handover`, `pragmatic-review`, `progress-status`, `memory-curate`): the accidental winner moves learn-project -> toolkit-help (1.0204), which scores `actually` (0.500, shared only with operator-brief), `does` (0.333), `this`, `for` and `and` — every one a connective, none topical. ux-review's own score is 0.0958, or 0.094 of the winner: the no-stemming limit the reason below records is unchanged, and the ratio moved only because the shared connective tokens lost weight to seven new descriptions."
@@ -446,7 +446,7 @@
         "measured_winner": "impl-guide",
         "measured_winner_score": 2.589,
         "measured_expected_score": 1.629,
-        "measured_expected_ratio": 0.628,
+        "measured_expected_ratio": 0.640,
         "impl_03_remeasurement": "Current measurement after Review Cycle became the bounded executor: impl-guide remains the winner at 2.9588; design-prototype is 1.688, or 0.570 of the winner. The historical reason below records the original IMPL-5 measurement.",
         "reason": "IMPL-5: OP-05's own EN brief (`docs/audits/operator-findings-20260806-1400.md#OP-05`), registered verbatim rather than reworded to pass. impl-guide wins outright on 'turn' (unique to its own description, freq=1) plus 'into'/'loop' (freq=2, shared with review-cycle) and 'goal' (freq=3, shared with review-cycle and outcome-review) — the goal-loop clause is impl-guide's own vocabulary, not accidental overlap. design-prototype's own overlap ('comments', unique to it; 'prototype', freq=2) reaches only 0.687 of the winner's score. No description edit is attempted: CLAUDE.md records a description edit moving unrelated skills' ratios through document-frequency compression alone, and OP-05's own notes say this measurement is synthetic — it does not satisfy `families.json`'s `routing_escalation_trigger` condition (2), which needs an actually-observed misroute, not a predicted one — so this stays a recorded, standing limit rather than a golden-set justification.",
         "impl_29_remeasurement": "IMPL-29, after the seven descriptions this round installed (`toolkit-help`, `operator-brief`, `guide-me`, `handover`, `pragmatic-review`, `progress-status`, `memory-curate`): impl-guide remains the winner and both scores fall with the shared tokens' document frequency (impl-guide 2.9588 -> 2.6788 as `into` goes 2 -> 3 and `goal` 3 -> 4; design-prototype 1.6880 -> 1.6389), so the recorded ratio rises 0.570 -> 0.612 without design-prototype gaining anything. The finding, the winner and the refusal to reword are unchanged."
@@ -561,6 +561,20 @@
       "language": "pl",
       "expected": ["progress-status"],
       "note": "Polish progress brief: progress-status wins at 5.7000; the strongest competitor is impl-verify at 0.123."
+    },
+    {
+      "family": "delivery",
+      "brief": "Add this new scope to the cycle that is already running, or queue it for the next round",
+      "language": "en",
+      "expected": ["add-to-cycle"],
+      "note": "IMPL-4 mid-cycle scope brief, English: add-to-cycle wins at 3.8629; the strongest competitor is handover at 1.0296, ratio 0.267, well under the 0.5 threshold. The two carry `queue`/`park` vocabulary in common and nothing else."
+    },
+    {
+      "family": "delivery",
+      "brief": "Dodaj zakres do trwaj\u0105cego cyklu, czy mog\u0119 teraz dorzuci\u0107 kart\u0119",
+      "language": "pl",
+      "expected": ["add-to-cycle"],
+      "note": "IMPL-4 mid-cycle scope brief, Polish: add-to-cycle wins at 5.7000; the strongest competitor is design-prototype at 0.5000, ratio 0.088. No allowance is needed on either brief."
     },
     {
       "family": "review",
