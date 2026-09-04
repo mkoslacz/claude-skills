@@ -37,6 +37,7 @@ The records this mode requires, at minimum:
 | iteration ledger | `-ledger-` | open-set observation `O(n)` | the columns `review-cycle/SKILL.md`'s `## Iteration ledger` template already fixes | yes — `left(n)` compares `O(n)` against `O(n-1)`, which is the stall condition |
 | decision register | `-decisions-` | operator decision the run deferred | the gate or card ref, the exact question, the conservative default held while it is unanswered, and the entry's own re-test command | yes — every entry's re-test command runs each round (`R8`) |
 | stage table | `-stages-` | lifecycle in flight | the guide, and which of `impl`, `impl-verify` and `outcome-review` it still owes | yes — completion is illegal while a stage is owed (`R3`) |
+| failure register | `-failures-` | guard failure observed reaching the loop — a check that passed while the property it names did not hold | the guard by name, the property it was meant to hold, the reading that showed it silent, and the artifact or commit it was observed against | no — read only by `session-learnings`'s classification lens as its source, never by the loop itself to decide anything |
 
 **This table is open.** A record added later takes one row and inherits every rule below unchanged.
 Nothing in this section is phrased as "the three records", no rule is restated once per record, and

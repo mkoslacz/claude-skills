@@ -183,11 +183,15 @@ top-level section for it.
 
 ### Guard failure classification
 
-Read this from whatever evidence names an observed guard failure, under the same bounded-reading
-rules the other lenses use (`rg --count-matches` for a count, `rg -n --max-count` for the lines
-behind it): bounded transcript, workflow-journal and gate-log search today, and a run's own durable
-failure register wherever a continuous-mode run has written one, with no redesign owed to this lens
-when that register exists.
+Read this lens's evidence from a run's own durable failure register first — `references/continuous-mode.md`'s
+durable-state record, fixed at the moment each failure was observed — wherever a continuous-mode run
+has written one, with no redesign owed to this lens when that register exists: it is one more
+evidence class, read under the same bounded-reading rules the other lenses use (`rg --count-matches`
+for a count, `rg -n --max-count` for the lines behind it). The register is the source; bounded
+transcript, workflow-journal and gate-log search is the fallback, used only for a run that predates
+the register or ran outside continuous mode, and the lens names which run it is reconstructing that
+way. An absent register is never reported as zero guard failures — it means this run has no register
+to read, and the lens says so by name rather than staying silent about it.
 
 Classify each guard failure the session **actually observed** — never the population of stated rules
 that might have a guard — into one of three named classes, or into the residue arm when none fits:

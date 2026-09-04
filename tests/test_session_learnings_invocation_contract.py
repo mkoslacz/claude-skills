@@ -480,6 +480,38 @@ def guard_failure_defects(skill_text: str) -> list[str]:
     return defects
 
 
+def register_priority_defects(skill_text: str) -> list[str]:
+    """`operator-findings-20260904-1408-failure-register#OP-01` / `IMPL-1`.
+
+    The lens reads the continuous-mode failure register as its primary source,
+    falls back to bounded transcript/workflow-journal/gate-log search only for
+    a run that predates the register (or never had one), names which run it is
+    reconstructing in that fallback case, and never reports an absent register
+    as zero observed failures.
+    """
+    section = " ".join(guard_failure_section(skill_text).split())
+    lowered = section.lower()
+    defects: list[str] = []
+    if "the register is the source" not in lowered:
+        defects.append("no longer names the failure register as the lens's source")
+    if "is the fallback, used only for a run that predates" not in lowered:
+        defects.append(
+            "no longer states that transcript search is a fallback for a run "
+            "that predates the register"
+        )
+    if "the lens names which run it is reconstructing" not in lowered:
+        defects.append(
+            "no longer states that a transcript fallback must name which run "
+            "it reconstructs"
+        )
+    if "is never reported as zero guard failures" not in lowered:
+        defects.append(
+            "no longer states that an absent register is never reported as "
+            "zero failures"
+        )
+    return defects
+
+
 class GuardFailureClassificationContractTests(unittest.TestCase):
     """`IMPL-7` / `…-1133#OP-02`: the three classes, the residue arm, the reach statement.
 
@@ -550,6 +582,44 @@ class GuardFailureClassificationContractTests(unittest.TestCase):
         section = " ".join(guard_failure_section(self.skill).split())
         self.assertIn("a run's own durable failure register", section)
         self.assertIn("with no redesign owed to this lens", section)
+
+
+class RegisterAsClassificationInputTests(unittest.TestCase):
+    """IMPL-1: the register is the lens's input; transcript is the fallback for a run
+    that predates it, named as such rather than silently substituted."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def test_the_register_is_named_as_the_lenss_primary_source(self) -> None:
+        self.assertEqual([], register_priority_defects(self.skill))
+
+    def test_removing_the_source_or_fallback_citation_is_caught_by_name(self) -> None:
+        removals = {
+            "names the failure register as the lens's source": (
+                "The register is the source",
+                "The register is one option",
+            ),
+            "transcript search is a fallback for a run that predates the register": (
+                "is the fallback, used only for a run that predates",
+                "is available any time, regardless of the run's age",
+            ),
+            "a transcript fallback must name which run it reconstructs": (
+                "the lens names which run it is reconstructing",
+                "the lens does not need to say which run it is reconstructing",
+            ),
+            "an absent register is never reported as zero failures": (
+                "is never reported as zero guard failures",
+                "is reported as zero guard failures",
+            ),
+        }
+        for name, (needle, replacement) in removals.items():
+            with self.subTest(output=name):
+                mutated = self.skill.replace(needle, replacement, 1)
+                self.assertNotEqual(mutated, self.skill, "the mutation did not apply")
+                defects = register_priority_defects(mutated)
+                self.assertTrue(any(name in defect for defect in defects), defects)
 
 
 class PublishedObservableAnchorTests(unittest.TestCase):

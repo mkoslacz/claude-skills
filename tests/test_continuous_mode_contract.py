@@ -72,6 +72,17 @@ REQUIREMENT_NEEDLES: dict[str, tuple[str, ...]] = {
 # adds a fourth row to this same table, and a count here would refuse it.
 REQUIRED_RECORDS = ("iteration ledger", "decision register", "stage table")
 
+# `operator-findings-20260904-1408-failure-register#OP-01` / `IMPL-1`: the fourth record
+# the table above says is open to. Checked separately from `REQUIRED_RECORDS` because that
+# tuple is deliberately the three the dependency card fixed; this one is the row this card
+# owns, with the exact four fields step 2 of the card requires the row to name.
+FAILURE_REGISTER_ENTRY_FIELDS = (
+    "the guard by name",
+    "the property it was meant to hold",
+    "the reading that showed it silent",
+    "the artifact or commit it was observed against",
+)
+
 # The rules every record in that table inherits, stated once for all of them rather than
 # once per record — which is what lets a fourth record be one new row.
 SHARED_RECORD_RULES = (
@@ -257,6 +268,35 @@ def durable_state_defects(text: str) -> list[str]:
         for claim in SHARED_RECORD_RULES
         if claim not in collapsed
     )
+    return defects
+
+
+def failure_register_defects(text: str) -> list[str]:
+    """The fourth record `IMPL-1` adds: its own row, with all four fields step 2 of the
+    card fixes, present by name in the row's own `What the entry fixes` cell."""
+    body = section_body(text, DURABLE_STATE_HEADING)
+    if not body:
+        return [f"{DURABLE_STATE_HEADING} is missing or not unique"]
+    rows = [
+        line for line in body.splitlines() if line.startswith("| failure register |")
+    ]
+    if not rows:
+        return ["the durable run state names no failure register"]
+    cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    if len(cells) != 5 or any(not cell for cell in cells):
+        return ["failure register: the row leaves one of its own cells empty"]
+    fixes_cell = cells[3]
+    defects = [
+        f"failure register: the entry-fixes cell no longer names {field!r}"
+        for field in FAILURE_REGISTER_ENTRY_FIELDS
+        if field not in fixes_cell
+    ]
+    read_back_cell = cells[4].strip().lower()
+    if not read_back_cell.startswith("no"):
+        defects.append(
+            "failure register: `Read back by the loop` no longer says `no`, so "
+            "rule 5's `data only` inheritance no longer applies to this row"
+        )
     return defects
 
 
@@ -512,6 +552,84 @@ class DurableRunStateTests(unittest.TestCase):
                 self.assertTrue(
                     any(claim in defect for defect in defects), (claim, defects)
                 )
+
+
+class FailureRegisterRecordTests(unittest.TestCase):
+    """`IMPL-1`: the fourth record the durable-state table was left open for — an
+    append-only record of guard failures observed reaching the loop, sibling to the
+    iteration ledger, with all four entry fields step 2 of the card fixes present by
+    name and `Read back by the loop` set to `no` so rule 5's `data only` inheritance
+    applies without any new per-record prose.
+    """
+
+    def setUp(self) -> None:
+        self.text = read(REFERENCE_PATH)
+
+    def test_the_failure_register_row_is_complete(self) -> None:
+        self.assertEqual([], failure_register_defects(self.text))
+
+    def test_it_sits_beside_the_iteration_ledger_in_the_same_table(self) -> None:
+        body = section_body(self.text, DURABLE_STATE_HEADING)
+        rows = [line for line in body.splitlines() if line.startswith("|")]
+        names = [row.strip("|").split("|")[0].strip() for row in rows[2:]]
+        self.assertIn("iteration ledger", names)
+        self.assertIn("failure register", names)
+        self.assertLess(
+            names.index("iteration ledger"), names.index("failure register")
+        )
+
+    def test_removing_the_failure_register_row_names_it(self) -> None:
+        body = section_body(self.text, DURABLE_STATE_HEADING)
+        row = next(
+            line
+            for line in body.splitlines()
+            if line.startswith("| failure register |")
+        )
+        mutated = self.text.replace(f"{row}\n", "", 1)
+        self.assertNotEqual(mutated, self.text)
+        self.assertIn(
+            "the durable run state names no failure register",
+            failure_register_defects(mutated),
+        )
+
+    def test_removing_one_of_the_four_fixed_fields_is_caught_by_name(self) -> None:
+        for field in FAILURE_REGISTER_ENTRY_FIELDS:
+            with self.subTest(field=field):
+                mutated = self.text.replace(field, "something else entirely", 1)
+                self.assertNotEqual(mutated, self.text, f"{field!r} is already absent")
+                defects = failure_register_defects(mutated)
+                self.assertTrue(any(field in defect for defect in defects), defects)
+
+    def test_flipping_read_back_to_yes_is_caught(self) -> None:
+        row = next(
+            line
+            for line in section_body(self.text, DURABLE_STATE_HEADING).splitlines()
+            if line.startswith("| failure register |")
+        )
+        mutated_row = row.replace(
+            "no — read only by",
+            "yes — read only by",
+            1,
+        )
+        self.assertNotEqual(mutated_row, row)
+        mutated = self.text.replace(row, mutated_row, 1)
+        self.assertNotEqual(mutated, self.text)
+        defects = failure_register_defects(mutated)
+        self.assertTrue(
+            any(
+                "`Read back by the loop` no longer says `no`" in defect
+                for defect in defects
+            ),
+            defects,
+        )
+
+    def test_the_row_is_never_counted_toward_the_three_required_records(self) -> None:
+        """`failure register` is additive, never a substitute for one of the three the
+        dependency card fixed — this guards against a future edit collapsing the two
+        checks into one and silently dropping either."""
+        self.assertNotIn("failure register", REQUIRED_RECORDS)
+        self.assertEqual([], durable_state_defects(self.text))
+        self.assertEqual([], failure_register_defects(self.text))
 
 
 class OperatorGateCompositionTests(unittest.TestCase):
