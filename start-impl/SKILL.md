@@ -250,7 +250,10 @@ For each guide execution wave in the execution plan:
    exits non-zero naming the worker at fault. A non-zero exit **stops the wave**: missing,
    duplicate, still-live, malformed, or out-of-bound records are all that exit, and so is an
    ownership result that fails to prove exact per-worker ownership with the global changed-path set
-   equal to its validated union. Record the exit status; a compound command's status is not one.
+   equal to its validated union. Record that status in this round's report under **Wave gate exit
+   status**, one entry per guide execution wave; a compound command's status is not one, and a
+   wave carrying no entry there is refused the way a missing worker record is
+   (`references/worker-execution-protocol.md`).
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
@@ -392,6 +395,7 @@ nobody had looked for. A red reading is admissible; an absent, `unavailable`, or
 - **Attempted card subset:** `{every exact guide path#IMPL-ID attempted in Card results}`
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
+- **Wave gate exit status:** {`wave {N}: {exit code}` for every guide execution wave, or `wave {N}: blocked — {exact reason}`}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}

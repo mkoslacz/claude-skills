@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -233,6 +234,7 @@ class WorkerReceiptCliTests(unittest.TestCase):
 # in-process exception, is what is asserted.
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 START_IMPL = SKILL_ROOT / "start-impl" / "SKILL.md"
+WORKER_PROTOCOL = SKILL_ROOT / "references" / "worker-execution-protocol.md"
 
 
 def _run_gate(root: Path, entries: list[dict[str, object]], inventory: bytes) -> object:
@@ -349,6 +351,206 @@ class WaveGateIsDocumentedTests(unittest.TestCase):
 
     def test_the_gate_is_its_own_command(self) -> None:
         self.assertIn("its own command, never chained", self.collapsed())
+
+
+# --- IV-08: a wave with no recorded gate exit status is refused ----------------------
+#
+# `…-20260904-0305.md#IV-08`: the round that shipped the wave gate produced zero canonical
+# receipts, and no wave section of its round record carried the gate's exit status. A
+# missing worker *record* was refused by the CLI by name; a missing *status* in the round
+# record was refused by nothing, so the enforcement stayed prose. The reader below is that
+# refusal.
+#
+# It reads the field label out of the published `start-impl/SKILL.md` template rather than
+# from a literal here, so renaming the field in the skill moves this reader's subject with
+# it — `test_renaming_the_published_field_moves_the_readers_subject` is the executed
+# demonstration, not a claim.
+SUMMARY_FIELD = re.compile(r"^- \*\*([^*]+):\*\*", re.MULTILINE)
+# Entries are separated by `;`, so a `blocked` reason carries no semicolon of its own.
+WAVE_GATE_ENTRY = re.compile(r"wave\s+(\d+)\s*:\s*([^;]*)")
+GATE_EXIT_CODE = re.compile(r"\d+")
+GATE_BLOCKED = re.compile(r"blocked\s*(?:\u2014|--)?\s*(.*)", re.DOTALL)
+
+
+class WaveGateFieldError(Exception):
+    """`start-impl/SKILL.md` does not publish exactly one wave-gate report field."""
+
+
+def published_wave_gate_field(skill_text: str) -> str:
+    """The `## Summary` label the skill publishes for the wave gate's per-wave status."""
+    labels = [
+        match.group(1)
+        for match in SUMMARY_FIELD.finditer(skill_text)
+        if "wave gate" in match.group(1).lower()
+    ]
+    if len(labels) != 1:
+        raise WaveGateFieldError(
+            f"start-impl/SKILL.md publishes {len(labels)} wave-gate report fields; "
+            "the reader's subject is the one field the template names"
+        )
+    return labels[0]
+
+
+def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
+    """One refusal per guide execution wave the round record does not admissibly cover.
+
+    Missing and malformed are the protocol's own classes: an absent entry is missing the
+    way a missing worker record is, a `blocked` with no reason is malformed, and anything
+    that is neither a bare exit code nor that blocked form is malformed too — which is
+    what rejects a chained invocation's status recorded as the wave's own.
+    """
+    prefix = f"- **{field}:**"
+    line = ""
+    for candidate in report.splitlines():
+        stripped = candidate.strip()
+        if stripped.startswith(prefix):
+            line = stripped[len(prefix) :]
+            break
+    recorded = {
+        int(number): status.strip() for number, status in WAVE_GATE_ENTRY.findall(line)
+    }
+    defects: list[str] = []
+    for wave in range(1, waves + 1):
+        status = recorded.get(wave)
+        if status is None:
+            defects.append(
+                f"wave {wave}: the round record carries no wave gate exit status"
+            )
+        elif GATE_EXIT_CODE.fullmatch(status):
+            continue
+        elif (blocked := GATE_BLOCKED.fullmatch(status)) is not None:
+            if not blocked.group(1).strip():
+                defects.append(f"wave {wave}: `blocked` carries no exact reason")
+        else:
+            defects.append(
+                f"wave {wave}: {status!r} is neither the gate's own exit code nor a "
+                "`blocked` absence carrying an exact reason"
+            )
+    return defects
+
+
+class WaveGateRecordTests(unittest.TestCase):
+    """A wave with no recorded gate exit status is refused, as a missing record is."""
+
+    def setUp(self) -> None:
+        self.field = published_wave_gate_field(START_IMPL.read_text(encoding="utf-8"))
+
+    def record(self, entries: str) -> str:
+        return (
+            "## Summary\n"
+            "- **Ownership result:** validated\n"
+            f"- **{self.field}:** {entries}\n"
+            "- **Result commit:** `abc1234`\n"
+        )
+
+    def test_a_wave_with_no_recorded_gate_exit_status_is_refused(self) -> None:
+        defects = wave_gate_record_defects(
+            self.record("wave 1: 0"), waves=2, field=self.field
+        )
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("wave 2", defects[0])
+
+    def test_a_record_missing_the_field_entirely_refuses_every_wave(self) -> None:
+        report = "## Summary\n- **Ownership result:** validated\n"
+        defects = wave_gate_record_defects(report, waves=3, field=self.field)
+        self.assertEqual(len(defects), 3, defects)
+
+    def test_one_entry_per_wave_is_admitted(self) -> None:
+        self.assertEqual(
+            wave_gate_record_defects(
+                self.record("wave 1: 0; wave 2: 1; wave 3: 0; wave 4: 0"),
+                waves=4,
+                field=self.field,
+            ),
+            [],
+        )
+
+    def test_a_blocked_absence_carrying_an_exact_reason_is_admitted(self) -> None:
+        self.assertEqual(
+            wave_gate_record_defects(
+                self.record("wave 1: 0; wave 2: blocked \u2014 the host is not Darwin"),
+                waves=2,
+                field=self.field,
+            ),
+            [],
+        )
+
+    def test_a_bare_blocked_absence_is_refused(self) -> None:
+        defects = wave_gate_record_defects(
+            self.record("wave 1: 0; wave 2: blocked"), waves=2, field=self.field
+        )
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("wave 2", defects[0])
+        self.assertIn("exact reason", defects[0])
+
+    def test_a_chained_invocations_status_is_not_the_waves(self) -> None:
+        """The protocol's compound-command rule, as a refusal rather than as prose.
+
+        A bare digit is indistinguishable from a chained command's status by any reader
+        of the record alone; what is distinguishable, and refused here, is an entry that
+        records the chain instead of the gate's own status.
+        """
+        defects = wave_gate_record_defects(
+            self.record("wave 1: 0 (gate && git commit)"), waves=1, field=self.field
+        )
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("wave 1", defects[0])
+
+    def test_the_field_is_derived_from_the_published_template(self) -> None:
+        self.assertIn(f"- **{self.field}:**", START_IMPL.read_text(encoding="utf-8"))
+
+    def test_renaming_the_published_field_moves_the_readers_subject(self) -> None:
+        """Negative control: the reader follows the template, not a hand-typed copy.
+
+        Renaming the field in a copy of the skill text moves what the reader looks for,
+        so a round record still written against the old label is refused. A reader with
+        the label typed into this module would keep passing on the stale record.
+        """
+        skill = START_IMPL.read_text(encoding="utf-8")
+        renamed = skill.replace(f"- **{self.field}:**", "- **Wave gate result:**", 1)
+        moved = published_wave_gate_field(renamed)
+        self.assertNotEqual(moved, self.field)
+        stale = self.record("wave 1: 0")
+        self.assertEqual(wave_gate_record_defects(stale, waves=1, field=self.field), [])
+        self.assertEqual(len(wave_gate_record_defects(stale, waves=1, field=moved)), 1)
+
+    def test_step_six_routes_the_status_into_the_published_field(self) -> None:
+        """The orchestrator's half: the wave gate's status has a recorded home.
+
+        Named against the derived field, so renaming the report field in the template
+        without changing step 6 leaves step 6 pointing at a field the report shape no
+        longer publishes — and reddens here instead of shipping.
+        """
+        text = " ".join(START_IMPL.read_text(encoding="utf-8").split())
+        self.assertIn(
+            f"Record that status in this round's report under **{self.field}**", text
+        )
+        self.assertIn(
+            "a wave carrying no entry there is refused the way a missing worker "
+            "record is",
+            text,
+        )
+
+    def test_the_protocol_states_the_refusal_for_the_published_field(self) -> None:
+        """Step 6 cites the protocol for this refusal; bind the two textually.
+
+        The protocol names the report field it refuses on, so a rename in the skill
+        that never reaches the protocol reddens rather than leaving the citation
+        pointing at a rule about a field the report shape no longer has.
+        """
+        protocol = " ".join(WORKER_PROTOCOL.read_text(encoding="utf-8").split())
+        self.assertIn(f"`**{self.field}:**`", protocol)
+        self.assertIn(
+            "is **missing** in exactly the sense a missing worker record is", protocol
+        )
+        self.assertIn("blocked \u2014 {exact reason}", protocol)
+        self.assertIn("carrying no reason is refused as malformed", protocol)
+
+    def test_a_template_publishing_no_wave_gate_field_is_a_reader_defect(self) -> None:
+        skill = START_IMPL.read_text(encoding="utf-8")
+        without = skill.replace(f"- **{self.field}:**", "- **Ownership tail:**", 1)
+        with self.assertRaises(WaveGateFieldError):
+            published_wave_gate_field(without)
 
 
 if __name__ == "__main__":

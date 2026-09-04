@@ -349,7 +349,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   raised four family ceilings on an operator decision
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
   `94442c6` re-recorded the maxima on the wave-4 tree, so `review` is 145,643 B against a 214,000 B
-  ceiling and `delivery` is 170,362 B against a 255,000 B ceiling. Every figure in that sentence is
+  ceiling and `delivery` is 171,581 B against a 255,000 B ceiling. Every figure in that sentence is
   checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of truth for all
   five families — by `tests.test_version_consistency`, which also fails when the raise commit named
   here is not the one that fixture's `headroom_rule` names. That rule is now a floor, ceiling >=

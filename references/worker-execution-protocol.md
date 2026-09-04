@@ -122,6 +122,17 @@ is refused before launch. The canonical receipts and the ownership result are
 required evidence in the implementation report; prose cannot substitute for
 them.
 
+The round record carries the gate's own exit status, one entry per guide execution wave,
+under the report field `**Wave gate exit status:**` in the form `wave {N}: {exit code}`. A
+wave with no entry there is **missing** in exactly the sense a missing worker record is
+missing, and blocks the same way: a record describing four waves and carrying three entries
+is a refusal naming the fourth, never a partially complete round. The only legal absence is
+`wave {N}: blocked — {exact reason}`, so a gate that could not run on this host and a gate
+nobody ran are different records; a `blocked` carrying no reason is refused as malformed. An
+entry that is neither a bare exit code nor that blocked form is refused as malformed too —
+which is what rejects a chained invocation's status recorded as the wave's, because a
+compound command's exit status is not the gate's.
+
 ## Behavioural rules for every card
 
 These four rules bias toward caution over speed; for trivial work, use judgment. They are the
