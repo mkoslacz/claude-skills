@@ -157,6 +157,19 @@ block, and the holistic regression audit run whole, every time, because the `IV-
 needs that full look to catch a card an earlier committed report marked `verified` being regressed
 by the very repair made for a `partial` one. If one half is missing, write neither. Depth: `full`.
 
+### Verification cost and fan-out
+
+A verifier re-measures only what its cards touch — never the whole suite. The orchestrator's
+whole-tree reading at a named commit is the suite evidence and is admitted the way a guide's baseline
+is.
+
+When checking an artifact, use `tools/lifecycle_gate_dispatch.py` to narrow the check to that artifact;
+this is distinct from the report-staging step below and avoids paying for unrelated artifact checks.
+
+A verification fan-out has a width derived from the target repository's own slowest declared gate, not
+from the harness concurrency cap. Verifiers beyond that width run in a later group at the same pinned
+base, so admission is unaffected; one pinned base does not require one launch.
+
 ### Whole-block evidence reuse
 
 Use `references/protected-delivery-evidence.md` → `## Whole-block evidence reuse`; recompute fields;

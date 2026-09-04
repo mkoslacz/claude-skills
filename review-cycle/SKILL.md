@@ -311,6 +311,11 @@ its unanswered state has a conservative default the run can hold without touchin
 non-converging-subject gate has none. The mode adds no terminator — the four in `## Termination`
 remain the only ones and it composes them.
 
+At the loop's own end, a continuous run performs the same durable-state check: it refuses to report
+completion while any named record is absent and names each missing record. An empty register is
+present state, not absence; a run with no failures writes an empty failure register and completes
+rather than refusing. Ordinary runs that were never continuous owe no such records.
+
 ## Cost — stated before implementation starts
 
 The `run` request is the opt-in: print the estimate and continue; gates still stop.

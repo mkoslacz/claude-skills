@@ -24,11 +24,14 @@ Leaving the mode is a terminator firing, and nothing else. There is no separate 
 fresh session **resumes** the run rather than restarting it. State that exists only in a transcript
 is not durable run state, however carefully it is written.
 
-Each record is its own file under `docs/impl-guides/`, named
+Each record is its own file under `docs/cycle-state/`, named
 `{the cycle plan's own filename stem}-{record}-YYYYMMDD-HHMM.md` — a minute stamp, never a day
 stamp, per this repository's repeatable-artifact convention, so a same-day rerun cannot collide with
 and rewrite a committed file. The cycle plan itself is never the append target: it is a committed
 lifecycle artifact and the immutability guard forbids rewriting one.
+The directory exists for live run state, separate from the immutable lifecycle evidence under
+`docs/impl-guides/`. The eleven existing ledgers in `docs/impl-guides/` are committed artifacts of
+finished runs and remain unmoved; `docs/cycle-state/` applies to continuous runs from here on.
 
 The records this mode requires, at minimum:
 
@@ -59,6 +62,11 @@ Five rules bind every record in that table, present and future:
    as zero.
 5. **A record whose `Read back by the loop` cell says no is data only** — no threshold, budget,
    comparison or gate is built over it, and no code path reads it back to decide anything.
+
+At the terminal step, a continuous run refuses to report completion while any named record is absent.
+The refusal names each missing record rather than reporting a count. An empty register is not an
+absent one: a run with no failures writes an empty failure register, and that is a completion rather
+than a refusal. A run that was never continuous owes no such records.
 
 ## The requirements
 
