@@ -91,6 +91,19 @@ never renumbers this list.
    each agent classified as mutating or read-only, and any rung an agent inherited rather than
    received named as a resolution with its source.
 
+### Gate duplication and the persisted timing record
+
+Before asking an agent to re-measure how long a gate command took, read the persisted record it may
+already have written: `python3 tools/concurrent_test_run.py --timing-log <path>` appends one JSON
+Lines record per module, defaulting outside the repository to
+`${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl`. Read each record's duration
+together with the contention indicator recorded beside it — never the duration alone, because the
+same unchanged module on this host measured 292.3, 158.8, 101.5 and 111.5 seconds across four runs
+with no code change between them, and a duration with no contention indicator cannot say whether the
+difference was code or crowding. Where no such record exists for the session under review, say so by
+name and fall back to the bounded transcript, workflow-journal or gate-log evidence this lens already
+reads; never re-run a command to find out how long it already took.
+
 ### Launch rung
 
 Run this lens over the supplied launch evidence only — dispatch prompts, workflow journals, and
@@ -167,6 +180,47 @@ operator promotes it further.
 Report the pass inside the existing structure — one `holistic pass` row in the `## Lens results`
 table and any surviving observation under `## Candidate learning entries`. Never open a competing
 top-level section for it.
+
+### Guard failure classification
+
+Read this from whatever evidence names an observed guard failure, under the same bounded-reading
+rules the other lenses use (`rg --count-matches` for a count, `rg -n --max-count` for the lines
+behind it): bounded transcript, workflow-journal and gate-log search today, and a run's own durable
+failure register wherever a continuous-mode run has written one, with no redesign owed to this lens
+when that register exists.
+
+Classify each guard failure the session **actually observed** — never the population of stated rules
+that might have a guard — into one of three named classes, or into the residue arm when none fits:
+
+- **Uncovered subject** — the gate certifying an artifact never executes the rules governing it, so
+  every assertion inside the mis-routed module stays green regardless of the property it names.
+- **Instance-wise enforcement of a population-wide property** — one member of a population was fixed
+  by hand and the population was never swept, so every sibling instance is exactly as exposed as the
+  one that was fixed.
+- **A reading invariant under the property it names** — the check returns the same verdict whether
+  the property holds or not, so a change in the property produces no change in the reading.
+- **Residue.** A failure that fits none of the three is recorded as `unclassified` with its evidence,
+  never forced into one of them. Three classes with no residue on the instances measured so far is a
+  measurement, not a closed taxonomy, and a taxonomy with no residue arm is exactly how a fourth shape
+  stays invisible.
+
+Record which class the session's own fixes belong to. A session that fixed instances of a class
+without sweeping the class is itself an instance of the second class, and the lens states that about
+its own round rather than only about what it found elsewhere.
+
+**What the existing falsifiability discipline reaches, and what it cannot.** It reaches the third
+class: a negative control run at emission is exactly a check that the reading is not invariant under
+the property it names. It **structurally cannot** reach the first class — every assertion inside a
+module the gate never routes to is alive and green, and no mutation probe run inside that module can
+find a routing hole that lives outside it.
+
+**No census.** This lens counts observed failures, never the population of stated rules; it emits no
+ratio of rules-with-guards to rules-stated and no other denominator over normative prose. A
+denominator built that way shrinks under a rewording and improves the score for reasons unrelated to
+any guard, which is the failure this refusal keeps out.
+
+It emits no lifecycle finding, Handoff, or closure, exactly as this skill already works outside the
+lifecycle graph.
 
 ### Validated emission barrier
 

@@ -111,11 +111,25 @@ levels matches what the suite is asked to defend, and whether the repository can
 
 ### 3. Per-test economics — what each assertion costs to hear
 
-Read per-test durations from whatever the target repository's own runner already emits — a
-`--durations` flag, a JUnit XML report, a JSON reporter, a CI timing artifact. This lens reads what
-a runner emits; it does not add timing instrumentation to a target repository and does not change a
-runner to make it emit more.
+Read per-test durations from whatever the target repository's own runner already emits or already
+persists — a `--durations` flag, a JUnit XML report, a JSON reporter, a CI timing artifact, or a
+per-module timing record a runner writes to disk. This lens adds no selection behaviour to a runner
+and it does not itself add timing instrumentation to a target repository; it reads a record that
+already exists rather than manufacturing one.
 
+- **Read a persisted record first, where one exists.** This toolkit's own gate runner is such a
+  case: `python3 tools/concurrent_test_run.py --timing-log <path>` appends one JSON Lines record per
+  module, defaulting to `${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl`. Where a
+  target repository's own runner persists an equivalent record, name its exact default path and the
+  flag that writes it, and read it instead of asking an agent to re-measure a command that already ran.
+- **Read cost against the contention indicator recorded beside it, never against wall clock alone.**
+  A duration with no contention indicator conflates cost with crowding: the same unchanged module on
+  this host measured 292.3, 158.8, 101.5 and 111.5 seconds across four runs with no code change
+  between them. Where the record carries a load average, CPU time, or another contention indicator
+  sampled at the same moment, report the two together and never collapse them into one number.
+- **Where no such record exists**, the lens says so by name and falls back to what this subject does
+  without one — a `--durations` flag, a JUnit XML report, a JSON reporter, or a CI timing artifact.
+  It never fabricates a persisted record to fill the gap.
 - **Report all six outputs.** (1) The **mean** single-test duration. (2) The **median**. (3) The
   **deviants** — the tests that sit far off the distribution, named individually, with the rule you
   used to call them so (a percentile such as p90 or p80, or a multiple of that middle value;

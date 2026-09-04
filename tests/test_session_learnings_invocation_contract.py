@@ -256,6 +256,99 @@ class LaunchRungLensContractTests(unittest.TestCase):
         )
 
 
+GATE_TIMING_DEFAULT_PATH = (
+    "${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl"
+)
+GATE_TIMING_FLAG = "--timing-log"
+GATE_TIMING_CONTENTION_SPREAD = "292.3, 158.8, 101.5 and 111.5 seconds"
+
+
+def gate_duplication_section(skill_text: str) -> str:
+    """The `IMPL-6` timing-record subsection, from its heading to the next one."""
+    start = skill_text.index("### Gate duplication and the persisted timing record")
+    rest = skill_text[start:]
+    return rest[: rest.index("### Launch rung")]
+
+
+def gate_duplication_defects(skill_text: str) -> list[str]:
+    """`IMPL-6`: the record's path and flag, contention over wall clock, and fallback."""
+    section = gate_duplication_section(skill_text)
+    defects: list[str] = []
+    if GATE_TIMING_DEFAULT_PATH not in section:
+        defects.append("no longer names the persisted record's exact default path")
+    if GATE_TIMING_FLAG not in section:
+        defects.append(
+            "no longer names the flag that writes the persisted timing record"
+        )
+    if "the contention indicator recorded beside it" not in section:
+        defects.append("no longer reads duration beside a contention indicator")
+    if "never the duration alone" not in section:
+        defects.append("no longer refuses to read the duration alone")
+    if GATE_TIMING_CONTENTION_SPREAD not in section:
+        defects.append("drops the measured contention spread")
+    if "no such record exists" not in section:
+        defects.append("no longer states the absent-record fallback")
+    if "never re-run a command" not in section:
+        defects.append("no longer refuses to re-run a command to find out its duration")
+    return defects
+
+
+class GateDuplicationTimingRecordContractTests(unittest.TestCase):
+    """`IMPL-6` / `…-1133#OP-01`: the lens consumes the persisted record.
+
+    `tools/concurrent_test_run.py --timing-log <path>` (`IMPL-5`) is the record
+    this session's own gate runner already writes. This lens must name its
+    exact default path and flag, read duration beside its contention
+    indicator rather than alone, and fall back to bounded evidence when no
+    record exists — never re-running a command to find out how long it took.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def test_the_gate_duplication_timing_section_is_complete(self) -> None:
+        self.assertEqual([], gate_duplication_defects(self.skill))
+
+    def test_removing_any_one_clause_is_caught_by_name(self) -> None:
+        removals = {
+            "exact default path": (
+                GATE_TIMING_DEFAULT_PATH,
+                "wherever it happens to be written",
+            ),
+            "flag that writes the persisted timing record": (
+                GATE_TIMING_FLAG,
+                "--write-timing",
+            ),
+            "duration beside a contention indicator": (
+                "the contention indicator recorded beside it",
+                "some other host signal",
+            ),
+            "refuses to read the duration alone": (
+                "never the duration alone",
+                "the duration alone",
+            ),
+            "measured contention spread": (
+                GATE_TIMING_CONTENTION_SPREAD,
+                "a range of durations",
+            ),
+            "absent-record fallback": (
+                "no such record exists",
+                "a record is always available",
+            ),
+            "refuses to re-run a command": (
+                "never re-run a command",
+                "feel free to re-run a command",
+            ),
+        }
+        for name, (needle, replacement) in removals.items():
+            with self.subTest(output=name):
+                mutated = self.skill.replace(needle, replacement, 1)
+                self.assertNotEqual(mutated, self.skill, "the mutation did not apply")
+                defects = gate_duplication_defects(mutated)
+                self.assertTrue(any(name in defect for defect in defects), defects)
+
+
 class HolisticPassContractTests(unittest.TestCase):
     """The holistic pass owes a stated bar, bounded reads, and a lens proposal."""
 
@@ -341,6 +434,122 @@ class HolisticPassContractTests(unittest.TestCase):
             )
         ]
         self.assertIn("| holistic pass |", lens_table)
+
+
+def guard_failure_section(skill_text: str) -> str:
+    """`IMPL-7`'s classification lens, from its heading to the next one."""
+    start = skill_text.index("### Guard failure classification")
+    rest = skill_text[start:]
+    return rest[: rest.index("### Validated emission barrier")]
+
+
+def guard_failure_defects(skill_text: str) -> list[str]:
+    """`IMPL-7`: three classes with their shapes, the residue arm, the reach statement.
+
+    Collapsed to one line first: a Markdown soft wrap inside a checked phrase is
+    not a difference, and several of these phrases straddle a wrap in the file.
+    """
+    section = " ".join(guard_failure_section(skill_text).split())
+    defects: list[str] = []
+    classes = {
+        "uncovered subject": "the gate certifying an artifact never executes the rules",
+        "instance-wise enforcement of a population-wide property": (
+            "one member of a population was fixed"
+        ),
+        "a reading invariant under the property it names": (
+            "the check returns the same verdict whether"
+        ),
+    }
+    lowered = section.lower()
+    for name, shape in classes.items():
+        if name not in lowered:
+            defects.append(f"no longer names the {name!r} class")
+        if shape not in section:
+            defects.append(f"no longer states the identifying shape of {name!r}")
+    if "unclassified" not in section or "never forced into one of them" not in section:
+        defects.append("no longer states a residue arm for an unmatched failure")
+    if (
+        "structurally cannot" not in section
+        or "no mutation probe run inside that module can find a routing hole"
+        not in section
+    ):
+        defects.append(
+            "no longer states which class the existing falsifiability discipline "
+            "cannot reach, and why"
+        )
+    return defects
+
+
+class GuardFailureClassificationContractTests(unittest.TestCase):
+    """`IMPL-7` / `…-1133#OP-02`: the three classes, the residue arm, the reach statement.
+
+    Real material for this lens exists in this session's own evidence rather
+    than an invented example, and the register a later guide adds must be
+    consumable without redesigning this lens — it is read as one more source
+    of observed failures, not as a new contract.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = SKILL.read_text(encoding="utf-8")
+
+    def test_the_classification_section_is_complete(self) -> None:
+        self.assertEqual([], guard_failure_defects(self.skill))
+
+    def test_removing_any_one_of_the_five_is_caught_by_name(self) -> None:
+        removals = {
+            "uncovered subject": (
+                "**Uncovered subject** — the gate certifying an artifact "
+                "never executes the rules governing it",
+                "**Some other class** — a gate that behaves oddly",
+            ),
+            "population-wide": (
+                "one member of a population was fixed",
+                "one member of a population was renamed",
+            ),
+            "reading invariant under the property it names": (
+                "the check returns the same verdict whether",
+                "the check returns a fresh verdict whenever",
+            ),
+            "residue arm for an unmatched failure": (
+                "never forced into one of them",
+                "always forced into one of the three",
+            ),
+            "cannot reach, and why": (
+                "**structurally cannot** reach the first class",
+                "reaches every class equally",
+            ),
+        }
+        for name, (needle, replacement) in removals.items():
+            with self.subTest(output=name):
+                mutated = self.skill.replace(needle, replacement, 1)
+                self.assertNotEqual(mutated, self.skill, "the mutation did not apply")
+                defects = guard_failure_defects(mutated)
+                self.assertTrue(any(name in defect for defect in defects), defects)
+
+    def test_the_lens_records_which_class_the_sessions_own_fixes_belong_to(
+        self,
+    ) -> None:
+        section = guard_failure_section(self.skill)
+        self.assertIn("Record which class the session's own fixes belong to", section)
+        self.assertIn("itself an instance of the second class", section)
+
+    def test_no_census_over_stated_rules(self) -> None:
+        section = " ".join(guard_failure_section(self.skill).split())
+        self.assertIn("never the population of stated rules", section)
+        self.assertIn("no ratio of rules-with-guards to rules-stated", section)
+        self.assertNotIn("percentage of rules", section)
+
+    def test_the_lens_mints_no_lifecycle_identity(self) -> None:
+        section = guard_failure_section(self.skill)
+        self.assertIn("emits no lifecycle finding, Handoff, or closure", section)
+
+    def test_the_lens_can_consume_a_later_failure_register_without_redesign(
+        self,
+    ) -> None:
+        section = " ".join(guard_failure_section(self.skill).split())
+        self.assertIn("a run's own durable failure register", section)
+        self.assertIn("with no redesign owed to this lens", section)
 
 
 class PublishedObservableAnchorTests(unittest.TestCase):

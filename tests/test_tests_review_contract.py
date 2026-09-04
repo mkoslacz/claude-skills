@@ -265,6 +265,17 @@ DURATION_READER = re.compile(
     r"(median|mean\b|percentile|p90|p80|per-test (?:duration|time)|distribution)",
     re.I,
 )
+
+# `IMPL-6` / `…-1133#OP-01`: the exact default path and flag `IMPL-5` gave
+# `tools/concurrent_test_run.py`'s persisted timing record, and the measured
+# contention spread that is the reason a duration is never read alone. Copied
+# here so the assertion below runs against the same literal the subject must
+# name, not a paraphrase of it.
+PERSISTED_TIMING_LOG_PATH = (
+    "${XDG_STATE_HOME:-$HOME/.local/state}/plumbrule/gate-timings.jsonl"
+)
+PERSISTED_TIMING_LOG_FLAG = "--timing-log"
+CONTENTION_SPREAD = "292.3, 158.8, 101.5 and 111.5 seconds"
 REPRODUCIBILITY_READER = re.compile(
     r"(another machine|different (?:machine|host)|across hosts|reproducib\w+"
     r"|toolchain pin|\.nvmrc|packageManager)",
@@ -406,6 +417,37 @@ def duration_lens_defects(areas_text: str) -> list[str]:
         defects.append(
             "dividing a module total by that module's test count is no longer "
             "refused by name, so a manufactured distribution would pass"
+        )
+    if PERSISTED_TIMING_LOG_PATH not in section:
+        defects.append(
+            "the per-test economics subject no longer names the persisted "
+            "record's exact default path"
+        )
+    if PERSISTED_TIMING_LOG_FLAG not in section:
+        defects.append(
+            "the per-test economics subject no longer names the flag that "
+            "writes the persisted timing record"
+        )
+    if re.search(r"contention indicator", section, re.I) is None:
+        defects.append(
+            "the per-test economics subject no longer reads cost against a "
+            "contention indicator, so a bare duration would pass as a reading"
+        )
+    if re.search(r"never\s+against wall clock alone", section, re.I) is None:
+        defects.append(
+            "the per-test economics subject no longer says a duration is read "
+            "against the contention indicator rather than against wall clock alone"
+        )
+    if CONTENTION_SPREAD not in section:
+        defects.append(
+            "the per-test economics subject drops the measured contention "
+            "spread that justifies reading a duration beside an indicator "
+            "rather than alone"
+        )
+    if re.search(r"no such record exists", section, re.I) is None:
+        defects.append(
+            "the per-test economics subject has no named fallback for an "
+            "absent persisted record"
         )
     return defects
 
@@ -757,9 +799,60 @@ class TestsReviewDurationLensTests(unittest.TestCase):
         self.assertTrue(any("module total" in d for d in defects), defects)
 
     def test_this_card_adds_no_timing_instrumentation_to_the_runner(self) -> None:
-        """The lens reads what a runner emits; it does not change a runner."""
+        """Reconciled for `IMPL-6`: the lens still selects nothing.
+
+        `IMPL-5` did change this runner — it now persists a timing record —
+        deliberately and on the operator's request, so the premise this test
+        started from ("the lens does not change a runner") has moved. What
+        survives is narrower and still load-bearing: the lens itself adds no
+        *selection* behaviour, and the flag it must never introduce is the one
+        `#OP-09`'s own reading named, `--durations`. The runner's actual added
+        flag, `--timing-log`, is a persisted record the lens now reads rather
+        than a runner change the lens caused.
+        """
         runner = (ROOT / "tools" / "concurrent_test_run.py").read_text(encoding="utf-8")
         self.assertNotIn("--durations", runner)
+        self.assertIn(
+            PERSISTED_TIMING_LOG_FLAG,
+            runner,
+            "IMPL-5's own flag is gone from the runner this test reads",
+        )
+        self.assertIn(
+            "adds no selection behaviour to a runner",
+            self.areas,
+            "the reconciled half — the lens adds no selection behaviour — is "
+            "no longer stated in the subject text",
+        )
+
+    def test_removing_the_persisted_record_guidance_is_caught(self) -> None:
+        removals = {
+            "record's exact default path": (
+                PERSISTED_TIMING_LOG_PATH,
+                "wherever the runner happens to write it",
+            ),
+            "flag that writes the persisted timing record": (
+                PERSISTED_TIMING_LOG_FLAG,
+                "--write-timing",
+            ),
+            "against the contention indicator rather than against wall clock alone": (
+                "never against wall clock alone",
+                "against wall clock alone",
+            ),
+            "measured contention spread": (
+                CONTENTION_SPREAD,
+                "a range of durations",
+            ),
+            "no named fallback for an absent persisted record": (
+                "no such record exists",
+                "a record is always available",
+            ),
+        }
+        for name, (needle, replacement) in removals.items():
+            with self.subTest(output=name):
+                mutated = self.areas.replace(needle, replacement, 1)
+                self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+                defects = duration_lens_defects(mutated)
+                self.assertTrue(any(name in defect for defect in defects), defects)
 
 
 class TestsReviewHostReproducibilityLensTests(unittest.TestCase):
