@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -1567,6 +1569,262 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
                     f"{carrier} no longer scopes {module} to this repository — the "
                     f"row is open work, not a must-not-resolve exemption",
                 )
+
+
+# IMPL-8 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md#OP-01`):
+# closing the class, not just the six measured readers. Six sibling cards each declared
+# one previously-unscoped module by hand; nothing before this made an eighth reader added
+# later, without the mechanism, visible on the very next run.
+#
+# `tests/test_gate_reader_scope_contract.py`'s `gate_reader_modules()` is the worked
+# precedent this derivation copies — reading each `markdown-*` gate's module straight off
+# `GATE_COMMANDS`, so an eighth entry changes the subject with no edit here. That module
+# itself is deliberately NOT touched or imported: it is one of the two operator-reserved
+# red modules, and this check must not depend on either being green.
+#
+# The source `Read how`'s own reading is a proxy: it counts `def test_` lines in a module
+# whose source lacks the substring `gate_scope`. A module could carry that substring in a
+# comment and still run every test whole, or carry `load_tests` and still leave every test
+# undeclared. `_reader_scope_defects` asserts the REAL property instead, by IMPORTING each
+# derived module — the actual reader `tools/lifecycle_gate_dispatch.py` launches — and
+# exercising its own `load_tests` under the staged-artifact selector, exactly as the
+# dispatcher does. A parse can be wrong about what a module executes; running it cannot.
+def _markdown_reader_modules(
+    commands: Mapping[object, object] | None = None,
+) -> dict[str, str]:
+    """Map each `markdown-*` gate's reader module path to that gate's ID value.
+
+    Derived from the dispatcher's own `GATE_COMMANDS` — no module name is written down
+    anywhere in this function, only the `markdown-` naming convention every reader gate
+    already carries.
+    """
+
+    table = dispatch.GATE_COMMANDS if commands is None else commands
+    modules: dict[str, str] = {}
+    for gate, command in table.items():
+        value = str(getattr(gate, "value", gate))
+        if not value.startswith("markdown-"):
+            continue
+        dotted = str(command.argv[-1])
+        modules[dotted.replace(".", "/") + ".py"] = value
+    return modules
+
+
+def _reader_scope_defects(dotted_module: str) -> list[str]:
+    """The real per-module property: an honoured selector and a complete census.
+
+    Reports every way `dotted_module` falls short, never just the first, so one
+    offending module cannot hide a second: no `load_tests` at all; a census with an
+    undeclared test (which runs in both gates, exactly as if nothing here existed);
+    or a staged-artifact selection that does not match what the module's own tests
+    declare, which is what an honoured-in-name-only selector looks like.
+    """
+
+    from tests import gate_scope as shared
+
+    try:
+        module = importlib.import_module(dotted_module)
+    except ImportError as error:
+        return [
+            f"{dotted_module}: cannot import it to check the real property ({error})"
+        ]
+
+    load_tests = getattr(module, "load_tests", None)
+    if load_tests is None:
+        return [f"{dotted_module}: declares no load_tests; runs whole in both gates"]
+
+    cases = shared.module_test_cases(dotted_module)
+    if not cases:
+        return [f"{dotted_module}: carries no test cases for the census to cover"]
+
+    defects: list[str] = []
+    undeclared = sorted(
+        case.id() for case in cases if not shared.declared_gate_scopes(case)
+    )
+    if undeclared:
+        defects.append(
+            f"{dotted_module}: {len(undeclared)} undeclared test(s) run in both "
+            f"gates, e.g. {undeclared[0]}"
+        )
+
+    expected = {
+        case.id()
+        for case in cases
+        if shared.STAGED_ARTIFACT_SCOPE in shared.gate_scopes_running(case)
+    }
+    loader = unittest.TestLoader()
+    standard = loader.loadTestsFromModule(module)
+    with patch.dict(
+        os.environ, {shared.GATE_SCOPE_ENVIRONMENT: shared.STAGED_ARTIFACT_SCOPE}
+    ):
+        selected = {
+            case.id()
+            for case in shared.flatten_suite(load_tests(loader, standard, None))
+        }
+    if selected != expected:
+        defects.append(
+            f"{dotted_module}: the staged-artifact selection does not match its own "
+            "declared classes; load_tests is not honouring the selector"
+        )
+    return defects
+
+
+def _unscoped_markdown_readers(
+    commands: Mapping[object, object] | None = None,
+) -> dict[str, list[str]]:
+    """Every derived reader module that fails the real per-module property.
+
+    `{}` is the closed class: no `markdown-*` gate in `commands` runs whole. A
+    non-empty result names every offending module, never only the first one found.
+    """
+
+    offenders: dict[str, list[str]] = {}
+    for path in _markdown_reader_modules(commands):
+        dotted = path.removesuffix(".py").replace("/", ".")
+        defects = _reader_scope_defects(dotted)
+        if defects:
+            offenders[path] = defects
+    return offenders
+
+
+class MarkdownReaderClassClosureTests(unittest.TestCase):
+    """IMPL-8: the class closes across every `markdown-*` reader, derived not listed.
+
+    Wave 2 declared classes in the six previously-unscoped readers, one module per
+    agent. This is the seventh piece: a check that reads `GATE_COMMANDS` itself, so a
+    future eighth `markdown-*` reader shipped WITHOUT the mechanism is caught the first
+    run after it exists, rather than sitting unscoped and unnoticed the way six of the
+    seven did before this round.
+    """
+
+    def test_the_reader_set_has_one_entry_per_gate_and_grows_to_eight(self) -> None:
+        modules = _markdown_reader_modules()
+        self.assertEqual(len(modules), 7)
+        for module in modules:
+            self.assertTrue((ROOT / module).is_file(), module)
+
+        extra_gate = type("Gate", (), {"value": "markdown-extra-reader"})()
+        extra_command = type(
+            "Command",
+            (),
+            {"argv": ("python3", "-m", "unittest", "tests.test_extra_reader")},
+        )()
+        substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
+        substitute[extra_gate] = extra_command
+        grown = _markdown_reader_modules(substitute)
+        self.assertEqual(len(grown), 8)
+        self.assertIn("tests/test_extra_reader.py", grown)
+
+    def test_the_derivation_names_no_reader_module_by_string_literal(self) -> None:
+        # The other half of "derived, not listed": AST rather than a live-table
+        # assertion, because a live table already agreeing with itself proves
+        # nothing about whether a name is hard-coded inside the derivation.
+        import ast
+
+        source = Path(__file__).read_text(encoding="utf-8")
+        function = next(
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_markdown_reader_modules"
+        )
+        literals = {
+            node.value
+            for node in ast.walk(function)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        for path, gate_value in _markdown_reader_modules().items():
+            self.assertNotIn(path, literals)
+            self.assertNotIn(path.removesuffix(".py").replace("/", "."), literals)
+            self.assertNotIn(gate_value, literals)
+
+    def test_every_real_reader_passes_the_derived_property(self) -> None:
+        # Over the live tree after waves 1 and 2: this is the class-closure claim
+        # itself, and the value this test asserts is exactly the source `Read how`'s
+        # post-condition — zero unscoped readers, derived independently of it.
+        offenders = _unscoped_markdown_readers()
+        self.assertEqual(offenders, {}, offenders)
+
+    def test_the_seventh_reader_is_an_unmodified_negative_control(self) -> None:
+        # `tests/test_report_content_contract.py` carries the reference
+        # implementation inline (`tests/gate_scope.py`'s own docstring says so) and is
+        # one of the two operator-reserved red modules at this guide's base. It is
+        # deliberately not touched by this card and must still pass THIS check
+        # unmodified — proof the check measures the real property rather than
+        # something this round's edits made true by construction.
+        modules = _markdown_reader_modules()
+        report_reader = next(
+            path for path, gate in modules.items() if gate == "markdown-report-reader"
+        )
+        self.assertEqual(report_reader, "tests/test_report_content_contract.py")
+        self.assertEqual(
+            _reader_scope_defects(report_reader.removesuffix(".py").replace("/", ".")),
+            [],
+        )
+
+    def test_a_fabricated_eighth_gate_with_no_mechanism_reddens_the_check(
+        self,
+    ) -> None:
+        # `tests/gate_scope.py` carries no `unittest.TestCase` and no `load_tests`; it
+        # stands in for a module shipped with no mechanism at all, exactly the shape a
+        # careless eighth reader would take.
+        extra_gate = type("Gate", (), {"value": "markdown-extra-reader"})()
+        extra_command = type(
+            "Command", (), {"argv": ("python3", "-m", "unittest", "tests.gate_scope")}
+        )()
+        substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
+        substitute[extra_gate] = extra_command
+        offenders = _unscoped_markdown_readers(substitute)
+        self.assertIn("tests/gate_scope.py", offenders)
+        self.assertIn("no load_tests", offenders["tests/gate_scope.py"][0])
+
+    def test_removing_the_mechanism_from_a_real_reader_reddens_the_check_by_name(
+        self,
+    ) -> None:
+        # The mutation lands on the imported module OBJECT, never on a file on disk:
+        # this check's whole point is that it runs the real reader rather than
+        # parsing it, so the falsifying mutation is removing what it actually runs.
+        # Reverted in the same test, so the module is unaffected once this returns.
+        module = importlib.import_module("tests.test_finding_guard")
+        original_load_tests = module.load_tests
+        try:
+            del module.load_tests
+            offenders = _unscoped_markdown_readers()
+        finally:
+            module.load_tests = original_load_tests
+        self.assertIn("tests/test_finding_guard.py", offenders)
+        self.assertIn(
+            "declares no load_tests", offenders["tests/test_finding_guard.py"][0]
+        )
+        # Restored: the same check is green again on the unmutated module.
+        self.assertIs(module.load_tests, original_load_tests)
+        self.assertEqual(_unscoped_markdown_readers(), {})
+
+    def test_the_dispatcher_half_closes_over_the_same_derived_set(self) -> None:
+        # "Close the class" has a dispatcher half too: every derived reader gate
+        # carries the selector, and every one that does receives the staged subject
+        # when one is bound. Asserted here over `_markdown_reader_modules()` itself,
+        # so this and the module-property check above share one derivation rather
+        # than two independently-hand-counted sevens.
+        modules = _markdown_reader_modules()
+        declaring = {
+            gate.value
+            for gate, command in dispatch.GATE_COMMANDS.items()
+            if any(name == dispatch.GATE_SCOPE_ENVIRONMENT for name, _ in command.env)
+        }
+        self.assertEqual(set(modules.values()), declaring)
+
+        bound = dispatch.commands_for_gate_ids(
+            tuple(dispatch.GATE_COMMANDS), None, ("docs/impl-guides/a.md",)
+        )
+        receiving = {
+            gate.value
+            for gate, command in zip(dispatch.GATE_COMMANDS, bound, strict=True)
+            if any(
+                name == dispatch.STAGED_SUBJECT_ENVIRONMENT for name, _ in command.env
+            )
+        }
+        self.assertEqual(receiving, declaring)
 
 
 if __name__ == "__main__":
