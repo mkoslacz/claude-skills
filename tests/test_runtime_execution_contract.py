@@ -6611,12 +6611,18 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "reporting its own workspace rather than the shared checkout", precondition
         )
 
-    def isolated_blocks(self) -> list[str]:
-        """The verbatim block quotes an isolated agent's prompt must carry."""
+    def isolated_blocks(self, text: str | None = None) -> list[str]:
+        """The verbatim block quotes an isolated agent's prompt must carry.
+
+        `text` defaults to the shipped reference; IMPL-4 (2026-09-04) passes a
+        constructed variant so the recovery-block negative control below can read
+        the same extraction the live test reads, without writing a file.
+        """
         blocks: list[str] = []
         current: list[str] = []
         for line in section_body(
-            self.runtime_reference(), "## Isolated workspace"
+            text if text is not None else self.runtime_reference(),
+            "## Isolated workspace",
         ).splitlines():
             if line.startswith(">"):
                 current.append(re.sub(r"^> ?", "", line))
@@ -6626,6 +6632,37 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         if current:
             blocks.append("\n".join(current))
         return blocks
+
+    def clean_ancestor_ff_only_sentences(self, recovery: str) -> list[str]:
+        """The recovery block's sentence(s) that name the fast-forward merge.
+
+        IV-07/IMPL-4 (2026-09-04): factored out so
+        `test_isolated_workspace_carries_the_agent_facing_recovery_block` and its
+        negative control `test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence`
+        evaluate one expression rather than two copies that can drift the way IV-23's
+        own recorded `Read how` drifted from what the guard actually anchors on: that
+        recipe mutates the first lowercase `proceed` in
+        `references/runtime-execution.md` (offset 32543, line 461, inside `## Step 2`),
+        not this recovery block's own `report the new HEAD, and **proceed** —`
+        sentence (line 604).
+        """
+        sentences = re.split(r"(?<=\.)\s+", " ".join(recovery.split()))
+        return [s for s in sentences if "merge --ff-only" in s]
+
+    def recovery_block(self, text: str | None = None) -> str:
+        """The single verbatim fast-forward recovery block an isolated agent gets.
+
+        Raises via `self.fail` (not a bare `assert`) so a mutated text that stops
+        carrying exactly one recovery block fails loudly and names the count.
+        """
+        blocks = self.isolated_blocks(text)
+        recoveries = [b for b in blocks if AUTHORISED_RECOVERY.search(b)]
+        if len(recoveries) != 1:
+            self.fail(
+                "expected exactly one recovery block carrying "
+                f"'merge --ff-only'; found {len(recoveries)} in {blocks}"
+            )
+        return recoveries[0].replace("*", "")
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_isolated_workspace_carries_the_agent_facing_recovery_block(self) -> None:
@@ -6658,13 +6695,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # HEAD-already-equal branch's own `proceed`, so flipping the clean-ancestor
         # branch to `halt` reddened nothing.  Anchor on the sentence that carries
         # `merge --ff-only`: that branch must tell the agent to proceed itself.
-        sentences = re.split(r"(?<=\.)\s+", " ".join(recovery.split()))
-        ff_only = [s for s in sentences if "merge --ff-only" in s]
+        # IV-07/IMPL-4 (2026-09-04): this expression is factored into
+        # `clean_ancestor_ff_only_sentences` so the negative control below
+        # (`test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence`)
+        # evaluates the identical predicate rather than a copy that can drift.
+        ff_only = self.clean_ancestor_ff_only_sentences(recovery)
         self.assertEqual(
             1,
             len(ff_only),
             "the recovery must state the fast-forward in exactly one sentence; "
-            f"found {len(ff_only)} in {sentences}",
+            f"found {len(ff_only)} in {recovery!r}",
         )
         self.assertRegex(
             ff_only[0],
@@ -6698,6 +6738,99 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("remote tracking ref", section)
         self.assertIn("expected case here and not an anomaly", section)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_recovery_block_proceed_anchor_rejects_the_wrong_iv23_occurrence(
+        self,
+    ) -> None:
+        """IV-07 (merged-review-v6): the negative control IV-23's own recipe never had.
+
+        `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
+        recorded its `Read how` as a whole-file first-occurrence replace,
+        `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
+        The FIRST lowercase `proceed` in the shipped file sits at byte offset 32543,
+        line 461, inside `## Step 2` — nowhere near the recovery block this finding is
+        about, whose own `report the new HEAD, and **proceed** —` sentence is at line
+        604. Both line numbers are re-derived below from the shipped text itself
+        (never hard-coded past the `assertEqual` that pins them), so a future edit to
+        the document reddens this test instead of letting it silently compare the same
+        occurrence twice — see the docstring of `isolated_blocks`.
+
+        This test cannot edit that recipe: it lives inside a committed, immutable
+        verification report. What it supplies instead is the missing half of a proper
+        negative control: it runs the exact predicate
+        `test_isolated_workspace_carries_the_agent_facing_recovery_block` anchors on
+        (`clean_ancestor_ff_only_sentences`, via `recovery_block`) against two texts
+        built from the shipped document —
+
+        - mutating the *unrelated* Step 2 occurrence the broken recipe actually hits
+          must leave the recovery block's own predicate accepting;
+        - mutating the recovery block's own occurrence must make it reject.
+
+        A naive whole-block `\\bproceed\\b` search cannot tell these apart — the
+        HEAD-already-equal branch ("If it already equals the expected base, proceed.")
+        carries its own `proceed` regardless of which occurrence was mutated, which is
+        exactly the failure `#IMPL-21`'s sentence-level anchor was written to close.
+        That whole-block check is demonstrated failing to discriminate below too, so
+        this test does not merely repeat the anchored assertion under another name.
+        """
+        text = self.runtime_reference()
+        first_offset = text.find("proceed")
+        first_line = text[:first_offset].count("\n") + 1
+        recovery_sentence = "report the new HEAD, and **proceed** —"
+        recovery_lines = [
+            n
+            for n, line in enumerate(text.splitlines(), 1)
+            if recovery_sentence in line
+        ]
+        # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
+        # comparing the same occurrence to itself) the moment either one moves.
+        self.assertEqual(
+            (32543, 461, [604]),
+            (first_offset, first_line, recovery_lines),
+            "IV-07's recorded offsets moved; this negative control's two "
+            "constructed texts must be re-derived, not assumed",
+        )
+
+        # Text A: mutate the occurrence IV-23's broken recipe actually hits. The
+        # recovery block is untouched, so the anchored predicate must still accept.
+        unrelated_mutation = text.replace("proceed", "**halt**", 1)
+        recovery_a = self.recovery_block(unrelated_mutation)
+        ff_only_a = self.clean_ancestor_ff_only_sentences(recovery_a)
+        self.assertEqual(1, len(ff_only_a), ff_only_a)
+        self.assertRegex(
+            ff_only_a[0],
+            r"\bproceed\b",
+            "mutating the unrelated `## Step 2` occurrence must not touch the "
+            f"recovery block's own sentence; got {ff_only_a[0]!r}",
+        )
+
+        # Text B: mutate the recovery block's own occurrence. The anchored
+        # predicate must reject — this is the control the recorded recipe lacked.
+        recovery_mutation = text.replace(
+            recovery_sentence, recovery_sentence.replace("proceed", "**halt**"), 1
+        )
+        recovery_b = self.recovery_block(recovery_mutation)
+        ff_only_b = self.clean_ancestor_ff_only_sentences(recovery_b)
+        self.assertEqual(1, len(ff_only_b), ff_only_b)
+        self.assertNotRegex(
+            ff_only_b[0],
+            r"\bproceed\b",
+            "mutating the recovery block's own clean-ancestor sentence must be "
+            f"rejected by the anchored predicate; got {ff_only_b[0]!r}",
+        )
+
+        # A whole-block `\bproceed\b` search — the pre-#IMPL-21 predicate — accepts
+        # in BOTH cases, because the HEAD-already-equal branch's own `proceed`
+        # survives text B's mutation untouched. This is why the anchored,
+        # sentence-scoped predicate above is the one that must carry the check.
+        self.assertRegex(recovery_a, r"\bproceed\b")
+        self.assertRegex(
+            recovery_b,
+            r"\bproceed\b",
+            "a whole-block search must still find the HEAD-already-equal branch's "
+            "own `proceed`, which is exactly why it cannot discriminate",
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_findings_own_reader_now_returns_true(self) -> None:
