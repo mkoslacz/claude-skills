@@ -15,6 +15,7 @@ verification is inadmissible and is not written here.
 | Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | exact entered(n) | exact target subset | Current guide | Round cost | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | 0 (bootstrap) | intake | `7106a9537fd8b20dea53adec47d9a98d2c86e515487906a66d94514c12968f07` · 177 | — (first observation) | — (first observation) | `docs/audits/operator-findings-20260904-2115-session-close-what-is-not-yet-planned.md#OP-01`, `#OP-02`, `#OP-03`, `#OP-04`; `docs/audits/operator-findings-20260904-1925-loop-state-lives-outside-the-repository.md#OP-01`, `#OP-02` | not yet emitted | 0 | baseline | none fired | none |
+| 1 | 1 | verify (blocked) | `7106a9537fd8b20dea53adec47d9a98d2c86e515487906a66d94514c12968f07` · 177 | **empty** | **empty** | `…-2115…#OP-01`, `#OP-02`, `#OP-03`, `#OP-04`; `…-1925…#OP-01`, `#OP-02` | `docs/impl-guides/operator-findings-20260904-2115-session-close-impl-guide-20260904-2155.md` | 3 sessions (1 start-impl + 1 implementation agent + 1 fresh verify) | none — `not checked` closes nothing, so both cards moved `unplanned` → `verification open` without leaving the set | none of the five fired; the verification is `blocked` on protected admission, which is not one of them | **stall observation 1 of K=2** |
 
 ## Parked delivery at O(0) — read-only, nothing checked out
 
