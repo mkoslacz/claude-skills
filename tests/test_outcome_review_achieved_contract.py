@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -226,6 +228,109 @@ class RoundCompletionReadingTests(unittest.TestCase):
         for fragment in ("git", "log", "### Guide execution wave", "- **Agent "):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, source)
+
+
+# --- IV-04: the shipped block's own tagless output must be run, not only compiled ----
+#
+# `test_the_skill_carries_an_executable_reading_not_only_the_phrase` above compiles the
+# block and checks four unrelated fragments (`git`, `log`, the two heading forms); none
+# of them is the block's `print(...)` literal, and `round_completion_reading` is this
+# module's own re-implementation of the block's logic, so its assertions about
+# `"unmeasurable"`/`"0 collisions"` say nothing about the text actually shipped in
+# `outcome-review/SKILL.md`. Rewriting the shipped
+# `print("unmeasurable - no per-wave agent card tags")` to `print("0 collisions")`
+# leaves every test above green.
+#
+# Two legal routes were on the table: extend the existing fragment tuple with the exact
+# output literal, or execute the block's tagless branch against a fixture round record
+# and assert what it prints. The fragment-tuple route was rejected on purpose: it would
+# only prove the literal string appears *somewhere* in the block's source (a comment, an
+# unreachable branch, a docstring would all satisfy it), which is the same
+# fragment-of-shipped-text shape `#IV-04` was raised to stop, one level up. The tests
+# below instead extract the real shipped source and run it as a subprocess against a
+# fixture guide file, so what is asserted is the block's actual stdout.
+GOOD_TAGLESS_LITERAL = "unmeasurable - no per-wave agent card tags"
+
+TAGLESS_FIXTURE_GUIDE = """# Fixture guide
+
+## Execution plan
+
+No `### Guide execution wave` heading and no `- **Agent ` card list appear anywhere in
+this fixture plan, so the shipped block's tagless branch is the only branch it can take.
+"""
+
+
+def extract_reading_block(skill: str) -> str:
+    """Pull the real Step 6 source out of the skill text; never a copy of it."""
+    block = READING_BLOCK.search(skill)
+    assert block is not None, "Step 6 records no runnable reading"
+    return block.group(1)
+
+
+def run_reading_block(
+    source: str, guide_path: Path, commit_range: str
+) -> subprocess.CompletedProcess[str]:
+    """Execute the shipped Step 6 block itself, as a real subprocess.
+
+    The tagless branch returns via `raise SystemExit(0)` before the block's own
+    `subprocess.run(["git", "log", ...])` call, so no repository state is touched.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "step_6.py"
+        script.write_text(source, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(script), str(guide_path), commit_range],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+def assert_prints_the_tagless_literal(
+    case: unittest.TestCase, result: subprocess.CompletedProcess[str]
+) -> None:
+    """The one assertion the positive test and its negative control both run."""
+    case.assertEqual(result.returncode, 0, result.stderr)
+    case.assertEqual(result.stdout.strip(), GOOD_TAGLESS_LITERAL)
+
+
+class ShippedTaglessBranchExecutionTests(unittest.TestCase):
+    """Runs the real Step 6 source, closing the gap the reimplementation could not."""
+
+    def skill(self) -> str:
+        return SKILL.read_text(encoding="utf-8")
+
+    def test_the_shipped_tagless_branch_prints_the_exact_recorded_literal(self) -> None:
+        source = extract_reading_block(self.skill())
+        with tempfile.TemporaryDirectory() as directory:
+            guide = Path(directory) / "guide.md"
+            guide.write_text(TAGLESS_FIXTURE_GUIDE, encoding="utf-8")
+            result = run_reading_block(source, guide, "aaaaaaa..bbbbbbb")
+        assert_prints_the_tagless_literal(self, result)
+
+    def test_rewriting_the_shipped_print_to_zero_collisions_is_rejected(self) -> None:
+        """Negative control: the finding's own substitution, applied in-process to a
+        copy of the skill text (never written to `outcome-review/SKILL.md`), must make
+        the shared assertion above fail against the resulting output — proving the new
+        check, not an incidental one, is what would catch this rewrite."""
+        skill = self.skill()
+        mutated_skill = skill.replace(
+            'print("unmeasurable - no per-wave agent card tags")',
+            'print("0 collisions")',
+            1,
+        )
+        self.assertNotEqual(
+            mutated_skill, skill, "the substitution found nothing to replace"
+        )
+        mutated_source = extract_reading_block(mutated_skill)
+        with tempfile.TemporaryDirectory() as directory:
+            guide = Path(directory) / "guide.md"
+            guide.write_text(TAGLESS_FIXTURE_GUIDE, encoding="utf-8")
+            result = run_reading_block(mutated_source, guide, "aaaaaaa..bbbbbbb")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "0 collisions")
+        with self.assertRaises(AssertionError):
+            assert_prints_the_tagless_literal(self, result)
 
 
 class OutcomeReviewAchievedContractTests(unittest.TestCase):
