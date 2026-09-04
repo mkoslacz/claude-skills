@@ -140,19 +140,33 @@ GATE_COMMANDS = MappingProxyType(
             ),
             "toolkit",
         ),
+        # OP-01 (`…-0800-gate-readers-run-whole.md`): every reader carries the
+        # selector, not just the one that was split first. The selector is a
+        # *question* — "which declared class does this gate want?" — and a module
+        # that answers nothing runs whole in both gates, exactly as it did before.
+        # So adding it here is inert until that module declares, which is what lets
+        # the mechanism land in one wave and the six splits proceed in parallel in
+        # the next. It is also what makes the staged-subject binding below derivable:
+        # a command that asks the question is a command whose sweeps can be narrowed.
         GateId.FINDING_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_finding_guard"), "toolkit"
+            (_PYTHON, "-m", "unittest", "tests.test_finding_guard"),
+            "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.FALSIFIABILITY_READER: GateCommand(
             (_PYTHON, "-m", "unittest", "tests.test_falsifiable_card_contract"),
             "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.GOAL_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract"), "toolkit"
+            (_PYTHON, "-m", "unittest", "tests.test_goal_loop_contract"),
+            "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.LIGHTWEIGHT_READER: GateCommand(
             (_PYTHON, "-m", "unittest", "tests.test_lightweight_contract"),
             "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         # OP-02, decided as "keep all three, and say why" — the reason is recorded
         # here, beside the invocation that pays for it.
@@ -203,10 +217,12 @@ GATE_COMMANDS = MappingProxyType(
                 "tests.test_review_cycle_change_brief_contract",
             ),
             "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.RUNTIME_READER: GateCommand(
             (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract"),
             "toolkit",
+            env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.PYTHON_INTEGRATION: GateCommand(
             (_PYTHON, _SELF, "--internal-python-integration", "--root", _TARGET_ROOT),
@@ -266,10 +282,18 @@ def commands_for_gate_ids(
     receive target or staged identity. The defaults keep the in-process API useful
     for callers that exercise the command table without a staged repository.
 
-    ``staged_paths`` reaches exactly one command — `REPORT_READER`, whose corpus
-    sweeps narrow to it — and reaches it through `env`, not `argv`: `_argv_sha256`
-    digests `argv` alone, so the executed-gate transcript is unchanged by this
-    binding, deliberately and not by accident.
+    ``staged_paths`` reaches every command that **declares the scope selector**, and
+    reaches it through `env`, not `argv`: `_argv_sha256` digests `argv` alone, so the
+    executed-gate transcript is unchanged both by this binding and by the six
+    selector overlays added beside it — deliberately, and not by accident.
+
+    OP-01 (`…-0800-gate-readers-run-whole.md`): the binding used to read
+    ``if gate is GateId.REPORT_READER``, a named exception that made the seventh
+    reader special and every future reader unreachable without editing this line.
+    It is derived now: a command asking which declared class the gate wants is a
+    command whose sweeps can be narrowed to the staged subject, so it receives it.
+    No gate is named here, which means deleting a gate's name from this source
+    cannot change which commands are bound — there is no name to delete.
     """
 
     resolved: list[Any] = []
@@ -293,7 +317,9 @@ def commands_for_gate_ids(
             str(target) if part == _TARGET_ROOT else part for part in command.argv
         )
         env = command.env
-        if gate is GateId.REPORT_READER and subject is not None:
+        if subject is not None and any(
+            name == GATE_SCOPE_ENVIRONMENT for name, _ in env
+        ):
             env = env + ((STAGED_SUBJECT_ENVIRONMENT, subject),)
         bound.append(
             GateCommand(

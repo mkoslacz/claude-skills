@@ -303,11 +303,25 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "changed"
             )
 
-    def test_only_the_report_reader_carries_a_frozen_environment_overlay(self) -> None:
-        # OP-01 (`…-1405-…`): the staged-role gate asks this module for its
-        # per-artifact class only. The selector is code-owned and lives in the same
-        # frozen table as argv; no other gate carries one, and neither does the
-        # whole-tree block, which therefore keeps running the module whole.
+    def test_every_markdown_reader_carries_the_frozen_selector_and_no_one_else_does(
+        self,
+    ) -> None:
+        # OP-01 (`…-1405-…`) put the selector on the reader that was split first.
+        # OP-01 (`…-0800-gate-readers-run-whole.md`) puts it on all seven: the
+        # selector is a question a gate asks, and a module that declares nothing
+        # answers "both gates" and runs whole exactly as before, so carrying it is
+        # inert until that module splits. The selector is code-owned and lives in
+        # the same frozen table as argv.
+        #
+        # The reader set is DERIVED from the gate IDs' own `markdown-` prefix, not
+        # listed: an eighth reader added without the selector reddens this rather
+        # than being silently exempt.
+        readers = {
+            gate
+            for gate in dispatch.GATE_COMMANDS
+            if gate.value.startswith("markdown-")
+        }
+        self.assertEqual(len(readers), 7)
         self.assertEqual(
             {
                 gate.value: command.env
@@ -315,16 +329,17 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 if command.env
             },
             {
-                dispatch.GateId.REPORT_READER.value: (
-                    ("LIFECYCLE_GATE_SCOPE", "staged-artifact"),
-                )
+                gate.value: (("LIFECYCLE_GATE_SCOPE", "staged-artifact"),)
+                for gate in readers
             },
         )
+        # The whole-tree block carries no selector, so it keeps running every
+        # module whole and no check leaves the tree.
         self.assertEqual({command.env for command in dispatch._PYTHON_BLOCK}, {()})
-        bound = dispatch.commands_for_gate_ids((dispatch.GateId.REPORT_READER,))
-        self.assertEqual(
-            bound[0].env, dispatch.GATE_COMMANDS[dispatch.GateId.REPORT_READER].env
-        )
+        for gate in sorted(readers, key=lambda item: item.value):
+            with self.subTest(reader=gate.value):
+                bound = dispatch.commands_for_gate_ids((gate,))
+                self.assertEqual(bound[0].env, dispatch.GATE_COMMANDS[gate].env)
 
     def test_the_overlay_reaches_only_the_command_that_declares_it(self) -> None:
         calls: list[dict[str, object]] = []
@@ -349,29 +364,140 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(environment.get("PATH"), os.environ.get("PATH"))
 
     def test_the_selector_vocabulary_matches_the_reader_that_reads_it(self) -> None:
-        # The two literals are deliberately not shared by import — a toolkit-owned
+        # The literals are deliberately not shared by import — a toolkit-owned
         # executable must never import a `tests` package — so their agreement is
         # asserted instead. Drift is loud rather than silent either way: an unknown
         # selector makes `load_tests` refuse by name.
+        #
+        # OP-01 (`…-0800-gate-readers-run-whole.md`): there are now three places the
+        # vocabulary can be spelled — this dispatcher's literals, the shared
+        # `tests/gate_scope.py` every reader consumes, and the reference reader that
+        # still carries its own inline copy. Two reconciliations across three copies
+        # is the drift this asserts away, so all three are compared HERE and nowhere
+        # else; a fourth copy is not the answer to a third.
+        from tests import gate_scope as shared
         from tests import test_report_content_contract as reader
 
+        self.assertEqual(dispatch.GATE_SCOPE_ENVIRONMENT, shared.GATE_SCOPE_ENVIRONMENT)
         self.assertEqual(dispatch.GATE_SCOPE_ENVIRONMENT, reader.GATE_SCOPE_ENVIRONMENT)
+        self.assertEqual(dispatch.STAGED_ARTIFACT_SCOPE, shared.STAGED_ARTIFACT_SCOPE)
         self.assertEqual(dispatch.STAGED_ARTIFACT_SCOPE, reader.STAGED_ARTIFACT_SCOPE)
+        self.assertIn(dispatch.STAGED_ARTIFACT_SCOPE, shared.GATE_SCOPES)
         self.assertIn(dispatch.STAGED_ARTIFACT_SCOPE, reader.GATE_SCOPES)
+        # The whole declared-class vocabulary, not only the one name the dispatcher
+        # happens to write today: a class renamed in one copy and not the other is
+        # what silently narrows a sweep onto nothing.
+        for name in (
+            "STAGED_ARTIFACT_SCOPE",
+            "WHOLE_TREE_SCOPE",
+            "CORPUS_SWEEP_SCOPE",
+            "GATE_SCOPES",
+            "GATE_SELECTORS",
+            "SCOPE_GATES",
+            "GATE_SCOPE_ATTRIBUTE",
+            "GATE_SCOPE_ENVIRONMENT",
+            "STAGED_SUBJECT_ENVIRONMENT",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    getattr(shared, name),
+                    getattr(reader, name),
+                    f"{name} has drifted between tests/gate_scope.py and the "
+                    "reference reader it was copied from",
+                )
         # OP-01 (`…-0559-…`): the staged-subject selector is reconciled here too,
-        # rather than in a second copy of the vocabulary. The reader must actually
+        # rather than in a second copy of the vocabulary. Both readers must actually
         # parse what this dispatcher writes, so the round trip is asserted and not
         # only the name.
+        self.assertEqual(
+            dispatch.STAGED_SUBJECT_ENVIRONMENT, shared.STAGED_SUBJECT_ENVIRONMENT
+        )
         self.assertEqual(
             dispatch.STAGED_SUBJECT_ENVIRONMENT, reader.STAGED_SUBJECT_ENVIRONMENT
         )
         subject = dispatch._staged_subject_json(("docs/impl-guides/a.md",))
         with patch.dict(os.environ, {dispatch.STAGED_SUBJECT_ENVIRONMENT: subject}):
             self.assertEqual(
+                shared.staged_subject_paths(), frozenset({"docs/impl-guides/a.md"})
+            )
+            self.assertEqual(
                 reader.staged_subject_paths(), frozenset({"docs/impl-guides/a.md"})
             )
+        # The copy is reconciled on what it REFUSES, not only on what it names: a
+        # shared parser that quietly stopped refusing one shape would keep every
+        # constant equal and still narrow six gates onto a subject nobody
+        # validated. Same input, same refusal, same message.
+        for raw in ('"a.md"', "[]", "[", '["/etc/passwd"]', '["../outside.md"]'):
+            with (
+                self.subTest(raw=raw),
+                patch.dict(os.environ, {dispatch.STAGED_SUBJECT_ENVIRONMENT: raw}),
+            ):
+                with self.assertRaises(RuntimeError) as by_shared:
+                    shared.staged_subject_paths()
+                with self.assertRaises(RuntimeError) as by_reader:
+                    reader.staged_subject_paths()
+                self.assertEqual(
+                    str(by_shared.exception), str(by_reader.exception), raw
+                )
 
-    def test_the_staged_subject_reaches_only_the_report_reader(self) -> None:
+    def test_the_staged_subject_binding_names_no_gate_by_identity(self) -> None:
+        # The other half of the same claim, and the one a live-table assertion
+        # cannot make: there is no gate name in the binding site to delete. Read
+        # by AST rather than by substring, so a comment mentioning a gate — this
+        # function's docstring does — is not mistaken for a branch on one.
+        # `GateId` itself is still referenced as a TYPE (`type(gate) is not
+        # GateId`), which is the closed-identity check and not a named exception,
+        # so only member access is refused.
+        import ast
+
+        source = Path(dispatch.__file__ or "").read_text(encoding="utf-8")
+        function = next(
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "commands_for_gate_ids"
+        )
+        named = sorted(
+            {
+                node.attr
+                for node in ast.walk(function)
+                if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "GateId"
+            }
+        )
+        self.assertEqual(named, [])
+
+    def test_the_staged_subject_reaches_every_command_declaring_the_selector(
+        self,
+    ) -> None:
+        # OP-01 (`…-0800-…`): the binding used to name `REPORT_READER`, so a reader
+        # split later would have silently kept sweeping the whole corpus on the
+        # staged path until somebody edited that line. It is derived now — a command
+        # that asks which declared class the gate wants receives the subject its
+        # sweeps can narrow to — and this asserts the derivation over the LIVE table
+        # rather than over a list of gates repeated here.
+        declaring = tuple(
+            gate
+            for gate, command in dispatch.GATE_COMMANDS.items()
+            if any(name == dispatch.GATE_SCOPE_ENVIRONMENT for name, _ in command.env)
+        )
+        self.assertEqual(len(declaring), 7)
+        bound = dispatch.commands_for_gate_ids(
+            tuple(dispatch.GATE_COMMANDS),
+            None,
+            ("docs/impl-guides/b.md", "docs/impl-guides/a.md"),
+        )
+        received = {
+            gate
+            for gate, command in zip(dispatch.GATE_COMMANDS, bound, strict=True)
+            if any(
+                name == dispatch.STAGED_SUBJECT_ENVIRONMENT for name, _ in command.env
+            )
+        }
+        self.assertEqual(received, set(declaring))
+
+    def test_the_staged_subject_reaches_a_reader_end_to_end(self) -> None:
         calls: list[dict[str, object]] = []
 
         def runner(_argv: tuple[str, ...], **kwargs: object) -> object:
@@ -391,6 +517,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             ),
         )
         dispatch.dispatch_plan(Path.cwd(), plan, runner)
+        # The lossless guard declares no selector, so it receives no subject.
         self.assertNotIn("env", calls[0])
         environment = calls[1]["env"]
         assert isinstance(environment, dict)
