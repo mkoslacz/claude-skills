@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tests.node_runtime import resolve_node_22
+from tests.node_runtime import resolve_supported_node
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -482,7 +482,7 @@ class PrototypeDeliveryHandoffContractTests(unittest.TestCase):
         # hardcoded Homebrew `node@22` prefix prepended to `PATH` — that directory does not
         # exist on this machine, so the prepend was a silent no-op and this test resolved
         # whatever `node` was ambient on `PATH` regardless.
-        node = resolve_node_22()
+        node = resolve_supported_node()
         completed = subprocess.run(
             [
                 node,

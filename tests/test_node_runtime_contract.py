@@ -100,6 +100,28 @@ def named_supported_majors() -> dict[str, int]:
     return named
 
 
+def resolver_identifiers() -> set[str]:
+    """Every identifier `tests/node_runtime.py` defines, imports, or binds.
+
+    IMPL-29 DoD 3 ("no identifier in the changed code encodes a version number in its
+    name") was measured by inspection and nothing held it: `resolve_node_22` survived as
+    an alias beside the renamed resolver. Read by AST so a name reintroduced in any
+    binding position — assignment, `def`, `class`, parameter, import alias — is seen.
+    """
+    source = Path(node_runtime.__file__).read_text(encoding="utf-8")
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.alias):
+            names.add(node.asname or node.name)
+    return names
+
+
 def coverage_measurement_major() -> int:
     match = MEASUREMENT_MAJOR_ASSIGNMENT.search(
         COVERAGE_RUNNER.read_text(encoding="utf-8")
@@ -425,6 +447,29 @@ class SupportedSetAndMeasurementMajorTests(unittest.TestCase):
         for major in sorted(SUPPORTED_NODE_MAJORS):
             with self.subTest(major=major):
                 self.assertGreaterEqual(major, floor)
+
+
+class ResolverNamingTests(unittest.TestCase):
+    """No identifier in the resolver module encodes a version number.
+
+    The two Node-shelling modules can only import a name this module exports —
+    `NodeShellOutSitesTests.test_neither_module_contains_a_bare_node_argv_literal`
+    resolves the imported name against `node_runtime` — so forbidding the name here is
+    what keeps a version-encoding resolver from coming back at either call site.
+    """
+
+    def test_no_defined_identifier_carries_a_version_number(self) -> None:
+        offending = sorted(
+            name
+            for name in resolver_identifiers()
+            if any(character.isdigit() for character in name)
+        )
+        self.assertEqual(
+            offending,
+            [],
+            "identifiers encoding a version number: "
+            f"{offending} — the majors are values the module reads, not names it carries",
+        )
 
 
 if __name__ == "__main__":

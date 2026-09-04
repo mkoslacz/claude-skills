@@ -114,12 +114,3 @@ def resolve_supported_node(
             f"{sorted(SUPPORTED_NODE_MAJORS)}"
         )
     return executable
-
-
-# Transitional alias, and the same object rather than a second resolver.
-# `tests/test_design_prototype_product_contract.py` and
-# `tests/test_prototype_delivery_handoff_contract.py` import this name, and IMPL-29's
-# declared file scope covers neither module, so their two call sites are renamed by
-# whoever next owns them. Dropping the alias here without that edit would break both
-# modules at import.
-resolve_node_22 = resolve_supported_node

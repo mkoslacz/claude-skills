@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tests.node_runtime import resolve_node_22
+from tests.node_runtime import resolve_supported_node
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ class DesignPrototypeProductContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         # IMPL-10 (CR-07): every Node shell-out in this module resolves through the shared,
         # skip-off-major helper instead of an ambient bare `node` — see `tests/node_runtime.py`.
-        cls.node = resolve_node_22()
+        cls.node = resolve_supported_node()
 
     def run_validator(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
