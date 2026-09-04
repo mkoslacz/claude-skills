@@ -364,5 +364,192 @@
       "card IMPL-36 is not assigned to an execution-plan agent",
       "card IMPL-37 is not assigned to an execution-plan agent"
     ]
+  },
+  "wave_dependency": {
+    "version": 1,
+    "measured_at_commit": "1b6aba4370186a887d1718b4438395aa8d681663",
+    "note": "Ceilings for `guide_wave_dependency_reading`, the second reader swept over this same corpus. Its subjects are immutable committed guides, so a recorded line is a defect that can no longer be edited out; the sweep additionally refuses any recorded line the live reading no longer produces, which is what stops a blinded reader from passing every ceiling vacuously. Trim command (prints the full trimmed fixture): python3 -c \"import json,sys;from pathlib import Path;sys.path.insert(0,'.');from tests.test_runtime_execution_contract import GUIDE_START_PROFILE_BOUNDARY_COMMIT as B,ROOT,guide_wave_dependency_reading as W,load_fixture,trimmed_guide_plan_baseline as T,tracked_guides_added_after as G;b=load_fixture('guide-plan-defect-baseline.json');live={q:list(W((ROOT/q).read_text(encoding='utf-8')).defects) for q in G(B) or ()};b['wave_dependency']['guides']=T(b['wave_dependency']['guides'],live);print(json.dumps(b,indent=2))\"",
+    "guides": {
+      "docs/impl-guides/code-review-report-v14-impl-guide-20260817-2209.md": [
+        "cards IMPL-10 and IMPL-07 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v3-impl-guide-20260816-2154.md": [
+        "cards IMPL-01 and IMPL-04 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-04 declare an asymmetric dependency",
+        "cards IMPL-03 and IMPL-04 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-15 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-15 declare an asymmetric dependency",
+        "cards IMPL-08 and IMPL-15 declare an asymmetric dependency",
+        "cards IMPL-12 and IMPL-15 declare an asymmetric dependency",
+        "cards IMPL-15 and IMPL-17 declare an asymmetric dependency",
+        "cards IMPL-18 and IMPL-19 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v5-impl-guide-20260901-1151.md": [
+        "cards IMPL-50 and IMPL-51 declare an asymmetric dependency",
+        "cards IMPL-67 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-68 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-69 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-70 and IMPL-71 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v5-impl-guide-20260901-1244-verify-report-20260901-1551-impl-guide-20260901-1813.md": [
+        "cards IMPL-78 and IMPL-79 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v5-impl-guide-20260901-1244.md": [
+        "cards IMPL-50 and IMPL-51 declare an asymmetric dependency",
+        "cards IMPL-67 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-68 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-69 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-70 and IMPL-71 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818.md": [
+        "card IMPL-15 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-17 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-17 is blocked by IMPL-16, which sits in a later wave (9 after 8)",
+        "card IMPL-84 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-20 is blocked by IMPL-21, which sits in a later wave (19 after 18)",
+        "card IMPL-25 is blocked by IMPL-24, which sits in a later wave (28 after 20)",
+        "card IMPL-38 is blocked by IMPL-37, which sits in a later wave (20 after 14)",
+        "card IMPL-50 is blocked by IMPL-49, which sits in a later wave (28 after 20)",
+        "card IMPL-52 is blocked by IMPL-48, which sits in a later wave (28 after 15)",
+        "card IMPL-52 is blocked by IMPL-49, which sits in a later wave (28 after 15)",
+        "card IMPL-52 is blocked by IMPL-50, which sits in a later wave (20 after 15)",
+        "card IMPL-52 is blocked by IMPL-51, which sits in a later wave (20 after 15)",
+        "card IMPL-63 is blocked by IMPL-62, which sits in a later wave (22 after 15)",
+        "card IMPL-73 is blocked by IMPL-72, which sits in a later wave (25 after 16)",
+        "card IMPL-75 is blocked by IMPL-72, which sits in a later wave (25 after 16)",
+        "card IMPL-67 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-68 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-69 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-70 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-71 is blocked by IMPL-66, which sits in a later wave (34 after 33)",
+        "card IMPL-13 is blocked by IMPL-83, which sits in a later wave (6 after 4)",
+        "cards IMPL-11 and IMPL-83 declare an asymmetric dependency",
+        "cards IMPL-13 and IMPL-83 declare an asymmetric dependency",
+        "cards IMPL-14 and IMPL-84 declare an asymmetric dependency",
+        "cards IMPL-15 and IMPL-84 declare an asymmetric dependency",
+        "cards IMPL-50 and IMPL-51 declare an asymmetric dependency",
+        "cards IMPL-67 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-68 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-69 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-70 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-80 and IMPL-13 declare an asymmetric dependency",
+        "cards IMPL-83 and IMPL-13 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v5-impl-guide-20260901-1905.md": [
+        "card IMPL-15 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-17 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-17 is blocked by IMPL-16, which sits in a later wave (9 after 8)",
+        "card IMPL-84 is blocked by IMPL-14, which sits in a later wave (11 after 8)",
+        "card IMPL-20 is blocked by IMPL-21, which sits in a later wave (19 after 18)",
+        "card IMPL-25 is blocked by IMPL-24, which sits in a later wave (28 after 20)",
+        "card IMPL-38 is blocked by IMPL-37, which sits in a later wave (20 after 14)",
+        "card IMPL-50 is blocked by IMPL-49, which sits in a later wave (28 after 20)",
+        "card IMPL-52 is blocked by IMPL-48, which sits in a later wave (28 after 15)",
+        "card IMPL-52 is blocked by IMPL-49, which sits in a later wave (28 after 15)",
+        "card IMPL-52 is blocked by IMPL-50, which sits in a later wave (20 after 15)",
+        "card IMPL-52 is blocked by IMPL-51, which sits in a later wave (20 after 15)",
+        "card IMPL-63 is blocked by IMPL-62, which sits in a later wave (22 after 15)",
+        "card IMPL-73 is blocked by IMPL-72, which sits in a later wave (25 after 16)",
+        "card IMPL-75 is blocked by IMPL-72, which sits in a later wave (25 after 16)",
+        "card IMPL-67 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-68 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-69 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-70 is blocked by IMPL-66, which sits in a later wave (34 after 32)",
+        "card IMPL-71 is blocked by IMPL-66, which sits in a later wave (34 after 33)",
+        "card IMPL-13 is blocked by IMPL-83, which sits in a later wave (6 after 4)",
+        "cards IMPL-11 and IMPL-83 declare an asymmetric dependency",
+        "cards IMPL-13 and IMPL-83 declare an asymmetric dependency",
+        "cards IMPL-14 and IMPL-84 declare an asymmetric dependency",
+        "cards IMPL-15 and IMPL-84 declare an asymmetric dependency",
+        "cards IMPL-50 and IMPL-51 declare an asymmetric dependency",
+        "cards IMPL-67 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-68 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-69 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-70 and IMPL-71 declare an asymmetric dependency",
+        "cards IMPL-80 and IMPL-13 declare an asymmetric dependency",
+        "cards IMPL-83 and IMPL-13 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md": [
+        "cards IMPL-14 and IMPL-21 declare an asymmetric dependency",
+        "cards IMPL-14 and IMPL-29 declare an asymmetric dependency",
+        "cards IMPL-22 and IMPL-25 declare an asymmetric dependency",
+        "cards IMPL-22 and IMPL-27 declare an asymmetric dependency",
+        "cards IMPL-22 and IMPL-28 declare an asymmetric dependency",
+        "cards IMPL-24 and IMPL-27 declare an asymmetric dependency",
+        "cards IMPL-3 and IMPL-15 declare an asymmetric dependency",
+        "cards IMPL-3 and IMPL-17 declare an asymmetric dependency",
+        "cards IMPL-8 and IMPL-7 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-and-coverage-impl-guide-20260817-0932-verify-report-20260817-1247-impl-guide-20260817-1522.md": [
+        "cards IMPL-01 and IMPL-02 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260817-0929-probe-repo-shapes-and-coverage-impl-guide-20260817-0932.md": [
+        "cards IMPL-01 and IMPL-02 declare an asymmetric dependency",
+        "cards IMPL-01 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-01 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-03 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-03 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-03 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-01 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-02 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-03 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-01 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-02 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-03 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-04 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-05 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260818-1335-card-source-shorthand-impl-guide-20260818-1443.md": [
+        "cards IMPL-04 and IMPL-07 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260819-1515-operator-experience-impl-guide-20260819-1526.md": [
+        "cards IMPL-14 and IMPL-13 declare an asymmetric dependency",
+        "cards IMPL-29 and IMPL-28 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260822-1643-default-optimization-admission-impl-guide-20260822-1703.md": [
+        "cards IMPL-01 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-01 and IMPL-08 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-03 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-08 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-09 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-09 declare an asymmetric dependency",
+        "cards IMPL-06 and IMPL-09 declare an asymmetric dependency",
+        "cards IMPL-07 and IMPL-09 declare an asymmetric dependency",
+        "cards IMPL-08 and IMPL-09 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260825-0016-cutover-and-speed-impl-guide-20260825-0026.md": [
+        "cards IMPL-02 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-06 declare an asymmetric dependency",
+        "cards IMPL-03 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-03 and IMPL-06 declare an asymmetric dependency",
+        "cards IMPL-04 and IMPL-05 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-06 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-08 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-10 declare an asymmetric dependency",
+        "cards IMPL-05 and IMPL-11 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-20260830-1406.md": [
+        "cards IMPL-01 and IMPL-06 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/operator-findings-20260904-0800-gate-readers-run-whole-impl-guide-20260904-0820.md": [
+        "cards IMPL-1 and IMPL-8 declare an asymmetric dependency",
+        "cards IMPL-2 and IMPL-9 declare an asymmetric dependency",
+        "cards IMPL-3 and IMPL-9 declare an asymmetric dependency",
+        "cards IMPL-4 and IMPL-9 declare an asymmetric dependency",
+        "cards IMPL-5 and IMPL-9 declare an asymmetric dependency",
+        "cards IMPL-6 and IMPL-9 declare an asymmetric dependency",
+        "cards IMPL-7 and IMPL-9 declare an asymmetric dependency"
+      ],
+      "docs/impl-guides/review-cycle-economics-direct-multi-root-impl-guide-20260821-2147.md": [
+        "cards IMPL-01 and IMPL-07 declare an asymmetric dependency",
+        "cards IMPL-02 and IMPL-05 declare an asymmetric dependency"
+      ]
+    }
   }
 }

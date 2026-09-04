@@ -141,6 +141,12 @@ RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
 FIXTURES = ROOT / "tests" / "fixtures" / "runtime-execution"
 GUIDE_PLAN_BASELINE_FIXTURE = FIXTURES / "guide-plan-defect-baseline.json"
 GUIDE_PLAN_BASELINE_MEASURED_AT_COMMIT = "7caa24a1df736bde07e37f52c1731486a9e38a2a"
+# The second mapping in that same fixture was measured later, so it carries its own
+# commit: every guide it records must be reachable from *this* one, and the newest
+# guides it holds post-date the plan mapping's measurement entirely.
+GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT = (
+    "1b6aba4370186a887d1718b4438395aa8d681663"
+)
 PROTECTED_ADMISSION_HEADING = "## Protected independent admission"
 LAUNCHED_ADMISSION_PHRASES = (
     "freshly launched sub-agent",
@@ -4649,9 +4655,12 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name)
         self.assertEqual(
             set(baseline),
-            {"version", "measured_at_commit", "note", "guides"},
+            {"version", "measured_at_commit", "note", "guides", "wave_dependency"},
             "guide-plan baseline fixture has unexpected top-level fields",
         )
+        # `wave_dependency` is the second reader's own mapping, with its own
+        # measurement commit and its own trim command. This gate never reads it, and
+        # its own gate never reads `guides`: one file, two ceilings, no shared cell.
         measured_at = baseline.get("measured_at_commit")
         if not isinstance(measured_at, str) or not measured_at:
             self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
@@ -4688,6 +4697,106 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             )[2]
             for record in subjects
         }
+        for record in subjects:
+            with self.subTest(record=record):
+                failures = guide_plan_baseline_failures(
+                    record, live_by_guide[record], recorded_guides.get(record, [])
+                )
+                self.assertEqual(failures, [], "\n".join(failures))
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_guide_stays_inside_its_wave_dependency_ceiling(
+        self,
+    ) -> None:
+        """`guide_wave_dependency_reading` over the corpus, not over two named guides.
+
+        The card that added that reader declared this sweep as its own Integration
+        scenario and shipped without it, so the refusal reached exactly the two guides
+        its assertions named and no other: the v6 guide's own 9 asymmetric edges were
+        reported by the reader and enforced by nothing (`IV-05`). The subject list here
+        is the same composed scope the header sweep above reads — committed additions
+        plus guide-shaped paths staged as new — and the ceiling is the same fixture
+        file under its own `wave_dependency` key. A second mapping rather than a second
+        file, because the subjects are the same immutable guides: a committed guide can
+        no longer be edited to drop an inversion, so a ceiling is the only admissible
+        disposition for one. The two mappings stay apart because a ceiling belongs to
+        the reader that produced it, and the documented trim command for either one
+        would otherwise delete the other's lines.
+
+        The non-vacuity floor is the `trimmed_guide_plan_baseline` equality, not the
+        corpus size: a ceiling comparison passes for free when the live reading is
+        empty, so every recorded line must still be produced live. A reader that stops
+        seeing `- Blocks:`, or a derivation that silently matches no guide at all,
+        reddens by name here instead of turning 17 ceilings green at once.
+        """
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_START_PROFILE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the guide-header boundary is unavailable"
+            )
+
+        baseline = load_fixture(GUIDE_PLAN_BASELINE_FIXTURE.name).get("wave_dependency")
+        self.assertIsInstance(baseline, dict)
+        assert isinstance(baseline, dict)
+        self.assertEqual(
+            set(baseline),
+            {"version", "measured_at_commit", "note", "guides"},
+            "wave-dependency baseline has unexpected fields",
+        )
+        measured_at = baseline.get("measured_at_commit")
+        if not isinstance(measured_at, str) or not measured_at:
+            self.fail(f"baseline measured_at_commit {measured_at!r} cannot be resolved")
+        self.assertEqual(
+            measured_at,
+            GUIDE_WAVE_DEPENDENCY_BASELINE_MEASURED_AT_COMMIT,
+            "baseline must retain the exact historical measurement commit",
+        )
+        recorded_guides = baseline["guides"]
+        self.assertIsInstance(recorded_guides, dict)
+
+        subjects = narrowed_records(guides)
+        live_by_guide = {
+            record: list(
+                guide_wave_dependency_reading(
+                    (ROOT / record).read_text(encoding="utf-8")
+                ).defects
+            )
+            for record in subjects
+        }
+        if sweeping_the_whole_corpus():
+            measured_ancestors = git_lines("rev-list", measured_at)
+            if measured_ancestors is None:
+                self.fail(
+                    f"baseline measured_at_commit {measured_at!r} cannot be resolved"
+                )
+            fixture_errors = guide_plan_baseline_fixture_errors(
+                baseline, guides, additions, measured_ancestors
+            )
+            self.assertEqual(fixture_errors, [], "\n".join(fixture_errors))
+            self.assertGreater(
+                len(guides), 0, "the post-rule guide corpus must be non-empty"
+            )
+            self.assertGreater(
+                len(recorded_guides),
+                0,
+                "the wave-dependency ceiling cannot be empty while the corpus that "
+                "produced it is immutable",
+            )
+            self.assertEqual(
+                trimmed_guide_plan_baseline(recorded_guides, live_by_guide),
+                recorded_guides,
+                "every recorded wave-dependency ceiling must still be produced by the "
+                "live reading; a ceiling nothing reaches is a blinded reader, not a "
+                "clean corpus",
+            )
+
+        if not subjects:
+            self.skipTest(
+                empty_staged_subject_reason("guide inside the post-rule composed scope")
+            )
         for record in subjects:
             with self.subTest(record=record):
                 failures = guide_plan_baseline_failures(
