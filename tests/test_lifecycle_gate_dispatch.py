@@ -1054,33 +1054,57 @@ class RetiredRouteFlagTests(unittest.TestCase):
 # `test_every_frozen_residue_row_is_named_and_still_live` re-reads every one of them
 # against its carrier — so a row whose recipe is fixed, moved, or deleted fails by
 # name instead of sitting here forever.
-ILLUSTRATIVE_CELL = (
-    "illustrative report cell, not an instruction to the reader; revisit when the "
-    "carrier stops quoting the recipe — the sweep no longer reports the row and it "
-    "is deleted here"
-)
+#
+# IMPL-61 repair (`…-1818-…-2044.md` DoD 4): three of those rows were labelled as work
+# awaiting a `<resolved-toolkit>/` prefix, and prefixing them would be *wrong* — two name
+# this repository's own whole-tree command in a sentence that contrasts it with the
+# target's, and one is an allowlist glob that must match the literal invocation. They are
+# now a separate class whose claim is checked: `MUST_NOT_RESOLVE_EVIDENCE` cites the exact
+# carrier bytes that make the recipe self-scoped, and the class fails by name if that text
+# is edited away. `ILLUSTRATIVE_CELL` is gone: a `Read how` cell is re-run by a third party
+# against a target, so an unresolved one teaches the very defect OP-13 is about.
 OPEN_WORK = (
     "open work no card of `merged-review-v5-impl-guide-20260901-1818.md` claims; "
     "revisit when a card prefixes the recipe with `<resolved-toolkit>/` — the sweep "
     "no longer reports the row and it is deleted here"
 )
+MUST_NOT_RESOLVE = (
+    "not a foreign-target recipe: the carrier scopes this command to this repository "
+    "itself, so a `<resolved-toolkit>/` prefix would be wrong; revisit when the cited "
+    "evidence below leaves the carrier, which makes the row open work"
+)
 UNRESOLVED_TOOLKIT_RECIPE_RESIDUE: dict[tuple[str, str], str] = {
     ("ingest-learnings/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
     ("ingest-learnings/SKILL.md", "references/learning_report_guard.py"): OPEN_WORK,
     ("operator-brief/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
-    ("outcome-review/SKILL.md", "tools/skill_payload_budget.py"): ILLUSTRATIVE_CELL,
     ("progress-status/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
-    ("references/baseline-allowlist.md", "tools/probe_runner.py"): ILLUSTRATIVE_CELL,
-    ("references/review-areas.md", "tools/skill_payload_budget.py"): ILLUSTRATIVE_CELL,
+    ("references/baseline-allowlist.md", "tools/probe_runner.py"): MUST_NOT_RESOLVE,
+    ("references/review-areas.md", "tools/skill_payload_budget.py"): OPEN_WORK,
     (
         "references/review-lifecycle.md",
         "tools/skill_payload_budget.py",
-    ): ILLUSTRATIVE_CELL,
+    ): OPEN_WORK,
     (
         "references/worker-execution-protocol.md",
         "tools/concurrent_test_run.py",
-    ): OPEN_WORK,
-    ("start-impl/SKILL.md", "tools/concurrent_test_run.py"): OPEN_WORK,
+    ): MUST_NOT_RESOLVE,
+    ("start-impl/SKILL.md", "tools/concurrent_test_run.py"): MUST_NOT_RESOLVE,
+}
+# The exact carrier bytes that make each `MUST_NOT_RESOLVE` row self-scoped. Cited rather
+# than asserted, so the class is falsifiable: edit the scoping text away and the row fails
+# by name instead of sitting here as an unchecked label.
+MUST_NOT_RESOLVE_EVIDENCE: dict[tuple[str, str], str] = {
+    ("references/baseline-allowlist.md", "tools/probe_runner.py"): (
+        "`python3 tools/probe_runner.py*` — mutates tracked files by design"
+    ),
+    ("references/worker-execution-protocol.md", "tools/concurrent_test_run.py"): (
+        "the recall admission in `references/gate-depth.md` has been run\n"
+        "against this toolkit"
+    ),
+    ("start-impl/SKILL.md", "tools/concurrent_test_run.py"): (
+        "`python3 tools/concurrent_test_run.py --depth full`; in a target "
+        "repository it is that"
+    ),
 }
 UNRESOLVED_TOOLKIT_RECIPES: frozenset[tuple[str, str]] = frozenset(
     UNRESOLVED_TOOLKIT_RECIPE_RESIDUE
@@ -1305,7 +1329,7 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
         )
 
     def test_every_frozen_residue_row_is_named_and_still_live(self) -> None:
-        # The ten rows are disclosed with a class and a revisit condition, and each is
+        # Every row is disclosed with a class and a revisit condition, and each is
         # re-read against its own carrier — a row whose recipe is fixed, moved or
         # deleted fails here by name instead of sitting in the constant forever.
         for (carrier, module), revisit in sorted(
@@ -1314,13 +1338,34 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
             with self.subTest(carrier=carrier, module=module):
                 self.assertIn(carrier, self.carriers)
                 self.assertIn(module, self.executables)
-                self.assertIn(revisit, (ILLUSTRATIVE_CELL, OPEN_WORK))
+                self.assertIn(revisit, (MUST_NOT_RESOLVE, OPEN_WORK))
                 text = (ROOT / carrier).read_text(encoding="utf-8")
                 self.assertIn(
                     module,
                     unresolved_recipes(text, self.executables),
                     f"{carrier} no longer reaches {module} target-relative — "
                     f"revisit condition met: {revisit}",
+                )
+
+    def test_every_must_not_resolve_row_cites_its_scoping_evidence(self) -> None:
+        # `MUST_NOT_RESOLVE` claims the carrier scopes the command to this repository,
+        # which is what makes a `<resolved-toolkit>/` prefix wrong rather than missing.
+        # The claim is checked against the carrier's own bytes, so editing that scoping
+        # text away fails here by name instead of leaving an unchecked label behind.
+        claimed = {
+            row
+            for row, revisit in UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.items()
+            if revisit == MUST_NOT_RESOLVE
+        }
+        self.assertEqual(claimed, set(MUST_NOT_RESOLVE_EVIDENCE))
+        for (carrier, module), evidence in sorted(MUST_NOT_RESOLVE_EVIDENCE.items()):
+            with self.subTest(carrier=carrier, module=module):
+                text = (ROOT / carrier).read_text(encoding="utf-8")
+                self.assertIn(
+                    evidence,
+                    text,
+                    f"{carrier} no longer scopes {module} to this repository — the "
+                    f"row is open work, not a must-not-resolve exemption",
                 )
 
 

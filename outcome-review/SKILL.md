@@ -368,7 +368,7 @@ prospective card plus the independent verification ref required by the shared li
 | Finding | Class | Observable | Value at emission | Value now | Read how |
 |---|---|---|---|---|---|
 | `docs/audits/code-review-report-v10.md#CR-38` | A | paraphrase-brief routing scores | impl-guide 0.0, ux-review 0.155 | impl-guide 0.0, ux-review 0.155 | `python3 -m unittest tests.test_skill_behaviour` |
-| `docs/audits/operator-findings-20260803-1424.md#OP-03` | B | `design-prototype/SKILL.md` mandatory invocation bytes | 39,579 B | 39,579 B | `python3 tools/skill_payload_budget.py` |
+| `docs/audits/operator-findings-20260803-1424.md#OP-03` | B | `design-prototype/SKILL.md` mandatory invocation bytes | 39,579 B | 39,579 B | `python3 <resolved-toolkit>/tools/skill_payload_budget.py --root <target-repository>` |
 | `docs/audits/code-review-report-v10.md#CR-39` | C | none stated | inadmissible | inadmissible | this skill's admissibility check |
 
 This table is **not** parsed by the lossless checker and mints no identity: a row here with no
@@ -400,7 +400,7 @@ run measures one source report and its rows all share that path.
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
 | `docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md#EFF-01` | paraphrase-brief routing scores | `python3 -m unittest tests.test_skill_behaviour` | impl-guide 0.0, ux-review 0.155 |
-| `docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md#EFF-02` | `design-prototype/SKILL.md` mandatory invocation bytes | `python3 tools/skill_payload_budget.py` | 39,579 B |
+| `docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md#EFF-02` | `design-prototype/SKILL.md` mandatory invocation bytes | `python3 <resolved-toolkit>/tools/skill_payload_budget.py --root <target-repository>` | 39,579 B |
 | `docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md#EFF-03` | the source finding carries an admissible expected effect | re-run this skill's admissibility check | inadmissible |
 
 A finding with no admissible expected effect is a defect of the finding, per
