@@ -55,7 +55,28 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    narrow_to_staged_subject,
+    staged_subject_paths,
+    sweeping_the_whole_corpus,
+)
 from tools import probe_runner
+
+# OP-01 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
+# this reader's 107 tests ran whole for every staged artifact, including the 745
+# unscoped tests six sibling gate readers carried before `tests/gate_scope.py`
+# landed the shared mechanism. Every class below now declares one of the three
+# scopes that module defines; `load_tests` is the one line a module installs to
+# let `tools/lifecycle_gate_dispatch.py`'s staged-artifact selector narrow the
+# suite it runs. Leaving a test undeclared is safe — it runs in both gates — so
+# only a genuine per-artifact/whole-tree/corpus-sweep judgement is recorded here,
+# never a guess.
+load_tests = gate_scope_load_tests()
 
 WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
 
@@ -561,6 +582,7 @@ def prose_beside_gate_fence(path: Path) -> str:
     return "\n".join(kept)
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class CardPointStatesAClaimTests(unittest.TestCase):
     """IMPL-01 / OP-01 — the card template asks for a claim, not a circumstance.
 
@@ -653,6 +675,7 @@ class CardPointStatesAClaimTests(unittest.TestCase):
                 )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class MandatoryCardWalkTests(unittest.TestCase):
     """IMPL-02 / OP-02 — the card walk is unconditional, and it is a measurement.
 
@@ -928,6 +951,7 @@ class MandatoryCardWalkTests(unittest.TestCase):
         self.assertRegex(prose, r"(?i)a missing row is a skipped walk")
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class CardWalkEvidenceGroupTests(unittest.TestCase):
     """IMPL-04: card-walk grouping is explicit, attributable, and fail-stopped."""
 
@@ -987,6 +1011,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
     def test_the_live_walk_carries_every_grouping_truth_condition(self) -> None:
         self.assertEqual(self.missing_rules(self.walk), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_grouping_rule_is_independently_load_bearing(self) -> None:
         for name, pattern in self.RULES.items():
             with self.subTest(rule=name):
@@ -1030,6 +1055,7 @@ class CardWalkEvidenceGroupTests(unittest.TestCase):
         self.assertRegex(normalized(section), r"Verdicts:.*`skipped`")
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
     """IMPL-03 / OP-03 — 2c asks whether a test can fail, and samples to find out.
 
@@ -1163,6 +1189,7 @@ class VerificationSamplesForFalsifiabilityTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class FalsifiabilitySampleGroupingTests(unittest.TestCase):
     """IMPL-04: verifier samples preserve identities and grouped evidence."""
 
@@ -1302,6 +1329,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
             },
         }
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_integer_ceil_sqrt_has_no_float_rounding_boundary(self) -> None:
         cases = {
             1: 1,
@@ -1317,6 +1345,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
             with self.subTest(A=raw_a):
                 self.assertEqual(probe_runner._ceil_sqrt(raw_a), expected_s)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_compile_safe_leading_pilot_is_part_of_the_valid_plan(self) -> None:
         payload = self.payload()
         spec = probe_runner.parse_spec_bytes(json.dumps(payload).encode(), "plan.json")
@@ -1353,6 +1382,7 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
         )
         self.assertIn("must be inherited", "\n".join(rejected.plan_errors))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_both_skill_surfaces_keep_G_C_F_actions_and_pilot_costs(self) -> None:
         procedure = section_outside_fences(
             worker_protocol_text(), "## HOW TO IMPLEMENT A CARD"
@@ -1373,13 +1403,17 @@ class ProbePlanCostAndPilotTests(unittest.TestCase):
                 self.assertRegex(surface, r"(?i)planned.*total actions")
 
 
+@gate_scope(CORPUS_SWEEP_SCOPE)
 class CoverageFloorLimitTests(unittest.TestCase):
     """IMPL-04 / OP-04 — every gate document states what its floors cannot see.
 
     A coverage floor scoped to a source path cannot see a dead assertion in a
     test body, so a green ratchet is not evidence that a test checks anything.
     The subject set is every active instruction document carrying the mirrored
-    quality-gate fence, derived by the fence's content rather than by name.
+    quality-gate fence, derived by the fence's content rather than by name — a
+    live corpus the staged artifact may itself be a member of, so this class is
+    `corpus-sweep`: narrowed to the staged subject in the staged gate, whole in
+    the whole-tree gate.
     """
 
     EXECUTION = re.compile(r"(?i)\bexecut(?:ed|es|ion)\b")
@@ -1388,15 +1422,38 @@ class CoverageFloorLimitTests(unittest.TestCase):
         r"does not prove the assertion|would notice if it stopped working"
     )
 
+    @classmethod
+    def narrowed_documents(cls) -> dict[str, str]:
+        """`gate_documents()` restricted to the bound staged subject.
+
+        `None` (no subject bound, i.e. the whole-tree gate) keeps every document;
+        a bound subject keeps only the documents named in it, by exact record.
+        """
+        documents = gate_documents()
+        narrowed = narrow_to_staged_subject(
+            list(documents.items()), staged_subject_paths()
+        )
+        return dict(narrowed)
+
     def test_every_gate_document_states_what_its_coverage_floors_cannot_see(
         self,
     ) -> None:
-        documents = gate_documents()
-        self.assertTrue(
-            documents,
-            "no active instruction document carries the quality-gate fence, so the "
-            "sweep below would pass over an empty subject set",
-        )
+        # The floor reads the ungated corpus; see `sweeping_the_whole_corpus`. In
+        # the staged gate this class's own subject IS one document by construction,
+        # so the floor belongs to the gate that still has a corpus to be low on.
+        if sweeping_the_whole_corpus():
+            self.assertTrue(
+                gate_documents(),
+                "no active instruction document carries the quality-gate fence, "
+                "so the sweep below would pass over an empty subject set",
+            )
+        documents = self.narrowed_documents()
+        if not documents:
+            self.skipTest(
+                "the staged subject names no active instruction document carrying "
+                f"the quality-gate fence; {type(self).__name__} has nothing to "
+                "narrow onto"
+            )
         for name in sorted(documents):
             with self.subTest(document=name):
                 prose = normalized(prose_beside_gate_fence(ROOT / name))
@@ -1415,7 +1472,14 @@ class CoverageFloorLimitTests(unittest.TestCase):
     def test_the_limit_is_stated_outside_the_mirrored_block(self) -> None:
         # The fence is byte-identical across every copy and a test requires that,
         # so the sentence belongs in the surrounding prose, which already differs.
-        for name, fence in sorted(gate_documents().items()):
+        documents = self.narrowed_documents()
+        if not documents:
+            self.skipTest(
+                "the staged subject names no active instruction document carrying "
+                f"the quality-gate fence; {type(self).__name__} has nothing to "
+                "narrow onto"
+            )
+        for name, fence in sorted(documents.items()):
             with self.subTest(document=name):
                 self.assertNotRegex(
                     fence,
@@ -1428,9 +1492,16 @@ class CoverageFloorLimitTests(unittest.TestCase):
         # The truth condition of the sentence above. If a floor ever did include
         # a test path the documents would be stating something false, and the
         # number would be worse rather than better — test files are executed by
-        # definition.
+        # definition. The non-vacuity floor is ungated; see `sweeping_the_whole_corpus`.
+        documents = self.narrowed_documents()
+        if not documents:
+            self.skipTest(
+                "the staged subject names no active instruction document carrying "
+                f"the quality-gate fence; {type(self).__name__} has nothing to "
+                "narrow onto"
+            )
         includes: set[str] = set()
-        for name, fence in sorted(gate_documents().items()):
+        for name, fence in sorted(documents.items()):
             for match in COVERAGE_INCLUDE.finditer(fence):
                 value = next(group for group in match.groups() if group is not None)
                 includes.add(value)
@@ -1441,9 +1512,11 @@ class CoverageFloorLimitTests(unittest.TestCase):
                         "a coverage floor including a test path contradicts the "
                         "documented limit beside it",
                     )
-        self.assertTrue(includes, "no documented coverage floor scopes an include")
+        if sweeping_the_whole_corpus():
+            self.assertTrue(includes, "no documented coverage floor scopes an include")
 
 
+@gate_scope(CORPUS_SWEEP_SCOPE)
 class TestCommandOutputReadingTests(unittest.TestCase):
     """IMPL-05 / OP-05 — a suggested test command carries the rule for reading it.
 
@@ -1451,7 +1524,8 @@ class TestCommandOutputReadingTests(unittest.TestCase):
     mid-token, so a grep for a failure marker reports a clean run that failed —
     recorded producing a false negative on a falsifiability probe, which is the
     worst place for it. The subject set is every tracked skill that suggests a
-    test command, derived from the suggestion itself.
+    test command, derived from the suggestion itself — a live corpus the staged
+    artifact may itself belong to, so this class is `corpus-sweep`.
     """
 
     SUGGESTS = re.compile(r"`npm test`|`pytest`|`go test|`cargo test`|run if possible")
@@ -1475,23 +1549,43 @@ class TestCommandOutputReadingTests(unittest.TestCase):
             record for record, text in cls.skills.items() if cls.SUGGESTS.search(text)
         )
 
+    @classmethod
+    def narrowed_suggesting(cls) -> list[str]:
+        """`cls.suggesting` restricted to the bound staged subject, in order."""
+        narrowed = narrow_to_staged_subject(
+            [(record, record) for record in cls.suggesting], staged_subject_paths()
+        )
+        return [record for record, _ in narrowed]
+
+    def skip_if_nothing_to_narrow_onto(self, suggesting: list[str]) -> None:
+        if not suggesting:
+            self.skipTest(
+                "the staged subject names no tracked skill suggesting a test "
+                f"command; {type(self).__name__} has nothing to narrow onto"
+            )
+
     def test_every_skill_suggesting_a_test_command_states_the_reading_rule(
         self,
     ) -> None:
-        self.assertTrue(
-            self.suggesting,
-            "no skill suggests a test command, so this obligation has no subject",
-        )
+        # The non-vacuity floor reads the ungated corpus; see
+        # `sweeping_the_whole_corpus`.
+        if sweeping_the_whole_corpus():
+            self.assertTrue(
+                self.suggesting,
+                "no skill suggests a test command, so this obligation has no subject",
+            )
+        suggesting = self.narrowed_suggesting()
+        self.skip_if_nothing_to_narrow_onto(suggesting)
         stating = sorted(
             record
-            for record in self.suggesting
+            for record in suggesting
             if self.LIVE_PIPE.search(self.skills[record])
             and self.EXIT_CODE.search(self.skills[record])
             and self.FAILURE_BLOCK.search(self.skills[record])
         )
         self.assertEqual(
             stating,
-            self.suggesting,
+            suggesting,
             "a skill suggests a test command without saying how to read its "
             "output; the failure only reaches whoever follows the suggestion",
         )
@@ -1499,7 +1593,9 @@ class TestCommandOutputReadingTests(unittest.TestCase):
     def test_the_rule_names_what_to_read_and_forbids_grepping_a_live_pipe(
         self,
     ) -> None:
-        for record in self.suggesting:
+        suggesting = self.narrowed_suggesting()
+        self.skip_if_nothing_to_narrow_onto(suggesting)
+        for record in suggesting:
             with self.subTest(skill=record):
                 prose = normalized(self.skills[record])
                 self.assertRegex(
@@ -1540,7 +1636,9 @@ class TestCommandOutputReadingTests(unittest.TestCase):
         # instruction rather than to a mention: `learn-project` names `npm test`
         # in a writing-style example and executes commands in `1i`, and the rule
         # belongs at the second.
-        for record in self.suggesting:
+        suggesting = self.narrowed_suggesting()
+        self.skip_if_nothing_to_narrow_onto(suggesting)
+        for record in suggesting:
             with self.subTest(skill=record):
                 carrying = [
                     (heading, chunk)
@@ -1557,6 +1655,7 @@ class TestCommandOutputReadingTests(unittest.TestCase):
                         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
     """IMPL-06 / OP-06 — batched mutations must target disjoint assertions.
 
@@ -1652,6 +1751,7 @@ class BatchedProbeSpecDisjointnessTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class RoutingPolicyProbeContractTests(unittest.TestCase):
     """IMPL-07: every handover/routing rule has a disjoint reversible probe."""
 
@@ -1831,6 +1931,7 @@ class RoutingPolicyProbeContractTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class RemeasureTaskClassCitationTests(unittest.TestCase):
     """IMPL-8: the re-measure procedure's two stages resolve against the policy.
 
@@ -1897,6 +1998,7 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
             "the re-measure section must point at the owning policy heading",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_removed_policy_row_leaves_the_citation_unresolved(self) -> None:
         runtime = self.RUNTIME.read_text(encoding="utf-8")
         section = self.remeasure_section(self.LIFECYCLE.read_text(encoding="utf-8"))
@@ -1923,6 +2025,7 @@ class RemeasureTaskClassCitationTests(unittest.TestCase):
         self.assertNotRegex(section, r"(?m)^\|\s*Task class\s*\|")
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class RemeasureCostBoundTests(unittest.TestCase):
     """IMPL-9: the re-measure procedure bounds its own cost.
 
@@ -2037,6 +2140,7 @@ class RemeasureCostBoundTests(unittest.TestCase):
             )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class RemeasureExpensiveReadHowTests(unittest.TestCase):
     """IMPL-10: an expensive `Read how` is reported unread, under a named authority.
 
@@ -2138,6 +2242,7 @@ class RemeasureExpensiveReadHowTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class IncompletePredictionRuleTests(unittest.TestCase):
     """IMPL-57 / IV-03 — both mismatch cases are published, and once.
 
@@ -2257,6 +2362,7 @@ class IncompletePredictionRuleTests(unittest.TestCase):
                 self.assertNotIn("incomplete prediction", probes.lower())
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ExecutedReadingDiscriminatesTests(unittest.TestCase):
     """IMPL-28 / OP-02 — the author runs the reading before the row is committed.
 
@@ -2366,8 +2472,16 @@ class ExecutedReadingDiscriminatesTests(unittest.TestCase):
         )
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class ExecutableReadHowTests(unittest.TestCase):
     """IMPL-14 / IV-16 — a `Read how` must be provably runnable, not only falsifiable.
+
+    Mixed subjects: most of this class's parser unit tests exercise `read_how_command`
+    / `read_how_defect` against synthetic strings (`whole-tree`, the class default);
+    the prose obligation reads the live `references/review-lifecycle.md`
+    (`staged-artifact`); and the committed-corpus sweep walks every tracked `docs/`
+    report (`corpus-sweep`, narrowed to the staged subject) — each overrides the
+    class default on its own method.
 
     `IMPL-28` obliged an author to show the reading *discriminates*; it never
     obliged the reading to run. A report the same round committed carries
@@ -2452,6 +2566,7 @@ class ExecutableReadHowTests(unittest.TestCase):
             and re.search(r"(?i)`Read how`", bullet)
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_reading_must_run_at_all_before_the_row_is_committed(self) -> None:
         bullet = self.execution_bullet()
         self.assertTrue(
@@ -2532,15 +2647,26 @@ class ExecutableReadHowTests(unittest.TestCase):
             "a reading of work this round has not landed yet is refused",
         )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_committed_command_shaped_reading_parses(self) -> None:
         records = tracked_records("docs")
         if records is None:
             self.skipTest("no Git work tree: the committed corpus cannot be derived")
+        records = [record for record in records if record.endswith(".md")]
+        narrowed = [
+            record
+            for record, _ in narrow_to_staged_subject(
+                [(record, record) for record in records], staged_subject_paths()
+            )
+        ]
+        if not narrowed:
+            self.skipTest(
+                "the staged subject names no tracked docs/*.md report; "
+                f"{type(self).__name__} has nothing to narrow onto"
+            )
         measured: dict[str, int] = {}
         commands = 0
-        for record in records:
-            if not record.endswith(".md"):
-                continue
+        for record in narrowed:
             text = (ROOT / record).read_text(encoding="utf-8")
             for _, cell in read_how_cells(text):
                 command = read_how_command(cell)
@@ -2549,21 +2675,40 @@ class ExecutableReadHowTests(unittest.TestCase):
                 commands += 1
                 if read_how_defect(command) is not None:
                     measured[record] = measured.get(record, 0) + 1
-        self.assertGreater(
-            commands,
-            0,
-            "no committed `Read how` cell was read as a command, so the sweep "
-            "proves nothing about the corpus",
-        )
-        self.assertEqual(
-            measured,
-            self.CORPUS_DEFECTS,
-            "a committed `Read how` command no longer matches the recorded "
-            "pre-existing defects: a new report carries a reading that cannot "
-            "run, or a recorded entry has gone stale",
-        )
+        # The non-vacuity floor and the full-corpus equality read the ungated
+        # corpus; see `sweeping_the_whole_corpus`. In the staged gate this class's
+        # own subject is the narrowed record set, so the expected baseline is that
+        # same set's slice of the recorded defects — never the whole dictionary,
+        # which would redden on every staged report the dictionary does not name.
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                commands,
+                0,
+                "no committed `Read how` cell was read as a command, so the sweep "
+                "proves nothing about the corpus",
+            )
+            self.assertEqual(
+                measured,
+                self.CORPUS_DEFECTS,
+                "a committed `Read how` command no longer matches the recorded "
+                "pre-existing defects: a new report carries a reading that cannot "
+                "run, or a recorded entry has gone stale",
+            )
+        else:
+            expected = {
+                record: count
+                for record, count in self.CORPUS_DEFECTS.items()
+                if record in narrowed
+            }
+            self.assertEqual(
+                measured,
+                expected,
+                "the staged report's own `Read how` commands no longer match the "
+                "recorded pre-existing defects for the staged subject",
+            )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ReportedArtifactObligationTests(unittest.TestCase):
     """IMPL-55 / IV-03 — a guide step naming a required report artifact is reportable.
 
@@ -2648,6 +2793,7 @@ class ReportedArtifactObligationTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ProbeCoverageObligationTests(unittest.TestCase):
     """IMPL-56 / IV-03 — DoD-named probes owe a row, and the DoD figure has a ceiling.
 
@@ -2737,6 +2883,7 @@ class ProbeCoverageObligationTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class InstallationObligationTests(unittest.TestCase):
     """IMPL-59 / IV-02 — installation is part of the final check and of its report.
 
@@ -2864,6 +3011,7 @@ class InstallationObligationTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class WaveEvidenceDurabilityTests(unittest.TestCase):
     """OP-01 of `docs/audits/operator-findings-20260903-1208-wave-evidence-is-ephemeral.md`.
 
@@ -2992,6 +3140,7 @@ class WaveEvidenceDurabilityTests(unittest.TestCase):
             "into one prescribed destination",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_deleting_the_rule_reddens_this_class(self) -> None:
         """Falsification: without the paragraph, every reader above fails."""
         without = "\n".join(
@@ -3042,8 +3191,16 @@ def open_set_dod_defects(dod: str, open_refs: set[str]) -> list[str]:
     return defects
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class OpenSetDoDBulletTests(unittest.TestCase):
-    """IV-32 — the base-commit check for a DoD bullet that asserts a ref stays open."""
+    """IV-32 — the base-commit check for a DoD bullet that asserts a ref stays open.
+
+    Mixed subjects: three tests are pure unit tests of `open_set_dod_defects` against
+    synthetic DoD text, and one is a mutation control on the live text (all four
+    `whole-tree`, the class default); the remaining test reads the live
+    `references/review-lifecycle.md` for its own current wording and overrides the
+    default with `staged-artifact`.
+    """
 
     OPEN_REF = "docs/audits/operator-findings-20260901-1043-flow-speed-gaps.md#OP-01"
     CLOSED_REF = (
@@ -3054,6 +3211,7 @@ class OpenSetDoDBulletTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.lifecycle = normalized(LIFECYCLE.read_text(encoding="utf-8"))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_lifecycle_states_the_base_commit_check(self) -> None:
         self.assertIn(
             "A DoD bullet asserting that a ref **stays open** is checked against the "
@@ -3106,8 +3264,16 @@ class OpenSetDoDBulletTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ProxyReadingDeclaresItselfTests(unittest.TestCase):
     """IMPL-2 / OP-02 — a proxy reading declares itself and names what it must not match.
+
+    Mixed subjects, evenly split: six tests read the rule's own live prose out of
+    `references/review-lifecycle.md` (`staged-artifact`, the class default); the
+    other six exercise `proxy_reading_defects` against synthetic tables or, for the
+    falsification test, a mutated copy of the live text held only in memory — a
+    check on the reader's own honesty rather than on the artifact's current
+    content — and each overrides the default with `whole-tree`.
 
     `## Expected effects` already asks an author to execute the `Read how` and show
     it discriminates. Neither obligation notices a reading that reaches its
@@ -3266,6 +3432,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             "nobody can edit",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_deleting_the_rule_reddens_this_class(self) -> None:
         """Falsification: without the two labels, every reader above fails."""
         without = "\n".join(
@@ -3276,6 +3443,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.rule(without)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_undeclared_substring_row_is_the_only_defect_named(self) -> None:
         table = self.table(self.PROXY_COMMAND)
         self.assertEqual(
@@ -3291,16 +3459,19 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         )
         self.assertIn("re.findall", defect, f"the defect names no proxy: {defect}")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_declared_row_with_an_executed_control_yields_no_defect(self) -> None:
         self.assertEqual(
             proxy_reading_defects(self.table(self.PROXY_COMMAND + self.DECLARED)), []
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_named_control_with_no_executed_result_is_still_a_defect(self) -> None:
         truncated = self.DECLARED.split(" → ")[0]
         (defect,) = proxy_reading_defects(self.table(self.PROXY_COMMAND + truncated))
         self.assertIn("records no result", defect)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_reader_reads_the_parsed_command_and_not_the_cell_text(self) -> None:
         """The reader's own negative control: it must not be the defect it forbids.
 
@@ -3315,6 +3486,7 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             with self.subTest(read_how=read_how):
                 self.assertEqual(proxy_reading_defects(self.table(read_how)), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_manual_observation_is_never_asked_for_a_control(self) -> None:
         manual = (
             "the operator's own reading of the repository's Pages settings page, "
