@@ -582,6 +582,31 @@ class BrainMemoryProfileContractTests(unittest.TestCase):
             "the legacy fallback must not key on the shared file's existence",
         )
         self.assertIn(".brain_memory != null", doctor)
+        # The observable alone is a text reading. What the finding was about is
+        # the consequence: a namespaceless shared config reaching
+        # `profile.py resolve`, which refuses and aborts the run before a
+        # single check prints. Drive isolated fixture homes for both shapes of
+        # that host - with and without a legacy config - and read the refusal's
+        # own line. Neither shape may produce it.
+        for legacy in (True, False):
+            with (
+                self.subTest(legacy=legacy),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                base = Path(directory)
+                decoy = base / "decoy"
+                decoy.mkdir()
+                home = self.build_home(
+                    base, shared={"skills_root": str(ROOT)}, legacy=legacy
+                )
+                before = self.tree_of(decoy)
+                result = self.doctor_on_home(home, decoy)
+                self.assertNotIn(
+                    "niepoprawny profil",
+                    result.stdout + result.stderr,
+                    result.stdout + result.stderr,
+                )
+                self.assertEqual(self.tree_of(decoy), before)
 
     def test_setup_merges_only_namespace_and_dry_run_isolated_home(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

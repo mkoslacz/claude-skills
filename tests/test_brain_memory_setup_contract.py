@@ -571,7 +571,13 @@ class BrainMemorySetupContractTests(unittest.TestCase):
     TEMPLATE_DIR = ROOT / "brain-memory" / "setup" / "templates"
     TEMPLATES = ("claude-session-start.sh", "codex-session-start.sh")
 
-    def hook_home(self, *, shared: dict[str, object] | None, legacy: bool) -> Path:
+    def hook_home(
+        self,
+        *,
+        shared: dict[str, object] | None,
+        legacy: bool,
+        legacy_vault: Path | None = None,
+    ) -> Path:
         home = self.base / "hook-home"
         home.mkdir()
         if shared is not None:
@@ -584,10 +590,22 @@ class BrainMemorySetupContractTests(unittest.TestCase):
             legacy_dir = home / ".config" / "brain-memory"
             legacy_dir.mkdir(parents=True)
             (legacy_dir / "config.json").write_text(
-                json.dumps({"schema_version": 1, "vault_root": str(VAULT)}),
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str(legacy_vault or VAULT),
+                    }
+                ),
                 encoding="utf-8",
             )
         return home
+
+    def spare_vault(self) -> Path:
+        """A second, distinguishable vault, so precedence is observable."""
+        vault = self.base / "spare-vault"
+        (vault / "AI").mkdir(parents=True)
+        (vault / "AI" / "__manifest.md").write_text("# spare\n", encoding="utf-8")
+        return vault
 
     def run_template(
         self, template: str, home: Path
@@ -631,6 +649,7 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         home = self.hook_home(shared={"skills_root": str(ROOT)}, legacy=False)
         shared_path = str(home / ".config" / "plumbrule" / "config.json")
         before_home = tree_state(home)
+        before_decoy = tree_state(self.decoy_home)
         for template in self.TEMPLATES:
             with self.subTest(template=template):
                 result = self.run_template(template, home)
@@ -641,16 +660,21 @@ class BrainMemorySetupContractTests(unittest.TestCase):
                 self.assertIn(shared_path, lines[0])
                 self.assertIn("brain_memory.vault_root", lines[0])
         self.assertEqual(tree_state(home), before_home)
+        self.assertEqual(tree_state(self.decoy_home), before_decoy)
 
     def test_hooks_stay_silent_on_a_host_with_no_config_file_at_all(self) -> None:
         # An uninstalled host is not a partial migration: no diagnostic.
         home = self.hook_home(shared=None, legacy=False)
+        before_home = tree_state(home)
+        before_decoy = tree_state(self.decoy_home)
         for template in self.TEMPLATES:
             with self.subTest(template=template):
                 result = self.run_template(template, home)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(result.stderr, "")
+        self.assertEqual(tree_state(home), before_home)
+        self.assertEqual(tree_state(self.decoy_home), before_decoy)
 
     def test_hooks_emit_no_diagnostic_after_a_real_migration(self) -> None:
         # A real migration is the one that writes the `brain_memory` namespace,
@@ -729,6 +753,31 @@ class BrainMemorySetupContractTests(unittest.TestCase):
         # POSIX only: the Codex hook runs under /bin/sh.
         self.assertTrue(codex.startswith("#!/bin/sh\n"), codex[:20])
         self.assertNotIn("[[", codex)
+        # A sequence has an order, and reading the source cannot show it. Drive
+        # a fixture home where BOTH configs resolve, to different vaults: the
+        # namespaced shared config is the first step, so it must win. An
+        # either/or inverted into "legacy last wins" reads identically in the
+        # source and only shows up here.
+        spare = self.spare_vault()
+        home = self.hook_home(
+            shared={
+                "skills_root": str(ROOT),
+                "brain_memory": {"vault_root": str(VAULT)},
+            },
+            legacy=True,
+            legacy_vault=spare,
+        )
+        before_decoy = tree_state(self.decoy_home)
+        for template in self.TEMPLATES:
+            with self.subTest(template=template, stage="precedence"):
+                result = self.run_template(template, home)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                context = json.loads(result.stdout)["hookSpecificOutput"][
+                    "additionalContext"
+                ]
+                self.assertIn(str(VAULT), context)
+                self.assertNotIn(str(spare), context)
+        self.assertEqual(tree_state(self.decoy_home), before_decoy)
 
 
 if __name__ == "__main__":
