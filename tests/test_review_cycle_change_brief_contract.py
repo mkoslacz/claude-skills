@@ -21,7 +21,18 @@ from tests.contract_support import (
     contains_vendor_model,
     tracked_markdown_records,
 )
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    narrow_to_staged_subject,
+    staged_subject_paths,
+)
 from tests.support import load_guard
+
+load_tests = gate_scope_load_tests()
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -273,6 +284,7 @@ def parse_report(text: str) -> Any:
         return artifact
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ReviewCycleChangeBriefContractTests(unittest.TestCase):
     def test_both_change_routes_dispatch_to_shared_research_before_op_emission(
         self,
@@ -367,6 +379,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertEqual(full_review["expected"], ["extended-code-review"])
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_source_report_template_has_exactly_one_non_docs_owner(self) -> None:
         """OP-06: five non-docs files spelled the source-report contract; one owns it now.
 
@@ -375,11 +388,23 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         home planted in a skill or reference nobody listed here still reddens this.
         `docs/` is exempt for the reason that helper states: a committed report
         legitimately quotes the template it was written from.
+
+        `corpus-sweep`: runs the whole corpus in the whole-tree gate and narrows to
+        the staged subject in the staged-artifact gate, by exact record.
         """
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; the tracked sweep has no subjects")
         subjects = active_instruction_markdown(records)
+        staged = staged_subject_paths()
+        if staged is not None:
+            named = [(path.relative_to(ROOT).as_posix(), path) for path in subjects]
+            narrowed = narrow_to_staged_subject(named, staged)
+            if not narrowed:
+                self.skipTest(
+                    "the staged subject names no active-instruction Markdown file"
+                )
+            subjects = [path for _, path in narrowed]
         self.assertTrue(subjects, "the instruction corpus emptied; nothing was swept")
         owners = sorted(
             path.relative_to(ROOT).as_posix()
@@ -387,7 +412,12 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             if SOURCE_REPORT_TEMPLATE_MARKER in read(path)
         )
 
-        self.assertEqual(owners, ["operator-brief/SKILL.md"])
+        if staged is None:
+            self.assertEqual(owners, ["operator-brief/SKILL.md"])
+        else:
+            # Narrowed to the staged subject: the single owner may or may not be
+            # among what was staged, but nothing else may claim the marker.
+            self.assertIn(owners, ([], ["operator-brief/SKILL.md"]))
 
         # And every route that used to restate it now names that owner.
         for path in (
@@ -1017,6 +1047,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             "the language guard cannot detect its representative Polish mutation",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_real_guard_rejects_a_missing_expected_effect(self) -> None:
         mutated = REPRESENTATIVE_DIRECT_CHANGE_REPORT.replace(
             f"{OP_02_EFFECT_ROW}\n", "", 1
@@ -1067,6 +1098,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_contract_mutations_redden_the_exact_named_set(self) -> None:
         probes = (
             (
@@ -1141,6 +1173,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
                     getattr(case, method_name)()
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class HandoverExclusionContractTests(unittest.TestCase):
     """IMPL-07: precedence is insufficient unless it also prevents side effects."""
 
@@ -1215,6 +1248,7 @@ class HandoverExclusionContractTests(unittest.TestCase):
             with self.subTest(item=item):
                 self.assertIn(item, boundary)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_byte_restored_boundary_mutation_reddens_without_changing_precedence(
         self,
     ) -> None:
@@ -1239,6 +1273,7 @@ class HandoverExclusionContractTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
     """IMPL-07: Review Cycle points to the policy owner and does not recreate one."""
 
@@ -1271,6 +1306,7 @@ class ReviewCycleRoutingConsumptionTests(unittest.TestCase):
         text = read(SKILL_PATH)
         self.assertEqual(self.defects(text), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_one_byte_restored_consumer_mutation_reddens_without_changing_policy_citation(
         self,
     ) -> None:
@@ -1338,6 +1374,7 @@ def markdown_tables(text: str) -> list[tuple[tuple[str, ...], list[tuple[str, ..
     return tables
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class ReviewCycleSchedulingContractTests(unittest.TestCase):
     """IMPL-26: the orchestrator derives its inter-invocation schedule and prints why.
 
@@ -1460,6 +1497,7 @@ class ReviewCycleSchedulingContractTests(unittest.TestCase):
     def test_the_section_claims_no_scope_or_refusal_authority(self) -> None:
         self.assertEqual(self.authority_defects(self.section), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_dropping_either_boundary_or_claiming_authority_reddens(self) -> None:
         self.assertEqual(
             self.authority_defects(
