@@ -20,12 +20,36 @@ from unittest.mock import patch
 
 from markdown_it import MarkdownIt
 
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    GATE_SCOPE_ENVIRONMENT,
+    GATE_SELECTORS,
+    STAGED_ARTIFACT_SCOPE,
+    STAGED_SUBJECT_ENVIRONMENT,
+    WHOLE_TREE_SCOPE,
+    declared_gate_scopes,
+    flatten_suite,
+    gate_scope,
+    gate_scope_load_tests,
+    gate_scopes_running,
+    module_test_cases,
+    narrow_to_staged_subject,
+    staged_subject_paths,
+    sweeping_the_whole_corpus,
+)
 from tests.support import load_guard
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 GUARD = load_guard("finding_guard")
+
+# `OP-01` (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
+# this module is the reader every substantive staged role runs, so it was the largest
+# single block a one-file subject paid for — 281 tests, whole, for one staged artifact.
+# The declaration each test now carries is what the selector reads; the mechanism
+# itself lives in `tests/gate_scope.py` and is deliberately not copied here.
+load_tests = gate_scope_load_tests()
 
 
 # `OP-02`: five whole-corpus sweeps in this module each listed, re-read and
@@ -60,17 +84,59 @@ def tracked_markdown_paths() -> tuple[str, ...]:
     return paths
 
 
+def corpus_subject_paths() -> tuple[str, ...]:
+    """What this run's `corpus-sweep` checks read: the corpus, or the staged subject.
+
+    `OP-01` (`…-0800-gate-readers-run-whole.md`): a sweep is one check with a
+    restrictable subject, so it runs in both gates — the whole corpus in the
+    whole-tree gate, the staged subject alone in the staged one. The narrowing has
+    to happen **here**, at the path list, and not at the far end of the three cached
+    stages below: `OP-02` measured the redundancy as the *parse*, ~7.8 s over the
+    corpus against ~0.13 s to read it, so narrowing after `_read_markdown` would
+    hand back exactly the cost `IMPL-15` bought and leave a whole-corpus sweep on
+    the staged path.
+
+    A bound subject naming no tracked `*.md` raises `SkipTest` naming the paths and
+    the class: never an empty green sweep. `None` — no subject bound — is the
+    whole-tree answer and is never an empty set.
+    """
+
+    tracked = tracked_markdown_paths()
+    staged = staged_subject_paths()
+    if staged is None:
+        return tracked
+    narrowed = tuple(
+        path
+        for path, _ in narrow_to_staged_subject(
+            [(relative, relative) for relative in tracked], staged
+        )
+    )
+    if not narrowed:
+        raise unittest.SkipTest(
+            f"staged subject {sorted(staged)} names no tracked `*.md`, so no "
+            f"{CORPUS_SWEEP_SCOPE} check in this module can speak about it; "
+            "skipped rather than passing over an empty set"
+        )
+    return narrowed
+
+
 @functools.cache
-def tracked_markdown_texts() -> tuple[tuple[str, str], ...]:
-    """`(relative path, text)` for every tracked `*.md`, read once per process."""
+def _markdown_texts(paths: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """`(relative path, text)` for each of `paths`, read once per subject set."""
     return tuple(
-        (relative, (ROOT / relative).read_text(encoding="utf-8"))
-        for relative in tracked_markdown_paths()
+        (relative, (ROOT / relative).read_text(encoding="utf-8")) for relative in paths
     )
 
 
+def tracked_markdown_texts() -> tuple[tuple[str, str], ...]:
+    """`(relative path, text)` for this run's corpus subject, read once per process."""
+    return _markdown_texts(corpus_subject_paths())
+
+
 @functools.cache
-def tracked_markdown_reads() -> tuple[tuple[str, str, list[str], dict[int, int]], ...]:
+def _markdown_reads(
+    paths: tuple[str, ...],
+) -> tuple[tuple[str, str, list[str], dict[int, int]], ...]:
     """`(relative, text, lines, quoted)` — `_read_markdown` applied once per document.
 
     **The values are shared and must be treated as read-only.** They are handed
@@ -95,8 +161,13 @@ def tracked_markdown_reads() -> tuple[tuple[str, str, list[str], dict[int, int]]
         )
     return tuple(
         (relative, text, *GUARD._read_markdown(text))
-        for relative, text in tracked_markdown_texts()
+        for relative, text in _markdown_texts(paths)
     )
+
+
+def tracked_markdown_reads() -> tuple[tuple[str, str, list[str], dict[int, int]], ...]:
+    """`_markdown_reads` over this run's corpus subject."""
+    return _markdown_reads(corpus_subject_paths())
 
 
 SOURCE = """# Review
@@ -2031,6 +2102,7 @@ class FindingGuardTests(unittest.TestCase):
 
         return no_git
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_role_protected_git_context_strips_ambient_routing(self) -> None:
         """Only the protected role context changes the guard's child boundary."""
 
@@ -2085,6 +2157,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn(f"--git-dir={root.resolve() / '.git'}", commands[0])
             self.assertIn(f"--work-tree={root.resolve()}", commands[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_normal_git_keeps_operator_environment_outside_role_context(self) -> None:
         """The protected boundary must not rewrite ordinary guard operation."""
 
@@ -2106,6 +2179,7 @@ class FindingGuardTests(unittest.TestCase):
         self.assertIsInstance(result, subprocess.CompletedProcess)
         self.assertEqual(observed[0]["GIT_CONFIG_GLOBAL"], "/operator/config")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_bare_check_fails_when_rev_parse_times_out(self) -> None:
         """A wedged git must fail a bare `check`, not read as a clean gate.
 
@@ -2128,6 +2202,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
             self.assertNotIn("no Git HEAD to compare with", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_bare_check_fails_when_the_head_lookup_times_out(self) -> None:
         """The second `_git` call in `_default_base` needs the same treatment.
 
@@ -2161,6 +2236,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_bare_check_outside_a_work_tree_still_warns_and_passes(self) -> None:
         """The warn path is preserved, not replaced — it is a different case.
 
@@ -2177,6 +2253,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn("no Git HEAD to compare with", stderr)
             self.assertNotIn("ERROR", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_default_base_separates_a_timeout_from_an_absent_work_tree(self) -> None:
         """The unit-level distinction the CLI behaviour rests on."""
         with tempfile.TemporaryDirectory() as directory:
@@ -2202,6 +2279,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIsNone(base)
             self.assertEqual(errors, ["git rev-parse timed out (60s)"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_default_base_reads_an_empty_repository_as_no_head(self) -> None:
         """A non-zero `returncode` from a git that answered is still "no HEAD"."""
         with tempfile.TemporaryDirectory() as directory:
@@ -2213,6 +2291,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIsNone(base)
             self.assertEqual(errors, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_derives_open_state_without_persisting_a_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2231,6 +2310,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_cumulative_verified_survives_later_not_checked(self) -> None:
         """The Markdown graph keeps A closed while a selective pass repairs B.
 
@@ -2249,6 +2329,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.open_findings(analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_direct_iv_repair_closes_both_exact_refs_only_when_verified(
         self,
     ) -> None:
@@ -2403,6 +2484,7 @@ class FindingGuardTests(unittest.TestCase):
                     expected_open,
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_dangling_finding_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2418,6 +2500,7 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertTrue(any("missing source finding" in error for error in errors))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_finding_missing_from_handoff_scope(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2433,6 +2516,7 @@ class FindingGuardTests(unittest.TestCase):
                 any("Scope finding IDs differ" in error for error in errors)
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_verification_must_cover_every_guide_card(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2450,6 +2534,7 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertTrue(any("must cover every card" in error for error in errors))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_projection_of_every_source_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2468,6 +2553,7 @@ class FindingGuardTests(unittest.TestCase):
                 [["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"]],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_duplicate_projection_ref(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2487,6 +2573,7 @@ class FindingGuardTests(unittest.TestCase):
                 any("duplicate projection refs" in error for error in errors), errors
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_projection_of_a_missing_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2499,6 +2586,7 @@ class FindingGuardTests(unittest.TestCase):
                 any("missing projected finding" in error for error in errors), errors
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_derives_unplanned_and_not_attempted_open_states(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2526,6 +2614,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_mutation_of_a_committed_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2542,6 +2631,7 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertTrue(any("immutable" in error for error in errors))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_new_finding_rows_without_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2560,6 +2650,7 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertTrue(any("complete Handoff" in error for error in errors))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_new_finding_rows_in_a_path_holding_a_space(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2580,6 +2671,7 @@ class FindingGuardTests(unittest.TestCase):
                 any("complete Handoff" in error for error in errors), errors
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_rename_of_a_committed_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2600,6 +2692,7 @@ class FindingGuardTests(unittest.TestCase):
                 errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_committed_rename_of_a_committed_artifact(self) -> None:
         """A committed `git mv` must enumerate both ends, not one R record.
 
@@ -2629,6 +2722,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_committed_rename_with_edits_in_one_commit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2655,6 +2749,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_committed_mutation_at_a_non_ascii_path(self) -> None:
         """Prove the `-z` on the `git diff` side carries the path on its own.
 
@@ -2687,6 +2782,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_committed_typechange_to_symlink(self) -> None:
         """A committed file→symlink swap must reach `_active_at_ref`, not vanish.
 
@@ -2722,6 +2818,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_symlinked_artifact_at_discovery(self) -> None:
         """A symlinked lifecycle artifact fails even with no base at all.
 
@@ -2750,6 +2847,7 @@ class FindingGuardTests(unittest.TestCase):
                 [artifact.path for artifact in analysis.artifacts],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_reports_a_symlinked_artifact_with_no_base_and_no_git(self) -> None:
         """The CLI, not just `analyze`, fails loudly with zero Git involvement.
 
@@ -2789,6 +2887,7 @@ class FindingGuardTests(unittest.TestCase):
             analysis = GUARD.analyze(root)
         return seen, analysis
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_retention_boundary_is_gone_and_nothing_is_deferred(self) -> None:
         """`IMPL-8`: no path part removes an artifact from the graph any more.
 
@@ -2821,6 +2920,7 @@ class FindingGuardTests(unittest.TestCase):
                 [artifact.path for artifact in analysis.artifacts],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_moving_a_committed_artifact_under_archive_is_refused(self) -> None:
         """The measured reason the boundary had no subject, and could not get one.
 
@@ -2857,6 +2957,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_symlinked_artifact_in_a_subdirectory_is_refused(self) -> None:
         """Discovery recurses, and a symlink anywhere under it is a refusal.
 
@@ -2882,6 +2983,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rewriting_a_committed_nested_artifact_is_refused(self) -> None:
         """Immutability reaches every discovered depth, not just the two roots.
 
@@ -2913,19 +3015,59 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_discovery_reaches_the_whole_corpus_in_this_repository(self) -> None:
         """`d2-fixtures` is not swept up, and neither is anything else here.
 
         With no path predicate left, discovery is the corpus: both
         `d2-fixtures` directories are reached, as every parser test that sweeps
         the corpus assumes.
+
+        `OP-01` (`…-0800-gate-readers-run-whole.md`): narrowed to a staged subject
+        the same check asks the one question a staged artifact can answer — is *my*
+        file among the artifacts this reader will guard at all? A symlinked or
+        otherwise unreachable staged report answers no, and `_discover` reaches only
+        `docs/audits/` and `docs/impl-guides/`, so a staged path outside them is a
+        subject this sweep cannot speak about and is skipped by name rather than
+        passed over. The fixture floor is a property of the corpus and stays in the
+        gate that has one.
         """
         discovered, errors = GUARD._discover(ROOT)
+        reachable = [
+            (path.relative_to(ROOT).as_posix(), path)
+            for path in discovered
+            if path.relative_to(ROOT)
+            .as_posix()
+            .startswith(("docs/audits/", "docs/impl-guides/"))
+        ]
+        staged = staged_subject_paths()
 
-        self.assertEqual(errors, [])
-        fixtures = [path for path in discovered if "d2-fixtures" in path.parts]
-        self.assertEqual(len(fixtures), 6, fixtures)
+        if staged is None:
+            self.assertEqual(errors, [])
+            fixtures = [path for path in discovered if "d2-fixtures" in path.parts]
+            self.assertEqual(len(fixtures), 6, fixtures)
+            return
 
+        guarded = {
+            path
+            for path in staged
+            if path.startswith(("docs/audits/", "docs/impl-guides/"))
+            and path.endswith(".md")
+        }
+        if not guarded:
+            self.skipTest(
+                f"staged subject {sorted(staged)} names no discoverable lifecycle "
+                "artifact, so discovery has nothing to say about it; skipped rather "
+                "than passing over an empty set"
+            )
+        self.assertEqual(
+            {path for path, _ in narrow_to_staged_subject(reachable, staged)},
+            guarded,
+            "a staged lifecycle artifact this reader would guard is not reached by "
+            f"discovery: {sorted(errors)}",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_card_verification_closes_nothing(self) -> None:
         """Quoted text creates no identity — the CR-02 silent-closure probe.
 
@@ -2956,6 +3098,7 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_inline_hidden_verification_closes_nothing_but_a_visible_ref_beside_it_does(
         self,
     ) -> None:
@@ -3029,6 +3172,7 @@ class FindingGuardTests(unittest.TestCase):
             )
             self.assertEqual(verification.verifications, {target: "verified"})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_backslash_does_not_escape_a_pipe_in_a_lifecycle_row(self) -> None:
         """IV-01: the row parser splits on every pipe and unescapes nothing.
 
@@ -3054,6 +3198,7 @@ class FindingGuardTests(unittest.TestCase):
         self.assertEqual(cells[2], "grep x \\")
         self.assertEqual(cells[-1], "219")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_entity_spelling_keeps_a_four_column_effects_row_intact(self) -> None:
         """End to end: `&#124;` is what a literal pipe is written as.
 
@@ -3083,6 +3228,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(cells[2], "`grep -c x file &#124; wc -l`")
             self.assertEqual(cells[3], "219")
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_both_delivery_skills_carry_the_same_literal_pipe_rule(self) -> None:
         """The promise is deleted from both, in the same words, byte for byte.
 
@@ -3105,6 +3251,7 @@ class FindingGuardTests(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
                 self.assertNotIn("is escaped as", text)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_analyze_states_its_contract_and_its_one_mutation(self) -> None:
         """CR-39: the module's only in-place mutation was invisible and threefold.
 
@@ -3151,6 +3298,7 @@ class FindingGuardTests(unittest.TestCase):
             )
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_stripping_decisions_preserves_the_surviving_order(self) -> None:
         """`artifact.decisions` is a list whose order is consumed downstream.
 
@@ -3178,6 +3326,7 @@ class FindingGuardTests(unittest.TestCase):
             ["docs/audits/review.md#CR-03", "docs/audits/review.md#CR-02"],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_case_variant_finding_id_is_named_rather_than_dropped(self) -> None:
         """CR-55: a lowercase ID minted nothing and nothing warned.
 
@@ -3199,6 +3348,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn("IV-09", analysis.errors[0])
             self.assertEqual(self.run_guard(root, "check").returncode, 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_case_check_reads_only_the_rows_own_first_cell(self) -> None:
         """Header rows, separators, a bold cell and a quoted table are untouched.
 
@@ -3225,6 +3375,7 @@ class FindingGuardTests(unittest.TestCase):
                 else:
                     self.assertIn(expected, " ".join(analysis.errors))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_findings_table_with_no_case_variant_reports_nothing_new(self) -> None:
         """The green control: the check adds no message to a correct report.
 
@@ -3239,6 +3390,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(analysis.artifacts[0].findings, ["CR-01", "CR-02"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_does_not_plan_a_finding_its_prose_disclaims(self) -> None:
         """CR-07: a card plans what `**Source:**` names, not what it mentions.
 
@@ -3263,6 +3415,7 @@ class FindingGuardTests(unittest.TestCase):
                 ["docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_abbreviated_source_ref_still_plans_both_findings(self) -> None:
         """The `` `#CR-02` `` continuation form, on one line and wrapped.
 
@@ -3288,6 +3441,7 @@ class FindingGuardTests(unittest.TestCase):
                     ("docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"),
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_without_a_source_field_still_names_its_own_defect(self) -> None:
         """The existing refusal survives the narrowing rather than going silent.
 
@@ -3307,6 +3461,7 @@ class FindingGuardTests(unittest.TestCase):
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bold_field_after_source_is_not_a_source_continuation(self) -> None:
         """`**Files:**` shares the soft-wrapped block and must not be read.
 
@@ -3319,6 +3474,7 @@ class FindingGuardTests(unittest.TestCase):
 
         self.assertEqual(groups, ["**Source:** `docs/audits/review.md#CR-01`"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_guide_cannot_verify_the_card_it_mints(self) -> None:
         """CR-08: the producer/consumer separation, at the closing table.
 
@@ -3349,6 +3505,7 @@ class FindingGuardTests(unittest.TestCase):
             )
             self.assertEqual(self.run_guard(root, "check").returncode, 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_guide_cannot_report_implementing_the_card_it_mints(self) -> None:
         """The same refusal at `## Card results`, asserted as its own heading.
 
@@ -3372,6 +3529,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn("docs/impl-guides/guide.md", guide.errors[0])
             self.assertEqual(self.run_guard(root, "check").returncode, 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_self_judgement_refusal_reaches_only_the_offending_row(self) -> None:
         """One table, two rows: the independent one lands, the own one does not.
 
@@ -3401,6 +3559,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(len(second.errors), 1)
             self.assertIn("IMPL-02", second.errors[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_independent_verification_of_another_guides_card_still_closes(
         self,
     ) -> None:
@@ -3430,6 +3589,7 @@ class FindingGuardTests(unittest.TestCase):
             )
             self.assertEqual(GUARD.open_findings(analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_findings_table_mints_no_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3440,6 +3600,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.findings, set())
             self.assertEqual(analysis.artifacts[0].findings, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_handoff_does_not_activate_an_artifact(self) -> None:
         """The quotation still mints nothing — and now says so out loud.
 
@@ -3462,6 +3623,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertIn("## Handoff sits inside the fence", analysis.errors[0])
             self.assertIn("emits and closes nothing", analysis.errors[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_commonmark_bullet_marker_activates_a_handoff(self) -> None:
         """CR-02: `-`, `*` and `+` render identically, so all three must parse.
 
@@ -3484,6 +3646,7 @@ class FindingGuardTests(unittest.TestCase):
                 self.assertTrue(artifact.active, f"{marker!r} bullet did not activate")
                 self.assertEqual(artifact.findings, ["CR-01"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unclosed_fence_swallows_the_rest_of_the_file(self) -> None:
         """Swallowing the rest is correct; doing it silently was the defect."""
         with tempfile.TemporaryDirectory() as directory:
@@ -3496,6 +3659,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(len(analysis.errors), 1, analysis.errors)
             self.assertIn("## Findings sits inside the fence", analysis.errors[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_tilde_fence_hides_lifecycle_rows(self) -> None:
         # The fences sit two spaces deep: CommonMark tolerates up to three.
         with tempfile.TemporaryDirectory() as directory:
@@ -3507,6 +3671,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.findings, set())
             self.assertTrue(analysis.artifacts[0].active)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_visible_lines_strips_a_fence_at_every_indentation(self) -> None:
         """The invariant is that fenced text creates no identity — at any indent.
 
@@ -3528,6 +3693,7 @@ class FindingGuardTests(unittest.TestCase):
                     ]
                     self.assertEqual(visible(*block), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_verification_quoted_at_any_indentation_closes_nothing(
         self,
     ) -> None:
@@ -3573,6 +3739,7 @@ class FindingGuardTests(unittest.TestCase):
                         [line.strip() for line in visible],
                     )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_four_column_marker_over_dedented_rows_leaves_them_live(self) -> None:
         """`IV-07`: the guard reads what the renderer shows, in both directions.
 
@@ -3623,6 +3790,7 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertEqual(control.verifications, {})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_fence_nested_in_a_list_item_closes_nothing(self) -> None:
         """Four spaces under a list item is continuation, not a code block.
 
@@ -3656,6 +3824,7 @@ class FindingGuardTests(unittest.TestCase):
                 {"docs/impl-guides/guide.md#IMPL-01": "verified"},
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_closer_is_bounded_by_its_container_not_by_its_opener(self) -> None:
         """`IV-01`: the payload no rule bounding a closer against its opener can see.
 
@@ -3687,6 +3856,7 @@ class FindingGuardTests(unittest.TestCase):
                 ["# Container-bound quote", "", "- Write your outcomes like this:", ""],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unclosed_fence_swallows_the_rest_at_every_token_count(self) -> None:
         """`IV-02`/`IV-04`/`IV-05`: token count is not a coordinate CommonMark has.
 
@@ -3717,6 +3887,7 @@ class FindingGuardTests(unittest.TestCase):
                         ["## Handoff"],
                     )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_multi_token_info_string_opens_a_fence(self) -> None:
         """v12 CR-01: an ordinary CommonMark fence must quote its contents.
 
@@ -3739,6 +3910,7 @@ class FindingGuardTests(unittest.TestCase):
                         [],
                     )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_verification_in_a_multi_token_fence_closes_nothing(self) -> None:
         """The same rule at artifact level, with its positive control.
 
@@ -3777,6 +3949,7 @@ class FindingGuardTests(unittest.TestCase):
                     self.assertEqual(artifact.verifications, {})
                     self.assertTrue(artifact.active)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_no_fence_parsing_code_of_this_repository_survives(self) -> None:
         """The card's whole value, stated as an assertion rather than a claim.
 
@@ -3827,6 +4000,7 @@ class FindingGuardTests(unittest.TestCase):
         # The retired marker pattern, in the one spelling it has ever had.
         self.assertEqual(source.count("`{3,}"), 0)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_missing_parser_fails_loud_once_and_never_falls_back(self) -> None:
         """`markdown-it-py` is a runtime dependency, and its absence is an error.
 
@@ -3863,6 +4037,7 @@ class FindingGuardTests(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
             self.assertEqual(result.stdout, "")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_line_model_is_commonmarks_and_not_pythons(self) -> None:
         """`IV-05`: a character no reader is shown must not create identity.
 
@@ -3908,6 +4083,7 @@ class FindingGuardTests(unittest.TestCase):
                 self.assertEqual(len(sentence.splitlines()), 3)
                 self.assertEqual(GUARD._read_markdown(sentence)[0], [sentence])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_helper_reads_the_same_document_as_the_production_path(self) -> None:
         """`IV-01`: `_visible_lines` was the second line model, and it was reachable.
 
@@ -3949,6 +4125,7 @@ class FindingGuardTests(unittest.TestCase):
                     ["## Handoff", "- Source: `docs/audits/review.md`"],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_committed_corpus_carries_the_line_model_defect(self) -> None:
         """The class is not hypothetical here: one tracked guide already holds it.
 
@@ -3971,6 +4148,7 @@ class FindingGuardTests(unittest.TestCase):
         self.assertIn(" ", text)
         self.assertEqual(len(text.splitlines()) - len(GUARD._read_markdown(text)[0]), 2)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_every_tracked_artifact_agrees_with_the_rendered_document(self) -> None:
         """The corpus differential the DoD asks for, taken by a second path.
 
@@ -4002,7 +4180,10 @@ class FindingGuardTests(unittest.TestCase):
         renderer = MarkdownIt(GUARD.PRESET)
         heading = re.compile(r"<h2>(.*?)</h2>", re.DOTALL)
         corpus = tracked_markdown_reads()
-        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(corpus), 400, "the corpus sweep found almost nothing"
+            )
 
         live = quoted_count = 0
         compared: list[str] = []
@@ -4034,15 +4215,23 @@ class FindingGuardTests(unittest.TestCase):
                     f"rendered {rendered[title]}x",
                 )
 
-        self.assertGreater(live, 100, "the sweep saw no live lifecycle heading")
-        self.assertGreater(quoted_count, 10, "the sweep saw no quoted one")
-        self.assertGreaterEqual(
-            len(compared),
-            200,
-            f"only {len(compared)} of {len(corpus)} tracked files carried a "
-            "lifecycle heading to compare; the predicate narrowed",
-        )
+        # The floors are a property of the *reader* over a whole corpus, not of the
+        # staged artifact: over a one-file subject each is either trivially
+        # satisfiable or trivially false, which is the defanging CLAUDE.md already
+        # records. They are asserted in the gate that has a corpus and skipped in the
+        # one that does not; the whole-tree gate runs this sweep whole on every push,
+        # so no floor is ever lost.
+        if sweeping_the_whole_corpus():
+            self.assertGreater(live, 100, "the sweep saw no live lifecycle heading")
+            self.assertGreater(quoted_count, 10, "the sweep saw no quoted one")
+            self.assertGreaterEqual(
+                len(compared),
+                200,
+                f"only {len(compared)} of {len(corpus)} tracked files carried a "
+                "lifecycle heading to compare; the predicate narrowed",
+            )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_line_a_reader_is_shown_is_quoted(self) -> None:
         """`IV-08`: the visible-line set, over every tracked file rather than 203.
 
@@ -4066,7 +4255,10 @@ class FindingGuardTests(unittest.TestCase):
         """
         renderer = MarkdownIt(GUARD.PRESET)
         corpus = tracked_markdown_reads()
-        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(corpus), 400, "the corpus sweep found almost nothing"
+            )
 
         shown_lines = quoted_lines = 0
         for relative, text, lines, quoted in corpus:
@@ -4083,9 +4275,15 @@ class FindingGuardTests(unittest.TestCase):
                         f"Markdown by the renderer: {lines[index]!r}",
                     )
 
-        self.assertGreater(shown_lines, 50_000, "the sweep read almost no live line")
-        self.assertGreater(quoted_lines, 1_000, "the sweep saw almost no quoted line")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                shown_lines, 50_000, "the sweep read almost no live line"
+            )
+            self.assertGreater(
+                quoted_lines, 1_000, "the sweep saw almost no quoted line"
+            )
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_quoted_range_overlaps_or_runs_past_the_document(self) -> None:
         """`IV-17`: the two defensive expressions in `_read_markdown`, measured.
 
@@ -4104,7 +4302,10 @@ class FindingGuardTests(unittest.TestCase):
         covering 3,645 lines, with no overlap and no map past a document's end.
         """
         corpus = tracked_markdown_reads()
-        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(corpus), 400, "the corpus sweep found almost nothing"
+            )
 
         ranges = 0
         for relative, text, lines, _quoted in corpus:
@@ -4129,8 +4330,10 @@ class FindingGuardTests(unittest.TestCase):
                 )
                 seen |= block
 
-        self.assertGreater(ranges, 200, "the sweep found almost no quoted block")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(ranges, 200, "the sweep found almost no quoted block")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_every_recorded_payload_agrees_with_the_renderer(self) -> None:
         """The same oracle over the shapes the corpus does not contain.
 
@@ -4228,6 +4431,7 @@ class FindingGuardTests(unittest.TestCase):
                 self.assertEqual(rendered_live, expected_live, "the record is stale")
                 self.assertEqual(guard_live, rendered_live)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_lifecycle_table_inside_an_html_block_closes_nothing(self) -> None:
         """`IV-02`: the third block type whose contents CommonMark does not parse.
 
@@ -4287,6 +4491,7 @@ class FindingGuardTests(unittest.TestCase):
                     [line.strip() for line in GUARD._visible_lines(document)],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_parser_is_configured_as_the_commonmark_preset(self) -> None:
         """`IV-07`: the preset every rule in this module rests on, pinned.
 
@@ -4318,6 +4523,7 @@ class FindingGuardTests(unittest.TestCase):
                     "assertion has stopped comparing anything",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_readers_parser_is_the_preset_without_the_inline_core_rule(
         self,
     ) -> None:
@@ -4350,6 +4556,7 @@ class FindingGuardTests(unittest.TestCase):
         self.assertEqual(block, preset[2])
         self.assertEqual(inline, preset[3])
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_both_parsers_read_every_tracked_document_identically(self) -> None:
         """`CR-08`: the sweep that makes the disabled rule safe, not plausible.
 
@@ -4394,7 +4601,10 @@ class FindingGuardTests(unittest.TestCase):
         # that way: served from a text-keyed cache it would return the
         # unpatched result and this sweep would compare a parser with itself.
         corpus = tracked_markdown_reads()
-        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(corpus), 400, "the corpus sweep found almost nothing"
+            )
 
         read_lines = quoted_lines = 0
         for relative, text, lines, quoted in corpus:
@@ -4406,9 +4616,13 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(lines, full_lines, f"{relative}: the line arrays differ")
             self.assertEqual(quoted, full_quoted, f"{relative}: the quoted maps differ")
 
-        self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
-        self.assertGreater(quoted_lines, 1_000, "the sweep saw almost no quoted line")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(read_lines, 50_000, "the sweep read almost no line")
+            self.assertGreater(
+                quoted_lines, 1_000, "the sweep saw almost no quoted line"
+            )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reader_visible_masking_preserves_every_source_line(self) -> None:
         """Inline comments and strikes disappear without moving later lines.
 
@@ -4441,6 +4655,7 @@ class FindingGuardTests(unittest.TestCase):
             ],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_tilde_fence_literals_do_not_mask_a_card_between_them(self) -> None:
         """Two inline `~~~` examples cannot become document-wide strike marks.
 
@@ -4489,6 +4704,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.assertNotIn("withdrawn", scenario)
         self.assertNotIn("~~This", scenario)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_wholly_indented_report_emits_nothing_and_is_not_refused(self) -> None:
         """The boundary the second block type puts on the swallowed-report rule.
 
@@ -4509,6 +4725,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.findings, set())
             self.assertFalse(analysis.artifacts[0].active)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_fence_inside_a_blockquote_quotes_its_contents(self) -> None:
         """A container the line scan could not see at all.
 
@@ -4528,6 +4745,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
         self.assertEqual(visible(*block), ["", "## Handoff"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_backtick_in_a_backtick_fence_info_string_opens_nothing(self) -> None:
         """The one wrapped-prose shape this repository actually commits.
 
@@ -4553,6 +4771,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             [],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_report_a_fence_swallowed_is_refused_by_name(self) -> None:
         """`IV-06`/`IV-13`: the loss is correct; the silence was not.
 
@@ -4592,6 +4811,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.assertIn(heading, error)
                 self.assertIn(f"opened on line {line_number}", error)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_swallowed_report_refusal_fails_the_run(self) -> None:
         """The refusal has to reach the exit code, not just the error list.
 
@@ -4610,6 +4830,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("lifecycle content is quoted, not live", result.stderr)
             self.assertIn("docs/audits/prose.md", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_document_with_no_lifecycle_heading_is_not_refused(self) -> None:
         """The rule keys on the difference, never on absence.
 
@@ -4630,6 +4851,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(analysis.errors, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_deliberately_quoted_example_beside_live_content_is_not_refused(
         self,
     ) -> None:
@@ -4655,6 +4877,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertTrue(analysis.artifacts[0].active)
             self.assertEqual(analysis.artifacts[0].verifications, {})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_partly_swallowed_report_is_refused_and_names_the_loss(self) -> None:
         """`IV-03`/`IV-04`: one live heading was never evidence the report survived.
 
@@ -4701,6 +4924,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.assertEqual(analysis.artifacts[0].active, active)
                 self.assertEqual(analysis.artifacts[0].effects, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_partial_swallow_refusal_also_fails_the_run(self) -> None:
         """The second and third arms take the same unconditional channel as the first.
 
@@ -4728,6 +4952,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.assertIn("lifecycle content is quoted, not live", result.stderr)
                 self.assertIn("docs/audits/prose.md", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_template_whose_headings_are_all_live_is_not_refused(self) -> None:
         """The negative control the third arm is the exact complement of.
 
@@ -4749,6 +4974,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertTrue(analysis.artifacts[0].active)
             self.assertEqual(analysis.artifacts[0].findings, ["CR-77"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_swallow_docstring_records_no_mitigation_the_code_lacks(self) -> None:
         """`IV-03`'s own delta: the deferral was disclosed and its reason was false.
 
@@ -4770,6 +4996,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertNotIn(retired, doc)
         self.assertIn("15 `SKILL.md`", doc)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_no_tracked_lifecycle_artifact_in_this_repository_is_refused(self) -> None:
         """The corpus measurement, kept as a gate rather than a paragraph.
 
@@ -4796,7 +5023,10 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         equality below.
         """
         corpus = tracked_markdown_reads()
-        self.assertGreater(len(corpus), 400, "the corpus sweep found almost nothing")
+        if sweeping_the_whole_corpus():
+            self.assertGreater(
+                len(corpus), 400, "the corpus sweep found almost nothing"
+            )
 
         refused = {
             relative: GUARD._swallowed_lifecycle(lines, quoted)
@@ -4817,13 +5047,18 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         # Non-vacuity. Without this, a `_swallowed_lifecycle` that returned ""
         # for everything would satisfy both assertions above with zero
         # subjects — the empty-sweep shape this repository has shipped before.
-        self.assertGreater(len(skills), 10, "the predicate refused nothing at all")
+        # It is a floor over a whole corpus, so it belongs to the gate that has
+        # one; the `discoverable` assertion above is the half that speaks about a
+        # single staged report and it runs in both gates over both subjects.
+        if sweeping_the_whole_corpus():
+            self.assertGreater(len(skills), 10, "the predicate refused nothing at all")
         self.assertEqual(
             sorted(relative for relative, message in refused.items() if message),
             skills,
             "a non-SKILL.md file is newly refused; check it is not an artifact",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_info_string_of_only_whitespace_opens_a_fence(self) -> None:
         """The empty-info edge case, in both roles.
 
@@ -4840,6 +5075,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     ["## Handoff"],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_widening_an_info_string_never_moves_a_line_from_quoted_to_live(
         self,
     ) -> None:
@@ -4886,6 +5122,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.assertEqual(visible(*widened), visible(*document))
         self.assertNotIn("## Card verification", visible(*widened))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_indented_closer_must_still_match_and_be_long_enough(self) -> None:
         """The other rule the widening had to leave alone.
 
@@ -4905,6 +5142,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
         self.assertEqual(visible(*block), ["## Handoff"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_closer_indented_past_its_opener_is_content_not_a_closer(self) -> None:
         """The closer is bound to its opener: a marker past the tolerance is content.
 
@@ -4943,6 +5181,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     ]
                     self.assertEqual(visible(*block), ["## Handoff"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_tab_indented_marker_cannot_close_a_column_zero_fence(self) -> None:
         """Four columns is four columns however it is spelled.
 
@@ -4965,6 +5204,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     ]
                     self.assertEqual(visible(*block), ["## Handoff"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_list_item_fence_closes_at_its_container_content_column(self) -> None:
         """The paired negative for `IV-01`: a legitimate list-item fence still closes.
 
@@ -4997,6 +5237,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     self.assertNotIn("  ## Card verification", shown)
                     self.assertIn("## Handoff", shown)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_tab_indented_block_is_quoted_like_its_space_spelling(self) -> None:
         """Indentation is whitespace, not spaces, and a tab is four columns.
 
@@ -5024,6 +5265,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     ]
                     self.assertEqual(visible(*block), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_column_zero_quote_survives_an_indented_marker_inside_it(self) -> None:
         """The same bound end to end: a wholly quoted document closes no card.
 
@@ -5069,6 +5311,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 {"docs/impl-guides/guide.md#IMPL-01": "verified"},
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_tab_indented_quote_closes_nothing(self) -> None:
         """The tab half end to end, with its own unquoted control.
 
@@ -5120,6 +5363,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 {"docs/impl-guides/guide.md#IMPL-01": "verified"},
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_without_a_base_guards_against_git_head(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5136,6 +5380,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("immutable", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_without_a_base_warns_outside_a_git_work_tree(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5147,6 +5392,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("guards were skipped", result.stderr)
             self.assertTrue(result.stdout.startswith("finding guard: ok"))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_without_a_base_warns_in_a_repository_without_commits(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5158,6 +5404,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("guards were skipped", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_fast_on_a_nonexistent_root(self) -> None:
         """A typo'd `--root` must not fall through to a hollow `ok`.
 
@@ -5173,6 +5420,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(str(missing.resolve()), result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_fails_fast_on_a_nonexistent_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "does-not-exist"
@@ -5182,6 +5430,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(str(missing.resolve()), result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_fast_when_root_is_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             file_root = Path(directory) / "not-a-directory.md"
@@ -5192,6 +5441,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(str(file_root.resolve()), result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_fails_fast_when_root_is_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             file_root = Path(directory) / "not-a-directory.md"
@@ -5202,6 +5452,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(str(file_root.resolve()), result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_rejects_an_explicit_empty_base_instead_of_a_hollow_ok(
         self,
     ) -> None:
@@ -5233,6 +5484,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertNotIn("finding guard: ok", result.stdout)
             self.assertNotIn("guards were skipped", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_rejects_a_whitespace_only_base(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5244,6 +5496,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("--base", result.stderr)
             self.assertNotIn("finding guard: ok", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_also_rejects_an_explicit_empty_base(self) -> None:
         """The validation guards the argument itself, not just `check`'s path.
 
@@ -5260,6 +5513,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("--base", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_rejects_the_probed_cr06_payload_and_creates_no_file(
         self,
     ) -> None:
@@ -5291,6 +5545,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertFalse(marker.exists())
             self.assertNotIn("finding guard: ok", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_rejects_a_base_starting_with_a_single_dash(self) -> None:
         """The CLASS, not the one probed string: any leading `-` is refused,
         not only the `--output=…` shape CR-06 happened to measure.
@@ -5304,6 +5559,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("ERROR: --base must not start with '-'", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_rejects_a_bare_double_dash_base(self) -> None:
         """The other end of the same class: a leading `--` is refused too."""
         with tempfile.TemporaryDirectory() as directory:
@@ -5315,6 +5571,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("ERROR: --base must not start with '-'", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_rejects_an_option_shaped_base_too(self) -> None:
         """The validation guards the argument itself, matching the CR-07 shape.
 
@@ -5331,6 +5588,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("ERROR: --base must not start with '-'", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_reports_a_base_that_does_not_resolve_to_a_commit(self) -> None:
         """The single `git rev-parse --verify` resolution in `main` is what
         reports this — not the later, less specific `cannot compare with …`
@@ -5350,6 +5608,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("does not resolve to a commit", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_accepts_a_relative_ref_as_an_explicit_base(self) -> None:
         """Control: a real ref shaped like `HEAD~3` must still resolve and run.
 
@@ -5374,6 +5633,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(result.stdout.startswith("finding guard: ok"))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_accepts_a_branch_name_as_an_explicit_base(self) -> None:
         """Control: a real branch name must still resolve and run."""
         with tempfile.TemporaryDirectory() as directory:
@@ -5389,6 +5649,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(result.stdout.startswith("finding guard: ok"))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_changed_paths_refuses_to_let_an_option_shaped_base_reach_diff_as_an_option(
         self,
     ) -> None:
@@ -5415,6 +5676,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(changed, set())
             self.assertTrue(errors)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_at_ref_refuses_to_let_an_option_shaped_base_reach_show_as_an_option(
         self,
     ) -> None:
@@ -5444,6 +5706,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertFalse(active)
             self.assertFalse(combined.exists())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_resolve_base_reports_a_ref_that_does_not_exist(self) -> None:
         """Unit-level cousin of the CLI test above, for `_resolve_base` itself."""
         with tempfile.TemporaryDirectory() as directory:
@@ -5460,6 +5723,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 any("does not resolve to a commit" in error for error in errors)
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_resolve_base_resolves_a_real_ref_to_its_commit_object(self) -> None:
         """The control half: a real ref resolves to the commit it names."""
         with tempfile.TemporaryDirectory() as directory:
@@ -5475,6 +5739,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(errors, [])
             self.assertEqual(resolved, expected)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_still_warns_on_an_existing_empty_directory_outside_git(
         self,
     ) -> None:
@@ -5489,6 +5754,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("guards were skipped", result.stderr)
             self.assertTrue(result.stdout.startswith("finding guard: ok"))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_success_line_reports_the_open_count(self) -> None:
         """OP-01: every save runs `check`, so its success line carries the count.
 
@@ -5507,6 +5773,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 "finding guard: ok (2 findings, 2 cards, 1 open)", result.stdout
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_success_line_reports_zero_open(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5521,6 +5788,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 "finding guard: ok (2 findings, 2 cards, 0 open)", result.stdout
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_without_a_base_stays_a_pure_derivation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5563,6 +5831,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.git(work_tree, "commit", "-qm", "verified round")
         return root
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_clean_subdirectory_root_passes_and_reaches_every_artifact(self) -> None:
         """`IV-01`/`IV-03`: the state a repository is normally in.
 
@@ -5626,6 +5895,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         )
         self.assertEqual(GUARD._under_root(tracked, prefix), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_subdirectory_root_reports_the_same_downgrade_error(self) -> None:
         """v12 CR-03: the two guards that compared nothing must compare again.
 
@@ -5663,6 +5933,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.assertEqual(from_the_top, expected)
         self.assertEqual(from_below, expected)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_subdirectory_root_still_demands_a_complete_handoff(self) -> None:
         """The second guard the namespace mismatch silenced.
 
@@ -5681,6 +5952,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
         self.assertEqual(errors, expected)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_subdirectory_root_still_refuses_a_tampered_committed_artifact(
         self,
     ) -> None:
@@ -5710,6 +5982,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             ],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_base_comparison_that_reached_no_artifact_is_refused(self) -> None:
         """The class, not the third input: a vacuous comparison cannot print `ok`.
 
@@ -5818,6 +6091,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "one artifact ignored")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_partially_reached_corpus_is_refused_and_names_the_gap(self) -> None:
         """`IV-13`/`IV-15`: `compared 1 of 4` was an observed state nothing failed on.
 
@@ -5901,6 +6175,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             "a route here reaches a cause the message does not name",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_artifact_this_round_just_wrote_is_reached(self) -> None:
         """The refusal must not fire on every round's own new report.
 
@@ -5941,6 +6216,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     result.stdout,
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_diff_relative_no_longer_empties_the_changed_set(self) -> None:
         """`IV-09`: the hole the previous round pinned, now closed at its call site.
 
@@ -5990,6 +6266,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
                 self.assertNotIn("finding guard: ok", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_repository_with_no_artifacts_compares_zero_and_stays_ok(self) -> None:
         """Zero compared is legitimate when there is nothing to compare.
 
@@ -6013,6 +6290,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 result.stdout,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_names_what_the_base_comparison_reached(self) -> None:
         """`ok` is never bare: the run says what it compared.
 
@@ -6051,6 +6329,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(skipped.returncode, 0, skipped.stderr)
             self.assertIn("; base comparison skipped", skipped.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_namespace_mismatch_is_not_reportable_as_success(self) -> None:
         """`IV-12`: the class the reach rule was credited with closing, reopened.
 
@@ -6116,6 +6395,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             (mismatched_counts.git_visible, mismatched_counts.discovered), (3, 3)
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_namespace_check_names_both_directions_and_stays_silent_when_it_agrees(
         self,
     ) -> None:
@@ -6157,6 +6437,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.assertIn("invented: docs/audits/b.md", invented[0])
         self.assertNotIn("dropped", invented[0])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_when_the_prefix_lookup_times_out(self) -> None:
         """Call site seven honours the `_git` invariant: a timeout is an error.
 
@@ -6175,6 +6456,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_when_the_tracked_listing_times_out(self) -> None:
         """Call site eight, and the reason it cannot fail open.
 
@@ -6195,6 +6477,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git ls-files timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_under_root_drops_a_path_from_the_other_namespace(self) -> None:
         """The rewrite itself, including what it refuses to carry over.
 
@@ -6228,6 +6511,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "verified round across two guides")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_reopening_verification_that_emits_no_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6246,6 +6530,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_treats_blocked_as_a_downgrade_of_a_verified_card(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6263,6 +6548,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 any("downgrades verified" in error for error in errors), errors
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_treats_partial_as_a_downgrade_of_a_verified_card(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6285,6 +6571,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_partial_downgrade_carrying_an_iv_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6301,6 +6588,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_treats_not_checked_as_an_abstention_not_a_downgrade(self) -> None:
         """Canonical pre-admission `not checked` contradicts nothing.
 
@@ -6323,6 +6611,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_canonical_pre_admission_report_clears_both_guards_in_one_run(
         self,
     ) -> None:
@@ -6385,6 +6674,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 pre_admission_blocked_report_errors(blocked),
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_new_verification_repairing_a_committed_partial(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6394,6 +6684,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_reopening_verification_carrying_an_iv_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6410,6 +6701,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_downgrade_whose_findings_cover_only_one_card(self) -> None:
         """A finding row for one regression must not license a second one.
 
@@ -6435,6 +6727,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_downgrade_whose_findings_name_every_card(self) -> None:
         """One card as a full `path#IMPL-nn` ref, the other as a bare ID."""
         with tempfile.TemporaryDirectory() as directory:
@@ -6452,6 +6745,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_bare_id_downgrade_spanning_two_guides(self) -> None:
         """CR-32: a bare `IMPL-01` row must not license two guides' cards at once.
 
@@ -6485,6 +6779,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_multi_guide_downgrade_named_by_exact_refs(self) -> None:
         """The same cross-guide downgrade passes once each card has its own exact ref."""
         with tempfile.TemporaryDirectory() as directory:
@@ -6498,6 +6793,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_single_guide_downgrade_via_bare_id_beside_another_guide(
         self,
     ) -> None:
@@ -6519,6 +6815,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_counts_a_grouped_findings_ref_for_every_listed_card(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6533,6 +6830,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_ignores_a_card_mention_outside_the_findings_section(self) -> None:
         """Only `## Findings` carries a regression; prose elsewhere does not."""
         with tempfile.TemporaryDirectory() as directory:
@@ -6593,6 +6891,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             ],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_incidental_in_prose_mention_does_not_license_a_downgrade(self) -> None:
         """The probed defect: a row about an unrelated typo closed a regression.
 
@@ -6610,6 +6909,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 root, self.reverification_with_rows(IV_ROW_MENTION_IN_PROSE)
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_ref_inside_a_sentence_is_not_a_naming_cell(self) -> None:
         """The far side of the boundary this card had to decide.
 
@@ -6626,6 +6926,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 root, self.reverification_with_rows(IV_ROW_REF_INSIDE_A_SENTENCE)
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_non_iv_finding_row_does_not_license_a_downgrade(self) -> None:
         """The `IV-` prefix the contract always required and nothing checked.
 
@@ -6645,6 +6946,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ),
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_naming_cell_with_a_trailing_period_still_licenses_a_downgrade(
         self,
     ) -> None:
@@ -6667,6 +6969,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_naming_cell_holds_the_card_and_nothing_else(self) -> None:
         """The rule itself, one cell at a time.
 
@@ -6720,6 +7023,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             with self.subTest(cell=cell):
                 self.assertEqual(GUARD._naming_mentions(cell), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_abbreviated_ref_takes_the_path_before_it_on_its_line(self) -> None:
         """OP-01's own line, and every neighbouring shape, one call at a time.
 
@@ -6745,6 +7049,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             [f"{report}#OP-01", f"{report}#OP-02", f"{report}#OP-03"],
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_abbreviation_with_nothing_to_repeat_stays_a_bare_id(self) -> None:
         """Zero antecedents resolves nothing, which is the load-bearing branch.
 
@@ -6766,6 +7071,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             GUARD._bare_ids("`#OP-03`, `docs/audits/a.md#OP-01`"), {"OP-03"}
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_unbackticked_ref_cannot_be_an_antecedent(self) -> None:
         """The safety argument is that backticks keep prose out; honour it.
 
@@ -6779,6 +7085,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         )
         self.assertEqual(GUARD._bare_ids("docs/audits/a.md#OP-01, `#OP-02`"), {"OP-02"})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_abbreviation_after_two_paths_is_refused_by_name(self) -> None:
         """Two antecedents is a refusal, never a guess at the nearer one.
 
@@ -6810,6 +7117,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_an_abbreviation_resolves_across_the_wrap_a_guide_already_uses(
         self,
     ) -> None:
@@ -6846,6 +7154,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         )
         self.assertEqual(GUARD._bare_ids(abbreviated), set())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_masking_one_abbreviation_leaves_the_same_token_bare_elsewhere(
         self,
     ) -> None:
@@ -6868,6 +7177,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         )
         self.assertEqual(GUARD._bare_ids(text), {"OP-02", "IMPL-1"})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_abbreviated_card_source_plans_every_finding_it_names(self) -> None:
         """OP-01 end to end: the guide the consuming repository could not repair.
 
@@ -6895,6 +7205,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cross_guide_downgrade_named_by_an_abbreviation_is_refused(self) -> None:
         """The abbreviation inherits the bare ID's refusal, never escapes it.
 
@@ -6938,6 +7249,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_outcome_row_naming_two_cards_records_neither(self) -> None:
         """The loss channel the fix itself would otherwise open.
 
@@ -6983,6 +7295,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     {**paired.results, **paired.verifications},
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_downgrade_named_only_outside_finding_rows(self) -> None:
         """Prose and malformed rows create no identity, so they carry nothing.
 
@@ -7013,6 +7326,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_accepts_a_new_verification_repairing_a_committed_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7022,6 +7336,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_stays_silent_when_both_verifications_are_uncommitted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7037,6 +7352,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
 
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_keeps_an_optimistic_union_closing_a_downgraded_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7049,6 +7365,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.open_findings(analysis), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reads_status_records_without_desynchronizing_on_a_rename(self) -> None:
         record = (
             "R  docs/audits/new.md\0docs/audits/old.md\0?? docs/audits/my review.md\0"
@@ -7059,6 +7376,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             {"docs/audits/new.md", "docs/audits/old.md", "docs/audits/my review.md"},
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_names_a_file_with_invalid_utf8_in_check_output(self) -> None:
         """A non-UTF-8 artifact must name the path and reason, not crash.
 
@@ -7078,6 +7396,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("docs/audits/invalid.md", result.stderr)
             self.assertIn("not valid UTF-8", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_names_a_file_with_invalid_utf8_in_open_output(self) -> None:
         """The `open` command also surfaces decode errors."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7092,6 +7411,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("docs/audits/invalid.md", result.stderr)
             self.assertIn("not valid UTF-8", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_reports_an_unreadable_file_error(self) -> None:
         """An OSError (e.g., permission denied) is caught and named."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7112,6 +7432,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 # Restore permissions for cleanup
                 os.chmod(str(path), 0o644)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_handles_git_subprocess_timeout(self) -> None:
         """A timed-out git subprocess is caught and reported through the error channel.
 
@@ -7140,6 +7461,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 any("git diff timed out" in error for error in errors), errors
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_with_an_explicit_base_fails_when_diff_times_out(self) -> None:
         """The same wedge, one level up: the exit code is part of the contract.
 
@@ -7160,6 +7482,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git diff timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_with_an_explicit_base_fails_when_status_times_out(self) -> None:
         """The sixth `_git` call site — `status` inside `_changed_paths` — wedged.
 
@@ -7182,6 +7505,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git status timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_when_git_is_not_found(self) -> None:
         """An unresolvable git binary is caught and reported through the error channel.
 
@@ -7206,6 +7530,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertNotIn("Traceback", stderr)
             self.assertNotIn("FileNotFoundError", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_check_fails_when_the_immutability_lookup_times_out(self) -> None:
         """A wedged `git show` must fail the run, not answer "not committed".
 
@@ -7236,6 +7561,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git show timed out (60s)", stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_active_at_ref_separates_an_absent_path_from_a_wedged_git(self) -> None:
         """The distinction the fix exists for, at the unit the CLI rests on.
 
@@ -7271,6 +7597,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertFalse(active)
             self.assertEqual(errors, ["git show timed out (60s)"])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_every_git_call_site_is_isinstance_checked(self) -> None:
         """Site six, and any site after it: derived from source, not a list.
 
@@ -7304,6 +7631,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
     def open_refs(self, analysis: object) -> list[str]:
         return [finding for _, finding, _ in GUARD.open_findings(analysis)]
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_confirmed_rejection_closes_exactly_one_finding(self) -> None:
         """Two rows drop the open count by two and touch nothing else.
 
@@ -7328,6 +7656,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("open findings: 1 / 3", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_confirmed_rejection_closes_one_unplanned_eff_but_not_a_live_one(
         self,
     ) -> None:
@@ -7397,6 +7726,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1)
             self.assertNotIn("open findings", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_bare_id_in_a_decision_row(self) -> None:
         """A bare ID names a row in every report that emitted one.
 
@@ -7424,6 +7754,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_reads_severity_from_each_tables_own_header(self) -> None:
         """A positional read returns a finding type as a severity.
 
@@ -7460,6 +7791,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     "medium",
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_reports_an_unreadable_severity_and_date_rather_than_inventing_one(
         self,
     ) -> None:
@@ -7481,6 +7813,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertEqual(GUARD.finding_dated("docs/audits/review.md#CR-01"), "—")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_open_dates_a_finding_from_its_own_reports_minute_stamp(self) -> None:
         """No clock, no mtime, no Git call — so the same tree prints the same table
         on any day, and a fresh checkout does not rewrite the column."""
@@ -7495,6 +7828,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             "2026-08-05",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_an_abbreviated_card_ref_in_an_outcome_row(self) -> None:
         """An abbreviated ref used to record no outcome and say nothing about it.
 
@@ -7544,6 +7878,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     analysis.errors,
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_bare_card_id_in_an_outcome_row_is_refused_too(self) -> None:
         """The bare form is the same defect without the path, and stays open."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7569,6 +7904,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-01", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_outcome_row_naming_no_card_id_still_creates_nothing(self) -> None:
         """The refusal must not fire on a header, a separator, or prose.
 
@@ -7591,6 +7927,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_decision_row_missing_an_attributed_field(self) -> None:
         """Confirmed by, reason, and revisit when are each mandatory."""
         cases = {
@@ -7622,6 +7959,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_decision_row_with_fewer_than_five_cells(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7641,6 +7979,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_rejection_is_only_valid_for_work_no_guide_plans(self) -> None:
         """Both halves of the planned/unplanned rule, in one tree.
 
@@ -7679,6 +8018,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 planned.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_decision_naming_a_finding_no_report_emits(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7696,6 +8036,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_duplicate_decision_rows_for_one_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7713,6 +8054,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_decision_word_outside_the_one_word_vocabulary(self) -> None:
         """`deferred` closes nothing; each new word needs its own measured failure."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7737,6 +8079,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_two_findings_sharing_one_decision_row(self) -> None:
         """A grouped ref would spread one reason and trigger over two findings."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7761,6 +8104,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
             self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_inline_hidden_decision_closes_nothing_but_a_visible_ref_beside_it_does(
         self,
     ) -> None:
@@ -7800,6 +8144,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
             self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_struck_decision_ref_closes_nothing_but_a_visible_ref_beside_it_does(
         self,
     ) -> None:
@@ -7839,6 +8184,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
             self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_decision_row_closes_nothing(self) -> None:
         """The fence rule holds for this section too: quoted rows create no state."""
         with tempfile.TemporaryDirectory() as directory:
@@ -7851,6 +8197,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.decided, set())
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_decision_section_under_docs_audits_closes_its_finding(self) -> None:
         """The accepted half of the location rule, on the fixture the refusal reuses.
 
@@ -7872,6 +8219,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             result = self.run_guard(root, "check")
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_decision_section_outside_docs_audits_is_refused_by_path(self) -> None:
         """The refusal half: the identical table one directory over is an error.
 
@@ -7904,6 +8252,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("docs/impl-guides/decisions.md", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_refused_decision_section_leaves_its_finding_open(self) -> None:
         """The half that proves the refusal is not a no-op that still closes.
 
@@ -7924,6 +8273,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.decided, set())
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_decision_section_outside_docs_audits_is_not_refused(self) -> None:
         """The location check reads the fence-stripped lines, like every other rule.
 
@@ -7942,6 +8292,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.decided, set())
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_new_decision_rows_without_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -7964,6 +8315,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_decision_report_scope_lists_every_decided_ref(self) -> None:
         """The named role is what Scope is compared against, not the empty set.
 
@@ -7991,6 +8343,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_scope_ref_mismatch_names_the_role_and_the_owning_card(self) -> None:
         """OP-02's own incident: the shorter list was the correctly-written one.
 
@@ -8015,6 +8368,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_scope_only_finding_marked_open_is_context_not_planned_work(self) -> None:
         """A guide may carry an explicitly open finding for its successor.
 
@@ -8040,6 +8394,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_zero_card_cycle_plan_may_scope_source_findings(self) -> None:
         """A cardless cycle plan's Scope is planning context, not closure."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8063,6 +8418,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_cardless_non_cycle_scope_still_reports_a_mismatch(self) -> None:
         """The cycle-plan relaxation must not make arbitrary Scope refs legal."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8096,6 +8452,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         )
         self.write(root, "docs/audits/decisions.md", ONE_DISCHARGE.format(row=row))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharged_row_closes_a_finding_whose_residue_cannot_converge(
         self,
     ) -> None:
@@ -8122,6 +8479,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("open findings: 2 / 3", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_without_the_cited_verified_outcome_is_refused(self) -> None:
         """Same row, same cards, no landed work — the evidence half is load-bearing.
 
@@ -8143,6 +8501,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_naming_no_card_that_could_still_converge_is_refused(
         self,
     ) -> None:
@@ -8160,6 +8519,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_rejection_of_planned_work_is_still_refused_on_the_same_tree(
         self,
     ) -> None:
@@ -8206,6 +8566,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn("open findings", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharged_row_without_its_sixth_cell_is_refused(self) -> None:
         """The evidence cell is mandatory for the word that claims it."""
         cases = {
@@ -8230,6 +8591,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_naming_one_card_is_refused(self) -> None:
         """One ref cannot name both roles, and three leave the roles ambiguous."""
         cases = {
@@ -8259,6 +8621,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_of_work_no_guide_plans_is_refused(self) -> None:
         """The plain rejection path already closes an unplanned finding.
 
@@ -8289,6 +8652,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_leaving_a_convergent_card_unresolved_is_refused(self) -> None:
         """A card that could still converge is ordinary open work, not a deadlock.
 
@@ -8331,6 +8695,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_citing_a_card_the_graph_does_not_carry_is_refused(
         self,
     ) -> None:
@@ -8380,6 +8745,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         self.git(root, "commit", "-qm", "seed")
         return self.git(root, "rev-parse", "--short=8", "HEAD").stdout.strip()
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_closes_a_finding_no_card_ever_planned(self) -> None:
         """The measured gap: work fixed by a direct commit had no legal closure.
 
@@ -8403,6 +8769,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_naming_a_commit_shaped_non_commit_closes_nothing(
         self,
     ) -> None:
@@ -8431,6 +8798,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_missing_a_tail_cell_closes_nothing(self) -> None:
         """Each of the three tail cells is separately mandatory, and empty counts."""
         commit_cell = "`{commit}` | `grep -c conflated a.py` | 0, exit 1 (was 1) |"
@@ -8461,6 +8829,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     "docs/audits/review.md#CR-02", self.open_refs(analysis), name
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_landed_row_cannot_close_work_an_active_guide_plans(self) -> None:
         """The anti-backdoor case: `landed` inherits the planned-work refusal.
 
@@ -8488,6 +8857,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_contract_states_the_landed_closure_and_its_reading(self) -> None:
         """The rule half. Deleting any of it leaves the parser green and the
         contract silent, which is CLAUDE.md's sixth vacuous-guard shape."""
@@ -8513,6 +8883,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             with self.subTest(required=required):
                 self.assertIn(required, lifecycle)
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_confirmed_by_states_its_own_carve_out(self) -> None:
         """The contract must say `Confirmed by`'s content is unenforced.
 
@@ -8534,6 +8905,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             lifecycle,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_contract_states_the_naming_cell_rule(self) -> None:
         """The contract half of the narrowed downgrade rule, pinned.
 
@@ -8555,6 +8927,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             lifecycle,
         )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_contract_decides_what_a_naming_cell_may_hold(self) -> None:
         """The `holistic / IMPL-4` decision, pinned in the contract text.
 
@@ -8585,6 +8958,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
         artifact = GUARD.parse_artifact(root, root / relative)
         return artifact.effects
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_expected_effect_id_is_a_finding_identity(self) -> None:
         """`EFF-nn` is an emitted finding, so an outcome delta is addressable.
 
@@ -8603,6 +8977,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.open_refs(analysis), ["docs/audits/outcome.md#EFF-01"]
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_report_pairing_every_finding_with_an_effect_row_passes(self) -> None:
         """The clean shape, and the proof the fixture's rows reach the parser."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8621,6 +8996,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("2 findings", result.stdout)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_report_with_findings_and_no_effects_section_passes(self) -> None:
         """The gate is opt-in, which is what keeps the committed corpus legal.
 
@@ -8638,6 +9014,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(self.effects(root, "docs/audits/review.md"), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_guide_carrying_cards_and_no_findings_is_unaffected(self) -> None:
         """Cards are not findings, so a guide owes no expected effect."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8649,6 +9026,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(analysis.errors, [])
             self.assertEqual(self.effects(root, "docs/impl-guides/guide.md"), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_finding_with_no_expected_effect_row(self) -> None:
         """A half-filled table is the failure this check exists for."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8670,6 +9048,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-01"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_bare_id_in_an_expected_effect_row(self) -> None:
         """A bare ID names a row in every report that ever emitted one.
 
@@ -8705,6 +9084,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_an_expected_effect_for_another_reports_finding(self) -> None:
         """An effect for a finding this report does not emit is a dangling claim.
 
@@ -8734,6 +9114,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_an_expected_effect_row_missing_a_field(self) -> None:
         """Observable, read how, and value at emission are each mandatory.
 
@@ -8768,6 +9149,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                     ["docs/audits/review.md#CR-02"],
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_an_expected_effect_row_with_fewer_than_four_cells(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -8791,6 +9173,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_duplicate_expected_effect_rows_for_one_finding(self) -> None:
         """Exactly one row per finding: two observables for one finding pick none."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8808,6 +9191,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 analysis.errors,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_a_grouped_ref_in_an_expected_effect_row(self) -> None:
         """One subject per row, or the completeness count lies.
 
@@ -8839,6 +9223,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertEqual(self.effects(root, "docs/audits/review.md"), [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_quoted_expected_effects_table_registers_nothing(self) -> None:
         """The fence rule holds here too, and the control proves the rows could.
 
@@ -8864,6 +9249,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rejects_new_expected_effect_rows_without_handoff(self) -> None:
         """An expected-effect table is a lifecycle row like any other."""
         with tempfile.TemporaryDirectory() as directory:
@@ -8897,6 +9283,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
     # both listings now read one `card_evidence` build and a change to how an outcome
     # is read cannot move one of them without the other.
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_states_carry_the_optimistic_union_and_its_raw_readings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -8921,6 +9308,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 rows["docs/impl-guides/guide.md#IMPL-01"][2], "implemented"
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_states_separate_unattempted_from_unverified(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -8953,6 +9341,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             )
             self.assertEqual(rows["docs/impl-guides/guide.md#IMPL-02"][3], "partial")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_card_states_report_a_planned_but_untouched_card(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -8980,6 +9369,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cards_command_prints_one_row_per_card(self) -> None:
         """In-process, so what the entry point RETURNS and PRINTS is measured.
 
@@ -9017,6 +9407,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 printed,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cards_command_needs_no_base_and_ships_as_an_entry_point(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9029,6 +9420,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertIn("cards: 2 / 0 verified", result.stdout)
             self.assertNotIn("no Git HEAD to compare with", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_cards_command_fails_closed_on_an_analysis_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9041,6 +9433,7 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("not valid UTF-8", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_listings_read_one_card_evidence_derivation(self) -> None:
         """Non-vacuity for the shared derivation: break `card_evidence` and BOTH
         listings must change. If `open_findings` kept a private copy, only `cards`
@@ -9079,6 +9472,7 @@ class OptimizationObserverTests(unittest.TestCase):
     gone and the observer is not, so they move here rather than out.
     """
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_observer_counts_only_canonical_reads_and_retains_nothing(
         self,
     ) -> None:
@@ -9104,6 +9498,7 @@ class OptimizationObserverTests(unittest.TestCase):
         self.assertEqual(differential, first)
         self.assertEqual(observer.canonical_parser_calls, 2)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_observer_normalization_removes_only_its_exact_line(self) -> None:
         exact = GUARD._optimization_observer_line(
             GUARD._MarkdownReadObserver(canonical_parser_calls=3)
@@ -9142,6 +9537,7 @@ class OptimizationObserverTests(unittest.TestCase):
                 f"{exact}\n{exact.replace('}', ',"extra":true}')}\n"
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_check_process_emits_exactly_one_observer_line(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9176,6 +9572,7 @@ class OptimizationObserverTests(unittest.TestCase):
         self.assertGreater(parser_calls, 0)
         self.assertIn("finding guard:", ordinary)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_observer_json_is_accepted_only_by_check(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             completed = subprocess.run(
@@ -9243,6 +9640,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.git(root, "add", "--", *files)
         return GUARD.derive_staged_gate_plan(root, requested)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_staged_blob_parser_admits_every_verification_outcome_word(
         self,
     ) -> None:
@@ -9310,6 +9708,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             GUARD.StagedRole.VERIFICATION,
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_gate_plan_main_prints_the_plan_in_process_and_returns_its_status(
         self,
     ) -> None:
@@ -9359,6 +9758,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertEqual(GUARD.main(), 1)
             self.assertIn("gate-plan reads the index", stderr.getvalue())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_gate_plan_main_returns_one_for_a_refused_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9376,6 +9776,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
             self.assertEqual(payload["disposition"], "refused")
             self.assertTrue(payload["reasons"])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_path_is_accepted_only_by_gate_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             stderr = io.StringIO()
@@ -9398,6 +9799,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertEqual(GUARD.main(), 1)
             self.assertIn("--path is accepted only by gate-plan", stderr.getvalue())
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_role_plan_is_the_only_plan_and_carries_no_route(self) -> None:
         plan = self.staged_plan({"docs/audits/review.md": SOURCE})
 
@@ -9428,6 +9830,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         )
         self.assertLess(len(plan.gates), len(superset))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_retired_gate_route_flag_is_rejected_by_name_not_aliased(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
@@ -9449,6 +9852,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertIn("--gate-route", result.stderr)
         self.assertIn("candidate-role-aware-v3", result.stderr)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_retired_reader_route_value_is_rejected_by_name_not_aliased(
         self,
     ) -> None:
@@ -9480,6 +9884,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(GUARD, "_MARKDOWN_CONTENT_CACHE"))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_exact_roles_select_closed_reader_sets(self) -> None:
         cases = (
             (
@@ -9587,6 +9992,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                 self.assertEqual(plan.gates, gates)
                 self.assertEqual(plan.gates.count(GUARD.GateId.LOSSLESS), 1)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_mixed_roles_take_the_deduplicated_union(self) -> None:
         plan = self.staged_plan(
             {
@@ -9609,6 +10015,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         )
         self.assertEqual(len(plan.gates), len(set(plan.gates)))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unknown_lifecycle_shape_uses_the_full_markdown_superset(self) -> None:
         plan = self.staged_plan({"docs/impl-guides/unsupported.md": "# Notes only\n"})
 
@@ -9616,6 +10023,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(plan.evidence[0].role, GUARD.StagedRole.UNKNOWN)
         self.assertEqual(plan.gates, GUARD._MARKDOWN_FULL)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documentation_paths_use_the_markdown_superset_without_integration(
         self,
     ) -> None:
@@ -9636,6 +10044,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
                     any(gate.value.endswith("-integration") for gate in plan.gates)
                 )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_documentation_plus_executable_uses_the_integration_block(self) -> None:
         plan = self.staged_plan(
             {"README.md": "documentation\n", "tools/new_gate.py": "VALUE = 1\n"}
@@ -9653,6 +10062,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         )
         self.assertEqual(len(plan.gates), len(set(plan.gates)))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_nul_safe_status_preserves_space_and_unicode_paths(self) -> None:
         path = "docs/audits/raport żółty.md"
         plan = self.staged_plan({path: SOURCE})
@@ -9660,6 +10070,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertTrue(plan.executable, plan.reasons)
         self.assertEqual([item.path for item in plan.evidence], [path])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_unstaged_untracked_foreign_and_omitted_inputs_refuse(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9691,6 +10102,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         )
         self.assertIn("foreign/unsafe requested path", " ".join(foreign.reasons))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_parser_failure_refuses_before_any_gate_is_returned(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9708,6 +10120,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertEqual(plan.gates, ())
         self.assertIn("parser-failed", " ".join(plan.reasons))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_semantic_parse_errors_refuse_before_any_gate_is_returned(self) -> None:
         incomplete = SOURCE.replace("- Next: `/impl-guide docs/audits/review.md`\n", "")
 
@@ -9718,6 +10131,7 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         self.assertIn("parser-failed docs/audits/review.md", " ".join(plan.reasons))
         self.assertIn("incomplete Handoff", " ".join(plan.reasons))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_rename_delete_and_typechange_are_explicit_and_safe(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9825,6 +10239,7 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_equal_attempted_results_and_scope_sets_pass(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9839,6 +10254,7 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
             )
             self.assertEqual(GUARD.analyze(root).errors, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_set_mismatch_is_named_without_silently_repairing_the_others(
         self,
     ) -> None:
@@ -9871,6 +10287,7 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
                 self.assertIn("Card results", joined)
                 self.assertIn("Handoff Scope", joined)
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_an_empty_card_results_set_is_still_checked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -9895,6 +10312,7 @@ class AttemptedCardSubsetContractTests(unittest.TestCase):
                 )
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_review_summary_without_card_results_is_not_an_implementation_report(
         self,
     ) -> None:
@@ -10056,6 +10474,7 @@ class ClosedSideListingTests(unittest.TestCase):
         self.write(root, decision, CLOSED_DECISION.format(source=source))
         return decision, verify
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_closing_artifact_dates_its_own_finding(self) -> None:
         """One decided finding and one verified finding, each carrying its stamp.
 
@@ -10090,6 +10509,7 @@ class ClosedSideListingTests(unittest.TestCase):
                 result.stdout,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_restamping_the_deciding_report_moves_only_its_own_row(self) -> None:
         """The date comes from the closing artifact, not from anything shared."""
         with tempfile.TemporaryDirectory() as directory:
@@ -10109,6 +10529,7 @@ class ClosedSideListingTests(unittest.TestCase):
                 ],
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_card_repaired_by_a_later_report_is_dated_from_that_report(self) -> None:
         """The optimistic union closes it; the earliest `verified` report dates it.
 
@@ -10127,6 +10548,7 @@ class ClosedSideListingTests(unittest.TestCase):
             )
             self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_two_listings_partition_the_tracked_findings(self) -> None:
         """Neither open nor closed cannot exist, and neither can both."""
         with tempfile.TemporaryDirectory() as directory:
@@ -10141,6 +10563,7 @@ class ClosedSideListingTests(unittest.TestCase):
             self.assertEqual(closed | still_open, set(analysis.findings))
             self.assertEqual(still_open, {"docs/audits/review.md#CR-03"})
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_both_listings_print_the_emitted_and_closed_pair(self) -> None:
         """One invocation shows both halves; neither listing changes the other."""
         with tempfile.TemporaryDirectory() as directory:
@@ -10197,6 +10620,7 @@ class ClosedSideListingTests(unittest.TestCase):
             CLOSED_DECISION.format(source=STAMPED_SOURCE),
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_two_closures_on_one_day_count_one_day_and_two_rows(self) -> None:
         """`IV-27`: the distinct-day count stops agreeing with the row count.
 
@@ -10244,6 +10668,7 @@ class ClosedSideListingTests(unittest.TestCase):
                 open_out,
             )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_listing_is_byte_identical_on_an_unchanged_tree(self) -> None:
         """No clock, no `mtime`, no Git call: two runs cannot differ."""
         with tempfile.TemporaryDirectory() as directory:
@@ -10255,6 +10680,207 @@ class ClosedSideListingTests(unittest.TestCase):
 
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual(first.stdout, second.stdout)
+
+
+class GateScopeDeclarationTests(unittest.TestCase):
+    """Every test in this module says, on itself, which gate runs it.
+
+    Declaration is per method rather than per class here on purpose. `IMPL-2` of
+    `…-0800-gate-readers-run-whole-impl-guide-20260904-0820.md`: a class-level
+    default on `FindingGuardTests` would make a test added tomorrow silently
+    `whole-tree` — the one direction that removes a per-artifact check from the
+    staged gate without anything going red. Undeclared runs in **both** gates, so a
+    method that declares nothing costs signal nowhere and the census below is what
+    names it.
+    """
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_no_live_subject_reader_here_is_declared_whole_tree(self) -> None:
+        """The dangerous direction, closed by derivation rather than by a list.
+
+        Measured while writing `IMPL-2`: moving
+        `test_no_tracked_lifecycle_artifact_in_this_repository_is_refused` from
+        `corpus-sweep` to `whole-tree` left the census and the selection assertions
+        **green** while silently removing the module's only per-report defect check
+        from the staged gate. That is exactly the failure this guide exists to end,
+        so it is now a red test.
+
+        The subject is derived from this module's own AST — every test whose body
+        reaches a helper that reads live repository state — so a sweep written
+        tomorrow is swept in without anyone adding its name here, and a rename of a
+        helper reddens the floor instead of emptying the rule in silence.
+        """
+        readers = {
+            "corpus_subject_paths",
+            "staged_subject_paths",
+            "tracked_markdown_paths",
+            "tracked_markdown_reads",
+            "tracked_markdown_texts",
+        }
+        module = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        live: dict[str, set[str]] = {}
+        for klass in module.body:
+            if not isinstance(klass, ast.ClassDef):
+                continue
+            for method in klass.body:
+                if not isinstance(
+                    method, ast.FunctionDef | ast.AsyncFunctionDef
+                ) or not method.name.startswith("test_"):
+                    continue
+                called = {
+                    node.func.id
+                    for node in ast.walk(method)
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in readers
+                }
+                if called:
+                    live[f"{klass.name}.{method.name}"] = called
+
+        self.assertGreaterEqual(
+            len(live),
+            6,
+            "the AST walk found almost no live-subject reader, so this rule is "
+            f"about to pass over nothing; it looks for calls to {sorted(readers)}",
+        )
+        by_name = {
+            f"{type(case).__name__}.{case._testMethodName}": case
+            for case in module_test_cases(__name__)
+        }
+        misdeclared = sorted(
+            name
+            for name in live
+            if name in by_name
+            and STAGED_ARTIFACT_SCOPE not in gate_scopes_running(by_name[name])
+        )
+        self.assertEqual(
+            misdeclared,
+            [],
+            f"these tests read live repository state through {sorted(readers)} but "
+            f"declare {WHOLE_TREE_SCOPE!r}, which removes them from the staged gate "
+            f"in silence; a live-subject reader is {STAGED_ARTIFACT_SCOPE!r} or "
+            f"{CORPUS_SWEEP_SCOPE!r}",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_every_test_declares_exactly_one_gate_class(self) -> None:
+        cases = module_test_cases(__name__)
+        self.assertEqual(
+            len(cases),
+            len({case.id() for case in cases}),
+            "two tests share an id, so this census counts one of them twice",
+        )
+        undeclared = sorted(
+            case.id() for case in cases if not declared_gate_scopes(case)
+        )
+        self.assertEqual(
+            undeclared,
+            [],
+            "these tests declare no gate class; decorate each with "
+            f"@gate_scope({STAGED_ARTIFACT_SCOPE!r}), "
+            f"@gate_scope({WHOLE_TREE_SCOPE!r}) or "
+            f"@gate_scope({CORPUS_SWEEP_SCOPE!r})",
+        )
+        doubled = {
+            case.id(): sorted(declared_gate_scopes(case))
+            for case in cases
+            if len(set(declared_gate_scopes(case))) > 1
+        }
+        self.assertEqual(
+            doubled,
+            {},
+            "a test declared in both classes is a defect, not a licence to run twice",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_each_selection_is_its_declared_class_and_no_selection_is_everything(
+        self,
+    ) -> None:
+        loader = unittest.TestLoader()
+        module = sys.modules[__name__]
+        everything = {case.id() for case in module_test_cases(__name__)}
+        selections: dict[str, set[str]] = {}
+        for scope in sorted(GATE_SELECTORS):
+            with patch.dict(os.environ, {GATE_SCOPE_ENVIRONMENT: scope}):
+                selections[scope] = {
+                    case.id()
+                    for case in flatten_suite(loader.loadTestsFromModule(module))
+                }
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(GATE_SCOPE_ENVIRONMENT, None)
+            unselected = {
+                case.id() for case in flatten_suite(loader.loadTestsFromModule(module))
+            }
+
+        self.assertEqual(
+            unselected, everything, "an unset selector must run everything"
+        )
+        self.assertEqual(
+            selections[STAGED_ARTIFACT_SCOPE] | selections[WHOLE_TREE_SCOPE],
+            everything,
+            "every test lands in at least one gate",
+        )
+        self.assertLess(
+            len(selections[STAGED_ARTIFACT_SCOPE]),
+            len(everything),
+            "the staged gate still runs this whole module",
+        )
+        sweeps = {
+            case.id()
+            for case in module_test_cases(__name__)
+            if declared_gate_scopes(case) == (CORPUS_SWEEP_SCOPE,)
+        }
+        self.assertTrue(sweeps, "the corpus-sweep class is empty")
+        self.assertEqual(
+            selections[STAGED_ARTIFACT_SCOPE] & selections[WHOLE_TREE_SCOPE],
+            sweeps,
+            "the only tests both gates run are the declared corpus sweeps, which "
+            "read the whole corpus in one gate and the staged subject in the other",
+        )
+        for scope, selected in selections.items():
+            with self.subTest(scope=scope):
+                self.assertTrue(selected, f"the {scope} selection is empty")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_bound_subject_narrows_the_corpus_before_a_single_document_is_parsed(
+        self,
+    ) -> None:
+        """The narrowing is at the path list, which is what keeps the cost bounded.
+
+        `OP-02` measured the redundancy as the parse rather than the read, so a
+        sweep narrowed only at its own loop would still pay for the whole corpus.
+        This asserts the subject the cached stages are keyed on, not a sweep's
+        verdict — the verdicts are asserted by the sweeps themselves.
+        """
+        tracked = tracked_markdown_paths()
+        self.assertIn("CLAUDE.md", tracked)
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(GATE_SCOPE_ENVIRONMENT, None)
+            os.environ.pop(STAGED_SUBJECT_ENVIRONMENT, None)
+            self.assertEqual(corpus_subject_paths(), tracked)
+            self.assertTrue(sweeping_the_whole_corpus())
+
+        with patch.dict(
+            os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps(["CLAUDE.md"])}
+        ):
+            self.assertEqual(corpus_subject_paths(), ("CLAUDE.md",))
+            self.assertFalse(sweeping_the_whole_corpus())
+            self.assertEqual(
+                [relative for relative, *_ in tracked_markdown_reads()], ["CLAUDE.md"]
+            )
+
+        # Membership is by exact record, never by prefix, and a subject this module
+        # cannot speak about is a worded skip rather than an empty green sweep.
+        with (
+            patch.dict(
+                os.environ, {STAGED_SUBJECT_ENVIRONMENT: json.dumps(["CLAUDE.md.bak"])}
+            ),
+            self.assertRaises(unittest.SkipTest) as refusal,
+        ):
+            corpus_subject_paths()
+        self.assertIn("CLAUDE.md.bak", str(refusal.exception))
+        self.assertIn(CORPUS_SWEEP_SCOPE, str(refusal.exception))
 
 
 if __name__ == "__main__":
