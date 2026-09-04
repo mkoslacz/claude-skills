@@ -1,4 +1,4 @@
-# Tests Review — the five subjects a suite is measured on
+# Tests Review — the six subjects a suite is measured on
 
 Shared reference for `tests-review`. One file, not a numbered family: this skill states no
 frontmatter area count, so its checklist has no split-file obligation and no tiling rule. Do not
@@ -188,3 +188,45 @@ the next person as a broken change rather than as a broken configuration. This s
 - **Boundary.** This subject is a **review** of a target repository's declared lanes. It does not
   implement this toolkit's own gate depths and it does not add plan-time lane discovery to
   `impl-guide`; those are separate work, and a `CR-nn` row here never claims them.
+
+### 6. Gate scope — can a gate that certifies one artifact narrow to it
+
+A **gate** is any check the target repository declares as a precondition of accepting a change: a
+hook, a CI step, a dispatcher entry, a documented command block. Some gates are about **one
+artifact** — the file a change adds or edits — and launch a whole test module to certify it. This
+subject asks, per such gate, whether the module it launches can restrict itself to that artifact or
+runs whole every time. It is not subject 5 restated: that one reads *which lane* a test runs in,
+this one reads *how much* a gate runs to answer a question about one file.
+
+- **Derive the gate set from the target repository's own declaration.** Read what the target
+  declares each gate runs — its dispatcher table, its workflow steps, its hook scripts, its
+  documented gate block — and derive the set from that declaration, in the repository's own names.
+  **A hand-written list of module names is the answer this subject exists to refuse.** A list is
+  correct only for the gates that existed when someone typed it, so a gate added later is reported
+  by a derived reading and is invisible to a listed one — and one gate repaired by hand then reads
+  as the subject closing while its siblings still run whole. Record the command that produced the
+  set; where no declaration can be derived, that inability is the reading and the missing
+  declaration is the repair.
+- **Report the two readings separately, never collapsed.** (1) The **unnarrowed set**: every
+  declared gate whose module runs whole, with the number of tests each of those modules runs. (2)
+  The **narrowing mechanism**, wherever one exists: whether a test's membership is **declared on the
+  test itself** or **inferred** from something outside it — a name pattern, a directory, a heuristic
+  over the source. An inferred membership silently reclassifies a test that is renamed or moved, so
+  the two readings answer different questions and one collapsed verdict answers neither.
+- **Give the count, not an impression.** What an unnarrowed gate runs is a number per gate; "it runs
+  too much" is not a reading. Where the runner cannot report a module's test count without executing
+  it, say so by name and read the declaration instead.
+- **The refusal.** This lens ships **no narrowing mechanism, no scope vocabulary and no threshold of
+  its own**. It never tells a repository what its selector, marker or class should be called, and it
+  names no figure above which a gate is too wide. It **never proposes deleting a test to make a gate
+  cheaper** either — that remedy belongs to `/pragmatic-review` under this file's second refusal.
+  Here a wide gate is narrowed, and the suite asserts afterwards everything it asserted before.
+- **No declared gates.** A target repository that declares none yields `N/A` with the command that
+  found none — a declared non-measurement in the shape the third refusal requires, never an assumed
+  absence.
+- **Gates that run a whole suite by design.** Where no declared gate is about a single artifact, the
+  unnarrowed set is empty and the reason is stated. That is a result, not a finding: a repository
+  whose every gate certifies the whole tree has nothing to narrow to.
+- **Boundary.** This subject is a **review** of a target repository's declared gates. It does not
+  implement a narrowing mechanism for that repository, does not carry this toolkit's own gate scope
+  into it, and a `CR-nn` row here never claims either.

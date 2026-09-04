@@ -55,7 +55,7 @@ did not write, so never resolve a path against the toolkit's own checkout; the o
 the toolkit is `version.txt`, through the version-display rule cited above, and the skill's own
 references.
 
-Read `references/tests-review-areas.md` (relative to this skill) — the five subjects and the
+Read `references/tests-review-areas.md` (relative to this skill) — the six subjects and the
 admission gate live there and are the canonical source of what to look at.
 
 ## Procedure
@@ -168,6 +168,7 @@ worth, and what it costs to obtain one.
 | 3 | Per-test economics | NOT MEASURED | suite not executed this run | none |
 | 4 | Host reproducibility | broken | no pinned timezone; 3 test files read the system clock | `grep -rln "now()" tests/` |
 | 5 | Lane assignment | holds | 3 declared lanes, each separately runnable | `cat noxfile.py` |
+| 6 | Gate scope | weak | 2 of 4 artifact gates run their whole module (312 tests) | `cat .githooks/pre-commit` |
 
 ## Findings
 

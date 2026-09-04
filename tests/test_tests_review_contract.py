@@ -273,6 +273,27 @@ REPRODUCIBILITY_READER = re.compile(
 FLAKE_READER = re.compile(r"\bflak(?:y|iness|e)\b", re.I)
 LANE_READER = re.compile(r"\blane\b", re.I)
 
+# `#OP-02`'s own `Read how`, split into its two halves so the assertion runs the
+# reader the finding is closed against rather than a paraphrase of it. The
+# subject-heading count is the same `^### \d+\.` the finding counted at `5`.
+SUBJECT_HEADING = re.compile(r"(?m)^### \d+\.")
+GATE_SCOPE_READER = re.compile(r"gate[- ]scope", re.I)
+NARROW_TO_STAGED_READER = re.compile(r"narrow[^.]{0,40}staged", re.I)
+
+# The identifiers this subject may not impose on a repository the toolkit did not
+# write. `#OP-02` asks for a reading derived from the target's own declaration; a
+# subject naming this repository's own table, environment variables or modules
+# would be that derivation replaced by an import.
+TOOLKIT_ONLY_IDENTIFIERS = (
+    "GATE_COMMANDS",
+    "LIFECYCLE_GATE_",
+    "GATE_SCOPE",
+    "tests.test_",
+    "tests/test_",
+    "lifecycle_gate_dispatch",
+    "gate_scope",
+)
+
 
 def surface_files() -> list[str]:
     """The reference and skill surface both `#OP-08` and `#OP-11` read."""
@@ -489,6 +510,133 @@ def lane_vocabulary_defects(areas_text: str) -> list[str]:
         defects.append(
             f"references/tests-review-areas.md:{number} uses 'tier' outside the "
             f"sentence reserving its two existing meanings: {line.strip()!r}"
+        )
+    return defects
+
+
+def gate_scope_lens_defects(areas_text: str) -> list[str]:
+    """`#OP-02`: a derived gate set, two readings apart, and the refusal.
+
+    Every check below is a property of the *subject*, never of this repository's
+    current gate table: the six sibling cards of this card's own guide move that
+    table, and an assertion that counted today's unnarrowed gates would go
+    vacuous the moment they landed while still reading green.
+    """
+    section = subject(areas_text, "6. Gate scope")
+    if not section:
+        return ["references/tests-review-areas.md has no `### 6. Gate scope` subject"]
+
+    defects: list[str] = []
+    if (
+        re.search(
+            r"Derive the gate set from the target repository's own declaration",
+            section,
+        )
+        is None
+    ):
+        defects.append(
+            "the gate-scope subject no longer states the derivation: the gate set "
+            "must come from the target repository's own declaration of what each "
+            "gate runs, in that repository's own names"
+        )
+    if (
+        re.search(
+            r"hand-written list of module names is the answer this subject "
+            r"exists to refuse",
+            section,
+            re.I,
+        )
+        is None
+    ):
+        defects.append(
+            "the refusal of a listed reading is gone, so a hand-written list of "
+            "module names would pass as the reading — and a listed set is correct "
+            "only for the gates that existed when someone typed it"
+        )
+    if (
+        re.search(
+            r"unnarrowed set: every declared gate whose module runs whole",
+            section,
+            re.I,
+        )
+        is None
+        or re.search(
+            r"with the number of tests each of those modules runs", section, re.I
+        )
+        is None
+    ):
+        defects.append(
+            "the unnarrowed set is no longer an output, or no longer carries the "
+            "number of tests each of those modules runs"
+        )
+    if (
+        re.search(r"declared on the test itself", section) is None
+        or re.search(r"\binferred\b", section, re.I) is None
+    ):
+        defects.append(
+            "the narrowing mechanism is no longer read as declared-per-test "
+            "versus inferred, so a membership that silently reclassifies on a "
+            "rename would be reported as a mechanism that holds"
+        )
+    if (
+        re.search(r"never collapsed", section, re.I) is None
+        or re.search(r"one collapsed verdict answers neither", section, re.I) is None
+    ):
+        defects.append(
+            "the two readings have been collapsed into one verdict; they answer "
+            "different questions and are reported separately"
+        )
+    if (
+        re.search(
+            r"no narrowing mechanism, no scope vocabulary and no threshold of its own",
+            section,
+        )
+        is None
+    ):
+        defects.append(
+            "the refusal is gone: this lens ships no narrowing mechanism, no "
+            "scope vocabulary and no threshold into a repository the toolkit did "
+            "not write"
+        )
+    if (
+        re.search(
+            r"never proposes deleting a test to make a gate cheaper", section, re.I
+        )
+        is None
+    ):
+        defects.append(
+            "deleting a test to make a gate cheaper is no longer refused by name, "
+            "so this subject could emit /pragmatic-review's remedy as its own"
+        )
+    if (
+        re.search(
+            r"declares none yields N/A with the command that found none",
+            section,
+            re.I,
+        )
+        is None
+    ):
+        defects.append(
+            "a target repository declaring no gates has no named non-measurement "
+            "branch, so an absent declaration would read as an absent defect"
+        )
+    if (
+        re.search(r"unnarrowed set is empty and the reason is stated", section, re.I)
+        is None
+    ):
+        defects.append(
+            "a repository whose gates certify the whole tree by design has no "
+            "stated empty-set result, so a legitimate shape would read as a finding"
+        )
+    if (
+        re.search(
+            r"does not implement a narrowing mechanism for that repository", section
+        )
+        is None
+    ):
+        defects.append(
+            "the boundary is gone: this subject reviews a target repository's "
+            "declared gates and implements nothing for it"
         )
     return defects
 
@@ -754,6 +902,158 @@ class TestsReviewLaneLensTests(unittest.TestCase):
             with self.subTest(skill=skill):
                 text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
                 self.assertNotIn("tests-review-areas.md", text)
+
+
+class TestsReviewGateScopeLensTests(unittest.TestCase):
+    """`IMPL-9` / `#OP-02`: a gate subject whose reading is derived, not listed."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas = AREAS_PATH.read_text(encoding="utf-8")
+
+    def test_the_gate_scope_subject_is_complete(self) -> None:
+        self.assertEqual([], gate_scope_lens_defects(self.areas))
+
+    def test_removing_the_derivation_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "**Derive the gate set from the target repository's own declaration.**",
+            "**Read the gates.**",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(any("derivation" in defect for defect in defects), defects)
+
+    def test_a_hand_written_module_list_as_the_reading_is_caught(self) -> None:
+        """The one answer this subject exists to refuse must stay refused."""
+        mutated = self.areas.replace(
+            "**A hand-written list of module names is the answer this subject "
+            "exists to refuse.**",
+            "**Write the module each gate runs into a list here.**",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(any("listed" in defect for defect in defects), defects)
+
+    def test_removing_the_unnarrowed_set_output_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "**unnarrowed set**: every", "**gate set**: every", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(any("unnarrowed set" in defect for defect in defects), defects)
+
+    def test_dropping_the_declared_versus_inferred_reading_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "**declared on the\n  test itself**", "**present**", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("declared-per-test" in defect for defect in defects), defects
+        )
+
+    def test_collapsing_the_two_readings_into_one_verdict_is_caught(self) -> None:
+        mutated = self.areas.replace("separately, never collapsed", "as one verdict", 1)
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("collapsed into one verdict" in defect for defect in defects), defects
+        )
+
+    def test_removing_the_no_mechanism_refusal_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "**no narrowing mechanism, no scope vocabulary and no threshold of\n  its own**",
+            "**a recommended narrowing mechanism**",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("scope vocabulary" in defect for defect in defects), defects
+        )
+
+    def test_allowing_a_deletion_remedy_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "**never proposes deleting a test to make a gate\n  cheaper**",
+            "**may propose deleting a test**",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("/pragmatic-review" in defect for defect in defects), defects
+        )
+
+    def test_dropping_the_no_declared_gates_branch_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "declares none yields `N/A` with the command that", "declares none has", 1
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("non-measurement branch" in defect for defect in defects), defects
+        )
+
+    def test_dropping_the_whole_suite_by_design_branch_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "unnarrowed set is empty and the reason is stated",
+            "every such gate is a finding",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("empty-set result" in defect for defect in defects), defects
+        )
+
+    def test_removing_the_boundary_is_caught(self) -> None:
+        mutated = self.areas.replace(
+            "It does not\n  implement a narrowing mechanism for that repository",
+            "It implements one",
+            1,
+        )
+        self.assertNotEqual(mutated, self.areas, "the mutation did not apply")
+        defects = gate_scope_lens_defects(mutated)
+        self.assertTrue(
+            any("boundary is gone" in defect for defect in defects), defects
+        )
+
+    def test_the_subject_imports_no_identifier_of_this_repository(self) -> None:
+        """The lens reviews foreign repositories, so it ships none of our names.
+
+        This is the assertion that stays true whatever `#OP-01`'s six modules do:
+        it is about what the subject may require of a target, not about how many
+        gates this repository currently runs whole.
+        """
+        section = subject(self.areas, "6. Gate scope")
+        self.assertNotEqual("", section)
+        for identifier in TOOLKIT_ONLY_IDENTIFIERS:
+            with self.subTest(identifier=identifier):
+                self.assertNotIn(identifier, section)
+
+    def test_the_reader_this_finding_closes_against_is_above_its_emission(
+        self,
+    ) -> None:
+        """`#OP-02`'s own `Read how`, emitted at 5 subjects and 0 scope hits."""
+        self.assertEqual(6, len(SUBJECT_HEADING.findall(self.areas)))
+        hits = len(GATE_SCOPE_READER.findall(self.areas)) + len(
+            NARROW_TO_STAGED_READER.findall(self.areas)
+        )
+        self.assertGreater(hits, 0)
+
+    def test_the_skill_counts_six_subjects_and_gives_the_new_one_a_verdict(
+        self,
+    ) -> None:
+        skill = SKILL_PATH.read_text(encoding="utf-8")
+        self.assertIn("the six subjects and the", collapse(skill))
+        self.assertRegex(skill, r"(?m)^\| 6 \| Gate scope \|")
+        self.assertEqual([], area_count_defects(skill))
+
+    def test_the_new_subject_mints_no_third_meaning_for_tier(self) -> None:
+        """Subject 5's live vocabulary rule reaches subject 6 as well."""
+        self.assertEqual([], lane_vocabulary_defects(self.areas))
 
 
 CONTAINING_SKILLS = ("extended-code-review", "latest-changes-review")
