@@ -1,0 +1,735 @@
+"""Contract for continuous mode — `references/continuous-mode.md` and its pointer.
+
+`IMPL-3` of `docs/impl-guides/merged-review-v7-impl-guide-20260904-1216.md`. The source
+finding's own reading is a substring count over `review-cycle/SKILL.md`'s vocabulary, and
+the card says so in as many words: three words in a heading satisfy it while no contract
+exists. This module is the independent evidence that reading cannot be.
+
+Every check is a pure function over text, exercised twice: once against the live artifact
+and once against a mutated copy that must fail, and the mutation half names the clause it
+removed. A guard that only iterates a constant stays green when the constant is emptied,
+so each requirement's presence is asserted through a set equality against a key set the
+module does not type: `specification_requirement_ids()` reads the numbering out of
+`docs/specs/continuous-mode-and-tier-honouring-20260904-0811.md` `## Asked for`. A
+fifteenth item added to the specification reddens here rather than being silently
+unchecked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCE_PATH = ROOT / "references" / "continuous-mode.md"
+SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
+SPECIFICATION_PATH = (
+    ROOT / "docs" / "specs" / "continuous-mode-and-tier-honouring-20260904-0811.md"
+)
+
+REQUIREMENT_HEADING = re.compile(r"^### R(\d{1,2}) — (.+)$")
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+# The three lifecycle stages the end state closes through, as the code spans the
+# reference writes them, in the order it has to state.
+STAGE_CHAIN = ("`impl`", "`impl-verify`", "`outcome-review`")
+SPECIFICATION_ITEM = re.compile(r"^(\d{1,2})\.\s+\*\*", re.MULTILINE)
+BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+
+# Per requirement, wording that has to survive for the clause to still say what it was
+# asked to say. Never the whole sentence — the prose stays free to change — and never a
+# single word that any neighbouring clause would also carry.
+REQUIREMENT_NEEDLES: dict[str, tuple[str, ...]] = {
+    "R1": ("tools/tier_honouring.py", "launch value", "stops the wave"),
+    "R2": ("written down here and checkable", "not part of the contract"),
+    "R3": ("impl-verify", "outcome-review", "illegal"),
+    "R4": ("adds no fifth", "redefines none of them"),
+    "R5": ("never blocks on an unanswered question", "continues"),
+    "R6": ("exact card ref", "re-test command", "never a silent omission"),
+    "R7": ("Everything else is finished", "unanswered operator question"),
+    "R8": ("at each round boundary", "never assumed still blocking"),
+    "R9": ("guide-me", "walkthrough", "one row per option"),
+    "R10": (
+        "impl-verify",
+        "outcome-review",
+        "have only been implemented",
+        'not "until nothing is open."',
+    ),
+    "R11": ("does not block on the reply", "next round boundary"),
+    "R12": ("resumes", "round bound", "stall window"),
+    "R13": (
+        "add-to-cycle",
+        "tools/lifecycle_gate_dispatch.py",
+        "no second state store",
+    ),
+    "R14": ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"),
+}
+
+# The three durable records the card requires at minimum, by the name each row uses.
+# Asserted with `assertIn`, never against a count: the failure-register guide
+# (`docs/impl-guides/operator-findings-20260904-1408-failure-register-impl-guide-20260904-1435.md`)
+# adds a fourth row to this same table, and a count here would refuse it.
+REQUIRED_RECORDS = ("iteration ledger", "decision register", "stage table")
+
+# The rules every record in that table inherits, stated once for all of them rather than
+# once per record — which is what lets a fourth record be one new row.
+SHARED_RECORD_RULES = (
+    "Append-only",
+    "Written as the loop runs",
+    "Complete or not written",
+    "Empty is a normal outcome",
+    "data only",
+)
+
+DURABLE_STATE_HEADING = "## Durable run state"
+GATES_HEADING = "## Operator gates in continuous mode"
+REQUIREMENTS_HEADING = "## The requirements"
+
+# The five gates `review-cycle/SKILL.md` `## Operator gates` enumerates, in the words the
+# composition table uses for them.
+OPERATOR_GATES = (
+    "proposed decision row",
+    "version bump",
+    "scope change",
+    "decision-needed card",
+    "non-converging subject",
+)
+GATE_DISPOSITIONS = frozenset({"defers", "stops"})
+
+# `### delivery`'s bytes at this card's base commit `94310f2`, re-derivable with:
+#   python3 -c "import hashlib,pathlib;l=pathlib.Path('review-cycle/SKILL.md')\
+#   .read_text(encoding='utf-8').splitlines();s=next(i for i,x in enumerate(l) \
+#   if x.startswith('### ') and '\\`delivery\\`' in x);e=next(i for i in \
+#   range(s+1,len(l)) if l[i].startswith('##'));\
+#   print(hashlib.sha256('\\n'.join(l[s:e]).encode()).hexdigest())"
+# The section is pinned rather than merely read because `mandated_delivery_chain()` in
+# `tests/test_skill_behaviour.py` derives a recorded figure from its arrow sentences: a
+# new arrow sentence naming another skill changes that figure silently. A later round
+# that legitimately edits the section re-records this digest with its own commit, the way
+# every other recorded measurement in this repository is re-recorded.
+DELIVERY_SECTION_DIGEST = (
+    "3bc2d70b998ec741a02a28b55be29e7fa020dedba13abd0ed696aeee6e726818"
+)
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def collapse(text: str) -> str:
+    return " ".join(text.split())
+
+
+def section_body(text: str, heading: str) -> str:
+    """The body under `heading`, ending at the next `## ` heading."""
+    lines = text.splitlines()
+    starts = [index for index, line in enumerate(lines) if line == heading]
+    if len(starts) != 1:
+        return ""
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def specification_requirement_ids() -> list[str]:
+    """`R1`..`Rn` for the specification's own `## Asked for` numbering.
+
+    Read from the specification rather than typed here so the key set this module
+    checks against cannot drift away from what was asked for.
+    """
+    text = read(SPECIFICATION_PATH)
+    start = text.index("\n## Asked for\n")
+    end = text.index("\n## Proposed", start)
+    numbers = [int(number) for number in SPECIFICATION_ITEM.findall(text[start:end])]
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise ValueError(
+            f"the specification's `## Asked for` numbering is not 1..n: {numbers}"
+        )
+    return [f"R{number}" for number in numbers]
+
+
+def requirement_sections(text: str) -> dict[str, str]:
+    """Every `### R{n} — …` clause body under `## The requirements`."""
+    lines = section_body(text, REQUIREMENTS_HEADING).splitlines()
+    sections: dict[str, str] = {}
+    current: str | None = None
+    body: list[str] = []
+    for line in lines:
+        match = REQUIREMENT_HEADING.match(line)
+        if match is None:
+            if current is not None:
+                body.append(line)
+            continue
+        if current is not None:
+            sections[current] = "\n".join(body)
+        current = f"R{int(match.group(1))}"
+        body = []
+    if current is not None:
+        sections[current] = "\n".join(body)
+    return sections
+
+
+def requirement_defects(text: str, expected: list[str]) -> list[str]:
+    """One defect per requirement that is missing, empty, or hollowed out.
+
+    Every defect starts with its own requirement ID, so removing one clause names that
+    clause instead of moving a count.
+    """
+    sections = requirement_sections(text)
+    defects: list[str] = []
+    for requirement in expected:
+        body = sections.get(requirement)
+        if body is None:
+            defects.append(f"{requirement}: no `### {requirement} — …` clause")
+            continue
+        collapsed = collapse(body)
+        if not collapsed:
+            defects.append(f"{requirement}: the clause is empty")
+            continue
+        if not BOLD_SPAN.search(body):
+            defects.append(
+                f"{requirement}: the clause states no bold normative sentence"
+            )
+        defects.extend(
+            f"{requirement}: the clause no longer says {needle!r}"
+            for needle in REQUIREMENT_NEEDLES[requirement]
+            if needle not in collapsed
+        )
+    defects.extend(
+        f"{extra}: a clause the specification does not number"
+        for extra in sorted(set(sections) - set(expected))
+    )
+    return defects
+
+
+def durable_state_defects(text: str) -> list[str]:
+    """The three required records, the fields each fixes, and the open-table rules."""
+    body = section_body(text, DURABLE_STATE_HEADING)
+    if not body:
+        return [f"{DURABLE_STATE_HEADING} is missing or not unique"]
+    rows = [line for line in body.splitlines() if line.startswith("|")]
+    if len(rows) < 3:
+        return ["the durable-state table states no records at all"]
+    header = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    defects: list[str] = []
+    if "Read back by the loop" not in header:
+        defects.append(
+            "the durable-state table has no `Read back by the loop` column, so a record "
+            "that is data only cannot say so in its own row"
+        )
+    entries = {
+        cell.strip().lower(): [inner.strip() for inner in line.strip("|").split("|")]
+        for line in rows[2:]
+        for cell in [line.strip("|").split("|")[0]]
+    }
+    for record in REQUIRED_RECORDS:
+        row = entries.get(record)
+        if row is None:
+            defects.append(f"the durable run state names no {record}")
+            continue
+        if len(row) != len(header) or any(not cell for cell in row):
+            defects.append(f"{record}: the row leaves one of its own cells empty")
+    collapsed = collapse(body)
+    if "at minimum" not in collapsed:
+        defects.append(
+            "the record list is not stated as a minimum, so a fourth record would "
+            "contradict it rather than extend it"
+        )
+    if "takes one row and inherits every rule below unchanged" not in collapsed:
+        defects.append(
+            "the table is not stated to be open, so a later record has no stated way in"
+        )
+    rules = [line for line in body.splitlines() if re.match(r"^\d+\. \*\*", line)]
+    if len(rules) < 5:
+        defects.append(
+            f"the records share {len(rules)} stated rule(s); the mode states five"
+        )
+    defects.extend(
+        f"the shared record rules no longer state {claim!r}"
+        for claim in SHARED_RECORD_RULES
+        if claim not in collapsed
+    )
+    return defects
+
+
+def gate_composition_defects(text: str) -> list[str]:
+    """Every one of the five gates carries a disposition and a stated reason."""
+    body = section_body(text, GATES_HEADING)
+    if not body:
+        return [f"{GATES_HEADING} is missing or not unique"]
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in body.splitlines()
+        if line.startswith("|") and not line.startswith("|---")
+    ]
+    if not rows:
+        return ["the gate composition states no table"]
+    data = rows[1:]
+    defects: list[str] = []
+    seen: dict[str, list[str]] = {}
+    for row in data:
+        if len(row) != 4:
+            defects.append(f"a gate row carries {len(row)} cells, not four: {row[:1]}")
+            continue
+        seen[row[0]] = row
+    for gate in OPERATOR_GATES:
+        row = seen.get(gate)
+        if row is None:
+            defects.append(f"{gate}: the composition names no such gate")
+            continue
+        disposition = row[1].strip("* ")
+        if disposition not in GATE_DISPOSITIONS:
+            defects.append(
+                f"{gate}: {disposition!r} is neither a deferral nor a stop; the "
+                "composition must decide it"
+            )
+        if not row[3]:
+            defects.append(f"{gate}: the decision carries no reason")
+        if disposition == "defers" and not row[2]:
+            defects.append(f"{gate}: defers without naming the default it holds")
+    defects.extend(
+        f"{extra}: a sixth gate the skill does not enumerate"
+        for extra in sorted(set(seen) - set(OPERATOR_GATES))
+    )
+    collapsed = collapse(body)
+    if (
+        "conservative default the run can hold without touching the tree"
+        not in collapsed
+    ):
+        defects.append("the composition states no rule for which gates may defer")
+    if "still fires when an operator gate fires" not in collapsed:
+        defects.append(
+            "the composition does not say the `gate` terminator itself is unchanged"
+        )
+    return defects
+
+
+def ordered_stage_chain(sentence: str) -> bool:
+    """Does one sentence walk `impl` -> `impl-verify` -> `outcome-review` in order?
+
+    The stage names are matched as code spans, because `impl-verify` contains `impl`
+    and a bare substring walk would accept a sentence naming only the middle stage.
+    """
+    position = 0
+    for token in STAGE_CHAIN:
+        found = sentence.find(token, position)
+        if found < 0:
+            return False
+        position = found + len(token)
+    return True
+
+
+def end_state_defects(text: str) -> list[str]:
+    body = requirement_sections(text).get("R10", "")
+    collapsed = collapse(body)
+    defects: list[str] = []
+    defects.extend(
+        f"the end state does not name the {stage} stage"
+        for stage in ("impl-verify", "outcome-review")
+        if stage not in collapsed
+    )
+    if not re.search(r"`impl`", collapsed):
+        defects.append("the end state does not name the `impl` stage")
+    # Presence anywhere in R10 is not the requirement: the *definition* of the end
+    # state has to close through all three stages. Measured — dropping
+    # `outcome-review` from the defining clause alone left every presence check
+    # green, because the following paragraph still named the stage in passing.
+    if not any(ordered_stage_chain(part) for part in SENTENCE_SPLIT.split(collapsed)):
+        defects.append(
+            "no single clause of the end state closes through `impl`, `impl-verify` "
+            "and `outcome-review` in that order"
+        )
+    if "with the implementation finished" not in collapsed:
+        defects.append(
+            "the end state does not say the floor is met with the implementation finished"
+        )
+    if 'not "until nothing is open."' not in collapsed:
+        defects.append('the end state does not refuse "until nothing is open"')
+    return defects
+
+
+def delivery_section(text: str) -> str:
+    lines = text.splitlines()
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if line.startswith("### ") and "`delivery`" in line
+    )
+    end = next(
+        index for index in range(start + 1, len(lines)) if lines[index].startswith("##")
+    )
+    return "\n".join(lines[start:end])
+
+
+class SpecificationKeyTests(unittest.TestCase):
+    """The key set is read from the specification, never typed into this module."""
+
+    def test_the_requirement_ids_come_from_the_specification(self) -> None:
+        expected = specification_requirement_ids()
+        self.assertEqual(expected, [f"R{number}" for number in range(1, 15)])
+        self.assertEqual(set(REQUIREMENT_NEEDLES), set(expected))
+
+
+class ContinuousModeRequirementTests(unittest.TestCase):
+    """All fourteen requirements, each separately citable and each named when dropped."""
+
+    def setUp(self) -> None:
+        self.text = read(REFERENCE_PATH)
+        self.expected = specification_requirement_ids()
+
+    def test_every_requirement_is_present_as_its_own_clause(self) -> None:
+        self.assertEqual(requirement_defects(self.text, self.expected), [])
+
+    def test_removing_any_one_requirement_names_that_requirement(self) -> None:
+        sections = requirement_sections(self.text)
+        for requirement in self.expected:
+            with self.subTest(requirement=requirement):
+                heading = next(
+                    line
+                    for line in self.text.splitlines()
+                    if REQUIREMENT_HEADING.match(line)
+                    and f"R{int(REQUIREMENT_HEADING.match(line).group(1))}"  # type: ignore[union-attr]
+                    == requirement
+                )
+                removed = self.text.replace(
+                    f"{heading}\n{sections[requirement]}", "", 1
+                )
+                self.assertNotEqual(removed, self.text)
+                defects = requirement_defects(removed, self.expected)
+                named = {defect.split(":", 1)[0] for defect in defects}
+                self.assertEqual(named, {requirement}, defects)
+
+    def test_hollowing_a_clause_out_names_it_rather_than_counting(self) -> None:
+        """A clause kept as a heading with its normative wording gone is the shape the
+        source finding's substring reading cannot see, so it is the one asserted here."""
+        sections = requirement_sections(self.text)
+        for requirement, needles in REQUIREMENT_NEEDLES.items():
+            for needle in needles:
+                with self.subTest(requirement=requirement, needle=needle):
+                    # Mutate inside the clause's own body: the same wording occurs in
+                    # neighbouring clauses and in the durable-state table, and a
+                    # whole-file replace would silently edit one of those instead.
+                    # Every occurrence goes, because a clause that still says it once
+                    # still says it.
+                    section = sections[requirement]
+                    # Whitespace-flexible, because the reference is hard-wrapped and
+                    # `requirement_defects` reads a collapsed body: a needle the wrap
+                    # splits across two lines is present to the reader and absent to a
+                    # literal `str.replace`, which would leave the artifact unmutated
+                    # and the assertion below proving nothing.
+                    wrapped = re.compile(
+                        r"\s+".join(re.escape(part) for part in needle.split())
+                    )
+                    mutated = self.text.replace(section, wrapped.sub("…", section), 1)
+                    self.assertNotEqual(mutated, self.text)
+                    defects = requirement_defects(mutated, self.expected)
+                    self.assertIn(
+                        f"{requirement}: the clause no longer says {needle!r}",
+                        defects,
+                    )
+
+    def test_the_eight_accepted_proposals_are_each_stated(self) -> None:
+        body = requirement_sections(self.text)["R14"]
+        openers = re.findall(r"^- \*\*P(\d) — ", body, re.MULTILINE)
+        self.assertEqual(openers, [str(number) for number in range(1, 9)])
+
+    def test_no_fifth_terminator_is_introduced(self) -> None:
+        collapsed = collapse(read(REFERENCE_PATH))
+        self.assertIn("adds no fifth", collapsed)
+        self.assertIn("redefines none of them", collapsed)
+        for terminator in ("floor met", "stall", "round bound", "operator gate"):
+            with self.subTest(terminator=terminator):
+                self.assertIn(terminator, collapsed)
+
+
+class DurableRunStateTests(unittest.TestCase):
+    """The state that survives a context reset, shaped so a fourth record drops in."""
+
+    def setUp(self) -> None:
+        self.text = read(REFERENCE_PATH)
+
+    def test_the_durable_state_carries_the_three_required_records(self) -> None:
+        self.assertEqual(durable_state_defects(self.text), [])
+
+    def test_removing_a_record_names_it(self) -> None:
+        body = section_body(self.text, DURABLE_STATE_HEADING)
+        for record in REQUIRED_RECORDS:
+            with self.subTest(record=record):
+                row = next(
+                    line
+                    for line in body.splitlines()
+                    if line.startswith(f"| {record} |")
+                )
+                mutated = self.text.replace(f"{row}\n", "", 1)
+                self.assertNotEqual(mutated, self.text)
+                self.assertIn(
+                    f"the durable run state names no {record}",
+                    durable_state_defects(mutated),
+                )
+
+    def test_dropping_the_read_back_column_reddens(self) -> None:
+        mutated = self.text.replace("Read back by the loop", "Notes", 1)
+        defects = durable_state_defects(mutated)
+        self.assertTrue(
+            any("Read back by the loop" in defect for defect in defects), defects
+        )
+
+    def test_closing_the_record_list_reddens(self) -> None:
+        """A fourth record is planned by a separate committed guide; wording that fixes
+        the list at three would foreclose it, so both openness claims are asserted."""
+        for claim in (
+            "at minimum",
+            "takes one row and inherits every rule below unchanged",
+        ):
+            with self.subTest(claim=claim):
+                mutated = self.text.replace(claim, "exactly", 1)
+                self.assertNotEqual(mutated, self.text)
+                self.assertNotEqual(durable_state_defects(mutated), [])
+
+    def test_a_shared_rule_removed_reddens(self) -> None:
+        for claim in (
+            "Append-only",
+            "Written as the loop runs",
+            "Complete or not written",
+            "Empty is a normal outcome",
+            "data only",
+        ):
+            with self.subTest(claim=claim):
+                mutated = self.text.replace(claim, "Something else", 1)
+                # Without this the subTest passes for a claim that was already gone:
+                # the defect it looks for is present, but this mutation did not cause
+                # it. A no-op mutation proves nothing about the guard.
+                self.assertNotEqual(mutated, self.text, f"{claim!r} is already absent")
+                defects = durable_state_defects(mutated)
+                self.assertTrue(
+                    any(claim in defect for defect in defects), (claim, defects)
+                )
+
+
+class OperatorGateCompositionTests(unittest.TestCase):
+    """The composition problem the card names: five gates, each decided with a reason."""
+
+    def setUp(self) -> None:
+        self.text = read(REFERENCE_PATH)
+
+    def test_every_gate_carries_a_decision_and_a_reason(self) -> None:
+        self.assertEqual(gate_composition_defects(self.text), [])
+
+    def test_the_gates_the_composition_names_are_the_skills_own_five(self) -> None:
+        skill = read(SKILL_PATH)
+        start = skill.index("## Operator gates — ")
+        end = skill.index("\n## ", start + 1)
+        items = [
+            line
+            for line in skill[start:end].splitlines()
+            if re.match(r"^\d+\.\s+\*\*", line)
+        ]
+        self.assertEqual(len(items), len(OPERATOR_GATES))
+
+    def test_removing_a_gate_row_names_that_gate(self) -> None:
+        body = section_body(self.text, GATES_HEADING)
+        for gate in OPERATOR_GATES:
+            with self.subTest(gate=gate):
+                row = next(
+                    line for line in body.splitlines() if line.startswith(f"| {gate} |")
+                )
+                mutated = self.text.replace(f"{row}\n", "", 1)
+                self.assertIn(
+                    f"{gate}: the composition names no such gate",
+                    gate_composition_defects(mutated),
+                )
+
+    def test_a_gate_that_loses_its_reason_is_named(self) -> None:
+        body = section_body(self.text, GATES_HEADING)
+        for gate in OPERATOR_GATES:
+            with self.subTest(gate=gate):
+                row = next(
+                    line for line in body.splitlines() if line.startswith(f"| {gate} |")
+                )
+                cells = row.strip("|").split("|")
+                blanked = "|" + "|".join(cells[:3] + [" "]) + "|"
+                mutated = self.text.replace(row, blanked, 1)
+                self.assertIn(
+                    f"{gate}: the decision carries no reason",
+                    gate_composition_defects(mutated),
+                )
+
+    def test_exactly_one_gate_stops_and_the_rest_defer(self) -> None:
+        body = section_body(self.text, GATES_HEADING)
+        rows = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in body.splitlines()
+            if line.startswith("|") and not line.startswith("|---")
+        ][1:]
+        dispositions = {row[0]: row[1].strip("* ") for row in rows}
+        self.assertEqual(
+            sorted(gate for gate, value in dispositions.items() if value == "stops"),
+            ["non-converging subject"],
+        )
+        self.assertEqual(
+            sum(1 for value in dispositions.values() if value == "defers"), 4
+        )
+
+    def test_an_undecided_gate_is_refused(self) -> None:
+        body = section_body(self.text, GATES_HEADING)
+        row = next(
+            line
+            for line in body.splitlines()
+            if line.startswith("| proposed decision row |")
+        )
+        cells = row.strip("|").split("|")
+        mutated = self.text.replace(
+            row, "|" + "|".join([cells[0], " it depends "] + cells[2:]) + "|", 1
+        )
+        defects = gate_composition_defects(mutated)
+        self.assertTrue(
+            any("neither a deferral nor a stop" in defect for defect in defects),
+            defects,
+        )
+
+
+class EndStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = read(REFERENCE_PATH)
+
+    def test_the_end_state_names_all_three_stages_and_refuses_zero(self) -> None:
+        self.assertEqual(end_state_defects(self.text), [])
+
+    def test_an_end_state_stating_only_two_stages_fails(self) -> None:
+        """The exact shape the card forbids: a floor met with work only implemented."""
+        section = requirement_sections(self.text)["R10"]
+        mutated = self.text.replace(section, section.replace("outcome-review", ""), 1)
+        self.assertNotEqual(mutated, self.text)
+        self.assertIn(
+            "the end state does not name the outcome-review stage",
+            end_state_defects(mutated),
+        )
+
+    def test_dropping_outcome_review_from_the_defining_clause_alone_reddens(
+        self,
+    ) -> None:
+        """Presence anywhere in R10 is not the requirement, and was not enough.
+
+        Measured while this card was implemented: rewriting the defining clause to
+        "both stages — `impl`, then `impl-verify`." reddened *nothing*, because the
+        paragraph under it still said `outcome-review` in passing. That is the exact
+        shape the card forbids — an end state met by work only implemented and
+        verified — so it is pinned here rather than left to the presence checks.
+        """
+        section = requirement_sections(self.text)["R10"]
+        mutated = self.text.replace(
+            section,
+            section.replace(
+                "all three stages — `impl`, then `impl-verify`, then `outcome-review`.",
+                "both stages — `impl`, then `impl-verify`.",
+                1,
+            ),
+            1,
+        )
+        self.assertNotEqual(mutated, self.text)
+        self.assertIn("outcome-review", mutated, "the passing mention must survive")
+        self.assertIn(
+            "no single clause of the end state closes through `impl`, `impl-verify` "
+            "and `outcome-review` in that order",
+            end_state_defects(mutated),
+        )
+
+    def test_dropping_the_implementation_finished_clause_reddens(self) -> None:
+        section = requirement_sections(self.text)["R10"]
+        mutated = self.text.replace(
+            section,
+            re.sub(r"with\s+the\s+implementation\s+finished", "on its own", section),
+            1,
+        )
+        self.assertNotEqual(mutated, self.text)
+        self.assertIn(
+            "the end state does not say the floor is met with the implementation "
+            "finished",
+            end_state_defects(mutated),
+        )
+
+    def test_dropping_the_refusal_of_zero_reddens(self) -> None:
+        mutated = self.text.replace('not "until nothing is open."', "the goal.", 1)
+        self.assertIn(
+            'the end state does not refuse "until nothing is open"',
+            end_state_defects(mutated),
+        )
+
+
+class SkillPointerTests(unittest.TestCase):
+    """`review-cycle/SKILL.md` names the mode and the register and cites the reference."""
+
+    def setUp(self) -> None:
+        self.text = read(SKILL_PATH)
+
+    def test_the_skill_names_the_mode_the_register_and_the_reference(self) -> None:
+        collapsed = collapse(self.text)
+        self.assertIn("## Continuous mode", self.text)
+        self.assertIn("decision register", collapsed)
+        self.assertIn("references/continuous-mode.md", collapsed)
+        self.assertTrue(REFERENCE_PATH.is_file())
+
+    def test_the_citation_stays_off_the_mandatory_path(self) -> None:
+        """The contract is 15 kB and `review-cycle` has 2.4 kB of payload headroom; the
+        reference is conditionally cited so the invocation cost does not move."""
+        from tests.test_skill_behaviour import invocation_files, mandatory_references
+
+        self.assertNotIn("continuous-mode.md", mandatory_references(self.text))
+        self.assertNotIn(REFERENCE_PATH, list(invocation_files("review-cycle")))
+
+    def test_the_mode_is_entered_explicitly_and_never_inferred(self) -> None:
+        collapsed = collapse(self.text)
+        self.assertIn("entered explicitly", collapsed)
+        self.assertIn("never inferred", collapsed)
+        self.assertIn("may gate on wall clock", collapsed)
+
+    def test_the_skill_resolves_the_gate_composition_it_used_to_leave_open(
+        self,
+    ) -> None:
+        collapsed = collapse(self.text)
+        self.assertIn(
+            "four of the five gates above defer instead of ending the run", collapsed
+        )
+        self.assertIn("The mode adds no terminator", collapsed)
+
+    def test_the_delivery_section_is_byte_identical_to_the_cards_base(self) -> None:
+        digest = hashlib.sha256(delivery_section(self.text).encode("utf-8")).hexdigest()
+        self.assertEqual(
+            digest,
+            DELIVERY_SECTION_DIGEST,
+            "review-cycle/SKILL.md's `### delivery` section changed; "
+            "mandated_delivery_chain() in tests/test_skill_behaviour.py derives a "
+            "recorded figure from its arrow sentences",
+        )
+
+    def test_the_digest_is_a_pin_and_not_a_tautology(self) -> None:
+        # Mutate inside the section itself: the same arrow sentence opens `### full`
+        # too, and a whole-file replace would edit that one and leave the digest of
+        # `### delivery` untouched — a green run proving nothing.
+        section = delivery_section(self.text)
+        mutated = self.text.replace(
+            section,
+            section.replace(
+                "`/impl-guide` → `/start-impl`",
+                "`/impl-guide` → `/toolkit-help` → `/start-impl`",
+                1,
+            ),
+            1,
+        )
+        self.assertNotEqual(mutated, self.text)
+        self.assertNotEqual(
+            hashlib.sha256(delivery_section(mutated).encode("utf-8")).hexdigest(),
+            DELIVERY_SECTION_DIGEST,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -293,6 +293,24 @@ Five gates, enumerated; each ends the run `blocked` with complete state and an o
 
 Print fired or waived gates in the ledger; none passes silently.
 
+## Continuous mode — optional, entered explicitly, never inferred
+
+An unattended run happens only when the operator asks for one ("continuous", "uninterrupted", "run
+overnight", "tryb ciągły"); no run enters the mode because it has been going a long time, and no
+stage in it may gate on wall clock. When continuous mode is selected, read
+`references/continuous-mode.md` — it owns the whole contract, keyed `R1`–`R14` to the specification
+it was asked for in, and this section only names what is in it: the ordered per-lifecycle stage
+table that makes reporting completion illegal while `impl`, `impl-verify` or `outcome-review` is
+still owed; the durable run state kept in files rather than in the conversation, at minimum the
+iteration ledger, the **decision register** and that stage table; which of the five gates above
+defer into the decision register and which one still ends the run; and the end state — the floor met
+with the implementation finished, never "until nothing is open".
+
+Only in that mode, four of the five gates above defer instead of ending the run: a gate defers when
+its unanswered state has a conservative default the run can hold without touching the tree, and the
+non-converging-subject gate has none. The mode adds no terminator — the four in `## Termination`
+remain the only ones and it composes them.
+
 ## Cost — stated before implementation starts
 
 The `run` request is the opt-in: print the estimate and continue; gates still stop.
