@@ -1834,6 +1834,29 @@ class RemeasureCostBoundTests(unittest.TestCase):
             "a deferred ref must remain ordinary open work",
         )
 
+    def test_the_cost_bound_does_not_restate_the_probe_batch_baseline_rule(
+        self,
+    ) -> None:
+        """The section states a caller rule, not the other finding's contract.
+
+        `docs/audits/operator-findings-20260818-1749-probe-baseline-per-batch.md#OP-01`
+        owns baseline reuse inside one probe batch — a different layer, surface
+        and consumer. IMPL-9's cost bound must not restate or implement it, so
+        neither of that rule's two subject words may appear here.
+        """
+        for pattern, subject in (
+            (r"(?i)\bbaselines?\b", "baseline"),
+            (r"(?i)\bbatch(?:es)?\b", "batch"),
+        ):
+            self.assertNotRegex(
+                self.flat,
+                pattern,
+                f"the cost bound names {subject!r}, restating the probe-batch "
+                "baseline rule that "
+                "`operator-findings-20260818-1749-probe-baseline-per-batch.md"
+                "#OP-01` owns",
+            )
+
     def test_the_shared_state_clause_binds_one_pass_and_persists_nothing(
         self,
     ) -> None:
