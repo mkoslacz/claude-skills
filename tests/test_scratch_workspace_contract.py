@@ -2137,7 +2137,9 @@ print("nested-config-stable", config_path.read_bytes() == before)
         process group asserted gone afterwards — the second assertion means nothing
         without the first.
         """
-        bound = 4.0
+        # 12 s, not 4: under the concurrent runner with a delegated thread on the host the
+        # child took longer than 4 s to allocate and reach its grandchild (F-16).
+        bound = 12.0
         signals: list[int] = []
         original_killpg = os.killpg
 

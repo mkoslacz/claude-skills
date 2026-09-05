@@ -277,7 +277,7 @@ For each guide execution wave in the execution plan:
    reports, never folded into the writer commit. After the verbatim commit, refresh the capture to
    record `retained-clean`, then run `git worktree remove <worker-checkout>`; a capture stores object
    IDs, so closing the workspace before that commit exists is forbidden. Resolve the delegated route
-   with `python3 tools/codex_thread.py --resolve`: use the daemon-hosted `tools/codex_thread.py` route
+   with `python3 <resolved-toolkit>/tools/codex_thread.py --resolve`: use the daemon-hosted `<resolved-toolkit>/tools/codex_thread.py` route
    when watchability is required, and its explicit `tools/codex exec` fallback otherwise; never let a
    bare `codex` chosen from `PATH` stand in for either route.
    Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
@@ -315,10 +315,10 @@ For each guide execution wave in the execution plan:
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
-   - When mandatory-path prose changed, run `python3 tools/context_budget_rerecord.py apply` before
+   - When mandatory-path prose changed, run `python3 <resolved-toolkit>/tools/context_budget_rerecord.py apply` before
      the whole-tree run. Declare its three outputs — `tests/fixtures/skill-behaviour/context-budget.json`,
      `tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration writer's owned set, then
-     run `python3 tools/context_budget_rerecord.py check` immediately before committing.
+     run `python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` immediately before committing.
    - Run the full test suite to catch cross-workstream issues; this is the `full` depth. Here that
      is `python3 tools/concurrent_test_run.py --depth full`; in a target repository it is that
      repository's own whole-tree command. A shallower depth requires the recall admission in
