@@ -965,6 +965,11 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertNotIn("route", payload)
         self.assertEqual(payload["paths"][0]["role"], "source")
         self.assertNotIn("argv", payload)
+        with self.assertRaisesRegex(
+            dispatch.DispatchRefused,
+            "capture path and resolved commit must be recorded together",
+        ):
+            dispatch._plan_json(plan, capture_path=Path("capture.json"))
 
     def test_main_routes_internal_modes_and_refuses_invalid_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1227,6 +1232,7 @@ class GateCommitTests(unittest.TestCase):
         self.message.write_text(
             "fix: gated artifact\n\nLiteral $(touch MARKER) and `text`.\n"
         )
+        self.capture_output = Path(directory.name) / "capture.json"
 
     def invoke(self, *flags: str, gate=None) -> tuple[int, str, str]:
         def success(root, plan):
@@ -1250,6 +1256,10 @@ class GateCommitTests(unittest.TestCase):
             "--then-commit",
             "--message-file",
             str(self.message),
+            "--capture-base",
+            self.base,
+            "--capture-output",
+            str(self.capture_output),
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -1258,7 +1268,15 @@ class GateCommitTests(unittest.TestCase):
     ) -> None:
         before_commands = dict(dispatch.GATE_COMMANDS)
         hardened = dispatch._GUARD_MODULE._git
-        with patch.object(dispatch._GUARD_MODULE, "_git", wraps=hardened) as calls:
+        resolver = dispatch.round_evidence.resolve_produced_commit
+        with (
+            patch.object(dispatch._GUARD_MODULE, "_git", wraps=hardened) as calls,
+            patch.object(
+                dispatch.round_evidence,
+                "resolve_produced_commit",
+                wraps=resolver,
+            ) as resolve,
+        ):
             status, output, error = self.invoke(*self.commit_flags(), "--observer-json")
         self.assertEqual(status, 0, error)
         head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
@@ -1273,6 +1291,24 @@ class GateCommitTests(unittest.TestCase):
         payload = json.loads(output.splitlines()[0])
         blob = self.git(self.root, "rev-parse", f"{head}:{self.path}").stdout.strip()
         self.assertEqual(payload["paths"][0]["blob"], blob)
+        capture = json.loads(self.capture_output.read_text())
+        self.assertEqual(capture["observed_head"], head)
+        self.assertEqual(capture["expected_base"], self.base)
+        self.assertEqual(capture["owner"], "orchestrator:integration")
+        self.assertEqual(
+            capture["produced_entries"],
+            {self.path: f"100644 blob {blob}"},
+        )
+        self.assertEqual(resolve.call_count, 1)
+        self.assertEqual(resolve.call_args.args[0], self.root.resolve())
+        self.assertEqual(resolve.call_args.args[2], head)
+        plan_records = [
+            json.loads(line) for line in output.splitlines() if line.startswith("{")
+        ]
+        self.assertEqual(
+            plan_records[-1]["capture_path"], str(self.capture_output.resolve())
+        )
+        self.assertEqual(plan_records[-1]["resolved_commit"], head)
         self.assertEqual(
             self.git(self.root, "log", "-1", "--format=%B").stdout.strip(),
             self.message.read_text().strip(),
@@ -1346,8 +1382,26 @@ class GateCommitTests(unittest.TestCase):
         self,
     ) -> None:
         for flags in (
-            ("--execute", "--then-commit", "--message-file", str(self.message)),
-            ("--execute", "--then-commit", "--path", self.path),
+            (
+                "--execute",
+                "--then-commit",
+                "--message-file",
+                str(self.message),
+                "--capture-base",
+                self.base,
+                "--capture-output",
+                str(self.capture_output),
+            ),
+            (
+                "--execute",
+                "--then-commit",
+                "--path",
+                self.path,
+                "--capture-base",
+                self.base,
+                "--capture-output",
+                str(self.capture_output),
+            ),
             (*self.commit_flags(), "--internal-python-integration"),
         ):
             with (
@@ -1360,9 +1414,64 @@ class GateCommitTests(unittest.TestCase):
                 derive.assert_not_called()
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_then_commit_without_capture_flags_refuses_before_derivation(
+        self,
+    ) -> None:
+        common = (
+            "--path",
+            self.path,
+            "--execute",
+            "--then-commit",
+            "--message-file",
+            str(self.message),
+        )
+        for flags in (
+            (*common, "--capture-output", str(self.capture_output)),
+            (*common, "--capture-base", self.base),
+        ):
+            with (
+                self.subTest(flags=flags),
+                patch.object(dispatch, "derive_staged_gate_plan") as derive,
+            ):
+                status, _, error = self.invoke(*flags)
+                self.assertEqual(status, 1)
+                self.assertIn(
+                    "--then-commit requires --path and --message-file in ordinary dispatch",
+                    error,
+                )
+                self.assertIn("--capture-base", error)
+                self.assertIn("--capture-output", error)
+                derive.assert_not_called()
+                self.assertEqual(
+                    self.git(self.root, "rev-parse", "HEAD").stdout.strip(),
+                    self.base,
+                )
+                self.assertFalse(self.capture_output.exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_capture_base_must_be_a_full_sha_before_commit(self) -> None:
+        flags = list(self.commit_flags())
+        flags[flags.index("--capture-base") + 1] = "abc123"
+        status, _, error = self.invoke(*flags)
+        self.assertEqual(status, 1)
+        self.assertIn("--capture-base must be a full lowercase SHA", error)
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+        self.assertFalse(self.capture_output.exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_without_execute_the_commit_flags_never_commit(self) -> None:
         status, _, error = self.invoke(
-            "--path", self.path, "--then-commit", "--message-file", str(self.message)
+            "--path",
+            self.path,
+            "--then-commit",
+            "--message-file",
+            str(self.message),
+            "--capture-base",
+            self.base,
+            "--capture-output",
+            str(self.capture_output),
         )
         self.assertEqual(status, 0, error)
         self.assertEqual(
@@ -1415,6 +1524,41 @@ class GateCommitTests(unittest.TestCase):
             self.assertEqual(
                 self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
             )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_capture_head_mismatch_keeps_the_commit_and_names_both_facts(
+        self,
+    ) -> None:
+        with patch.object(
+            dispatch.round_evidence,
+            "capture",
+            return_value={"observed_head": self.base, "produced_entries": {}},
+        ):
+            status, _, error = self.invoke(*self.commit_flags())
+        head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(status, 1)
+        self.assertNotEqual(head, self.base)
+        self.assertIn(f"commit succeeded: {head}", error)
+        self.assertIn("observed_head mismatch", error)
+        self.assertFalse(self.capture_output.exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_capture_refusal_keeps_the_commit_and_names_both_facts(self) -> None:
+        with patch.object(
+            dispatch.round_evidence,
+            "capture",
+            side_effect=dispatch.round_evidence.RoundEvidenceError(
+                "fixture capture refusal"
+            ),
+        ):
+            status, _, error = self.invoke(*self.commit_flags())
+        head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(status, 1)
+        self.assertNotEqual(head, self.base)
+        self.assertIn(f"commit succeeded: {head}", error)
+        self.assertIn("capture failed after commit", error)
+        self.assertIn("fixture capture refusal", error)
+        self.assertFalse(self.capture_output.exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_deleted_artifact_has_empty_blob_before_and_after_commit(self) -> None:

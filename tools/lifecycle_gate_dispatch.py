@@ -23,6 +23,12 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType, ModuleType
 from typing import Any, Protocol
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import round_evidence
+from tools.worker_terminal_record import FULL_SHA, canonical_json
+
 
 ROOT = Path(__file__).resolve().parents[1]
 _TARGET_ROOT = "<target-root>"
@@ -778,32 +784,49 @@ def _internal_node(root: Path) -> int:
     return int(results[-1].returncode) if results else 1
 
 
-def _plan_json(plan: GatePlan) -> str:
-    return json.dumps(
-        {
-            "disposition": plan.disposition,
-            "gates": [gate.value for gate in plan.gates],
-            "paths": [
-                {
-                    "path": evidence.path,
-                    "change": evidence.change,
-                    "role": evidence.role.value,
-                    "parse_shape": evidence.parse_shape,
-                    "reason": evidence.reason,
-                    "blob": evidence.blob,
-                }
-                for evidence in plan.evidence
-            ],
-            "reasons": list(plan.reasons),
-        },
-        sort_keys=True,
-    )
+def _plan_json(
+    plan: GatePlan,
+    *,
+    capture_path: Path | None = None,
+    resolved_commit: str | None = None,
+) -> str:
+    if (capture_path is None) != (resolved_commit is None):
+        raise DispatchRefused(
+            "capture path and resolved commit must be recorded together"
+        )
+    payload = {
+        "disposition": plan.disposition,
+        "gates": [gate.value for gate in plan.gates],
+        "paths": [
+            {
+                "path": evidence.path,
+                "change": evidence.change,
+                "role": evidence.role.value,
+                "parse_shape": evidence.parse_shape,
+                "reason": evidence.reason,
+                "blob": evidence.blob,
+            }
+            for evidence in plan.evidence
+        ],
+        "reasons": list(plan.reasons),
+    }
+    if capture_path is not None and resolved_commit is not None:
+        payload["capture_path"] = str(capture_path.resolve())
+        payload["resolved_commit"] = resolved_commit
+    return json.dumps(payload, sort_keys=True)
 
 
 def _commit_gated_plan(
-    root: Path, plan: GatePlan, paths: Sequence[str], message_file: Path
+    root: Path,
+    plan: GatePlan,
+    paths: Sequence[str],
+    message_file: Path,
+    capture_base: str,
+    capture_output: Path,
 ) -> int:
-    """Re-read the gated subject immediately before an index-only commit."""
+    """Re-read, commit, then capture the integration writer in-process."""
+    if not FULL_SHA.fullmatch(capture_base):
+        raise DispatchRefused("--capture-base must be a full lowercase SHA")
     after = derive_staged_gate_plan(root, paths)
     if not after.executable:
         raise DispatchRefused("commit subject changed: " + "; ".join(after.reasons))
@@ -835,7 +858,37 @@ def _commit_gated_plan(
     if head.returncode:
         print(head.stderr, end="", file=sys.stderr)
         return int(head.returncode)
-    print(head.stdout.strip())
+    committed_head = head.stdout.strip()
+    try:
+        snapshot = round_evidence.capture(
+            root,
+            capture_base,
+            integration_owner="orchestrator:integration",
+        )
+        observed_head = snapshot.get("observed_head")
+        if observed_head != committed_head:
+            raise round_evidence.RoundEvidenceError(
+                "observed_head mismatch: "
+                f"committed {committed_head}, captured {observed_head!r}"
+            )
+        resolved_commit = round_evidence.resolve_produced_commit(
+            root, snapshot, committed_head
+        )
+        capture_path = capture_output.resolve()
+        capture_json = canonical_json(snapshot)
+        with capture_path.open("x", encoding="utf-8") as stream:
+            stream.write(capture_json)
+    except (OSError, TypeError, ValueError) as error:
+        print(f"dispatcher commit succeeded: {committed_head}", file=sys.stderr)
+        raise DispatchRefused(f"capture failed after commit: {error}") from error
+    print(
+        _plan_json(
+            plan,
+            capture_path=capture_path,
+            resolved_commit=resolved_commit,
+        )
+    )
+    print(committed_head)
     return int(result.returncode)
 
 
@@ -853,6 +906,15 @@ def main() -> int:
         "--message-file",
         type=Path,
         help="commit message file passed directly to git -F",
+    )
+    parser.add_argument(
+        "--capture-base",
+        help="full base SHA for the post-commit integration capture",
+    )
+    parser.add_argument(
+        "--capture-output",
+        type=Path,
+        help="exclusive output path for the post-commit capture JSON",
     )
     parser.add_argument(
         "--observer-json",
@@ -874,12 +936,15 @@ def main() -> int:
     if args.then_commit and (
         not args.paths
         or args.message_file is None
+        or args.capture_base is None
+        or args.capture_output is None
         or args.internal_python_integration
         or args.internal_shell_integration
         or args.internal_node_integration
     ):
         print(
-            "dispatcher refused: --then-commit requires --path and --message-file in ordinary dispatch",
+            "dispatcher refused: --then-commit requires --path and --message-file in ordinary dispatch; "
+            "it also requires --capture-base and --capture-output",
             file=sys.stderr,
         )
         return 1
@@ -931,7 +996,14 @@ def main() -> int:
             )
             return int(results[-1].returncode) or 1 if results else 1
         try:
-            return _commit_gated_plan(root, plan, args.paths, args.message_file)
+            return _commit_gated_plan(
+                root,
+                plan,
+                args.paths,
+                args.message_file,
+                args.capture_base,
+                args.capture_output,
+            )
         except DispatchRefused as error:
             print(f"dispatcher refused: {error}", file=sys.stderr)
             return 1
