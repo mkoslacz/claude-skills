@@ -348,6 +348,8 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(result["status"], "failed")
 
+    # The CLI path runs record_launch -> declare, which resolves the fixture guide's `high` tier
+    # through the advisory table; the executed pair must be the resolved one (IMPL-1 of round 5).
     def test_cli_against_fake_daemon_records_argv_and_never_reads_user_config(self):
         server = self.server()
         _, context = launch_fixture(self.directory)
@@ -360,11 +362,11 @@ class CodexThreadTests(unittest.TestCase):
             "--cd",
             str(self.directory),
             "--model",
-            "model-a",
+            "gpt-5.6-sol",
             "--sandbox",
             "read-only",
             "--effort",
-            "high",
+            "ultra",
             "--prompt",
             "fixture",
             "--log",
@@ -393,11 +395,11 @@ class CodexThreadTests(unittest.TestCase):
                 "--cd",
                 str(self.directory),
                 "--model",
-                "model-a",
+                "gpt-5.6-sol",
                 "--sandbox",
                 "read-only",
                 "--effort",
-                "high",
+                "ultra",
                 "--prompt",
                 "fixture",
                 "--log",
