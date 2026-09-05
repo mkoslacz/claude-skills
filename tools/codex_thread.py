@@ -346,15 +346,17 @@ def main(argv: list[str] | None = None) -> int:
             "launch requires --cd, --model, --sandbox, --effort, --prompt, --log and --launch-context"
         )
     try:
-        with closing(AppServer(control_socket(), args.timeout)) as client:
-            client.initialize()
-            with args.log.open("x", encoding="utf-8") as log:
-                client.log = log
-                record_launch(
-                    args.launch_context,
-                    [sys.executable, str(Path(__file__).resolve()), *argv],
-                    route="app-server",
-                )
+        with args.log.open("x", encoding="utf-8") as log:
+            # Declared before the bound starts: the record spawns the binary and
+            # writes the declaration, host-dependent work the daemon's budget
+            # must not pay for (measured 0.550 s against a 0.4 s bound).
+            record_launch(
+                args.launch_context,
+                [sys.executable, str(Path(__file__).resolve()), *argv],
+                route="app-server",
+            )
+            with closing(AppServer(control_socket(), args.timeout, log)) as client:
+                client.initialize()
                 result, code = run_thread(
                     client,
                     cwd=args.cd,
