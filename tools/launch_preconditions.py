@@ -35,9 +35,165 @@ from typing import Any
 
 
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
+_ADVISORY_SECTION = re.compile(
+    r"^## Advisory calibration\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+_DELEGATED_CALIBRATION_SECTION = re.compile(
+    r"^### Delegated Codex CLI calibration\b.*?(?=^### |^## |\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+_MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
+
+RUNTIME_EXECUTION_CONTRACT = (
+    Path(__file__).resolve().parents[1] / "references/runtime-execution.md"
+)
 
 # Minimum observed working CLI; the adapter records both version observations.
 MINIMUM_CODEX_VERSION = (0, 153, 3)
+
+
+def _delegated_pair_unresolved(reason: str) -> ValueError:
+    return ValueError(f"DELEGATED_PAIR_UNRESOLVED: {reason}")
+
+
+def _markdown_cells(line: str) -> tuple[str, ...] | None:
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
+
+
+def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
+    """Read tier/model arms from the advisory table's GPT-5.6 column."""
+
+    sections = _ADVISORY_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise _delegated_pair_unresolved(
+            "runtime contract has no unique Advisory calibration section"
+        )
+    rows = [
+        cells for line in sections[0].splitlines() if (cells := _markdown_cells(line))
+    ]
+    headers = [
+        (index, cells)
+        for index, cells in enumerate(rows)
+        if cells and cells[0].strip("`*").casefold() == "tier"
+    ]
+    if len(headers) != 1:
+        raise _delegated_pair_unresolved("advisory table has no unique Tier header")
+    header_index, header = headers[0]
+    columns = [
+        index
+        for index, cell in enumerate(header)
+        if "gpt-5.6 family" in cell.casefold()
+    ]
+    if len(columns) != 1:
+        raise _delegated_pair_unresolved(
+            "advisory table has no unique GPT-5.6 family column"
+        )
+    column = columns[0]
+    routes: dict[str, tuple[str, ...]] = {}
+    for cells in rows[header_index + 1 :]:
+        if len(cells) <= column:
+            continue
+        tier = cells[0].strip("`*").casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", tier):
+            continue
+        arms = tuple(part.strip() for part in cells[column].split("→"))
+        models = []
+        for arm in arms:
+            match = _MODEL_AT_EFFORT.match(arm)
+            if match is None:
+                raise _delegated_pair_unresolved(
+                    f"GPT-5.6 cell for tier {tier!r} has no model arm"
+                )
+            models.append(f"gpt-5.6-{match.group(1).casefold()}")
+        if tier in routes:
+            raise _delegated_pair_unresolved(
+                f"advisory table names tier {tier!r} more than once"
+            )
+        routes[tier] = tuple(models)
+    if not routes:
+        raise _delegated_pair_unresolved("advisory table has no tier rows")
+    return routes
+
+
+def codex_grant_models() -> tuple[str, ...]:
+    """Return the default plus every model named by the live advisory table."""
+
+    try:
+        contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+    except OSError as error:
+        raise _delegated_pair_unresolved(
+            f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
+        ) from error
+    sections = _DELEGATED_CALIBRATION_SECTION.findall(contract)
+    defaults = (
+        re.findall(r"`([^`]+)`\s*\(the catalogue default\)", sections[0])
+        if len(sections) == 1
+        else []
+    )
+    if len(defaults) != 1:
+        raise _delegated_pair_unresolved(
+            "delegated calibration names no unique catalogue default"
+        )
+    ordered = [defaults[0]]
+    for models in _advisory_codex_routes(contract).values():
+        for model in models:
+            if model not in ordered:
+                ordered.append(model)
+    return tuple(ordered)
+
+
+def resolve_codex_pair(
+    tier: str, profile: str, catalogue: Mapping[str, Any]
+) -> tuple[str, str]:
+    """Resolve one plan tier/profile through the contract and live catalogue."""
+
+    try:
+        contract = RUNTIME_EXECUTION_CONTRACT.read_text(encoding="utf-8")
+    except OSError as error:
+        raise _delegated_pair_unresolved(
+            f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
+        ) from error
+    routes = _advisory_codex_routes(contract)
+    arms = routes.get(tier)
+    if arms is None:
+        raise _delegated_pair_unresolved(f"advisory table names no tier {tier!r}")
+    if profile == "default":
+        model = arms[0]
+    elif profile == "promoted" and len(arms) == 2:
+        model = arms[1]
+    else:
+        raise _delegated_pair_unresolved(
+            f"tier {tier!r} has no unambiguous {profile!r} arm"
+        )
+
+    if not isinstance(catalogue, Mapping):
+        raise _delegated_pair_unresolved("model/list is unreadable")
+    result = catalogue.get("result", catalogue)
+    if not isinstance(result, Mapping) or result.get("nextCursor") is not None:
+        raise _delegated_pair_unresolved("model/list is incomplete")
+    rows = result.get("data")
+    if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
+        raise _delegated_pair_unresolved("model/list is unreadable")
+    matches = [row for row in rows if row.get("model") == model]
+    if len(matches) != 1:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} is not uniquely present in model/list"
+        )
+    efforts = matches[0].get("supportedReasoningEfforts")
+    if not isinstance(efforts, list) or not efforts:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} has no accepted effort"
+        )
+    last = efforts[-1]
+    effort = last.get("reasoningEffort") if isinstance(last, Mapping) else None
+    if not isinstance(effort, str) or not effort:
+        raise _delegated_pair_unresolved(
+            f"advisory model {model!r} has no readable strongest effort"
+        )
+    return model, effort
 
 
 def codex_preflight(
@@ -45,8 +201,8 @@ def codex_preflight(
 ) -> None:
     """Check the resolved pair against this dispatch's complete model/list result.
 
-    No agent is launched here. Tier calibration stays in the runtime adapter;
-    the catalogue comes from the active account, never a remembered model list.
+    No agent is launched here. ``resolve_codex_pair`` owns table calibration;
+    this validator uses the active account catalogue, never a remembered list.
     """
     label = f"DELEGATED_MODEL_UNREACHABLE: model {model!r} on {version.strip() or 'unknown codex-cli'}"
     match = re.fullmatch(r"codex-cli (\d+)\.(\d+)\.(\d+)", version.strip())
@@ -104,7 +260,12 @@ def installed_codex_version(executable: Path | None = None) -> str:
 
 
 def record_launch(
-    context: Path, argv: list[str], *, route: str, fallback: str | None = None
+    context: Path,
+    argv: list[str],
+    *,
+    route: str,
+    fallback: str | None = None,
+    degradation_reason: str | None = None,
 ) -> None:
     """Record the argv this process dispatches, then declare before dispatch.
 
@@ -117,20 +278,24 @@ def record_launch(
     metadata = json.loads(context.read_text())
     binary = resolved_codex_path()
     version = installed_codex_version(binary)
-    call = {
+    launcher: dict[str, Any] = {
+        "argv": argv,
+        "route": route,
+        "binary": str(binary),
+        "version": version,
+        "fallback": fallback,
+    }
+    call: dict[str, Any] = {
         "agent": metadata["agent"],
         "runtime": "codex",
         "record": metadata["record"],
         "catalogue": metadata["catalogue"],
         "argv": argv,
-        "launcher": {
-            "argv": argv,
-            "route": route,
-            "binary": str(binary),
-            "version": version,
-            "fallback": fallback,
-        },
+        "launcher": launcher,
     }
+    if degradation_reason is not None:
+        call["degradation_reason"] = degradation_reason
+        launcher["degradation_reason"] = degradation_reason
     calls_path = Path(metadata["calls"])
     with calls_path.open("x", encoding="utf-8") as stream:
         json.dump([call], stream, indent=2)
@@ -147,6 +312,7 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--launch-context", type=Path)
+    parser.add_argument("--degradation-reason")
     args, command = parser.parse_known_args(argv)
     try:
         binary = resolved_codex_path()
@@ -156,7 +322,12 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
                 raise ValueError(
                     "CODEX_LAUNCH_CONTEXT_REQUIRED: pass --launch-context JSON"
                 )
-            record_launch(args.launch_context, executed, route="exec")
+            record_launch(
+                args.launch_context,
+                executed,
+                route="exec",
+                degradation_reason=args.degradation_reason,
+            )
         os.execv(str(binary), executed)
     except (
         OSError,

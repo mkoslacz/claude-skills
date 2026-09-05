@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 import tomllib
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import tools.launch_preconditions as launch_preconditions
 from tools.launch_preconditions import (
@@ -30,6 +31,57 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL_PATH = ROOT / "tools" / "launch_preconditions.py"
 
 
+def seven_model_catalogue() -> dict[str, object]:
+    full = ["low", "medium", "high", "xhigh", "max", "ultra"]
+    through_max = full[:-1]
+    through_xhigh = full[:-2]
+
+    def row(model: str, efforts: list[str]) -> dict[str, object]:
+        return {
+            "model": model,
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": effort} for effort in efforts
+            ],
+        }
+
+    return {
+        "data": [
+            row("gpt-6-astra", full),
+            row("gpt-5.6-sol", full),
+            row("gpt-5.6-terra", full),
+            row("gpt-5.6-luna", through_max),
+            row("gpt-5.5", through_xhigh),
+            row("gpt-5.4-mini", through_xhigh),
+            row("gpt-5.3-codex-spark", through_xhigh),
+        ],
+        "nextCursor": None,
+    }
+
+
+def _expected_pair_from_table(
+    tier: str, profile: str, catalogue: dict[str, object], contract: str
+) -> tuple[str, str]:
+    section = contract.split("## Advisory calibration", 1)[1].split("\n## ", 1)[0]
+    rows = [
+        [cell.strip() for cell in line.strip()[1:-1].split("|")]
+        for line in section.splitlines()
+        if line.strip().startswith("|") and line.strip().endswith("|")
+    ]
+    header = next(row for row in rows if row[0].strip("`*") == "Tier")
+    column = next(
+        index for index, cell in enumerate(header) if "GPT-5.6 family" in cell
+    )
+    row = next(item for item in rows if item[0].strip("`*") == tier)
+    arms = row[column].split("→")
+    arm = arms[1] if profile == "promoted" else arms[0]
+    display_name = re.match(r"\s*([A-Z][A-Za-z0-9.-]*)\s+at\b", arm).group(1)
+    model = f"gpt-5.6-{display_name.casefold()}"
+    data = catalogue["data"]
+    assert isinstance(data, list)
+    model_row = next(item for item in data if item["model"] == model)
+    return model, model_row["supportedReasoningEfforts"][-1]["reasoningEffort"]
+
+
 class ModuleContractTests(unittest.TestCase):
     def test_docstring_scopes_pre_dispatch_to_existing_workspaces(self) -> None:
         doc = " ".join((launch_preconditions.__doc__ or "").split())
@@ -37,6 +89,74 @@ class ModuleContractTests(unittest.TestCase):
         self.assertIn("Isolated agent workspaces do not exist before launch", doc)
         self.assertIn("copied post-launch HEAD/recovery block", doc)
         self.assertNotIn("every agent's workspace already sits", doc)
+
+
+class CodexPairResolverTests(unittest.TestCase):
+    def test_every_tier_profile_pair_is_read_from_the_advisory_table(self) -> None:
+        catalogue = seven_model_catalogue()
+        contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
+        cases = (
+            ("high", "default", ("gpt-5.6-sol", "ultra")),
+            ("standard", "default", ("gpt-5.6-luna", "max")),
+            ("standard", "promoted", ("gpt-5.6-terra", "ultra")),
+            ("economy", "default", ("gpt-5.6-luna", "max")),
+        )
+        for tier, profile, expected in cases:
+            with self.subTest(tier=tier, profile=profile):
+                self.assertEqual(
+                    _expected_pair_from_table(tier, profile, catalogue, contract),
+                    expected,
+                )
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(tier, profile, catalogue),
+                    expected,
+                )
+
+    def test_the_last_catalogue_effort_is_the_strongest_accepted_one(self) -> None:
+        catalogue = seven_model_catalogue()
+        data = catalogue["data"]
+        assert isinstance(data, list)
+        sol = next(row for row in data if row["model"] == "gpt-5.6-sol")
+        sol["supportedReasoningEfforts"] = sol["supportedReasoningEfforts"][:-1]
+        self.assertEqual(
+            launch_preconditions.resolve_codex_pair("high", "default", catalogue),
+            ("gpt-5.6-sol", "max"),
+        )
+
+    def test_a_table_model_absent_from_the_catalogue_refuses_by_name(self) -> None:
+        catalogue = seven_model_catalogue()
+        data = catalogue["data"]
+        assert isinstance(data, list)
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-5.6-sol"]
+        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*sol"):
+            launch_preconditions.resolve_codex_pair("high", "default", catalogue)
+
+    def test_mutating_one_advisory_cell_moves_the_resolver(self) -> None:
+        contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
+        lines = contract.splitlines()
+        row_index = next(
+            index for index, line in enumerate(lines) if line.startswith("| `high` |")
+        )
+        cells = lines[row_index].split("|")
+        header = next(line for line in lines if line.startswith("| Tier |")).split("|")
+        column = next(
+            index for index, cell in enumerate(header) if "GPT-5.6 family" in cell
+        )
+        self.assertIn("Sol at", cells[column])
+        cells[column] = cells[column].replace("Sol at", "Terra at", 1)
+        lines[row_index] = "|".join(cells)
+        with tempfile.TemporaryDirectory() as directory:
+            mutated = Path(directory) / "runtime-execution.md"
+            mutated.write_text("\n".join(lines) + "\n")
+            with patch.object(
+                launch_preconditions, "RUNTIME_EXECUTION_CONTRACT", mutated
+            ):
+                self.assertEqual(
+                    launch_preconditions.resolve_codex_pair(
+                        "high", "default", seven_model_catalogue()
+                    ),
+                    ("gpt-5.6-terra", "ultra"),
+                )
 
 
 def launch_fixture(directory: Path) -> tuple[Path, Path]:
@@ -55,19 +175,7 @@ def launch_fixture(directory: Path) -> tuple[Path, Path]:
         "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — reasoning: high\n"
     )
     catalogue = directory / "models.json"
-    catalogue.write_text(
-        json.dumps(
-            {
-                "data": [
-                    {
-                        "model": "model-a",
-                        "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
-                    }
-                ],
-                "nextCursor": None,
-            }
-        )
-    )
+    catalogue.write_text(json.dumps(seven_model_catalogue()))
     context = directory / "context.json"
     context.write_text(
         json.dumps(
@@ -140,11 +248,11 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             "--cd",
             ".",
             "--model",
-            "model-a",
+            "gpt-5.6-sol",
             "--sandbox",
             "workspace-write",
             "-c",
-            "model_reasoning_effort=high",
+            "model_reasoning_effort=ultra",
             "a prompt with spaces",
         ]
         result = subprocess.run(
@@ -167,6 +275,92 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(declaration["agents"][0]["launcher"]["argv"], executed)
         self.assertEqual(
             declaration["agents"][0]["launcher"]["version"], "codex-cli 0.153.4"
+        )
+        self.assertEqual(
+            declaration["agents"][0]["resolution_reason"],
+            "resolved: gpt-5.6-sol/ultra from high/default",
+        )
+
+    def test_exec_consumes_and_records_a_degradation_reason_verbatim(self) -> None:
+        from tools import round_evidence
+
+        command = [
+            "exec",
+            "--cd",
+            ".",
+            "--model",
+            "gpt-6-astra",
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "model_reasoning_effort=xhigh",
+            "a prompt",
+        ]
+        reason = "grant absent for sol"
+        result = subprocess.run(
+            [
+                str(ROOT / "tools/codex"),
+                *command,
+                "--degradation-reason",
+                reason,
+                "--launch-context",
+                str(self.context),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        executed = json.loads(result.stdout)
+        self.assertEqual(executed, [str(self.binary), *command])
+        call = round_evidence.read_calls(self.directory / "calls.json")[0]
+        self.assertEqual(call["degradation_reason"], reason)
+        declaration = json.loads((self.directory / "tier-resolution.json").read_text())
+        self.assertEqual(
+            declaration["agents"][0]["resolution_reason"], f"degraded: {reason}"
+        )
+
+    def test_thread_client_passes_the_degradation_reason_to_the_record(self) -> None:
+        from tools import codex_thread
+
+        log = self.directory / "thread.log"
+        context = self.directory / "thread-context.json"
+        client = MagicMock()
+        argv = [
+            "--cd",
+            ".",
+            "--model",
+            "gpt-5.6-sol",
+            "--sandbox",
+            "workspace-write",
+            "--effort",
+            "ultra",
+            "--degradation-reason",
+            "capacity limited",
+            "--prompt",
+            "work",
+            "--log",
+            str(log),
+            "--launch-context",
+            str(context),
+        ]
+        with (
+            patch.object(codex_thread, "AppServer", return_value=client),
+            patch.object(codex_thread, "control_socket", return_value=Path("socket")),
+            patch.object(codex_thread, "record_launch") as record,
+            patch.object(
+                codex_thread,
+                "run_thread",
+                return_value=({"threadId": "one", "status": "completed"}, 0),
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(codex_thread.main(argv), 0)
+        record.assert_called_once_with(
+            context,
+            [sys.executable, str(Path(codex_thread.__file__).resolve()), *argv],
+            route="app-server",
+            degradation_reason="capacity limited",
         )
 
     def test_missing_context_or_unpinned_pair_prevents_exec(self) -> None:

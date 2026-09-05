@@ -310,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--sandbox", choices=tuple(SANDBOXES))
     parser.add_argument("--effort")
+    parser.add_argument("--degradation-reason")
     parser.add_argument("--prompt")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--launch-context", type=Path)
@@ -341,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.launch_context,
                 [sys.executable, str(Path(__file__).resolve()), *argv],
                 route="app-server",
+                degradation_reason=args.degradation_reason,
             )
             with closing(AppServer(control_socket(), args.timeout, log)) as client:
                 client.initialize()

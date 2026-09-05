@@ -59,6 +59,7 @@ from tests.test_skill_behaviour import (
     skill_texts,
 )
 from tests.test_version_consistency import read_gate_blocks
+from tools.launch_preconditions import codex_grant_models
 
 GUARD = load_guard("finding_guard_contract")
 load_tests = gate_scope_load_tests()
@@ -853,10 +854,9 @@ DELEGATED_WORKING_DIRECTORY_FLAGS = {"-C", "--cd"}
 # sandbox on the invocation is measured to override that config, so the grant pins one
 # exact value and a launch omitting it falls outside the granted prefix.
 DELEGATED_SANDBOX_FLAG = "--sandbox"
-# IMPL-1 (…-2155). The pin is now indexed by task class rather than scalar: a question
-# or a probe runs read-only, an artifact-producing round runs workspace-write, and one
-# grant exists per admitted value. The widest value is in neither, so a grant carrying
-# it is refused by this set rather than merely absent from `.claude/settings.json`.
+# IMPL-1 (…-1930) retains both task-class sandbox bounds while the exact grants are
+# indexed by routed model and executable. The widest value is in neither, so a grant
+# carrying it is refused by this set rather than merely absent from settings.
 DELEGATED_PINNED_SANDBOXES = ("read-only", "workspace-write")
 DELEGATED_REFUSED_SANDBOX = "danger-full-access"
 BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
@@ -950,6 +950,7 @@ def delegated_grant_defects(entries: list[str]) -> list[str]:
     checked-in file.
     """
     defects: list[str] = []
+    admitted_models = set(codex_grant_models())
     for entry in sorted(
         delegated_launch_permission_entries(entries)
         | delegated_thread_permission_entries(entries)
@@ -967,6 +968,23 @@ def delegated_grant_defects(entries: list[str]) -> list[str]:
                 f"{entry}: the sandbox flag names {pinned[0]!r}, which is not one of "
                 f"the admitted per-task-class values {DELEGATED_PINNED_SANDBOXES}"
             )
+        model_indexes = [
+            position
+            for position, token in enumerate(tokens)
+            if token in {"-m", "--model"}
+        ]
+        if len(model_indexes) != 1 or model_indexes[0] + 1 >= len(tokens):
+            defects.append(f"{entry}: the grant pins no unique model")
+        else:
+            model_index = model_indexes[0]
+            model = tokens[model_index + 1]
+            if model not in admitted_models:
+                defects.append(
+                    f"{entry}: the model {model!r} is not in the advisory-table set "
+                    f"{sorted(admitted_models)}"
+                )
+            if model_index > index:
+                defects.append(f"{entry}: the model must precede the sandbox")
         if "/Users/" in entry:
             defects.append(f"{entry}: one operator's absolute home path is granted")
     return defects
@@ -4075,7 +4093,7 @@ class AllowlistContractTests(unittest.TestCase):
     def test_the_delegated_grant_pins_a_sandbox_and_carries_no_absolute_path(
         self,
     ) -> None:
-        """IMPL-19 / IV-07, widened by IMPL-1 (…-2155): every grant pins a sandbox
+        """IMPL-19 / IV-07, widened by IMPL-1 (…-1930): every grant pins a sandbox
         value the task-class rule admits, and stays repository-relative.  The absolute
         home directory it used to carry was one operator's path shipped inside a
         distributed toolkit, and a grant naming no sandbox inherits whatever
@@ -4091,7 +4109,11 @@ class AllowlistContractTests(unittest.TestCase):
         # Widening the admitted set does not admit the widest value: a grant pinning it,
         # planted in a copy of the allowlist, is refused by name rather than passing
         # because no such grant happens to be checked in.
-        planted = f"Bash(codex exec --cd . --sandbox {DELEGATED_REFUSED_SANDBOX}*)"
+        admitted_model = codex_grant_models()[0]
+        planted = (
+            f"Bash(codex exec --cd . --model {admitted_model} "
+            f"--sandbox {DELEGATED_REFUSED_SANDBOX}*)"
+        )
         defects = delegated_grant_defects(live + [planted])
         self.assertEqual(len(defects), 1, defects)
         self.assertIn(planted, defects[0])
@@ -4101,29 +4123,52 @@ class AllowlistContractTests(unittest.TestCase):
     def test_the_delegated_grants_pin_the_model_before_the_final_sandbox_token(
         self,
     ) -> None:
-        granted = sorted(delegated_launch_permission_entries(live_allowlist_entries()))
-        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        live = live_allowlist_entries()
+        granted = sorted(delegated_launch_permission_entries(live))
+        admitted_models = set(codex_grant_models())
+        all_delegated = delegated_launch_permission_entries(
+            live
+        ) | delegated_thread_permission_entries(live)
+        self.assertEqual(len(granted), len(admitted_models))
+        self.assertEqual(len(all_delegated), 2 * len(admitted_models))
+        self.assertEqual(
+            len([entry for entry in live if entry in all_delegated]),
+            2 * len(admitted_models),
+            "duplicate delegated grants must not collapse behind set readers",
+        )
+        pinned_models = set()
         for entry in granted:
             tokens = _entry_command_tokens(entry)
             assert tokens is not None
-            self.assertEqual(tokens[4:6], ["--model", "gpt-6-astra"])
+            self.assertEqual(tokens[4], "--model")
+            self.assertIn(tokens[5], admitted_models)
+            pinned_models.add(tokens[5])
             self.assertEqual(tokens[-2], "--sandbox")
             self.assertIn(tokens[-1], DELEGATED_PINNED_SANDBOXES)
             self.assertEqual(
                 re.search(r"--sandbox (\S+?)\*?\)", entry).group(1), tokens[-1]
             )
-            other = " ".join(tokens).replace(
-                "--model gpt-6-astra", "--model another-model"
-            )
+            other = " ".join(tokens[:5] + ["another-model"] + tokens[6:])
             missing = " ".join(tokens[:4] + tokens[6:])
             self.assertFalse(
                 any(grant_admits(g, other) or grant_admits(g, missing) for g in granted)
             )
+        self.assertEqual(pinned_models, admitted_models)
+
+        for planted in (
+            "Bash(tools/codex exec --cd . --model another-model --sandbox read-only*)",
+            "Bash(tools/codex exec --cd . --model * --sandbox read-only*)",
+            "Bash(tools/codex exec --cd . --sandbox read-only*)",
+        ):
+            with self.subTest(planted=planted):
+                defects = delegated_grant_defects([planted])
+                self.assertTrue(defects)
+                self.assertTrue(any("model" in defect for defect in defects), defects)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_managed_launcher_replaces_every_bare_exec_grant(self) -> None:
         granted = delegated_launch_permission_entries(live_allowlist_entries())
-        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        self.assertEqual(len(granted), len(codex_grant_models()))
         for entry in granted:
             self.assertEqual(_entry_command_tokens(entry)[0], "tools/codex")
         self.assertFalse(
@@ -4136,24 +4181,27 @@ class AllowlistContractTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_python_client_has_its_own_pinned_grant_reader(self) -> None:
         granted = delegated_thread_permission_entries(live_allowlist_entries())
-        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        admitted_models = set(codex_grant_models())
+        self.assertEqual(len(granted), len(admitted_models))
         self.assertEqual(
             delegated_thread_permission_entries(documented_allowlist_entries()), set()
         )
         values = set()
+        models = set()
         for entry in granted:
             tokens = _entry_command_tokens(entry)
             self.assertEqual(
-                tokens[:6],
+                tokens[:5],
                 [
                     "python3",
                     "tools/codex_thread.py",
                     "--cd",
                     ".",
                     "--model",
-                    "gpt-6-astra",
                 ],
             )
+            self.assertIn(tokens[5], admitted_models)
+            models.add(tokens[5])
             self.assertEqual(tokens[-2], "--sandbox")
             values.add(tokens[-1])
             self.assertEqual(
@@ -4165,6 +4213,7 @@ class AllowlistContractTests(unittest.TestCase):
                 tokens[:-2],
                 tokens[:-1] + [DELEGATED_REFUSED_SANDBOX],
                 tokens[:4] + tokens[6:],
+                tokens[:5] + ["another-model"] + tokens[6:],
             ):
                 self.assertFalse(
                     any(
@@ -4173,10 +4222,13 @@ class AllowlistContractTests(unittest.TestCase):
                     )
                 )
         self.assertEqual(values, set(DELEGATED_PINNED_SANDBOXES))
+        self.assertEqual(models, admitted_models)
+        admitted_model = codex_grant_models()[0]
         for planted in (
-            "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-astra*)",
+            f"Bash(python3 tools/codex_thread.py --cd . --model {admitted_model}*)",
             "Bash(python3 tools/codex_thread.py --sandbox danger-full-access*)",
             "Bash(python3 /Users/example/codex_thread.py --sandbox read-only*)",
+            "Bash(python3 tools/codex_thread.py --cd . --model * --sandbox read-only*)",
         ):
             self.assertIn(planted, delegated_thread_permission_entries([planted]))
             self.assertTrue(delegated_grant_defects([planted]))
@@ -4190,10 +4242,9 @@ class AllowlistContractTests(unittest.TestCase):
         `--dangerously-bypass-approvals-and-sandbox` by name was measured to buy nothing
         on this host: the flag is not what grants full access, the config is.
 
-        IMPL-1 (…-2155): there is one grant per admitted task class, so the count is
-        pinned against `DELEGATED_PINNED_SANDBOXES` rather than against the literal 1 —
-        a third grant, or a missing one, still reddens, and each grant is exercised
-        against all three launch strings on its own.
+        IMPL-1 (…-1930): the grant matrix is keyed by the advisory model set and
+        executable route. Each exact entry is still exercised against all three
+        sandbox launch strings on its own.
         """
         granted = sorted(delegated_launch_permission_entries(live_allowlist_entries()))
         pinned_by_value = {}
@@ -4205,22 +4256,16 @@ class AllowlistContractTests(unittest.TestCase):
         self.assertEqual(
             sorted(pinned_by_value),
             sorted(DELEGATED_PINNED_SANDBOXES),
-            f"expected exactly one grant per admitted sandbox value: {granted}",
-        )
-        self.assertEqual(
-            [value for value, entries in pinned_by_value.items() if len(entries) != 1],
-            [],
-            f"one grant per admitted value, never two: {granted}",
+            f"expected both admitted sandbox values among the model grants: {granted}",
         )
 
         prompt = ' "implement IMPL-1"'
-        for value, entries in sorted(pinned_by_value.items()):
-            entry = entries[0]
-            with self.subTest(sandbox=value):
-                tokens = _entry_command_tokens(entry)
-                assert tokens is not None
-                index = tokens.index(DELEGATED_SANDBOX_FLAG)
-
+        for entry in granted:
+            tokens = _entry_command_tokens(entry)
+            assert tokens is not None
+            index = tokens.index(DELEGATED_SANDBOX_FLAG)
+            value = tokens[index + 1]
+            with self.subTest(sandbox=value, entry=entry):
                 with_sandbox = " ".join(tokens) + prompt
                 without_sandbox = (
                     " ".join(tokens[:index] + tokens[index + 2 :]) + prompt

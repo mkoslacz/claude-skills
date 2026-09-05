@@ -28,7 +28,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import tier_honouring as tier
-from tools.launch_preconditions import codex_preflight, installed_codex_version
+from tools.launch_preconditions import (
+    codex_preflight,
+    installed_codex_version,
+    resolve_codex_pair,
+)
 from tools.protected_runtime_record import ADAPTERS, ProtectedAdmissionError, _instant
 from tools.worker_terminal_record import (
     FULL_SHA,
@@ -129,6 +133,34 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     return str(pair[0]), str(pair[1])
 
 
+def launch_degradation_reason(call: Mapping[str, Any]) -> str | None:
+    """Read one wrapper flag without letting transported evidence rewrite it."""
+
+    if call.get("runtime") != "codex":
+        return None
+    argv = call.get("argv", [])
+    if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
+        raise RoundEvidenceError("Codex call must carry its exact argv")
+    values = [
+        argv[index + 1]
+        for index, arg in enumerate(argv[:-1])
+        if arg == "--degradation-reason"
+    ]
+    if argv[-1:] == ["--degradation-reason"] or len(values) > 1:
+        raise RoundEvidenceError(
+            "Codex launch must carry at most one complete degradation reason"
+        )
+    transported = call.get("degradation_reason")
+    if values and transported is not None and transported != values[0]:
+        raise RoundEvidenceError(
+            "Codex degradation reason differs from the launch argv"
+        )
+    reason = values[0] if values else transported
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise RoundEvidenceError("Codex degradation reason must be non-empty text")
+    return reason
+
+
 def read_calls(path: Path) -> list[Mapping[str, Any]]:
     """Admit transported --calls only with the launcher's recorded argv.
 
@@ -176,6 +208,11 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
                 "recorded argv differs from the resolved launch route"
             )
         launch_pair(call)
+        reason = launch_degradation_reason(call)
+        if recorded.get("degradation_reason") != reason:
+            raise RoundEvidenceError(
+                "recorded Codex degradation reason differs from the launch"
+            )
     return list(calls)
 
 
@@ -192,9 +229,15 @@ def declare(
     agents = []
     for agent in plan:
         call = next(call for call in calls if call["agent"] == agent.name)
+        if agent.assigned_tier is None or not agent.cards:
+            raise RoundEvidenceError("agent has no single assigned tier or cards")
         model, effort = launch_pair(call)
+        resolution_reason: str | None = None
         if call.get("runtime") == "codex":
             catalogue = json.loads(Path(call["catalogue"]).read_text())
+            resolved_model, resolved_effort = resolve_codex_pair(
+                agent.assigned_tier, agent.start_profile, catalogue
+            )
             recorded = call.get("launcher")
             version = (
                 installed_codex_version(Path(recorded["binary"]))
@@ -205,11 +248,25 @@ def declare(
                 raise RoundEvidenceError(
                     "recorded Codex version changed before dispatch"
                 )
-            codex_preflight(version, catalogue, model, effort)
+            codex_preflight(version, catalogue, resolved_model, resolved_effort)
+            reason = launch_degradation_reason(call)
+            if (model, effort) == (resolved_model, resolved_effort):
+                resolution_reason = (
+                    f"resolved: {model}/{effort} from "
+                    f"{agent.assigned_tier}/{agent.start_profile}"
+                )
+            elif reason is None:
+                raise RoundEvidenceError(
+                    "DELEGATED_PAIR_DISAGREES: executed "
+                    f"{model}/{effort} differs from resolved "
+                    f"{resolved_model}/{resolved_effort} for "
+                    f"{agent.assigned_tier}/{agent.start_profile}"
+                )
+            else:
+                codex_preflight(version, catalogue, model, effort)
+                resolution_reason = f"degraded: {reason}"
         if call.get("runtime") not in ADAPTERS or not call.get("record"):
             raise RoundEvidenceError("launch call lacks runtime or native record path")
-        if agent.assigned_tier is None or not agent.cards:
-            raise RoundEvidenceError("agent has no single assigned tier or cards")
         agents.append(
             {
                 "agent": agent.name,
@@ -219,6 +276,11 @@ def declare(
                 "start_profile": agent.start_profile,
                 "declared_model": model,
                 "declared_effort": effort,
+                **(
+                    {"resolution_reason": resolution_reason}
+                    if resolution_reason is not None
+                    else {}
+                ),
                 **({"launcher": call["launcher"]} if "launcher" in call else {}),
             }
         )

@@ -19,6 +19,7 @@ from tools.worker_terminal_record import (
     collect_receipts,
     validate_writer_provenance,
 )
+from tests.test_launch_preconditions import seven_model_catalogue
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -316,30 +317,16 @@ class RoundEvidenceTests(unittest.TestCase):
                     "--cd",
                     ".",
                     "--model",
-                    "model-a",
+                    "gpt-5.6-sol",
                     "-c",
-                    "model_reasoning_effort=effort-1",
+                    "model_reasoning_effort=ultra",
                     "--sandbox",
                     "workspace-write",
                 ],
             }
         ]
         catalogue = Path(self.directory.name) / "models.json"
-        catalogue.write_text(
-            json.dumps(
-                {
-                    "data": [
-                        {
-                            "model": "model-a",
-                            "supportedReasoningEfforts": [
-                                {"reasoningEffort": "effort-1"}
-                            ],
-                        }
-                    ],
-                    "nextCursor": None,
-                }
-            )
-        )
+        catalogue.write_text(json.dumps(seven_model_catalogue()))
         calls[0]["catalogue"] = str(catalogue)
         before = datetime.now(UTC)
         with patch.object(
@@ -347,6 +334,10 @@ class RoundEvidenceTests(unittest.TestCase):
         ):
             evidence.declare(path, 1, calls, output)
         after = datetime.now(UTC)
+        self.assertEqual(
+            json.loads(output.read_text())["agents"][0]["resolution_reason"],
+            "resolved: gpt-5.6-sol/ultra from high/default",
+        )
         declaration = tier.read_declaration(output)
         self.assertLessEqual(before, declaration.declared_at)
         self.assertLessEqual(declaration.declared_at, after)
@@ -359,8 +350,8 @@ class RoundEvidenceTests(unittest.TestCase):
                 "codex",
                 ("IMPL-1",),
                 None,
-                "model-a",
-                "effort-1",
+                "gpt-5.6-sol",
+                "ultra",
                 (declaration.declared_at + timedelta(seconds=offset)).isoformat(),
             )
             self.assertEqual(
@@ -387,6 +378,98 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertFalse(
             output.exists(), "preflight refusal must precede declaration and dispatch"
         )
+
+    def test_a_silent_difference_from_the_resolved_pair_is_refused(self) -> None:
+        directory = Path(self.directory.name)
+        path = directory / "guide.md"
+        path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+        catalogue = directory / "models.json"
+        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        output = directory / "tier-resolution.json"
+        calls = [
+            {
+                "agent": "Agent 1",
+                "runtime": "codex",
+                "record": "native.jsonl",
+                "catalogue": str(catalogue),
+                "argv": [
+                    "codex",
+                    "exec",
+                    "--model",
+                    "gpt-6-astra",
+                    "-c",
+                    "model_reasoning_effort=xhigh",
+                ],
+            }
+        ]
+        with (
+            patch.object(
+                evidence, "installed_codex_version", return_value="codex-cli 0.153.3"
+            ),
+            patch.object(evidence, "codex_preflight") as preflight,
+            self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_DISAGREES"),
+        ):
+            evidence.declare(path, 1, calls, output)
+        preflight.assert_called_once_with(
+            "codex-cli 0.153.3", seven_model_catalogue(), "gpt-5.6-sol", "ultra"
+        )
+        self.assertFalse(output.exists())
+
+    def test_an_explicit_degradation_records_the_executed_pair_and_reason(self) -> None:
+        directory = Path(self.directory.name)
+        path = directory / "guide.md"
+        path.write_text(guide(("Agent 1", "IMPL-1", "a.py")))
+        catalogue = directory / "models.json"
+        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        output = directory / "tier-resolution.json"
+        reason = "grant absent for sol"
+        calls = [
+            {
+                "agent": "Agent 1",
+                "runtime": "codex",
+                "record": "native.jsonl",
+                "catalogue": str(catalogue),
+                "degradation_reason": reason,
+                "argv": [
+                    "codex",
+                    "exec",
+                    "--model",
+                    "gpt-6-astra",
+                    "-c",
+                    "model_reasoning_effort=xhigh",
+                    "--degradation-reason",
+                    reason,
+                ],
+            }
+        ]
+        with patch.object(
+            evidence, "installed_codex_version", return_value="codex-cli 0.153.3"
+        ):
+            result = evidence.declare(path, 1, calls, output)
+        declared = result["agents"][0]
+        self.assertEqual(
+            (declared["declared_model"], declared["declared_effort"]),
+            ("gpt-6-astra", "xhigh"),
+        )
+        self.assertEqual(declared["resolution_reason"], f"degraded: {reason}")
+        declaration = tier.read_declaration(output)
+        comparison = tier.compare(
+            tier.read_plan(path.read_text()),
+            [
+                tier.LaunchRecord(
+                    Path("native.jsonl"),
+                    "codex",
+                    ("IMPL-1",),
+                    None,
+                    "gpt-6-astra",
+                    "xhigh",
+                    (declaration.declared_at + timedelta(seconds=1)).isoformat(),
+                )
+            ],
+            declaration,
+        )
+        self.assertEqual(comparison.exit_code, tier.EXIT_OK)
+        self.assertEqual(comparison.rows[0].verdict, tier.AGREE)
 
     def test_launch_pair_requires_explicit_coordinates_and_supports_native_calls(
         self,
