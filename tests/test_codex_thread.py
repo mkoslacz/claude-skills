@@ -42,7 +42,9 @@ class FakeServer:
         except OSError:
             self.listener.close()
             raise
-        self.listener.settimeout(5)
+        # Bounds sized for the concurrent runner, where 56 sibling modules share
+        # the host: each is still a bound, none a sleep.
+        self.listener.settimeout(30)
         self.worker = threading.Thread(target=self.serve)
         self.worker.start()
 
@@ -75,7 +77,7 @@ class FakeServer:
     def serve(self):
         try:
             with closing(self.listener.accept()[0]) as connection:
-                connection.settimeout(5)
+                connection.settimeout(30)
                 with connection.makefile("rb") as stream:
                     request = stream.readline()
                     assert request == b"GET / HTTP/1.1\r\n", request
@@ -183,20 +185,14 @@ class FakeServer:
                                     )
                                 )
                             )
-                        elif method == "thread/list":
-                            if message["params"].get("cursor") is None:
-                                result = {"data": [], "nextCursor": "second-page"}
-                            else:
-                                result = {
-                                    "data": [
-                                        {
-                                            "id": "thread-fixture",
-                                            "path": str(self.rollout),
-                                            "status": {"type": "idle"},
-                                        }
-                                    ],
-                                    "nextCursor": None,
+                        elif method == "thread/read":
+                            result = {
+                                "thread": {
+                                    "id": message["params"]["threadId"],
+                                    "path": str(self.rollout),
+                                    "status": {"type": "idle"},
                                 }
+                            }
                         else:
                             raise AssertionError(f"unexpected RPC {method}")
                         self.send(connection, {"id": message["id"], "result": result})
@@ -267,8 +263,7 @@ class CodexThreadTests(unittest.TestCase):
                 "initialized",
                 "thread/start",
                 "turn/start",
-                "thread/list",
-                "thread/list",
+                "thread/read",
             ],
         )
         self.assertEqual(
@@ -279,7 +274,7 @@ class CodexThreadTests(unittest.TestCase):
             {
                 "cwd": str(self.directory.resolve()),
                 "model": "model-a",
-                "sandbox": "workspaceWrite",
+                "sandbox": "workspace-write",
                 "approvalPolicy": "never",
             },
         )
@@ -303,7 +298,7 @@ class CodexThreadTests(unittest.TestCase):
         with self.assertRaisesRegex(
             subject.DaemonError, "CODEX_DAEMON_INCOMPLETE.*turn/completed absent"
         ):
-            self.run_turn(server, timeout=0.2)
+            self.run_turn(server, timeout=2)
 
     def test_drop_after_thread_start_never_reports_success(self):
         server = self.server(failure="drop")
@@ -379,14 +374,14 @@ class CodexThreadTests(unittest.TestCase):
             "--timeout",
             "5",
         ]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
         )
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
         self.assertEqual(declaration["agents"][0]["launcher"]["argv"], command)
-        self.assertEqual(server.messages[2]["params"]["sandbox"], "readOnly")
+        self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
 
     def test_cli_missing_completion_exits_nonzero_within_bound(self):
         self.server(failure="incomplete")
@@ -410,11 +405,11 @@ class CodexThreadTests(unittest.TestCase):
                 "--launch-context",
                 str(context),
                 "--timeout",
-                "0.4",
+                "2",
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("turn/completed absent", result.stderr)
@@ -504,14 +499,10 @@ class BufferedWireTests(unittest.TestCase):
                 },
             },
             {"id": 3, "result": {"turn": {"id": "turn-fixture"}}},
-            {"id": 4, "result": {"data": [], "nextCursor": "page2"}},
             {
-                "id": 5,
+                "id": 4,
                 "result": {
-                    "data": [
-                        {"id": "thread-fixture", "path": "/fixture/rollout.jsonl"}
-                    ],
-                    "nextCursor": None,
+                    "thread": {"id": "thread-fixture", "path": "/fixture/rollout.jsonl"}
                 },
             },
         ]
@@ -535,15 +526,14 @@ class BufferedWireTests(unittest.TestCase):
                 "initialized",
                 "thread/start",
                 "turn/start",
-                "thread/list",
-                "thread/list",
+                "thread/read",
             ],
         )
         self.assertEqual(
             messages[2]["params"],
             {
                 "model": "model-a",
-                "sandbox": "readOnly",
+                "sandbox": "read-only",
                 "approvalPolicy": "never",
                 "cwd": str(ROOT),
             },

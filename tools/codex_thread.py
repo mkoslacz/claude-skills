@@ -5,7 +5,7 @@ JSON-RPC lifecycle: https://learn.chatgpt.com/docs/app-server
 The Unix control socket requires an HTTP WebSocket upgrade on `/`. The CLI
 proxy is only a byte relay; this client connects directly and owns the upgrade.
 Launches require --launch-context, as tools/codex does. Notifications go to
---log; stdout identifies the thread and the rollout returned by thread/list.
+--log; stdout identifies the thread and the rollout returned by thread/read.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from tools.launch_preconditions import codex_home, record_launch
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
-SANDBOXES = {"read-only": "readOnly", "workspace-write": "workspaceWrite"}
+SANDBOXES = {"read-only": "read-only", "workspace-write": "workspace-write"}
 
 
 class DaemonError(ValueError):
@@ -240,28 +240,15 @@ class AppServer:
                 ) from error
 
     def rollout_path(self, thread_id: str) -> str:
-        cursor = None
-        seen: set[str] = set()
-        while True:
-            result = self.request(
-                "thread/list",
-                {
-                    "sourceKinds": ["appServer"],
-                    "limit": 100,
-                    "cursor": cursor,
-                },
-            )
-            for thread in result["data"]:
-                if (
-                    thread.get("id") == thread_id
-                    and isinstance(thread.get("path"), str)
-                    and thread["path"]
-                ):
-                    return str(thread["path"])
-            cursor = result.get("nextCursor")
-            if not isinstance(cursor, str) or cursor in seen:
-                raise DaemonError(f"CODEX_DAEMON_ROLLOUT_ABSENT: {thread_id}")
-            seen.add(cursor)
+        # thread/read is the exact reading; thread/list scans every session on
+        # disk and did not carry a just-started thread when measured live.
+        thread = self.request("thread/read", {"threadId": thread_id}).get("thread")
+        path = thread.get("path") if isinstance(thread, dict) else None
+        if not isinstance(thread, dict) or thread.get("id") != thread_id:
+            raise DaemonError(f"CODEX_DAEMON_ROLLOUT_ABSENT: {thread_id}")
+        if not isinstance(path, str) or not path:
+            raise DaemonError(f"CODEX_DAEMON_ROLLOUT_ABSENT: {thread_id}")
+        return path
 
 
 def resolve_launch(path: Path | None = None, timeout: float = 5) -> dict[str, Any]:
