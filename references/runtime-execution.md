@@ -384,6 +384,8 @@ verification still closes it here.
 
 ## Delegated execution
 
+A guide wave launches delegated agents in parallel with one thread per agent and one worktree per agent, each with its own launch context; collection then takes N+1 captures (N agents plus the orchestrator).
+
 A delegated runtime's returned values are a **claim set to re-measure, never evidence**: the
 orchestrator's own independent re-measurement is the admissible reading, the same standing
 `impl-verify` gives an implementation report. This binds the substance of what comes back; the

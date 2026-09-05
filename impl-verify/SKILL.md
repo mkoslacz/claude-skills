@@ -382,6 +382,8 @@ Emit exactly one canonical lower-case `json` fence with `schema`
 `direct-protected-admission-v1`, following `references/runtime-execution.md`; no prose,
 implementation metadata, inherited setting, or default substitutes a field.
 
+Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
+
 ## Dashboard
 
 | Metric | Value |

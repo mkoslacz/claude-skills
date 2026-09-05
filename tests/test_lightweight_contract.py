@@ -4871,6 +4871,14 @@ GATED_COMMIT_SENTENCE = (
     "a writer's file included — is its own staged gate and its own commit."
 )
 
+VERIFIER_ADMISSION_FILES = ("start-impl/SKILL.md", "impl-verify/SKILL.md")
+VERIFIER_ADMISSION_SENTENCE = (
+    "Before any verifier launch, the orchestrator runs `python3 "
+    "<resolved-toolkit>/tools/round_evidence.py admitted-state …` against current HEAD "
+    "with the round's collection; it must exit 0, and a refusal is repaired by a "
+    "capture to HEAD and a re-collect before launch, never discovered by the verifier."
+)
+
 # The exact reader `OP-01` records, kept verbatim so the finding's own `Read how` and
 # this test cannot drift apart.
 GATE_REPETITION_BOUND = re.compile(
@@ -4981,6 +4989,17 @@ def gated_commit_defects(texts: dict[str, str]) -> list[str]:
     ]
 
 
+def verifier_admission_defects(texts: dict[str, str]) -> list[str]:
+    """Both verification hand-offs prove the round admissible before launch."""
+
+    required = " ".join(VERIFIER_ADMISSION_SENTENCE.split())
+    return [
+        f"{name} omits admission before verifier launch"
+        for name in VERIFIER_ADMISSION_FILES
+        if name not in texts or required not in " ".join(texts[name].split())
+    ]
+
+
 def gated_commit_reading(texts: dict[str, str]) -> dict[str, int | bool]:
     """`OP-02`'s exact published reader, kept beside its contract."""
 
@@ -5048,6 +5067,38 @@ class GatedCommitContractTests(unittest.TestCase):
                 "control_all_three_files_were_read": True,
             },
         )
+
+
+class VerifierAdmissionContractTests(unittest.TestCase):
+    """OP-05: refusal is repaired before a fresh verifier spends a session."""
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            name: (ROOT / name).read_text(encoding="utf-8")
+            for name in VERIFIER_ADMISSION_FILES
+        }
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_both_skills_carry_the_byte_identical_admission_sentence(self) -> None:
+        shipped = self.shipped()
+        self.assertEqual(verifier_admission_defects(shipped), [])
+        for name, text in shipped.items():
+            with self.subTest(name=name):
+                self.assertEqual(text.count(VERIFIER_ADMISSION_SENTENCE), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_admission_sentence_names_only_that_file(self) -> None:
+        shipped = self.shipped()
+        for name in VERIFIER_ADMISSION_FILES:
+            with self.subTest(name=name):
+                mutated = dict(shipped)
+                mutated[name] = mutated[name].replace(
+                    VERIFIER_ADMISSION_SENTENCE, "", 1
+                )
+                self.assertEqual(
+                    verifier_admission_defects(mutated),
+                    [f"{name} omits admission before verifier launch"],
+                )
 
 
 class GateRepetitionBoundTests(unittest.TestCase):

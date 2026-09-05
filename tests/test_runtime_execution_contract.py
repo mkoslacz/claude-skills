@@ -438,6 +438,19 @@ DELEGATED_WAVE_INERT = "A wave carrying no delegated card reaches none of this r
 # in the reply distinguishing the wrong field. `impl-verify` already gives an
 # implementation report exactly this standing; nothing gave it to a delegated runtime.
 DELEGATED_EXECUTION_HEADING = "## Delegated execution"
+PARALLEL_DELEGATED_WAVE_SENTENCES = {
+    "references/runtime-execution.md": (
+        "A guide wave launches delegated agents in parallel with one thread per agent "
+        "and one worktree per agent, each with its own launch context; collection then "
+        "takes N+1 captures (N agents plus the orchestrator)."
+    ),
+    "start-impl/SKILL.md": (
+        "Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave "
+        "<N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in "
+        "parallel with one thread per agent, one worktree per agent, and one launch "
+        "context each; collection takes N+1 captures (N agents plus the orchestrator)."
+    ),
+}
 DELEGATED_CLAIM_SET_RULE = (
     "A delegated runtime's returned values are a **claim set to re-measure, never "
     "evidence**"
@@ -815,6 +828,17 @@ def delegated_execution_defects(text: str) -> list[str]:
     if " ".join(DELEGATED_NEVER_COMMITS.split()) not in body:
         defects.append("the delegated-execution contract omits the never-commits rule")
     return defects
+
+
+def parallel_delegated_wave_defects(texts: Mapping[str, str]) -> list[str]:
+    """IMPL-2: both operator surfaces pin one concurrent N-agent launch."""
+
+    return [
+        f"{path} omits the parallel delegated-wave sentence"
+        for path, sentence in PARALLEL_DELEGATED_WAVE_SENTENCES.items()
+        if path not in texts
+        or " ".join(sentence.split()) not in " ".join(texts[path].split())
+    ]
 
 
 def delegated_catalogue_defects(text: str) -> list[str]:
@@ -6660,6 +6684,36 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                 )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_guide_wave_pins_one_parallel_launch_per_agent(self) -> None:
+        texts = {
+            path: (ROOT / path).read_text(encoding="utf-8")
+            for path in PARALLEL_DELEGATED_WAVE_SENTENCES
+        }
+        self.assertEqual(parallel_delegated_wave_defects(texts), [])
+        self.assertEqual(
+            delegated_execution_defects(texts["references/runtime-execution.md"]),
+            [],
+        )
+        for path, sentence in PARALLEL_DELEGATED_WAVE_SENTENCES.items():
+            with self.subTest(path=path):
+                self.assertEqual(texts[path].count(sentence), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_either_parallel_wave_sentence_names_only_that_file(self) -> None:
+        shipped = {
+            path: (ROOT / path).read_text(encoding="utf-8")
+            for path in PARALLEL_DELEGATED_WAVE_SENTENCES
+        }
+        for path, sentence in PARALLEL_DELEGATED_WAVE_SENTENCES.items():
+            with self.subTest(path=path):
+                mutated = dict(shipped)
+                mutated[path] = mutated[path].replace(sentence, "", 1)
+                self.assertEqual(
+                    parallel_delegated_wave_defects(mutated),
+                    [f"{path} omits the parallel delegated-wave sentence"],
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_claim_set_rule_and_the_rung_rule_are_separately_guarded(self) -> None:
         # IMPL-18 asks for exactly this separation: the claim-set rule binds the
         # substance of what a delegated runtime returns, while the delegated-card bullet
@@ -7256,10 +7310,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 45201,
-        line 616, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 45410,
+        line 618, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        789 (re-measured after the delegated-launch cards). Both line
+        791 (re-measured after the delegated-launch cards). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -7295,7 +7349,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (45201, 616, [789]),
+            (45410, 618, [791]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",

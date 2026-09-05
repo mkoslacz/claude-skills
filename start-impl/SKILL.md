@@ -206,6 +206,8 @@ resolve to rather than restating them here.
 
 For each guide execution wave in the execution plan:
 
+Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in parallel with one thread per agent, one worktree per agent, and one launch context each; collection takes N+1 captures (N agents plus the orchestrator).
+
 1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole
    plan before launching anything** — cards done of total, wave N of M, and this wave's agents with
    their card IDs. A wave can run for tens of minutes; without this the operator cannot tell working
@@ -579,6 +581,8 @@ card whose named artifact is neither present nor deviated may not be recorded `i
 [Omit this section if nothing personal was discovered.]
 
 ## Follow-up
+
+Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
 
 - **Verify next:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never
