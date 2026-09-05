@@ -186,7 +186,7 @@ package gate creates no cards and does not fall back to planning only the option
    executed, and had an outcome recorded, and the subject still did not close.** A round that
    recorded the subject as prose, declined to card it, planned a card nobody executed, or only
    decided about it in a decision report is *not attempted*: it gets its line and counts zero.
-   Convergence measures work that was tried and did not land, never work nobody tried. **A cycle
+   Convergence measures work that was tried and did not land, never work nobody tried. **Convergence clears the count: a cycle
    that closed the findings it named is a converged cycle even when the wider subject later grew a
    fresh one** — that growth is the next cycle's attempt to count, not a retroactive failure of the
    one that closed. An attempt blocked by a defect of the toolkit rather than by the subject still
@@ -199,7 +199,8 @@ package gate creates no cards and does not fall back to planning only the option
    answer in this conversation. What the count is evidence of is that **the subject is not
    converging** — not that the next cycle will land it, and not that the work does not matter. The
    accumulated cost is the consequence; nothing here scores a finding on impact or value. **The
-   operator's answer is a ratification and it holds until the attempted count grows.** Record it in
+   operator's answer is a ratification and it holds until the attempted count grows** — a
+   ratification window that no calendar and no paperwork resets, only a new attempt. Record it in
    the guide's own triage notes as `ratified at attempted={N}` beside the lines that produced `{N}`;
    while the count is still `{N}` the subject is carded like any other and this gate does not fire
    on it again. It fires again the first time an attempt takes the count to `{N} + 1`, and that

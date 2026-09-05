@@ -693,8 +693,8 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "record `retained-clean`, then run `git worktree remove <worker-checkout>`; a "
         "capture stores object IDs, so closing the workspace before that commit "
         "exists is forbidden. Resolve the delegated route with `python3 "
-        "tools/codex_thread.py --resolve`: use the daemon-hosted "
-        "`tools/codex_thread.py` route when watchability is required, and its explicit "
+        "<resolved-toolkit>/tools/codex_thread.py --resolve`: use the daemon-hosted "
+        "`<resolved-toolkit>/tools/codex_thread.py` route when watchability is required, and its explicit "
         "`tools/codex exec` fallback otherwise; never let a bare `codex` chosen from "
         "`PATH` stand in for either route.",
     ),
@@ -711,12 +711,12 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "context-budget integration paragraph",
         "start-impl/SKILL.md",
         "When mandatory-path prose changed, run `python3 "
-        "tools/context_budget_rerecord.py apply` before the whole-tree run. Declare "
+        "<resolved-toolkit>/tools/context_budget_rerecord.py apply` before the whole-tree run. Declare "
         "its three outputs — "
         "`tests/fixtures/skill-behaviour/context-budget.json`, "
         "`tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration "
         "writer's owned set, then "
-        "run `python3 tools/context_budget_rerecord.py check` immediately before "
+        "run `python3 <resolved-toolkit>/tools/context_budget_rerecord.py check` immediately before "
         "committing.",
     ),
     (
