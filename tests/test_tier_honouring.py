@@ -1183,13 +1183,28 @@ class DelegatedPreflightTests(unittest.TestCase):
                     ["codex", "--version"], 0, f"codex-cli {version}\n", ""
                 )
                 with (
+                    patch.object(
+                        launch,
+                        "resolved_codex_path",
+                        return_value=Path(directory) / "codex",
+                    ),
                     patch.object(launch.subprocess, "run", return_value=result) as run,
                     redirect_stdout(io.StringIO()),
                     redirect_stderr(io.StringIO()),
                 ):
                     self.assertEqual(launch.main(arguments), expected)
                 self.assertEqual(run.call_count, 1)
-                self.assertEqual(run.call_args.args[0], ["codex", "--version"])
+                self.assertEqual(
+                    run.call_args.args[0],
+                    [str(Path(directory).resolve() / "codex"), "--version"],
+                )
+
+    def test_comparison_does_not_claim_to_detect_unpinned_launches(self) -> None:
+        import tools.tier_honouring as subject
+
+        doc = " ".join(subject.__doc__.split())
+        self.assertIn("detects a changed pair against the declaration", doc)
+        self.assertIn("a pair inherited from user config can agree too", doc)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation

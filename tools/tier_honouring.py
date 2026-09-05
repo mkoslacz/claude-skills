@@ -21,9 +21,9 @@ table:
    records the pair it resolved each agent's assigned tier to.  The record is
    compared against what the launch record then carried.  The tool never has to
    know which pair is right for a tier -- only that the pair launched is the
-   pair resolved. Delegated calls pin both selectors on the invocation; comparing
-   that prospective declaration with the native accepted pair therefore checks
-   the launch decision, rather than coincidental agreement with a user config.
+   pair resolved. This detects a changed pair against the declaration, not an
+   unpinned invocation: a pair inherited from user config can agree too. The
+   launcher and its recorded argv establish explicit pinning separately.
 2. **Against the plan's own distinctions.**  A plan naming *k* distinct tiers
    across a set of agents whose launch records collapse to fewer than *k*
    distinct pairs cannot be honouring them all, and any two agents carrying

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -72,15 +73,100 @@ def codex_preflight(
         raise ValueError(f"{label}: resolved effort {effort!r} is unavailable")
 
 
-def installed_codex_version() -> str:
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+
+
+def resolved_codex_path() -> Path:
+    path = codex_home() / "packages/standalone/current/bin/codex"
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(
+            f"managed standalone Codex install not found at {path}\n"
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+        )
+    return path.resolve()
+
+
+def installed_codex_version(executable: Path | None = None) -> str:
+    executable = resolved_codex_path() if executable is None else executable.resolve()
     result = subprocess.run(
-        ["codex", "--version"], capture_output=True, text=True, check=False, timeout=10
+        [str(executable), "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
     )
     if result.returncode:
         raise ValueError(
             "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version is unreadable"
         )
     return result.stdout.strip()
+
+
+def record_launch(
+    context: Path, argv: list[str], *, route: str, fallback: str | None = None
+) -> None:
+    """Record the argv this process dispatches, then declare before dispatch.
+
+    Context names guide, wave, agent, record, catalogue, calls and output paths.
+    It supplies identities only; selectors and the binary observation come from
+    this launcher. The files are the existing ephemeral round inputs, not a store.
+    """
+    from tools.round_evidence import declare, read_calls
+
+    metadata = json.loads(context.read_text())
+    binary = resolved_codex_path()
+    version = installed_codex_version(binary)
+    call = {
+        "agent": metadata["agent"],
+        "runtime": "codex",
+        "record": metadata["record"],
+        "catalogue": metadata["catalogue"],
+        "argv": argv,
+        "launcher": {
+            "argv": argv,
+            "route": route,
+            "binary": str(binary),
+            "version": version,
+            "fallback": fallback,
+        },
+    }
+    calls_path = Path(metadata["calls"])
+    with calls_path.open("x", encoding="utf-8") as stream:
+        json.dump([call], stream, indent=2)
+        stream.write("\n")
+    declare(
+        Path(metadata["guide"]),
+        metadata["wave"],
+        read_calls(calls_path),
+        Path(metadata["output"]),
+    )
+
+
+def codex_launcher_main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--launch-context", type=Path)
+    args, command = parser.parse_known_args(argv)
+    try:
+        binary = resolved_codex_path()
+        executed = [str(binary), *command]
+        if command[:1] == ["exec"]:
+            if args.launch_context is None:
+                raise ValueError(
+                    "CODEX_LAUNCH_CONTEXT_REQUIRED: pass --launch-context JSON"
+                )
+            record_launch(args.launch_context, executed, route="exec")
+        os.execv(str(binary), executed)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.TimeoutExpired,
+    ) as error:
+        print(f"delegated launch blocked: {error}", file=sys.stderr)
+        return 1
 
 
 def _codex_preflight_main(argv: list[str]) -> int:
@@ -95,7 +181,8 @@ def _codex_preflight_main(argv: list[str]) -> int:
     parser.add_argument("--effort", required=True)
     args = parser.parse_args(argv)
     try:
-        version = installed_codex_version()
+        executable = resolved_codex_path()
+        version = installed_codex_version(executable)
         codex_preflight(
             version, json.loads(args.catalogue.read_text()), args.model, args.effort
         )
@@ -110,6 +197,7 @@ def _codex_preflight_main(argv: list[str]) -> int:
             {
                 "status": "ready",
                 "version": version,
+                "binary": str(executable),
                 "model": args.model,
                 "effort": args.effort,
             }

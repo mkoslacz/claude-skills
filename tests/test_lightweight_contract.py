@@ -950,7 +950,10 @@ def delegated_grant_defects(entries: list[str]) -> list[str]:
     checked-in file.
     """
     defects: list[str] = []
-    for entry in sorted(delegated_launch_permission_entries(entries)):
+    for entry in sorted(
+        delegated_launch_permission_entries(entries)
+        | delegated_thread_permission_entries(entries)
+    ):
         tokens = _entry_command_tokens(entry)
         if tokens is None or DELEGATED_SANDBOX_FLAG not in tokens:
             defects.append(f"{entry}: the grant pins no sandbox")
@@ -967,6 +970,19 @@ def delegated_grant_defects(entries: list[str]) -> list[str]:
         if "/Users/" in entry:
             defects.append(f"{entry}: one operator's absolute home path is granted")
     return defects
+
+
+def delegated_thread_permission_entries(entries: list[str]) -> set[str]:
+    """The Python app-server client has a separate executable shape from exec."""
+    return {
+        entry
+        for entry in entries
+        if isinstance(entry, str)
+        and (tokens := _entry_command_tokens(entry))
+        and len(tokens) >= 2
+        and Path(tokens[0]).name.startswith("python")
+        and Path(tokens[1]).name == "codex_thread.py"
+    }
 
 
 def grant_admits(entry: str, command: str) -> bool:
@@ -4103,6 +4119,67 @@ class AllowlistContractTests(unittest.TestCase):
             self.assertFalse(
                 any(grant_admits(g, other) or grant_admits(g, missing) for g in granted)
             )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_managed_launcher_replaces_every_bare_exec_grant(self) -> None:
+        granted = delegated_launch_permission_entries(live_allowlist_entries())
+        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        for entry in granted:
+            self.assertEqual(_entry_command_tokens(entry)[0], "tools/codex")
+        self.assertFalse(
+            any(
+                entry.startswith("Bash(codex exec")
+                for entry in live_allowlist_entries()
+            )
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_python_client_has_its_own_pinned_grant_reader(self) -> None:
+        granted = delegated_thread_permission_entries(live_allowlist_entries())
+        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        self.assertEqual(
+            delegated_thread_permission_entries(documented_allowlist_entries()), set()
+        )
+        values = set()
+        for entry in granted:
+            tokens = _entry_command_tokens(entry)
+            self.assertEqual(
+                tokens[:6],
+                [
+                    "python3",
+                    "tools/codex_thread.py",
+                    "--cd",
+                    ".",
+                    "--model",
+                    "gpt-6-astra",
+                ],
+            )
+            self.assertEqual(tokens[-2], "--sandbox")
+            values.add(tokens[-1])
+            self.assertEqual(
+                re.search(r"--sandbox (\S+?)\*?\)", entry).group(1), tokens[-1]
+            )
+            self.assertNotIn("/Users/", entry)
+            self.assertTrue(grant_admits(entry, " ".join(tokens) + " --effort high"))
+            for altered in (
+                tokens[:-2],
+                tokens[:-1] + [DELEGATED_REFUSED_SANDBOX],
+                tokens[:4] + tokens[6:],
+            ):
+                self.assertFalse(
+                    any(
+                        grant_admits(g, " ".join(altered) + " --effort high")
+                        for g in live_allowlist_entries()
+                    )
+                )
+        self.assertEqual(values, set(DELEGATED_PINNED_SANDBOXES))
+        for planted in (
+            "Bash(python3 tools/codex_thread.py --cd . --model gpt-6-astra*)",
+            "Bash(python3 tools/codex_thread.py --sandbox danger-full-access*)",
+            "Bash(python3 /Users/example/codex_thread.py --sandbox read-only*)",
+        ):
+            self.assertIn(planted, delegated_thread_permission_entries([planted]))
+            self.assertTrue(delegated_grant_defects([planted]))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import io
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import tomllib
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import tools.launch_preconditions as launch_preconditions
 from tools.launch_preconditions import (
@@ -33,6 +37,204 @@ class ModuleContractTests(unittest.TestCase):
         self.assertIn("Isolated agent workspaces do not exist before launch", doc)
         self.assertIn("copied post-launch HEAD/recovery block", doc)
         self.assertNotIn("every agent's workspace already sits", doc)
+
+
+def launch_fixture(directory: Path) -> tuple[Path, Path]:
+    """No account access: a standalone fixture only reports version or argv."""
+    binary = directory / "packages/standalone/current/bin/codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        f"#!{sys.executable}\nimport json,sys\n"
+        "print('codex-cli 0.153.4' if sys.argv[1:] == ['--version'] else json.dumps(sys.argv))\n"
+    )
+    binary.chmod(0o755)
+    guide = directory / "guide.md"
+    guide.write_text(
+        "**Start profile:** default\n\n## Execution plan\n\n"
+        "### Guide execution wave 1 (sequential)\n"
+        "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — reasoning: high\n"
+    )
+    catalogue = directory / "models.json"
+    catalogue.write_text(
+        json.dumps(
+            {
+                "data": [
+                    {
+                        "model": "model-a",
+                        "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                    }
+                ],
+                "nextCursor": None,
+            }
+        )
+    )
+    context = directory / "context.json"
+    context.write_text(
+        json.dumps(
+            {
+                "agent": "Agent 1",
+                "guide": str(guide),
+                "wave": 1,
+                "record": "native.jsonl",
+                "catalogue": str(catalogue),
+                "calls": str(directory / "calls.json"),
+                "output": str(directory / "tier-resolution.json"),
+            }
+        )
+    )
+    return binary.resolve(), context
+
+
+class ManagedCodexLauncherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.binary, self.context = launch_fixture(self.directory)
+        self.environment = patch.dict(os.environ, {"CODEX_HOME": str(self.directory)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def test_launcher_and_preflight_resolve_the_same_executable(self) -> None:
+        self.assertEqual(launch_preconditions.resolved_codex_path(), self.binary)
+        self.assertEqual(
+            launch_preconditions.installed_codex_version(), "codex-cli 0.153.4"
+        )
+        with patch.object(launch_preconditions.os, "execv") as execute:
+            launch_preconditions.codex_launcher_main(["--version"])
+        execute.assert_called_once_with(
+            str(self.binary), [str(self.binary), "--version"]
+        )
+
+    def test_home_default_and_codex_home_override(self) -> None:
+        with (
+            patch.dict(os.environ, {"CODEX_HOME": ""}),
+            patch.object(Path, "home", return_value=self.directory),
+        ):
+            self.assertEqual(
+                launch_preconditions.codex_home(), (self.directory / ".codex").resolve()
+            )
+        self.assertEqual(launch_preconditions.codex_home(), self.directory.resolve())
+
+    def test_absent_standalone_refuses_without_path_fallback(self) -> None:
+        self.binary.unlink()
+        result = subprocess.run(
+            [str(ROOT / "tools/codex"), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            f"managed standalone Codex install not found at {self.directory.resolve()}/packages/standalone/current/bin/codex\ncurl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            result.stderr,
+        )
+
+    def test_exec_records_exact_dispatched_argv_and_declares_before_dispatch(
+        self,
+    ) -> None:
+        from tools import round_evidence
+
+        command = [
+            "exec",
+            "--cd",
+            ".",
+            "--model",
+            "model-a",
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "model_reasoning_effort=high",
+            "a prompt with spaces",
+        ]
+        result = subprocess.run(
+            [
+                str(ROOT / "tools/codex"),
+                *command,
+                "--launch-context",
+                str(self.context),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        executed = json.loads(result.stdout)
+        call = round_evidence.read_calls(self.directory / "calls.json")[0]
+        self.assertEqual(executed, [str(self.binary), *command])
+        self.assertEqual(call["argv"], executed)
+        declaration = json.loads((self.directory / "tier-resolution.json").read_text())
+        self.assertEqual(declaration["agents"][0]["launcher"]["argv"], executed)
+        self.assertEqual(
+            declaration["agents"][0]["launcher"]["version"], "codex-cli 0.153.4"
+        )
+
+    def test_missing_context_or_unpinned_pair_prevents_exec(self) -> None:
+        for argv in (["exec"], ["exec", "--launch-context", str(self.context)]):
+            with (
+                patch.object(launch_preconditions.os, "execv") as execute,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(launch_preconditions.codex_launcher_main(argv), 1)
+                execute.assert_not_called()
+
+    def test_declare_cli_refuses_unrecorded_or_changed_argv(self) -> None:
+        from tools import round_evidence
+
+        metadata = json.loads(self.context.read_text())
+        command = [
+            str(self.binary),
+            "exec",
+            "--model",
+            "model-a",
+            "-c",
+            "model_reasoning_effort=high",
+        ]
+        base = {
+            "agent": "Agent 1",
+            "runtime": "codex",
+            "record": "native.jsonl",
+            "catalogue": metadata["catalogue"],
+            "argv": command,
+        }
+        for recorded in (
+            None,
+            {
+                "argv": command + ["changed"],
+                "binary": str(self.binary),
+                "version": "codex-cli 0.153.4",
+                "route": "exec",
+            },
+        ):
+            call = dict(base)
+            if recorded is not None:
+                call["launcher"] = recorded
+            Path(metadata["calls"]).write_text(json.dumps([call]))
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(
+                    round_evidence.main(
+                        [
+                            "declare",
+                            "--guide",
+                            metadata["guide"],
+                            "--wave",
+                            "1",
+                            "--calls",
+                            metadata["calls"],
+                            "--output",
+                            metadata["output"],
+                        ]
+                    ),
+                    1,
+                )
+            self.assertIn("launcher's own recorded argv", err.getvalue())
+            self.assertFalse(Path(metadata["output"]).exists())
+
+    def test_extensionless_launcher_is_in_both_python_gates(self) -> None:
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        self.assertIn("tools/codex", config["tool"]["ruff"]["extend-include"])
+        self.assertIn("tools/codex", config["tool"]["mypy"]["files"])
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:

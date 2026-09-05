@@ -64,6 +64,7 @@ source = ["tools", "references"]
 
 [tool.ruff]
 target-version = "py312"
+extend-include = ["tools/codex"]
 extend-exclude = ["./docs"]
 
 [tool.ruff.lint]
@@ -71,7 +72,7 @@ select = ["F", "E4", "E7", "E9", "W", "B", "C4", "UP", "PERF", "PIE", "SIM"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["tools", "references"]
+files = ["tools", "references", "tools/codex"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 strict = true

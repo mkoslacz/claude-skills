@@ -98,17 +98,27 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
         pair = (params.get("model"), params.get("effort"))
     else:
         argv = call.get("argv", [])
-        if not isinstance(argv, list) or argv[:2] != ["codex", "exec"]:
+        if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
             raise RoundEvidenceError("Codex call must carry its exact exec argv")
+        is_exec = len(argv) > 1 and Path(argv[0]).name == "codex" and argv[1] == "exec"
+        is_thread = len(argv) > 1 and Path(argv[1]).name == "codex_thread.py"
+        if not (is_exec or is_thread):
+            raise RoundEvidenceError(
+                "Codex call must carry its exact exec argv or thread client argv"
+            )
         models = [
             argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg in {"-m", "--model"}
         ]
-        efforts = [
-            argv[i + 1].split("=", 1)[1].strip("\"'")
-            for i, arg in enumerate(argv[:-1])
-            if arg in {"-c", "--config"}
-            and argv[i + 1].startswith("model_reasoning_effort=")
-        ]
+        efforts = (
+            [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--effort"]
+            if is_thread
+            else [
+                argv[i + 1].split("=", 1)[1].strip("\"'")
+                for i, arg in enumerate(argv[:-1])
+                if arg in {"-c", "--config"}
+                and argv[i + 1].startswith("model_reasoning_effort=")
+            ]
+        )
         if len(models) != 1 or len(efforts) != 1:
             raise RoundEvidenceError(
                 "Codex launch must pin model and effort exactly once"
@@ -117,6 +127,56 @@ def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     if any(not isinstance(value, str) or not value for value in pair):
         raise RoundEvidenceError("launch call has no explicit model/effort pair")
     return str(pair[0]), str(pair[1])
+
+
+def read_calls(path: Path) -> list[Mapping[str, Any]]:
+    """Admit transported --calls only with the launcher's recorded argv.
+
+    `launch_pair` and `declare` also serve in-process callers; this is the file
+    admission boundary used by both the CLI and the launcher before dispatch.
+    The native rollout remains the independent evidence of what was accepted.
+    """
+    calls = json.loads(path.read_text())
+    if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
+        raise RoundEvidenceError("launch calls must be an array of objects")
+    for call in calls:
+        if call.get("runtime") != "codex":
+            continue
+        recorded = call.get("launcher")
+        if not isinstance(recorded, dict) or recorded.get("argv") != call.get("argv"):
+            raise RoundEvidenceError(
+                "Codex calls require the launcher's own recorded argv"
+            )
+        argv = call.get("argv")
+        binary = recorded.get("binary")
+        if (
+            not isinstance(argv, list)
+            or len(argv) < 2
+            or not all(isinstance(a, str) for a in argv)
+            or not isinstance(binary, str)
+            or not Path(binary).is_absolute()
+            or Path(binary).name != "codex"
+            or not recorded.get("version")
+        ):
+            raise RoundEvidenceError(
+                "launcher record lacks absolute binary, version or argv"
+            )
+        if recorded.get("route") == "exec":
+            valid = argv[:2] == [binary, "exec"]
+        elif recorded.get("route") == "app-server":
+            valid = (
+                Path(argv[0]).is_absolute()
+                and Path(argv[1]).resolve()
+                == Path(__file__).with_name("codex_thread.py").resolve()
+            )
+        else:
+            valid = False
+        if not valid:
+            raise RoundEvidenceError(
+                "recorded argv differs from the resolved launch route"
+            )
+        launch_pair(call)
+    return list(calls)
 
 
 def declare(
@@ -135,7 +195,17 @@ def declare(
         model, effort = launch_pair(call)
         if call.get("runtime") == "codex":
             catalogue = json.loads(Path(call["catalogue"]).read_text())
-            codex_preflight(installed_codex_version(), catalogue, model, effort)
+            recorded = call.get("launcher")
+            version = (
+                installed_codex_version(Path(recorded["binary"]))
+                if recorded
+                else installed_codex_version()
+            )
+            if recorded and version != recorded["version"]:
+                raise RoundEvidenceError(
+                    "recorded Codex version changed before dispatch"
+                )
+            codex_preflight(version, catalogue, model, effort)
         if call.get("runtime") not in ADAPTERS or not call.get("record"):
             raise RoundEvidenceError("launch call lacks runtime or native record path")
         if agent.assigned_tier is None or not agent.cards:
@@ -149,6 +219,7 @@ def declare(
                 "start_profile": agent.start_profile,
                 "declared_model": model,
                 "declared_effort": effort,
+                **({"launcher": call["launcher"]} if "launcher" in call else {}),
             }
         )
     payload = {"schema": tier.RESOLUTION_SCHEMA, "guide": str(guide), "agents": agents}
@@ -449,9 +520,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "declare":
-            result = declare(
-                args.guide, args.wave, json.loads(args.calls.read_text()), args.output
-            )
+            result = declare(args.guide, args.wave, read_calls(args.calls), args.output)
         elif args.command == "capture":
             result = capture(
                 args.root,
