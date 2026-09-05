@@ -1,0 +1,397 @@
+"""The bookkeeping writer preserves history and refuses unreviewed budget changes."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tests import test_skill_behaviour as behaviour
+from tests.test_version_consistency import context_ledger_defects
+from tools import context_budget_rerecord as writer
+
+ROOT = Path(__file__).resolve().parents[1]
+RETAINED = (
+    "B0",
+    "B2",
+    "B5",
+    "CUTOVER",
+    "GREEN_CONTROL",
+    "PIECE1",
+    "CONTINUATION",
+    "IV_ROUND2",
+    "V4_CONTRACTS",
+)
+
+
+class ContextBudgetRerecordTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.head = writer.git(ROOT, "rev-parse", "HEAD").decode().strip()
+        cls.live = writer.measure(ROOT)
+        cls.budget = behaviour.load_fixture("context-budget.json")
+        cls.objects = Path(
+            writer.git(ROOT, "rev-parse", "--git-common-dir").decode().strip()
+        )
+        if not cls.objects.is_absolute():
+            cls.objects = ROOT / cls.objects
+        cls.objects = (cls.objects / "objects").resolve()
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="context-budget-test-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        paths = [
+            *ROOT.glob("*/SKILL.md"),
+            *ROOT.glob("references/*.md"),
+            *(ROOT / path for path in (*writer.OUTPUTS, writer.FAMILIES)),
+        ]
+        for source in paths:
+            target = self.root / source.relative_to(ROOT)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        writer.git(self.root, "init", "-q")
+        # Read source history through Git's ordinary object lookup, with no source writes.
+        (self.root / ".git/objects/info/alternates").write_text(
+            str(self.objects) + "\n"
+        )
+        self.ceilings = re.findall(
+            rb'"ceiling_bytes": \d+', (self.root / writer.FIXTURE).read_bytes()
+        )
+
+    def tearDown(self):
+        self.assertEqual(
+            re.findall(
+                rb'"ceiling_bytes": \d+', (self.root / writer.FIXTURE).read_bytes()
+            ),
+            self.ceilings,
+        )
+
+    def invoke(self, command="apply", *extra, root=None):
+        output = io.StringIO()
+        target = root or self.root
+        args = [command, "--root", str(target), "--json", *extra]
+        if command == "apply" and target != ROOT and "--since" not in extra:
+            args.extend(("--since", self.head))
+        with redirect_stdout(output), redirect_stderr(output):
+            status = writer.main(args)
+        return status, json.loads(output.getvalue())
+
+    def snapshot(self):
+        return {path: (self.root / path).read_bytes() for path in writer.OUTPUTS}
+
+    def edit_budget(self, mutate):
+        path = self.root / writer.FIXTURE
+        budget = json.loads(path.read_bytes())
+        mutate(budget)
+        path.write_text(json.dumps(budget, indent=2, ensure_ascii=True) + "\n")
+
+    def grow(self, path="references/review-lifecycle.md", count=19):
+        with (self.root / path).open("ab") as stream:
+            stream.write(b"\n" + b"x" * (count - 1))
+
+    def assert_refused(self, *args, contains):
+        before = self.snapshot()
+        status, result = self.invoke("apply", *args)
+        self.assertEqual(status, 2, result)
+        self.assertIn(contains, "\n".join(result["defects"]))
+        self.assertEqual(result["changed_paths"], [])
+        self.assertEqual(self.snapshot(), before)
+        return result
+
+    def test_apply_on_unchanged_tree_writes_nothing(self):
+        before = {path: (ROOT / path).read_bytes() for path in writer.OUTPUTS}
+        mtimes = {path: (ROOT / path).stat().st_mtime_ns for path in writer.OUTPUTS}
+        status, result = self.invoke(root=ROOT)
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result["changed_paths"], [])
+        self.assertEqual(
+            before, {path: (ROOT / path).read_bytes() for path in writer.OUTPUTS}
+        )
+        self.assertEqual(
+            mtimes, {path: (ROOT / path).stat().st_mtime_ns for path in writer.OUTPUTS}
+        )
+
+    def test_ceiling_breach_refuses_without_writing(self):
+        ceiling = self.budget["families"]["review"]["ceiling_bytes"]
+        self.grow(
+            "redo-code-review/SKILL.md", ceiling - self.live.maxima["review"][0] + 1
+        )
+        result = self.assert_refused(contains="review: ceiling")
+        self.assertIn(str(ceiling), "\n".join(result["defects"]))
+        self.assertIn(str(ceiling + 1), "\n".join(result["defects"]))
+
+    def test_check_names_each_stale_field_and_never_writes(self):
+        for kind in ("measured_max_bytes", "mandatory_path_bytes", "CLAUDE.md"):
+            with self.subTest(field=kind):
+                original = self.snapshot()
+                if kind == "measured_max_bytes":
+                    self.edit_budget(
+                        lambda budget, kind=kind: budget["families"][
+                            "review"
+                        ].__setitem__(kind, self.live.maxima["review"][0] + 1)
+                    )
+                elif kind == "mandatory_path_bytes":
+                    self.edit_budget(
+                        lambda budget, kind=kind: budget[
+                            "mandated_delivery_round"
+                        ].__setitem__(kind, budget["mandated_delivery_round"][kind] + 1)
+                    )
+                else:
+                    path = self.root / "CLAUDE.md"
+                    value = self.live.maxima["review"][0]
+                    path.write_text(
+                        path.read_text().replace(
+                            f"`review` is {value:,}", f"`review` is {value + 1:,}"
+                        )
+                    )
+                mutated = self.snapshot()
+                status, result = self.invoke("check")
+                self.assertEqual(status, 1, result)
+                self.assertIn(kind, "\n".join(result["defects"]))
+                self.assertEqual(self.snapshot(), mutated)
+                for path, data in original.items():
+                    (self.root / path).write_bytes(data)
+
+    def test_growth_passes_all_existing_readers_and_accumulates_from_since(self):
+        self.grow()
+        status, result = self.invoke(
+            "apply", "--round-label", "wave 3", "--guide", "guide.md"
+        )
+        self.assertEqual(status, 0, result)
+        self.assertEqual(set(result["changed_paths"]), set(writer.OUTPUTS))
+        self.assertEqual(
+            (result["round_label"], result["guide"]), ("wave 3", "guide.md")
+        )
+        with writer.reader_at(self.root):
+            budget = behaviour.load_fixture("context-budget.json")
+            for reader in (
+                behaviour.green_control_context_remeasurement_defects,
+                behaviour.mandated_delivery_round_defects,
+                behaviour.headroom_acknowledgement_defects,
+                behaviour.headroom_rule_defects,
+                behaviour.recorded_ceiling_defects,
+            ):
+                self.assertEqual(reader(budget), [], reader.__name__)
+        self.assertEqual(context_ledger_defects(self.root), [])
+        for family, before in self.budget["families"].items():
+            previous = before[writer.RECEIPT]["component_deltas"]
+            current = budget["families"][family][writer.RECEIPT]["component_deltas"]
+            for path, delta in previous.items():
+                self.assertEqual(
+                    current[path],
+                    delta + (19 if path == "references/review-lifecycle.md" else 0),
+                )
+        # Frozen fields and narratives are preserved, not just ceilings.
+        restored = copy.deepcopy(budget)
+        for family, before in self.budget["families"].items():
+            after = restored["families"][family]
+            for field in (
+                "measured_max_bytes",
+                "measured_max_skill",
+                writer.RECEIPT,
+                writer.RECEIPT + "_rationale",
+            ):
+                after[field] = before[field]
+        restored["mandated_delivery_round"] = self.budget["mandated_delivery_round"]
+        self.assertEqual(restored, self.budget)
+        self.assertEqual(
+            (self.root / writer.FAMILIES).read_bytes(),
+            (ROOT / writer.FAMILIES).read_bytes(),
+        )
+        original_claude = (ROOT / "CLAUDE.md").read_text()
+        current_claude = (self.root / "CLAUDE.md").read_text()
+        self.assertEqual(
+            original_claude.split("## Gotchas")[1],
+            current_claude.split("## Gotchas")[1],
+        )
+
+    def test_nine_retained_constants_stay_byte_identical(self):
+        original = (self.root / writer.MODULE).read_text()
+        self.grow()
+        status, result = self.invoke()
+        self.assertEqual(status, 0, result)
+        current = (self.root / writer.MODULE).read_text()
+        for prefix in RETAINED:
+            name = prefix + "_CONTEXT_REMEASUREMENT_HISTORY"
+            left, right = writer.literal_span(original, name)
+            new_left, new_right = writer.literal_span(current, name)
+            self.assertEqual(original[left:right], current[new_left:new_right], name)
+        left, right = writer.literal_span(original)
+        new_left, new_right = writer.literal_span(current)
+        self.assertEqual(
+            re.findall(r'^\s*"previous_[^\n]+', original[left:right], re.M),
+            re.findall(r'^\s*"previous_[^\n]+', current[new_left:new_right], re.M),
+        )
+        self.assertEqual(original[:left], current[:new_left])
+        self.assertEqual(original[right:], current[new_right:])
+        formatted = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ruff",
+                "format",
+                "--stdin-filename",
+                writer.MODULE,
+                "-",
+            ],
+            input=current,
+            text=True,
+            capture_output=True,
+            check=True,
+            cwd=ROOT,
+        ).stdout
+        self.assertEqual(formatted, current)
+
+    def test_floor_violation_names_both_figures(self):
+        self.grow("design-prototype/SKILL.md", 403)
+        result = self.assert_refused(
+            contains="design: ceiling 57,000 B is below the 58,000 B floor"
+        )
+        self.assertIn("51,819", "\n".join(result["defects"]))
+
+    def test_newly_owed_acknowledgement_refuses(self):
+        # Below 10% of the ceiling, while still above the separate 1.10 floor.
+        size = self.budget["families"]["experience"]["ceiling_bytes"] * 9 // 10 + 1
+        self.grow(
+            "conversion-review/SKILL.md", size - self.live.maxima["experience"][0]
+        )
+        self.assert_refused(contains="experience has 15,399 B of headroom")
+
+    def test_old_since_refuses_instead_of_rewriting_attribution(self):
+        result = self.assert_refused(
+            "--since",
+            behaviour.FLOW_SPEED_CONTEXT_REMEASUREMENT_BASE_COMMIT,
+            contains="review: --since maximum",
+        )
+        self.assertIn(str(self.live.maxima["review"][0]), "\n".join(result["defects"]))
+
+    def test_invalid_since_refuses_before_writes(self):
+        self.assert_refused("--since", "not-a-commit", contains="rev-parse")
+
+    def test_handover_needs_explicit_allowance(self):
+        target = "legal-review"
+        target_size = sum(self.live.paths[target].values())
+        self.grow(
+            f"{target}/SKILL.md", self.live.maxima["experience"][0] - target_size + 1
+        )
+        self.assert_refused(contains="requires --allow-handover")
+        status, result = self.invoke("apply", "--allow-handover")
+        self.assertEqual(status, 0, result)
+        current = json.loads((self.root / writer.FIXTURE).read_bytes())
+        spec = current["families"]["experience"]
+        self.assertEqual(spec["measured_max_skill"], target)
+        self.assertEqual(
+            sum(spec[writer.RECEIPT]["component_deltas"].values()),
+            spec[writer.RECEIPT]["delta_bytes"],
+        )
+        self.assertNotIn("previous_measured_max_skill", spec[writer.RECEIPT])
+
+    def test_component_off_maximum_path_refuses(self):
+        self.edit_budget(
+            lambda budget: budget["families"]["review"][writer.RECEIPT][
+                "component_deltas"
+            ].__setitem__("references/absent.md", 0)
+        )
+        self.assert_refused(
+            contains="review: component references/absent.md (+0 B) off"
+        )
+
+    def test_a_non_path_component_cannot_impersonate_a_handover(self):
+        self.edit_budget(
+            lambda budget: budget["families"]["review"][writer.RECEIPT][
+                "component_deltas"
+            ].__setitem__("README.md", 0)
+        )
+        self.assert_refused(contains="review: component README.md (+0 B) off")
+
+    def test_malformed_literal_refuses_before_any_write(self):
+        path = self.root / writer.MODULE
+        original = path.read_text()
+        start, end = writer.literal_span(original)
+        for literal in ('{"review": {', '{"review": !!!}'):
+            with self.subTest(literal=literal):
+                path.write_text(original[:start] + literal + original[end:])
+                before = self.snapshot()
+                status, result = self.invoke()
+                self.assertEqual(status, 2, result)
+                self.assertEqual(result["changed_paths"], [])
+                self.assertEqual(self.snapshot(), before)
+        path.write_text(original)
+
+    def test_missing_ledger_refuses_before_any_write(self):
+        path = self.root / "CLAUDE.md"
+        text = path.read_text()
+        path.write_text(text.replace("`review` is", "review was"))
+        self.grow()
+        self.assert_refused(contains="context ledger publishes no figures for `review`")
+
+    def test_existing_acknowledgement_is_not_silently_rewritten(self):
+        self.grow("design-prototype/SKILL.md", 1)
+        self.assert_refused(
+            contains="design's headroom_acknowledgement leads with 5,584 B"
+        )
+
+    def test_missing_or_duplicate_literal_anchor_refuses(self):
+        path = self.root / writer.MODULE
+        original = path.read_text()
+        for text in (
+            original.replace(writer.HISTORY + ":", "RENAMED:"),
+            original + "\n" + writer.HISTORY + ": dict = {}\n",
+        ):
+            with self.subTest(text_length=len(text)):
+                path.write_text(text)
+                self.assert_refused(contains="expected one " + writer.HISTORY)
+        path.write_text(original)
+
+    def test_literal_braces_inside_strings_do_not_select_a_sibling(self):
+        text = (
+            'OTHER: dict = {"review": {}}\n'
+            + writer.HISTORY
+            + ': dict = {"review": {"x}": "{", "n": 1}}\nAFTER = 1\n'
+        )
+        start, end = writer.literal_span(text)
+        self.assertEqual(
+            ast.literal_eval(text[start:end]), {"review": {"x}": "{", "n": 1}}
+        )
+
+    def test_only_group_two_inside_current_state_is_replaced(self):
+        value = self.budget["families"]["review"]["measured_max_bytes"]
+        claim = "`review` is 1 B against a 214,000 B ceiling"
+        text = f"{claim}\n## Current state\n\n{claim}\n## Gotchas\n{claim}\n"
+        expected = text.replace(
+            "\n\n" + claim, "\n\n" + claim.replace("is 1 B", f"is {value:,} B")
+        )
+        self.assertEqual(writer.render_ledger(text, self.budget), expected)
+
+    def test_self_check_failure_restores_all_output_bytes(self):
+        self.grow()
+        with patch.object(
+            writer, "check", return_value=["injected self-check failure"]
+        ):
+            self.assert_refused(contains="self-check: injected self-check failure")
+
+    def test_check_catches_a_stale_module_mirror(self):
+        path = self.root / writer.MODULE
+        text = path.read_text()
+        start, end = writer.literal_span(text)
+        literal = ast.literal_eval(text[start:end])
+        literal["review"]["delta_bytes"] += 1
+        path.write_text(text[:start] + json.dumps(literal) + text[end:])
+        status, result = self.invoke("check")
+        self.assertEqual(status, 1, result)
+        self.assertIn(writer.HISTORY, "\n".join(result["defects"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

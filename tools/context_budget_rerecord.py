@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Re-record current context measurements without rewriting their retained history.
+
+The test module owns measurement semantics. Historical Markdown is materialized as
+inert input to those same readers; no historical Python or Markdown command runs.
+Round/guide labels annotate stdout only, not the fixture's frozen provenance.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import copy
+import importlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import tokenize
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, cast
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = "tests/fixtures/skill-behaviour/context-budget.json"
+FAMILIES = "tests/fixtures/skill-behaviour/families.json"
+MODULE = "tests/test_skill_behaviour.py"
+OUTPUTS = (FIXTURE, MODULE, "CLAUDE.md")
+HISTORY = "FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY"
+RECEIPT = "flow_speed_remeasurement"
+
+
+class Behaviour(Protocol):
+    """Explicit strict-mypy boundary to the test-owned measurement API."""
+
+    ROOT: Path
+    REFERENCES: Path
+    FIXTURES: Path
+
+    def invocation_files(self, skill: str) -> list[Path]: ...
+    def invocation_bytes(self, skill: str) -> int: ...
+    def load_fixture(self, name: str) -> dict[str, Any]: ...
+    def mandated_delivery_round(self) -> dict[str, Any]: ...
+    def canonical_flow_speed_context_rationale(
+        self, family: str, record: dict[str, Any]
+    ) -> str: ...
+    def green_control_context_remeasurement_defects(
+        self, budget: dict[str, Any]
+    ) -> list[str]: ...
+    def mandated_delivery_round_defects(self, budget: dict[str, Any]) -> list[str]: ...
+    def headroom_acknowledgement_defects(self, budget: dict[str, Any]) -> list[str]: ...
+    def headroom_rule_defects(self, budget: dict[str, Any]) -> list[str]: ...
+    def recorded_ceiling_defects(self, budget: dict[str, Any]) -> list[str]: ...
+
+
+class Ledger(Protocol):
+    CONTEXT_LEDGER_CLAIM: re.Pattern[str]
+
+    def context_ledger_defects(self, root: Path) -> list[str]: ...
+    def section_body(self, text: str, heading: str) -> str: ...
+
+
+# Import the installed/current readers, never code from --since or --root.
+sys.path.insert(0, str(ROOT))
+BEHAVIOUR = cast(Behaviour, importlib.import_module("tests.test_skill_behaviour"))
+LEDGER = cast(Ledger, importlib.import_module("tests.test_version_consistency"))
+
+
+@contextmanager
+def reader_at(root: Path) -> Iterator[None]:
+    previous = BEHAVIOUR.ROOT, BEHAVIOUR.REFERENCES, BEHAVIOUR.FIXTURES
+    BEHAVIOUR.ROOT = root
+    BEHAVIOUR.REFERENCES = root / "references"
+    BEHAVIOUR.FIXTURES = root / "tests/fixtures/skill-behaviour"
+    try:
+        yield
+    finally:
+        BEHAVIOUR.ROOT, BEHAVIOUR.REFERENCES, BEHAVIOUR.FIXTURES = previous
+
+
+def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        input=data,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
+
+
+@dataclass
+class Measurement:
+    maxima: dict[str, tuple[int, str]]
+    paths: dict[str, dict[str, int]]
+
+
+def measure(root: Path) -> Measurement:
+    with reader_at(root):
+        families = BEHAVIOUR.load_fixture("families.json")["families"]
+        sizes = {
+            skill: BEHAVIOUR.invocation_bytes(skill)
+            for family in families.values()
+            for skill in family["skills"]
+        }
+        paths = {
+            skill: {
+                path.relative_to(root).as_posix(): len(path.read_bytes())
+                for path in BEHAVIOUR.invocation_files(skill)
+            }
+            for skill in sizes
+        }
+    return Measurement(
+        {
+            family: max((sizes[skill], skill) for skill in spec["skills"])
+            for family, spec in families.items()
+        },
+        paths,
+    )
+
+
+def measure_commit(root: Path, commit: str) -> Measurement:
+    """Read only the pinned measurement inputs with two bounded Git calls."""
+    names = git(root, "ls-tree", "-rz", "--name-only", commit).split(b"\0")
+    paths = [
+        name.decode("utf-8")
+        for name in names
+        if re.fullmatch(rb"[^/]+/SKILL\.md|references/[^/]+\.md", name)
+        or name == FAMILIES.encode()
+    ]
+    raw = io.BytesIO(
+        git(
+            root,
+            "cat-file",
+            "--batch",
+            data="".join(f"{commit}:{path}\n" for path in paths).encode(),
+        )
+    )
+    with tempfile.TemporaryDirectory(prefix="context-budget-inputs-") as directory:
+        snapshot = Path(directory)
+        for path in paths:
+            header = raw.readline().split()
+            if len(header) != 3 or header[1] != b"blob":
+                raise ValueError(f"--since {commit}: unreadable input {path}")
+            payload = raw.read(int(header[2]))
+            if raw.read(1) != b"\n":
+                raise ValueError(f"--since {commit}: truncated input {path}")
+            target = snapshot / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+        return measure(snapshot)
+
+
+def literal_span(text: str, name: str = HISTORY) -> tuple[int, int]:
+    """Find one anchored assignment and match braces as tokens, not family names."""
+    anchors = list(re.finditer(rf"^{re.escape(name)}\s*:[^\n=]+ = (\{{)", text, re.M))
+    if len(anchors) != 1:
+        raise ValueError(f"{MODULE}: expected one {name} literal, found {len(anchors)}")
+    start = anchors[0].start(1)
+    suffix = text[start:]
+    lines = suffix.splitlines(keepends=True)
+    depth = 0
+    for token in tokenize.generate_tokens(io.StringIO(suffix).readline):
+        if token.type == tokenize.OP:
+            depth += (token.string == "{") - (token.string == "}")
+            if depth == 0:
+                row, column = token.end
+                return start, start + sum(map(len, lines[: row - 1])) + column
+    raise ValueError(f"{MODULE}: unclosed {name} literal")
+
+
+def policy_defects(budget: dict[str, Any]) -> list[str]:
+    return [
+        *BEHAVIOUR.recorded_ceiling_defects(budget),
+        *BEHAVIOUR.headroom_rule_defects(budget),
+        *BEHAVIOUR.headroom_acknowledgement_defects(budget),
+    ]
+
+
+def check(root: Path, live: Measurement | None = None) -> list[str]:
+    live = live or measure(root)
+    with reader_at(root):
+        budget = BEHAVIOUR.load_fixture("context-budget.json")
+        defects = policy_defects(budget)
+        for family, (size, skill) in live.maxima.items():
+            spec = budget["families"][family]
+            for field, value in (
+                ("measured_max_bytes", size),
+                ("measured_max_skill", skill),
+            ):
+                if spec[field] != value:
+                    defects.append(
+                        f"{family}.{field}: recorded {spec[field]!r}, live {value!r}"
+                    )
+        defects.extend(BEHAVIOUR.green_control_context_remeasurement_defects(budget))
+        defects.extend(BEHAVIOUR.mandated_delivery_round_defects(budget))
+    text = (root / MODULE).read_text(encoding="utf-8")
+    start, end = literal_span(text)
+    expected = {family: spec[RECEIPT] for family, spec in budget["families"].items()}
+    if ast.literal_eval(text[start:end]) != expected:
+        defects.append(f"{MODULE}.{HISTORY}: differs from fixture.{RECEIPT}")
+    defects.extend(LEDGER.context_ledger_defects(root))
+    return defects
+
+
+class Refusal(ValueError):
+    pass
+
+
+def updated_budget(
+    budget: dict[str, Any], before: Measurement, live: Measurement, allow_handover: bool
+) -> dict[str, Any]:
+    updated = copy.deepcopy(budget)
+    for family, spec in updated["families"].items():
+        recorded = spec["measured_max_bytes"], spec["measured_max_skill"]
+        old = before.maxima.get(family)
+        size, skill = live.maxima[family]
+        if old != recorded:
+            raise Refusal(
+                f"{family}: --since maximum {old!r}; recorded maximum {recorded!r}"
+            )
+        if skill != recorded[1] and not allow_handover:
+            raise Refusal(
+                f"{family}: handover {recorded[1]} ({recorded[0]:,} B) -> "
+                f"{skill} ({size:,} B) requires --allow-handover"
+            )
+        record = spec[RECEIPT]
+        components = record["component_deltas"]
+        current_paths = live.paths[skill]
+        for path, delta in components.items():
+            handover = re.fullmatch(
+                rf"the {re.escape(family)} maximum changing hands from [a-z0-9-]+ to [a-z0-9-]+",
+                path,
+            )
+            if not handover and path not in current_paths:
+                raise Refusal(
+                    f"{family}: component {path} ({delta:+,} B) off {skill}'s path "
+                    f"({current_paths.get(path, 0)} B); maxima {recorded[0]:,} -> {size:,} B"
+                )
+        previous_paths = before.paths.get(skill, {})
+        for path in sorted(previous_paths.keys() | current_paths.keys()):
+            delta = current_paths.get(path, 0) - previous_paths.get(path, 0)
+            if delta:
+                if path not in current_paths:
+                    raise Refusal(
+                        f"{family}: component {path} off {skill}'s path "
+                        f"({previous_paths[path]:,} -> 0 B)"
+                    )
+                components[path] = components.get(path, 0) + delta
+        if skill != recorded[1]:
+            label = f"the {family} maximum changing hands from {recorded[1]} to {skill}"
+            components[label] = (
+                components.get(label, 0) + sum(previous_paths.values()) - recorded[0]
+            )
+        spec["measured_max_bytes"], spec["measured_max_skill"] = size, skill
+        record["current_measured_max_bytes"] = size
+        record["delta_bytes"] = size - record["previous_measured_max_bytes"]
+        if sum(components.values()) != record["delta_bytes"]:
+            raise Refusal(
+                f"{family}: component_deltas sum {sum(components.values()):,} B; "
+                f"delta_bytes {record['delta_bytes']:,} B"
+            )
+        spec[f"{RECEIPT}_rationale"] = BEHAVIOUR.canonical_flow_speed_context_rationale(
+            family, record
+        )
+    defects = policy_defects(updated)
+    if defects:
+        raise Refusal("\n".join(defects))
+    return updated
+
+
+def render_module(text: str, budget: dict[str, Any]) -> str:
+    start, end = literal_span(text)
+    history = {family: spec[RECEIPT] for family, spec in budget["families"].items()}
+    if ast.literal_eval(text[start:end]) == history:
+        return text
+    # JSON emits no magic trailing commas. Let the repository's pinned formatter
+    # choose the stable Python layout, including its small inline dictionaries.
+    emitted = (
+        text[:start].splitlines()[-1]
+        + json.dumps(history, indent=4, ensure_ascii=True)
+        + "\n"
+    )
+    # Keep the module's grouped integer spelling, including every previous_* value.
+    emitted = tokenize.untokenize(
+        (
+            token.type,
+            f"{int(token.string):_}" if token.type == tokenize.NUMBER else token.string,
+        )
+        for token in tokenize.generate_tokens(io.StringIO(emitted).readline)
+    )
+    formatted: str = subprocess.run(
+        [sys.executable, "-m", "ruff", "format", "--stdin-filename", MODULE, "-"],
+        cwd=ROOT,
+        input=emitted,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
+    left, right = literal_span(formatted)
+    return text[:start] + formatted[left:right] + text[end:]
+
+
+def render_ledger(text: str, budget: dict[str, Any]) -> str:
+    region = LEDGER.section_body(text, "## Current state")
+    start = text.index("## Current state\n") + len("## Current state\n")
+    end = start + len(region) + 1
+    for match in reversed(list(LEDGER.CONTEXT_LEDGER_CLAIM.finditer(text, start, end))):
+        value = budget["families"][match.group(1)]["measured_max_bytes"]
+        text = text[: match.start(2)] + f"{value:,}" + text[match.end(2) :]
+    return text
+
+
+def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
+    with (root / FIXTURE).open(encoding="utf-8") as stream:
+        budget = json.load(stream)
+    since = (
+        since or git(root, "log", "-1", "--format=%H", "--", FIXTURE).decode().strip()
+    )
+    commit = git(root, "rev-parse", "--verify", f"{since}^{{commit}}").decode().strip()
+    before, live = measure_commit(root, commit), measure(root)
+    updated = updated_budget(budget, before, live, allow_handover)
+    with reader_at(root):
+        delivery = BEHAVIOUR.mandated_delivery_round()
+        for field in ("mandatory_path_bytes", "distinct_bytes"):
+            updated["mandated_delivery_round"][field] = delivery[field]
+        # A changed chain or a stale historical receipt needs an author, not bookkeeping.
+        defects = [
+            *BEHAVIOUR.green_control_context_remeasurement_defects(updated),
+            *BEHAVIOUR.mandated_delivery_round_defects(updated),
+        ]
+    if defects:
+        raise Refusal("\n".join(defects))
+    originals = {path: (root / path).read_bytes() for path in OUTPUTS}
+    proposed = {
+        FIXTURE: (json.dumps(updated, indent=2, ensure_ascii=True) + "\n").encode(),
+        MODULE: render_module(originals[MODULE].decode(), updated).encode(),
+        "CLAUDE.md": render_ledger(originals["CLAUDE.md"].decode(), updated).encode(),
+    }
+    # Validate the ledger against the proposed fixture before any source write.
+    with tempfile.TemporaryDirectory(prefix="context-budget-ledger-") as directory:
+        scratch = Path(directory)
+        for path in (FIXTURE, "CLAUDE.md"):
+            (scratch / path).parent.mkdir(parents=True, exist_ok=True)
+            (scratch / path).write_bytes(proposed[path])
+        defects = LEDGER.context_ledger_defects(scratch)
+    if defects:
+        raise Refusal("\n".join(defects))
+    changed = [path for path in OUTPUTS if originals[path] != proposed[path]]
+    try:
+        for path in changed:
+            (root / path).write_bytes(proposed[path])
+        defects = check(root, live)
+        if defects:
+            raise Refusal("self-check: " + "\n".join(defects))
+    except Exception:
+        for path in changed:
+            (root / path).write_bytes(originals[path])
+        raise
+    return changed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("check", "apply"))
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument(
+        "--since", help="Increment from this commit; default: fixture's last commit"
+    )
+    parser.add_argument("--allow-handover", action="store_true")
+    parser.add_argument("--round-label", help="Round annotation in stdout only")
+    parser.add_argument("--guide", help="Guide annotation in stdout only")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    changed: list[str] = []
+    try:
+        if args.command == "apply":
+            changed = apply(args.root.resolve(), args.since, args.allow_handover)
+            defects: list[str] = []
+        else:
+            defects = check(args.root.resolve())
+        status = 1 if defects else 0
+    except (
+        ValueError,
+        SyntaxError,
+        tokenize.TokenError,
+        KeyError,
+        TypeError,
+        OSError,
+        AssertionError,
+        subprocess.SubprocessError,
+    ) as error:
+        defects = [str(error)]
+        status = 2 if args.command == "apply" else 1
+    result = {
+        "command": args.command,
+        "exit_status": status,
+        "changed_paths": changed,
+        "defects": defects,
+    }
+    if args.round_label or args.guide:
+        result.update(round_label=args.round_label, guide=args.guide)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif defects:
+        print("\n".join(defects), file=sys.stderr)
+    else:
+        print(f"context budget: {args.command} OK; {len(changed)} files changed")
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
