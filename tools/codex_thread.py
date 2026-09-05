@@ -20,7 +20,7 @@ import socket
 import struct
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any, TextIO
@@ -28,11 +28,23 @@ from typing import Any, TextIO
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.launch_preconditions import codex_home, record_launch
+from tools.launch_preconditions import (
+    codex_home,
+    record_launch,
+    require_delegated_children_binding,
+)
+from tools.protected_runtime_record import codex_spawned_thread_ids
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 SANDBOXES = {"read-only": "read-only", "workspace-write": "workspace-write"}
+DELEGATED_SOURCE_KINDS = (
+    "subAgent",
+    "subAgentReview",
+    "subAgentCompact",
+    "subAgentThreadSpawn",
+    "subAgentOther",
+)
 
 
 class DaemonError(ValueError):
@@ -239,16 +251,142 @@ class AppServer:
                     f"CODEX_DAEMON_INCOMPLETE: turn/completed absent: {error}"
                 ) from error
 
-    def rollout_path(self, thread_id: str) -> str:
+    def read_thread(self, thread_id: str) -> Mapping[str, Any]:
         # thread/read is the exact reading; thread/list scans every session on
         # disk and did not carry a just-started thread when measured live.
         thread = self.request("thread/read", {"threadId": thread_id}).get("thread")
-        path = thread.get("path") if isinstance(thread, dict) else None
         if not isinstance(thread, dict) or thread.get("id") != thread_id:
             raise DaemonError(f"CODEX_DAEMON_ROLLOUT_ABSENT: {thread_id}")
+        return thread
+
+    def rollout_path(self, thread_id: str) -> str:
+        thread = self.read_thread(thread_id)
+        path = thread.get("path")
         if not isinstance(path, str) or not path:
             raise DaemonError(f"CODEX_DAEMON_ROLLOUT_ABSENT: {thread_id}")
         return path
+
+    @staticmethod
+    def _source_kind(thread: Mapping[str, Any]) -> str | None:
+        value = thread.get("sourceKind")
+        if isinstance(value, str) and value:
+            return value
+        if thread.get("threadSource") == "subagent":
+            return "subAgent"
+        source = thread.get("source")
+        if isinstance(source, Mapping):
+            for key in source:
+                if str(key).casefold() == "subagent":
+                    return "subAgent"
+        return None
+
+    @staticmethod
+    def _parent_thread_id(thread: Mapping[str, Any]) -> str | None:
+        value = thread.get("parentThreadId")
+        if isinstance(value, str) and value:
+            return value
+        source = thread.get("source")
+        if not isinstance(source, Mapping):
+            return None
+        nested = next(
+            (
+                child
+                for key, child in source.items()
+                if str(key).casefold() == "subagent" and isinstance(child, Mapping)
+            ),
+            None,
+        )
+        spawn = nested.get("thread_spawn") if isinstance(nested, Mapping) else None
+        parent = spawn.get("parent_thread_id") if isinstance(spawn, Mapping) else None
+        return parent if isinstance(parent, str) and parent else None
+
+    def child_rollouts(
+        self, parent_thread_id: str, spawned_thread_ids: Sequence[str] = ()
+    ) -> list[dict[str, str]]:
+        """List, re-read and bind every direct child to its native rollout."""
+
+        rows: list[Mapping[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            params: dict[str, Any] = {
+                "parentThreadId": parent_thread_id,
+                "sourceKinds": list(DELEGATED_SOURCE_KINDS),
+                "limit": 100,
+            }
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = self.request("thread/list", params)
+            data = page.get("data")
+            if not isinstance(data, list) or any(
+                not isinstance(row, Mapping) for row in data
+            ):
+                raise DaemonError(
+                    "DELEGATED_CHILDREN_UNREADABLE: thread/list returned unreadable children"
+                )
+            rows.extend(data)
+            next_cursor = page.get("nextCursor")
+            if next_cursor is None:
+                break
+            if (
+                not isinstance(next_cursor, str)
+                or not next_cursor
+                or next_cursor in seen_cursors
+            ):
+                raise DaemonError(
+                    "DELEGATED_CHILDREN_UNREADABLE: thread/list pagination is unreadable"
+                )
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+
+        listed_ids = {row.get("id") for row in rows if isinstance(row.get("id"), str)}
+        rows.extend(
+            {"id": child_id}
+            for child_id in spawned_thread_ids
+            if child_id not in listed_ids
+        )
+
+        children: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        for row in rows:
+            child_id = row.get("id")
+            if not isinstance(child_id, str) or not child_id or child_id in seen_ids:
+                raise DaemonError(
+                    "DELEGATED_CHILDREN_UNREADABLE: child thread identity is absent or duplicate"
+                )
+            seen_ids.add(child_id)
+            child = self.read_thread(child_id)
+            parent = self._parent_thread_id(child)
+            source_kind = self._source_kind(child)
+            path = child.get("path")
+            if parent != parent_thread_id:
+                raise DaemonError(
+                    f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} has no matching parentThreadId"
+                )
+            if source_kind not in DELEGATED_SOURCE_KINDS:
+                raise DaemonError(
+                    f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} has no subAgent sourceKind"
+                )
+            if not isinstance(path, str) or not path:
+                raise DaemonError(
+                    f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} has no rollout path"
+                )
+            try:
+                with Path(path).open("rb") as stream:
+                    stream.read(1)
+            except OSError as error:
+                raise DaemonError(
+                    f"DELEGATED_CHILDREN_UNREADABLE: child {child_id} rollout is unreadable"
+                ) from error
+            children.append(
+                {
+                    "threadId": child_id,
+                    "parentThreadId": parent,
+                    "sourceKind": source_kind,
+                    "path": path,
+                }
+            )
+        return sorted(children, key=lambda child: child["threadId"])
 
 
 def resolve_launch(path: Path | None = None, timeout: float = 5) -> dict[str, Any]:
@@ -267,16 +405,26 @@ def resolve_launch(path: Path | None = None, timeout: float = 5) -> dict[str, An
 
 
 def run_thread(
-    client: AppServer, *, cwd: Path, model: str, sandbox: str, effort: str, prompt: str
-) -> tuple[dict[str, str], int]:
+    client: AppServer,
+    *,
+    cwd: Path,
+    model: str,
+    sandbox: str,
+    effort: str,
+    prompt: str,
+    multi_agent: bool = False,
+) -> tuple[dict[str, Any], int]:
+    start: dict[str, Any] = {
+        "cwd": str(cwd.resolve()),
+        "model": model,
+        "sandbox": SANDBOXES[sandbox],
+        "approvalPolicy": "never",
+    }
+    if multi_agent:
+        start["config"] = {"features": {"multi_agent": True}}
     thread = client.request(
         "thread/start",
-        {
-            "cwd": str(cwd.resolve()),
-            "model": model,
-            "sandbox": SANDBOXES[sandbox],
-            "approvalPolicy": "never",
-        },
+        start,
     )["thread"]
     thread_id = thread["id"]
     print(json.dumps({"threadId": thread_id}), flush=True)
@@ -290,11 +438,16 @@ def run_thread(
         },
     )["turn"]
     status = client.wait_turn(thread_id, turn["id"])
-    result = {
+    root_path = client.rollout_path(thread_id)
+    result: dict[str, Any] = {
         "threadId": thread_id,
-        "path": client.rollout_path(thread_id),
+        "path": root_path,
         "status": status,
     }
+    if multi_agent:
+        result["children"] = client.child_rollouts(
+            thread_id, codex_spawned_thread_ids(Path(root_path))
+        )
     return result, 0 if status == "completed" else 1
 
 
@@ -310,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model")
     parser.add_argument("--sandbox", choices=tuple(SANDBOXES))
     parser.add_argument("--effort")
+    parser.add_argument("--enable", action="append", choices=("multi_agent",))
+    parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("--degradation-reason")
     parser.add_argument("--prompt")
     parser.add_argument("--log", type=Path)
@@ -334,6 +489,18 @@ def main(argv: list[str] | None = None) -> int:
             "launch requires --cd, --model, --sandbox, --effort, --prompt, --log and --launch-context"
         )
     try:
+        unsupported_configs = [
+            value
+            for value in args.config
+            if value.replace(" ", "").casefold() != "features.multi_agent=true"
+        ]
+        if unsupported_configs:
+            raise ValueError(
+                "CODEX_DAEMON_CONFIG_UNSUPPORTED: only features.multi_agent=true is accepted"
+            )
+        multi_agent = require_delegated_children_binding(
+            argv, adapter_reads_child_threads=True
+        )
         with args.log.open("x", encoding="utf-8") as log:
             # Declared before the bound starts: the record spawns the binary and
             # writes the declaration, host-dependent work the daemon's budget
@@ -353,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
                     sandbox=args.sandbox,
                     effort=args.effort,
                     prompt=args.prompt,
+                    multi_agent=multi_agent,
                 )
                 print(json.dumps(result), flush=True)
                 return code

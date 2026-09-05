@@ -310,6 +310,60 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
         )
         return path
 
+    def codex_child_records(
+        self,
+        child_id: str,
+        *,
+        model: str,
+        effort: str,
+        terminal: str | None = "task_complete",
+    ) -> list[dict[str, Any]]:
+        records = self.codex_native_records(
+            model=model, effort=effort, terminal=terminal
+        )
+        metadata = records[0]["payload"]
+        metadata["id"] = child_id
+        metadata["session_id"] = self.CODEX_SESSION_ID
+        metadata["source"] = {
+            "subagent": {"thread_spawn": {"parent_thread_id": self.CODEX_SESSION_ID}}
+        }
+        return records
+
+    def codex_spawn_event(self, *children: str) -> dict[str, Any]:
+        return {
+            "timestamp": self.START,
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": {
+                    "type": "CollabAgentToolCall",
+                    "tool": "spawn_agent",
+                    "receiver_thread_ids": list(children),
+                },
+            },
+        }
+
+    def codex_child_manifest(
+        self, root_path: Path, children: list[tuple[str, Path]]
+    ) -> list[dict[str, Any]]:
+        return [
+            {"threadId": self.CODEX_SESSION_ID},
+            {
+                "threadId": self.CODEX_SESSION_ID,
+                "path": str(root_path),
+                "status": "completed",
+                "children": [
+                    {
+                        "threadId": child_id,
+                        "parentThreadId": self.CODEX_SESSION_ID,
+                        "sourceKind": "subAgent",
+                        "path": str(path),
+                    }
+                    for child_id, path in children
+                ],
+            },
+        ]
+
     # Every accepted shape: runtime, fixture builder, writer owner, run id.
     def shapes(self) -> tuple[tuple[str, str, str, str], ...]:
         return (
@@ -633,6 +687,154 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
                     "terminal_state"
                 ],
                 "complete",
+            )
+
+    def test_codex_root_manifest_binds_two_children_as_three_distinct_writer_pairs(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child_a, child_b = "child-a", "child-b"
+            root_records = self.codex_native_records()
+            root_records.insert(-1, self.codex_spawn_event(child_a, child_b))
+            root_path = self.write(root, "root", root_records)
+            child_a_path = self.write(
+                root,
+                child_a,
+                self.codex_child_records(
+                    child_a, model="child-model-a", effort="medium"
+                ),
+            )
+            child_b_path = self.write(
+                root,
+                child_b,
+                self.codex_child_records(child_b, model="child-model-b", effort="low"),
+            )
+            manifest = self.write(
+                root,
+                "result",
+                self.codex_child_manifest(
+                    root_path, [(child_a, child_a_path), (child_b, child_b_path)]
+                ),
+            )
+
+            writers = CodexNativeRecordAdapter().read(manifest)["writers"]
+            self.assertEqual(len(writers), 3)
+            self.assertEqual(
+                {
+                    row["owner"]: (
+                        row["accepted_model"],
+                        row["accepted_effort"],
+                        row["terminal_state"],
+                    )
+                    for row in writers
+                },
+                {
+                    self.CODEX_SESSION_ID: ("accepted-model", "high", "complete"),
+                    child_a: ("child-model-a", "medium", "complete"),
+                    child_b: ("child-model-b", "low", "complete"),
+                },
+            )
+
+    def test_codex_root_spawn_without_a_bound_manifest_refuses_by_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            records = self.codex_native_records()
+            records.insert(-1, self.codex_spawn_event("child-a"))
+            path = self.write(Path(directory), "unbound-root", records)
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "DELEGATED_CHILDREN_UNREADABLE.*manifest"
+            ):
+                CodexNativeRecordAdapter().read(path)
+
+    def test_codex_childless_manifest_preserves_the_root_only_reading(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root_path = self.write(root, "root", self.codex_native_records())
+            manifest = self.write(
+                root, "result", self.codex_child_manifest(root_path, [])
+            )
+            adapter = CodexNativeRecordAdapter()
+            self.assertEqual(adapter.read(manifest), adapter.read(root_path))
+
+    def test_codex_child_manifest_requires_path_parent_and_readable_file(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child_id = "child-a"
+            root_records = self.codex_native_records()
+            root_records.insert(-1, self.codex_spawn_event(child_id))
+            root_path = self.write(root, "root", root_records)
+            child_path = self.write(
+                root,
+                child_id,
+                self.codex_child_records(
+                    child_id, model="child-model", effort="medium"
+                ),
+            )
+            base = self.codex_child_manifest(root_path, [(child_id, child_path)])
+            cases = {
+                "missing-path": lambda row: row.pop("path"),
+                "missing-parentThreadId": lambda row: row.pop("parentThreadId"),
+                "unreadable-file": lambda row: row.update(
+                    path=str(root / "absent.jsonl")
+                ),
+            }
+            for name, mutate in cases.items():
+                with self.subTest(case=name):
+                    records = json.loads(json.dumps(base))
+                    mutate(records[-1]["children"][0])
+                    manifest = self.write(root, f"result-{name}", records)
+                    with self.assertRaisesRegex(
+                        ProtectedAdmissionError, "DELEGATED_CHILDREN_UNREADABLE"
+                    ):
+                        CodexNativeRecordAdapter().read(manifest)
+
+    def test_codex_child_that_finishes_after_root_is_read_at_capture_time(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child_id = "child-late"
+            root_records = self.codex_native_records()
+            root_records.insert(-1, self.codex_spawn_event(child_id))
+            root_path = self.write(root, "root", root_records)
+            child_path = self.write(
+                root,
+                child_id,
+                self.codex_child_records(
+                    child_id,
+                    model="child-model",
+                    effort="medium",
+                    terminal=None,
+                ),
+            )
+            manifest = self.write(
+                root,
+                "result",
+                self.codex_child_manifest(root_path, [(child_id, child_path)]),
+            )
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError,
+                "DELEGATED_CHILDREN_UNREADABLE.*no terminal rollout event",
+            ):
+                CodexNativeRecordAdapter().read(manifest)
+
+            with child_path.open("a", encoding="utf-8") as stream:
+                stream.write(
+                    json.dumps(
+                        {
+                            "timestamp": "2026-08-30T10:00:02Z",
+                            "type": "event_msg",
+                            "payload": {"type": "task_complete"},
+                        }
+                    )
+                    + "\n"
+                )
+            writers = CodexNativeRecordAdapter().read(manifest)["writers"]
+            self.assertEqual(
+                {row["owner"] for row in writers},
+                {self.CODEX_SESSION_ID, child_id},
             )
 
     def test_unreadable_native_shapes_name_the_first_missing_coordinate(self) -> None:

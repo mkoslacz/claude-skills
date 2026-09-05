@@ -998,7 +998,9 @@ def _codex_session(
         payload = record.get("payload")
         owner: str | None = None
         if isinstance(payload, Mapping):
-            for key in ("session_id", "id"):
+            # A child rollout's ``session_id`` names the root while ``id`` is
+            # the child thread whose bytes this file records.
+            for key in ("id", "session_id"):
                 if _text(payload.get(key)):
                     owner = str(payload[key])
                     break
@@ -1032,6 +1034,204 @@ def _codex_rollout_writers(
     return [{"joined_at": joined_at, "owner": owner, "terminal_state": terminal}]
 
 
+_CODEX_CHILD_SOURCE_KINDS = frozenset(
+    {
+        "subAgent",
+        "subAgentReview",
+        "subAgentCompact",
+        "subAgentThreadSpawn",
+        "subAgentOther",
+    }
+)
+
+
+def _delegated_children_unreadable(reason: str) -> ProtectedAdmissionError:
+    return ProtectedAdmissionError(f"DELEGATED_CHILDREN_UNREADABLE: {reason}")
+
+
+def _codex_spawned_thread_ids(
+    records: Sequence[Mapping[str, Any]],
+) -> tuple[bool, tuple[str, ...]]:
+    """Read completed ``spawn_agent`` events without scanning prompt text."""
+
+    found = False
+    children: list[str] = []
+    for record in records:
+        if record.get("type") != "event_msg":
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, Mapping) or payload.get("type") != "item_completed":
+            continue
+        item = payload.get("item")
+        if (
+            not isinstance(item, Mapping)
+            or str(item.get("type", "")).casefold() != "collabagenttoolcall"
+            or item.get("tool") != "spawn_agent"
+        ):
+            continue
+        found = True
+        receiver_ids = item.get("receiver_thread_ids")
+        if (
+            not isinstance(receiver_ids, list)
+            or not receiver_ids
+            or any(not _text(value) for value in receiver_ids)
+        ):
+            raise _delegated_children_unreadable(
+                "spawn_agent event has no readable child thread ids"
+            )
+        children.extend(str(value) for value in receiver_ids)
+    if len(children) != len(set(children)):
+        raise _delegated_children_unreadable(
+            "spawn_agent events repeat a child thread id"
+        )
+    return found, tuple(children)
+
+
+def codex_spawned_thread_ids(path: Path) -> tuple[str, ...]:
+    """Expose root spawn identities to the daemon client without a second parser."""
+
+    _, children = _codex_spawned_thread_ids(_records(path))
+    return children
+
+
+def _codex_child_lineage(
+    records: Sequence[Mapping[str, Any]],
+) -> tuple[str | None, str | None]:
+    """Read the parent and sub-agent source from a child's session metadata."""
+
+    for record in records:
+        if record.get("type") != "session_meta":
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, Mapping):
+            return None, None
+        parent = payload.get("parentThreadId")
+        source_kind = payload.get("sourceKind")
+        source = payload.get("source")
+        if isinstance(source, Mapping):
+            nested = next(
+                (
+                    child
+                    for key, child in source.items()
+                    if str(key).casefold() == "subagent" and isinstance(child, Mapping)
+                ),
+                None,
+            )
+            if isinstance(nested, Mapping):
+                spawn = nested.get("thread_spawn", nested.get("threadSpawn"))
+                if isinstance(spawn, Mapping):
+                    parent = spawn.get(
+                        "parent_thread_id", spawn.get("parentThreadId", parent)
+                    )
+                if not _text(source_kind):
+                    source_kind = "subAgent"
+        return (
+            str(parent) if _text(parent) else None,
+            str(source_kind) if _text(source_kind) else None,
+        )
+    return None, None
+
+
+def _codex_result_manifest(
+    records: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    manifests = [
+        record for record in records if "threadId" in record and "children" in record
+    ]
+    if len(manifests) > 1:
+        raise _delegated_children_unreadable(
+            "native result contains more than one child manifest"
+        )
+    return manifests[0] if manifests else None
+
+
+def _codex_bound_rollouts(
+    records: Sequence[Mapping[str, Any]],
+) -> list[list[Mapping[str, Any]]]:
+    """Follow a daemon result to root and child rollout bytes, validating lineage."""
+
+    manifest = _codex_result_manifest(records)
+    if manifest is None:
+        spawned, _ = _codex_spawned_thread_ids(records)
+        if spawned:
+            raise _delegated_children_unreadable(
+                "root rollout has spawn_agent events but no bound child manifest"
+            )
+        return [list(records)]
+
+    root_id, root_path = manifest.get("threadId"), manifest.get("path")
+    children = manifest.get("children")
+    if not _text(root_id) or not _text(root_path) or not isinstance(children, list):
+        raise _delegated_children_unreadable(
+            "root result is missing threadId, path or children"
+        )
+    if any(not isinstance(child, Mapping) for child in children):
+        raise _delegated_children_unreadable("child manifest row is unreadable")
+
+    try:
+        root_records = _records(Path(str(root_path)))
+    except ProtectedAdmissionError as error:
+        raise _delegated_children_unreadable(
+            "root rollout file is unreadable"
+        ) from error
+    actual_root, _ = _codex_session(root_records)
+    if actual_root != root_id:
+        raise _delegated_children_unreadable(
+            "root rollout identity differs from the result manifest"
+        )
+
+    child_ids: list[str] = []
+    child_groups: list[list[Mapping[str, Any]]] = []
+    for child in children:
+        child_id = child.get("threadId")
+        parent = child.get("parentThreadId")
+        source_kind = child.get("sourceKind")
+        path = child.get("path")
+        if not all(_text(value) for value in (child_id, parent, source_kind, path)):
+            raise _delegated_children_unreadable(
+                "child manifest is missing threadId, parentThreadId, sourceKind or path"
+            )
+        if parent != root_id or source_kind not in _CODEX_CHILD_SOURCE_KINDS:
+            raise _delegated_children_unreadable(
+                f"child {child_id} is not bound to the root as a subAgent"
+            )
+        child_ids.append(str(child_id))
+        try:
+            child_records = _records(Path(str(path)))
+        except ProtectedAdmissionError as error:
+            raise _delegated_children_unreadable(
+                f"child {child_id} rollout file is unreadable"
+            ) from error
+        actual_child, _ = _codex_session(child_records)
+        actual_parent, actual_source = _codex_child_lineage(child_records)
+        if (
+            actual_child != child_id
+            or actual_parent != root_id
+            or actual_source not in _CODEX_CHILD_SOURCE_KINDS
+        ):
+            raise _delegated_children_unreadable(
+                f"child {child_id} rollout does not prove its parentThreadId and sourceKind"
+            )
+        nested_spawn, _ = _codex_spawned_thread_ids(child_records)
+        if nested_spawn:
+            raise _delegated_children_unreadable(
+                f"child {child_id} spawned descendants absent from the root manifest"
+            )
+        child_groups.append(child_records)
+
+    if len(child_ids) != len(set(child_ids)) or str(root_id) in child_ids:
+        raise _delegated_children_unreadable(
+            "child manifest repeats a root or child thread id"
+        )
+    _, spawned_ids = _codex_spawned_thread_ids(root_records)
+    missing = sorted(set(spawned_ids) - set(child_ids))
+    if missing:
+        raise _delegated_children_unreadable(
+            "spawn_agent child is absent from the bound manifest: " + ", ".join(missing)
+        )
+    return [root_records, *child_groups]
+
+
 class _NativeRecordAdapter:
     """Shared strictness for one runtime's native record reader.
 
@@ -1051,16 +1251,38 @@ class _NativeRecordAdapter:
     def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
         raise NotImplementedError
 
+    def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
+        return [_records(path)]
+
+    def _writers_for_groups(
+        self, groups: Sequence[Sequence[Mapping[str, Any]]]
+    ) -> list[dict[str, str]]:
+        writers: list[dict[str, str]] = []
+        for records in groups:
+            writers = _merge_writers(writers, self._writers(records))
+        return writers
+
+    def _validate_groups(
+        self,
+        groups: Sequence[Sequence[Mapping[str, Any]]],
+        coordinates: frozenset[str],
+    ) -> None:
+        pass
+
     def _read(
         self, path: Path, coordinates: frozenset[str]
     ) -> tuple[dict[str, str | None], list[dict[str, str]]]:
-        records = _records(path)
+        groups = self._record_groups(path)
+        records = groups[0]
+        self._validate_groups(groups, coordinates)
         launch = (
             self._launch(records)
             if coordinates & frozenset(VERIFIER_COORDINATES)
             else dict.fromkeys(VERIFIER_COORDINATES)
         )
-        writers = self._writers(records) if WRITER_COORDINATE in coordinates else []
+        writers = (
+            self._writers_for_groups(groups) if WRITER_COORDINATE in coordinates else []
+        )
         available: dict[str, object] = {**launch, WRITER_COORDINATE: writers}
         missing = [
             name
@@ -1096,7 +1318,7 @@ class _NativeRecordAdapter:
         this adds no second reader of the native format.
         """
 
-        return self._launch(_records(path))
+        return self._launch(self._record_groups(path)[0])
 
 
 class ClaudeNativeRecordAdapter(_NativeRecordAdapter):
@@ -1131,6 +1353,23 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
     runtime = "codex"
     label = "Codex"
 
+    def _record_groups(self, path: Path) -> list[list[Mapping[str, Any]]]:
+        return _codex_bound_rollouts(_records(path))
+
+    def _validate_groups(
+        self,
+        groups: Sequence[Sequence[Mapping[str, Any]]],
+        coordinates: frozenset[str],
+    ) -> None:
+        if WRITER_COORDINATE not in coordinates or len(groups) == 1:
+            return
+        for records in groups:
+            if not _codex_rollout_writers(records):
+                owner, _ = _codex_session(records)
+                raise _delegated_children_unreadable(
+                    f"thread {owner or '<unknown>'} has no terminal rollout event"
+                )
+
     def _launch(self, records: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
         model, issued_at = _issued(records, _codex_model)
         effort, _ = _issued(records, _codex_effort)
@@ -1145,6 +1384,31 @@ class CodexNativeRecordAdapter(_NativeRecordAdapter):
 
     def _writers(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
         return _merge_writers(_native_writers(records), _codex_rollout_writers(records))
+
+    def _writers_for_groups(
+        self, groups: Sequence[Sequence[Mapping[str, Any]]]
+    ) -> list[dict[str, str]]:
+        writers = super()._writers_for_groups(groups)
+        if len(groups) == 1:
+            return writers
+        pairs: dict[str, tuple[str, str]] = {}
+        for records in groups:
+            owner, _ = _codex_session(records)
+            model, _ = _issued(records, _codex_model)
+            effort, _ = _issued(records, _codex_effort)
+            if owner is None or model is None or effort is None:
+                raise _delegated_children_unreadable(
+                    f"thread {owner or '<unknown>'} has no accepted model/effort pair"
+                )
+            pairs[owner] = (model, effort)
+        return [
+            {
+                **row,
+                "accepted_model": pairs[row["owner"]][0],
+                "accepted_effort": pairs[row["owner"]][1],
+            }
+            for row in writers
+        ]
 
 
 ADAPTERS: Mapping[str, NativeAdapter] = {

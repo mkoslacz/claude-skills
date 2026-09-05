@@ -238,6 +238,57 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             result.stderr,
         )
 
+    def test_a_multi_agent_launch_is_refused_by_name(self) -> None:
+        base = [
+            "exec",
+            "--model",
+            "gpt-5.6-sol",
+            "--sandbox",
+            "read-only",
+            "-c",
+            "model_reasoning_effort=ultra",
+        ]
+        for feature in (
+            ["--enable", "multi_agent"],
+            ["-c", "features.multi_agent=true"],
+        ):
+            with self.subTest(feature=feature):
+                result = subprocess.run(
+                    [
+                        str(ROOT / "tools/codex"),
+                        *base,
+                        *feature,
+                        "fixture prompt",
+                        "--launch-context",
+                        str(self.context),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("DELEGATED_CHILDREN_UNREADABLE", result.stderr)
+                self.assertIn("multi_agent", result.stderr)
+        self.assertFalse((self.directory / "calls.json").exists())
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_multi_agent_argv_reader_accepts_only_feature_positions(self) -> None:
+        for argv in (
+            ["exec", "--enable", "multi_agent", "prompt"],
+            ["exec", "--enable=multi_agent", "prompt"],
+            ["exec", "-c", "features.multi_agent = true", "prompt"],
+            ["exec", "--config=features.multi_agent=true", "prompt"],
+        ):
+            with self.subTest(argv=argv):
+                self.assertTrue(
+                    launch_preconditions.delegated_multi_agent_enabled(argv)
+                )
+        self.assertFalse(
+            launch_preconditions.delegated_multi_agent_enabled(
+                ["exec", "prompt mentions --enable multi_agent"]
+            )
+        )
+
     def test_exec_records_exact_dispatched_argv_and_declares_before_dispatch(
         self,
     ) -> None:
@@ -362,6 +413,53 @@ class ManagedCodexLauncherTests(unittest.TestCase):
             route="app-server",
             degradation_reason="capacity limited",
         )
+
+    def test_thread_client_binds_both_multi_agent_argv_shapes(self) -> None:
+        from tools import codex_thread
+
+        for index, feature in enumerate(
+            (
+                ["--enable", "multi_agent"],
+                ["-c", "features.multi_agent=true"],
+            )
+        ):
+            with self.subTest(feature=feature):
+                argv = [
+                    "--cd",
+                    ".",
+                    "--model",
+                    "gpt-5.6-sol",
+                    "--sandbox",
+                    "workspace-write",
+                    "--effort",
+                    "ultra",
+                    *feature,
+                    "--prompt",
+                    "work",
+                    "--log",
+                    str(self.directory / f"thread-{index}.log"),
+                    "--launch-context",
+                    str(self.directory / "thread-context.json"),
+                ]
+                client = MagicMock()
+                with (
+                    patch.object(codex_thread, "AppServer", return_value=client),
+                    patch.object(
+                        codex_thread, "control_socket", return_value=Path("socket")
+                    ),
+                    patch.object(codex_thread, "record_launch"),
+                    patch.object(
+                        codex_thread,
+                        "run_thread",
+                        return_value=(
+                            {"threadId": "one", "status": "completed"},
+                            0,
+                        ),
+                    ) as run_thread,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(codex_thread.main(argv), 0)
+                self.assertTrue(run_thread.call_args.kwargs["multi_agent"])
 
     def test_missing_context_or_unpinned_pair_prevents_exec(self) -> None:
         for argv in (["exec"], ["exec", "--launch-context", str(self.context)]):

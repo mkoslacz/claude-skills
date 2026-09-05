@@ -29,7 +29,7 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -51,9 +51,48 @@ RUNTIME_EXECUTION_CONTRACT = (
 # Minimum observed working CLI; the adapter records both version observations.
 MINIMUM_CODEX_VERSION = (0, 153, 3)
 
+_MULTI_AGENT_CONFIG = "features.multi_agent=true"
+
 
 def _delegated_pair_unresolved(reason: str) -> ValueError:
     return ValueError(f"DELEGATED_PAIR_UNRESOLVED: {reason}")
+
+
+def delegated_multi_agent_enabled(argv: Sequence[str]) -> bool:
+    """Read the two supported Codex feature-enable argv shapes."""
+
+    for index, argument in enumerate(argv):
+        if (
+            argument == "--enable"
+            and index + 1 < len(argv)
+            and argv[index + 1] == "multi_agent"
+        ):
+            return True
+        if argument == "--enable=multi_agent":
+            return True
+        if argument in {"-c", "--config"} and index + 1 < len(argv):
+            value = argv[index + 1]
+        elif argument.startswith(("-c=", "--config=")):
+            value = argument.split("=", 1)[1]
+        else:
+            continue
+        if value.replace(" ", "").casefold() == _MULTI_AGENT_CONFIG:
+            return True
+    return False
+
+
+def require_delegated_children_binding(
+    argv: Sequence[str], *, adapter_reads_child_threads: bool
+) -> bool:
+    """Refuse multi-agent execution unless its child rollouts are reachable."""
+
+    enabled = delegated_multi_agent_enabled(argv)
+    if enabled and not adapter_reads_child_threads:
+        raise ValueError(
+            "DELEGATED_CHILDREN_UNREADABLE: multi_agent is enabled but this "
+            "launch route cannot bind child rollout paths"
+        )
+    return enabled
 
 
 def _markdown_cells(line: str) -> tuple[str, ...] | None:
@@ -315,6 +354,7 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--degradation-reason")
     args, command = parser.parse_known_args(argv)
     try:
+        require_delegated_children_binding(command, adapter_reads_child_threads=False)
         binary = resolved_codex_path()
         executed = [str(binary), *command]
         if command[:1] == ["exec"]:

@@ -212,9 +212,17 @@ class FakeServer:
 
 class CodexThreadTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="codex-thread-", dir="/tmp")
+        directory = tempfile.TemporaryDirectory(prefix="ct-")
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
+        self.assertLess(
+            len(
+                os.fsencode(
+                    self.directory / "app-server-control/app-server-control.sock"
+                )
+            ),
+            104,
+        )
         self.environment = patch.dict(os.environ, {"CODEX_HOME": str(self.directory)})
         self.environment.start()
         self.addCleanup(self.environment.stop)
@@ -224,7 +232,9 @@ class CodexThreadTests(unittest.TestCase):
         self.addCleanup(server.close)
         return server
 
-    def run_turn(self, server, *, timeout=3, prompt="fixture prompt"):
+    def run_turn(
+        self, server, *, timeout=3, prompt="fixture prompt", multi_agent=False
+    ):
         log = io.StringIO()
         with (
             closing(subject.AppServer(server.path, timeout, log)) as client,
@@ -238,6 +248,7 @@ class CodexThreadTests(unittest.TestCase):
                 sandbox="workspace-write",
                 effort="high",
                 prompt=prompt,
+                multi_agent=multi_agent,
             )
         return result, code, log
 
@@ -543,6 +554,152 @@ class BufferedWireTests(unittest.TestCase):
         self.assertEqual(messages[3]["params"]["effort"], "high")
         self.assertEqual(messages[3]["params"]["model"], "model-a")
         self.assertEqual(len(messages[3]["params"]["input"][0]["text"]), 66000)
+
+    def test_multi_agent_rpc_binds_child_rows_and_readable_rollouts(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        child_paths = {
+            child_id: root / f"{child_id}.jsonl" for child_id in ("child-a", "child-b")
+        }
+        root_path = root / "root.jsonl"
+        root_path.write_text(
+            json.dumps(
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "item": {
+                            "type": "CollabAgentToolCall",
+                            "tool": "spawn_agent",
+                            "receiver_thread_ids": list(child_paths),
+                        },
+                    },
+                }
+            )
+            + "\n"
+        )
+        for path in child_paths.values():
+            path.write_text("{}\n")
+        replies = [
+            {"id": 1, "result": {}},
+            {"id": 2, "result": {"thread": {"id": "thread-fixture"}}},
+            {
+                "method": "turn/completed",
+                "params": {
+                    "threadId": "thread-fixture",
+                    "turn": {"id": "turn-fixture", "status": "completed"},
+                },
+            },
+            {"id": 3, "result": {"turn": {"id": "turn-fixture"}}},
+            {
+                "id": 4,
+                "result": {
+                    "thread": {
+                        "id": "thread-fixture",
+                        "path": str(root_path),
+                    }
+                },
+            },
+            {
+                "id": 5,
+                "result": {
+                    # The list may lag; the root event supplies the second id,
+                    # which the client then resolves with thread/read.
+                    "data": [{"id": "child-a"}],
+                    "nextCursor": None,
+                },
+            },
+            *[
+                {
+                    "id": serial,
+                    "result": {
+                        "thread": {
+                            "id": child_id,
+                            "parentThreadId": "thread-fixture",
+                            "sourceKind": "subAgent",
+                            "path": str(child_paths[child_id]),
+                        }
+                    },
+                }
+                for serial, child_id in enumerate(child_paths, start=6)
+            ],
+        ]
+        client, transport = self.connection(replies)
+        client.initialize()
+        with redirect_stdout(io.StringIO()):
+            result, code = subject.run_thread(
+                client,
+                cwd=ROOT,
+                model="model-a",
+                sandbox="read-only",
+                effort="high",
+                prompt="spawn two children",
+                multi_agent=True,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [child["threadId"] for child in result["children"]],
+            ["child-a", "child-b"],
+        )
+        messages = self.sent_messages(transport)
+        self.assertEqual(
+            messages[2]["params"]["config"], {"features": {"multi_agent": True}}
+        )
+        self.assertEqual(
+            messages[5]["params"],
+            {
+                "parentThreadId": "thread-fixture",
+                "sourceKinds": list(subject.DELEGATED_SOURCE_KINDS),
+                "limit": 100,
+            },
+        )
+
+    def test_child_binding_refuses_missing_parent_path_or_readable_file(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        readable = Path(directory.name) / "child.jsonl"
+        readable.write_text("{}\n")
+        cases = (
+            (
+                "parent",
+                {"id": "child", "sourceKind": "subAgent", "path": str(readable)},
+                "parentThreadId",
+            ),
+            (
+                "path",
+                {
+                    "id": "child",
+                    "parentThreadId": "root",
+                    "sourceKind": "subAgent",
+                },
+                "rollout path",
+            ),
+            (
+                "unreadable",
+                {
+                    "id": "child",
+                    "parentThreadId": "root",
+                    "sourceKind": "subAgent",
+                    "path": str(readable.with_name("absent.jsonl")),
+                },
+                "rollout is unreadable",
+            ),
+        )
+        for name, child, expected in cases:
+            with self.subTest(case=name):
+                client = object.__new__(subject.AppServer)
+                client.request = Mock(
+                    side_effect=[
+                        {"data": [{"id": "child"}], "nextCursor": None},
+                        {"thread": child},
+                    ]
+                )
+                with self.assertRaisesRegex(
+                    subject.DaemonError,
+                    f"DELEGATED_CHILDREN_UNREADABLE.*{expected}",
+                ):
+                    client.child_rollouts("root")
 
     def test_bound_expiry_and_disconnect_cannot_be_terminal_success(self):
         client, transport = self.connection([])
