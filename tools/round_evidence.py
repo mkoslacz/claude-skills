@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Generate ephemeral round inputs from the guide, launch calls, native returns and Git.
+
+``declare`` writes tier-resolution-v1 before dispatch; its input is the launcher's
+actual call arguments, never a retrospective implementation report. ``capture``
+snapshots one returned writer's output, including uncommitted bytes. ``collect``
+resolves those bytes to the commit that delivered them, checks guide ownership,
+and emits the existing manifest, terminal records and canonical receipts. Capture
+the integration writer separately, from its pre-documentation base. Nothing here
+commits, launches an agent, changes a gate verdict or maintains lifecycle state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools import tier_honouring as tier
+from tools.launch_preconditions import codex_preflight, installed_codex_version
+from tools.protected_runtime_record import ADAPTERS, ProtectedAdmissionError
+from tools.worker_terminal_record import (
+    FULL_SHA,
+    WorkerReceiptError,
+    canonical_json,
+    collect_receipts,
+    git_changed_paths,
+    normalize_ownership,
+    validate_writer_provenance,
+)
+
+
+class RoundEvidenceError(ValueError):
+    """The original facts do not establish one round's evidence."""
+
+
+def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args], input=data, capture_output=True, check=False
+    )
+    if result.returncode:
+        raise RoundEvidenceError(
+            f"Git {args[0]} refused: {result.stderr.decode().strip()}"
+        )
+    return result.stdout
+
+
+def tree(root: Path, ref: str) -> dict[str, str]:
+    if not FULL_SHA.fullmatch(ref):
+        raise RoundEvidenceError("commit must be a full lowercase SHA")
+    return {
+        path.decode(): entry.decode()
+        for token in git(root, "ls-tree", "-rz", "--full-tree", ref).split(b"\0")
+        if token
+        for entry, path in [token.split(b"\t", 1)]
+    }
+
+
+def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
+    """Read the files cell in the same original agent bullets the tier reader uses."""
+    result: dict[str, list[str]] = {}
+    for number, entry in tier._agent_entries_by_wave(tier.plan_section(guide)):
+        if number != wave:
+            continue
+        name = tier.AGENT_NAME.match(entry)
+        files = re.search(r" — files: (.*?) — complexity:", entry)
+        if name is None or files is None:
+            raise RoundEvidenceError("agent has no mechanical files cell")
+        paths = re.findall(r"`([^`]+)`", files.group(1))
+        if not paths or re.sub(r"`[^`]+`|[,\s]", "", files.group(1)):
+            raise RoundEvidenceError("files cell must contain exact backticked paths")
+        if any(Path(p).is_absolute() or ".." in Path(p).parts for p in paths):
+            raise RoundEvidenceError("ownership escapes the target repository")
+        result[name.group(1)] = paths
+    if not result:
+        raise RoundEvidenceError(f"guide has no agents in wave {wave}")
+    return result
+
+
+def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
+    """Read explicit selectors from the actual call, with no config-file fallback."""
+    if call.get("runtime") != "codex":
+        params = call.get("arguments", {})
+        pair = (params.get("model"), params.get("effort"))
+    else:
+        argv = call.get("argv", [])
+        if not isinstance(argv, list) or argv[:2] != ["codex", "exec"]:
+            raise RoundEvidenceError("Codex call must carry its exact exec argv")
+        models = [
+            argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg in {"-m", "--model"}
+        ]
+        efforts = [
+            argv[i + 1].split("=", 1)[1].strip("\"'")
+            for i, arg in enumerate(argv[:-1])
+            if arg in {"-c", "--config"}
+            and argv[i + 1].startswith("model_reasoning_effort=")
+        ]
+        if len(models) != 1 or len(efforts) != 1:
+            raise RoundEvidenceError(
+                "Codex launch must pin model and effort exactly once"
+            )
+        pair = (models[0], efforts[0])
+    if any(not isinstance(value, str) or not value for value in pair):
+        raise RoundEvidenceError("launch call has no explicit model/effort pair")
+    return str(pair[0]), str(pair[1])
+
+
+def declare(
+    guide: Path, wave: int, calls: Sequence[Mapping[str, Any]], output: Path
+) -> dict[str, Any]:
+    plan = [agent for agent in tier.read_plan(guide.read_text()) if agent.wave == wave]
+    if not plan or {agent.name for agent in plan} != {
+        call.get("agent") for call in calls
+    }:
+        raise RoundEvidenceError("launch calls do not cover the guide wave exactly")
+    if len(calls) != len(plan):
+        raise RoundEvidenceError("duplicate launch call")
+    agents = []
+    for agent in plan:
+        call = next(call for call in calls if call["agent"] == agent.name)
+        model, effort = launch_pair(call)
+        if call.get("runtime") == "codex":
+            catalogue = json.loads(Path(call["catalogue"]).read_text())
+            codex_preflight(installed_codex_version(), catalogue, model, effort)
+        if call.get("runtime") not in ADAPTERS or not call.get("record"):
+            raise RoundEvidenceError("launch call lacks runtime or native record path")
+        if agent.assigned_tier is None or not agent.cards:
+            raise RoundEvidenceError("agent has no single assigned tier or cards")
+        agents.append(
+            {
+                "agent": agent.name,
+                "record": Path(call["record"]).name,
+                "runtime": call["runtime"],
+                "assigned_tier": agent.assigned_tier,
+                "start_profile": agent.start_profile,
+                "declared_model": model,
+                "declared_effort": effort,
+            }
+        )
+    payload = {"schema": tier.RESOLUTION_SCHEMA, "guide": str(guide), "agents": agents}
+    # One code-owned write instant; set mtime to that same instant rather than
+    # deriving a convenient timestamp from a launch that already happened.
+    with output.open("x", encoding="utf-8") as stream:
+        instant = datetime.now(UTC)
+        payload["declared_at"] = instant.isoformat()
+        stream.write(canonical_json(payload))
+    os.utime(output, (instant.timestamp(), instant.timestamp()))
+    return payload
+
+
+def capture(
+    root: Path,
+    base: str,
+    *,
+    agent: str | None = None,
+    runtime: str | None = None,
+    record: Path | None = None,
+    integration_owner: str | None = None,
+) -> dict[str, Any]:
+    before = tree(root, base)
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    git(root, "merge-base", "--is-ancestor", base, head)
+    dirty = bool(git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
+    if integration_owner:
+        if agent or runtime or record or dirty:
+            raise RoundEvidenceError(
+                "integration capture requires its own clean committed action"
+            )
+        owner, state = integration_owner, "complete"
+    else:
+        if not agent or runtime is None or runtime not in ADAPTERS or record is None:
+            raise RoundEvidenceError(
+                "worker capture requires agent, runtime and native return"
+            )
+        writers = ADAPTERS[runtime].read_writers(record)["writers"]
+        if len(writers) != 1:
+            raise RoundEvidenceError(
+                "native return must identify exactly one terminal writer"
+            )
+        owner, state = writers[0]["owner"], writers[0]["terminal_state"]
+    paths = git_changed_paths(root, base)
+    entries: dict[str, str | None] = {}
+    for relative in sorted(paths):
+        path = root / relative
+        if path.is_symlink():
+            mode, data = "120000", os.fsencode(os.readlink(path))
+        elif path.is_file():
+            mode = "100755" if path.stat().st_mode & stat.S_IXUSR else "100644"
+            data = path.read_bytes()
+        elif not path.exists():
+            entries[relative] = None
+            continue
+        else:
+            raise RoundEvidenceError(f"unsupported output type: {relative}")
+        oid = git(root, "hash-object", "--stdin", data=data).decode().strip()
+        entries[relative] = f"{mode} blob {oid}"
+    # A staged edit whose working bytes reverted is not delivered output.
+    entries = {
+        path: value for path, value in entries.items() if before.get(path) != value
+    }
+    return {
+        "agent": agent,
+        "owner": owner,
+        "terminal_state": state,
+        "expected_base": base,
+        "observed_head": head,
+        "committed": not dirty,
+        "produced_entries": entries,
+        "workspace": str(root.resolve()),
+    }
+
+
+def resolve_produced_commit(
+    root: Path, snapshot: Mapping[str, Any], admitted: str
+) -> str:
+    base = snapshot["expected_base"]
+    before = tree(root, base)
+    entries = snapshot["produced_entries"]
+    if snapshot["committed"]:
+        candidates = [snapshot["observed_head"]]
+    elif not entries:
+        candidates = [base]
+    else:
+        git(root, "merge-base", "--is-ancestor", base, admitted)
+        candidates = (
+            git(root, "rev-list", "--reverse", f"{base}..{admitted}")
+            .decode()
+            .splitlines()
+        )
+        # The orchestrator may commit returned output in its linked checkout
+        # before cherry-picking it. Retain that producing commit, which need not
+        # itself be an ancestor of admission, just like a self-committing writer.
+        workspace = Path(snapshot["workspace"])
+        if workspace.exists() and not git(workspace, "status", "--porcelain=v1", "-z"):
+            candidates.insert(0, git(workspace, "rev-parse", "HEAD").decode().strip())
+    for commit in candidates:
+        after = tree(root, commit)
+        changed = {
+            p: after.get(p)
+            for p in before.keys() | after.keys()
+            if before.get(p) != after.get(p)
+        }
+        if changed == entries:
+            return str(commit)
+    raise RoundEvidenceError(
+        f"writer {snapshot['owner']!r} has no commit matching its captured output"
+    )
+
+
+def generate_round(
+    root: Path,
+    guide: str,
+    wave: int,
+    snapshots: Sequence[Mapping[str, Any]],
+    admitted_head: str,
+) -> dict[str, Any]:
+    ownership = plan_ownership(guide, wave)
+    agents = {
+        agent.name: agent for agent in tier.read_plan(guide) if agent.wave == wave
+    }
+    named = [snapshot.get("agent") for snapshot in snapshots if snapshot.get("agent")]
+    if len(named) != len(set(named)) or set(named) != set(agents):
+        raise RoundEvidenceError("captures do not cover every wave agent exactly once")
+    owners = [snapshot["owner"] for snapshot in snapshots]
+    if len(owners) != len(set(owners)):
+        raise RoundEvidenceError("duplicate terminal writer")
+    manifests, records, receipts = [], [], []
+    for snapshot in snapshots:
+        owner, name = snapshot["owner"], snapshot.get("agent")
+        entries = snapshot["produced_entries"]
+        paths = sorted(entries)
+        cards = list(agents[name].cards) if name else []
+        if name:
+            outside = [
+                p
+                for p in paths
+                if not any(
+                    p == boundary or (boundary.endswith("/") and p.startswith(boundary))
+                    for boundary in ownership[name]
+                )
+            ]
+            if outside:
+                raise RoundEvidenceError(
+                    f"writer {owner!r} changed outside guide ownership: {outside}"
+                )
+        elif not snapshot["committed"]:
+            raise RoundEvidenceError("integration writer has uncommitted output")
+        final = resolve_produced_commit(root, snapshot, admitted_head)
+        workspace = Path(snapshot["workspace"])
+        if workspace.exists() and git(
+            workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all"
+        ):
+            raise RoundEvidenceError(
+                f"writer {owner!r} workspace closeout is not clean"
+            )
+        state = snapshot["terminal_state"]
+        record = {
+            "owner": owner,
+            "final_head": final,
+            "actual_changed_paths": paths,
+            "terminal_state": state,
+            "workspace_closeout": "clean",
+            "collector_status": "bounded-shutdown"
+            if state == "blocked"
+            else "normal"
+            if paths
+            else "no-op",
+        }
+        manifest = {"owner": owner, "cards": cards, "owned_paths": paths}
+        receipt = collect_receipts(
+            [manifest],
+            snapshot["expected_base"],
+            "isolated",
+            [record],
+            paths,
+            root=root,
+        )[0]
+        manifests.append(manifest)
+        records.append({**record, "expected_base": snapshot["expected_base"]})
+        receipts.append(receipt)
+    # The existing consumer, not this generator, decides whether the union and
+    # the delivered bytes are complete. Integration paths receive no exemption.
+    _, errors = normalize_ownership(manifests)
+    if errors:
+        raise RoundEvidenceError("; ".join(errors))
+    validate_writer_provenance(root, receipts, admitted_head=admitted_head)
+    return {
+        "manifest": {"workers": manifests},
+        "terminal_records": records,
+        "receipts": receipts,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    declaration = commands.add_parser("declare")
+    declaration.add_argument("--guide", type=Path, required=True)
+    declaration.add_argument("--wave", type=int, required=True)
+    declaration.add_argument("--calls", type=Path, required=True)
+    declaration.add_argument("--output", type=Path, required=True)
+    snapshot = commands.add_parser("capture")
+    snapshot.add_argument("--root", type=Path, required=True)
+    snapshot.add_argument("--expected-base", required=True)
+    snapshot.add_argument("--agent")
+    snapshot.add_argument("--runtime", choices=tuple(ADAPTERS))
+    snapshot.add_argument("--record", type=Path)
+    snapshot.add_argument("--integration-owner")
+    collection = commands.add_parser("collect")
+    collection.add_argument("--root", type=Path, required=True)
+    collection.add_argument("--guide", type=Path, required=True)
+    collection.add_argument("--wave", type=int, required=True)
+    collection.add_argument("--capture", type=Path, action="append", required=True)
+    collection.add_argument("--admitted-head", required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "declare":
+            result = declare(
+                args.guide, args.wave, json.loads(args.calls.read_text()), args.output
+            )
+        elif args.command == "capture":
+            result = capture(
+                args.root,
+                args.expected_base,
+                agent=args.agent,
+                runtime=args.runtime,
+                record=args.record,
+                integration_owner=args.integration_owner,
+            )
+        else:
+            result = generate_round(
+                args.root,
+                args.guide.read_text(),
+                args.wave,
+                [json.loads(path.read_text()) for path in args.capture],
+                args.admitted_head,
+            )
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ProtectedAdmissionError,
+        WorkerReceiptError,
+    ) as error:
+        print(f"round evidence blocked: {error}", file=sys.stderr)
+        return 1
+    print(canonical_json(result), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

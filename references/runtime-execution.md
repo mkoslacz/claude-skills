@@ -144,6 +144,41 @@ verdict owner. Missing/stale capability, freshness, independence, checkout, writ
 envelope evidence is `BLOCKED`, never abstention or degradation; unavailable observables are legal
 only after admission. This derives no store, registry, sidecar, or cache.
 
+### Generated round inputs
+
+`tools/round_evidence.py` generates the existing gate inputs, never another state store. Keep its
+JSON in the round's ephemeral evidence directory and embed admitted receipts in the report.
+
+Before dispatch, `declare --guide <guide> --wave <N> --calls <calls.json> --output
+<records>/tier-resolution.json` reads the original execution plan and the actual launch calls.
+The calls file is a JSON array: each item carries `agent`, `runtime`, `record` (native record path),
+and `argv` for Codex or `arguments` with explicit `model` and `effort` for a native agent call.
+Codex calls also carry `catalogue`, the path to this dispatch's complete `model/list` response;
+`declare` runs the version/model preflight before writing any declaration.
+The launcher uses those exact arguments; no implementation-report value supplies a field.
+The generator timestamps the exclusive file write itself; it never backdates a late declaration.
+
+After each worker returns, run `python3 <resolved-toolkit>/tools/round_evidence.py capture
+--root <worker-checkout> --expected-base <full SHA> --agent <plan agent> --runtime <runtime>
+--record <native return>` and retain stdout as that worker's capture. The capture reads the native
+terminal state plus Git and current bytes, including deletions, modes and untracked output. For
+uncommitted output, the orchestrator commits those bytes and closes the worker workspace before
+collection. For a committed writer, retain its own commit even after a cherry-pick.
+
+The orchestrator captures its own integration writer after committing reports, stage tables and
+preserved worker reports: `python3 <resolved-toolkit>/tools/round_evidence.py capture --root .
+--expected-base <HEAD recorded before these writes> --integration-owner orchestrator:integration`.
+This terminal action requires a clean tree; a later write requires another capture. No path class
+is exempt. Then run `python3 <resolved-toolkit>/tools/round_evidence.py collect --root . --guide
+<guide> --wave <N> --capture <worker capture> --capture <integration capture> --admitted-head
+<full SHA>`, repeating captures for every writer. It emits `manifest`, `terminal_records` and
+`receipts`; extract the first two JSON values for the published worker gate and obtain its NUL-safe
+inventory from `git diff --name-status --no-renames -z <wave base> <admitted HEAD> --`.
+Each record retains its own base, proven downstream of the wave base. Collection resolves a
+non-committing writer's `final_head` by exact captured paths and mode/type/object IDs in Git, never
+by a typed guess. No change still emits a `no-op` receipt. The existing provenance validator checks
+the complete writer union against admission; omitting the integration writer refuses.
+
 ### Code-owned capability preflight
 
 The protected route is admitted by `tools/protected_runtime_record.py::preflight_launch` before
@@ -362,6 +397,41 @@ linked worktree's `.git` is a pointer file whose index lock resolves to
 workspace-write` makes writable, so `git add` exits 128 by construction. The orchestrator commits
 the returned work itself, after re-measuring it under the claim-set rule above.
 
+A conforming delegated launch pins model and effort explicitly on the invocation with `--model`
+and `-c model_reasoning_effort=<resolved effort>`; the operator's config supplies neither.
+Resolve the card's neutral tier in Step 2 and the dated CLI calibration under Advisory calibration.
+For an account offering one model, the model is fixed by that account's live enumeration and the
+tier moves the effort coordinate; this is an explicit resolution, never config inheritance.
+
+The delegated route requires at least **codex-cli 0.153.3**, the first version measured working in
+this cycle; 0.151.0 refused the resolved model. This is the tested floor, not a claim about untested
+intermediate releases. Before launch, run `python3 <resolved-toolkit>/tools/launch_preconditions.py
+codex-preflight --catalogue <current model-list.json> --model <resolved model> --effort <resolved
+effort>`. It reads the installed CLI version and refuses an unreachable resolved model before
+launch as `DELEGATED_MODEL_UNREACHABLE`, naming the model and installed version. Missing or
+incomplete catalogue data and an unsupported effort refuse too. Obtain the catalogue in this
+dispatch from the active account's `model/list`, collecting every page, with no cached settings
+substitute; the API exposes available models and accepted efforts
+([App Server model discovery](https://learn.chatgpt.com/docs/app-server#list-models-modellist)).
+The generator's `declare` also enforces this preflight. Do not launch on a refusal.
+
+The grant pins the model literally before the sandbox; its sandbox value remains the last token
+before the trailing `*`. The invocation appends the explicit effort selector after that granted
+prefix. Changing model requires its own exact grant; a wildcard model cannot pin a coordinate.
+
+`--sandbox workspace-write` forbids process inspection, so tests that invoke `ps` can be refused
+by the harness independently of product correctness. Measured here:
+`tests.test_scratch_workspace_contract` and `tests.test_managed_probe_entrypoint_contract` fail
+with `PermissionError: [Errno 1] Operation not permitted: 'ps'`; this is an instance of the denial,
+not a fixed list of exempt modules.
+A delegated runtime does not take the whole-tree verdict; the orchestrator runs the integrated
+whole-tree gate outside the delegated sandbox and owns its verdict.
+When a delegated gate is unavailable, report the refusal and its cause and continue; never convert
+an unavailable gate into a card outcome or silently ignore a failing gate. Report every command
+actually run and its exit status; the claim-set rule still requires the orchestrator to re-measure
+every returned value. Delegated briefs assign targeted tests the sandbox can execute and leave
+the whole-tree command to the orchestrator.
+
 ## Step 1 — detect the runtime
 
 Step 1 answers the orchestrating half of the axis above and only that half: it identifies
@@ -573,6 +643,17 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 | `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (active 2026-08-15 Codex API: `ultra`; $5/$30) |
 | `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
 | `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort |
+
+### Delegated Codex CLI calibration (measured 2026-09-05)
+
+The account used in this cycle exposes
+`gpt-6-astra` alone. Pin that model explicitly. Against its live accepted effort scale, `economy`
+uses `low`, `standard/default` uses `medium`, `standard/promoted` uses `high`, and `high` uses
+the strongest currently accepted effort, recording its exact token at launch. This account's
+effort coordinate therefore carries the tier distinction. Preflight every
+resolved pair against the current catalogue; an absent model or effort is a named refusal, not an
+inherited fallback. An account exposing other models follows Step 2's live enumeration and records
+its own resolved pair; this dated account calibration never overrides those options.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
   retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.

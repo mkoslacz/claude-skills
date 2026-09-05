@@ -505,6 +505,33 @@ DELEGATED_SANDBOX_CORRECTIONS = (
     ),
 )
 
+DELEGATED_COORDINATE_CLAUSES = (
+    (
+        "model/effort invocation pin",
+        "pins model and effort explicitly on the invocation with `--model` and `-c model_reasoning_effort=<resolved effort>`",
+    ),
+    (
+        "unreachable model preflight",
+        "refuses an unreachable resolved model before launch as `DELEGATED_MODEL_UNREACHABLE`, naming the model and installed version",
+    ),
+    ("minimum CLI version", "requires at least **codex-cli 0.153.3**"),
+)
+
+DELEGATED_GATE_CLAUSES = (
+    (
+        "process-inspection denial",
+        "`--sandbox workspace-write` forbids process inspection, so tests that invoke `ps` can be refused by the harness independently of product correctness",
+    ),
+    (
+        "whole-tree verdict owner",
+        "A delegated runtime does not take the whole-tree verdict; the orchestrator runs the integrated whole-tree gate outside the delegated sandbox and owns its verdict",
+    ),
+    (
+        "unavailable gate disposition",
+        "When a delegated gate is unavailable, report the refusal and its cause and continue; never convert an unavailable gate into a card outcome or silently ignore a failing gate",
+    ),
+)
+
 
 def writer_provenance_defects(runtime: str, executor: str) -> list[str]:
     """Read each provenance obligation, including the caller's commit barrier."""
@@ -539,7 +566,12 @@ def delegated_execution_defects(text: str) -> list[str]:
     defects: list[str] = []
     if " ".join(DELEGATED_CLAIM_SET_RULE.split()) not in body:
         defects.append("the claim-set rule is missing")
-    for label, clause in DELEGATED_CLAIM_SET_CLAUSES + DELEGATED_SANDBOX_CORRECTIONS:
+    for label, clause in (
+        DELEGATED_CLAIM_SET_CLAUSES
+        + DELEGATED_SANDBOX_CORRECTIONS
+        + DELEGATED_COORDINATE_CLAUSES
+        + DELEGATED_GATE_CLAUSES
+    ):
         if " ".join(clause.split()) not in body:
             defects.append(f"the delegated-execution contract omits the {label}")
     if " ".join(DELEGATED_SANDBOX_PIN.split()) not in body:
@@ -6467,6 +6499,48 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_coordinates_are_pinned_and_checked_before_launch(self) -> None:
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        for label, clause in DELEGATED_COORDINATE_CLAUSES:
+            with self.subTest(clause=label):
+                self.assertEqual(
+                    delegated_execution_defects(
+                        replace_one_normalized_phrase(
+                            reference, clause, "chooses a model"
+                        )
+                    ),
+                    [f"the delegated-execution contract omits the {label}"],
+                )
+
+    def assert_delegated_gate_clause(self, index: int) -> None:
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        label, clause = DELEGATED_GATE_CLAUSES[index]
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(reference, clause, "")
+            ),
+            [f"the delegated-execution contract omits the {label}"],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_process_inspection_denial_is_independently_required(
+        self,
+    ) -> None:
+        self.assert_delegated_gate_clause(0)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_whole_tree_verdict_owner_is_independently_required(self) -> None:
+        self.assert_delegated_gate_clause(1)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_unavailable_gate_disposition_is_independently_required(
+        self,
+    ) -> None:
+        self.assert_delegated_gate_clause(2)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_wave_mixing_an_unadmitted_tier_with_delegation_splits_or_refuses(
         self,
     ) -> None:
@@ -6693,7 +6767,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             )
         ]
         items = re.findall(r"(?m)^\s+- .+$", launch)
-        self.assertEqual(len(items), 15, items)
+        self.assertEqual(len(items), 16, items)
         collapsed_launch = " ".join(launch.split())
         self.assertIn("toolchain resolution on `PATH`", collapsed_launch)
         self.assertIn("mandated-gate wall clocks", collapsed_launch)
@@ -6865,9 +6939,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
         The FIRST lowercase `proceed` in the shipped file sits at character offset 34847,
-        line 487, inside `## Step 2` — nowhere near the recovery block this finding is
+        line 557, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        640 (re-measured after IMPL-1's writer provenance contract). Both line
+        721 (re-measured after the delegated-launch cards). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -6903,7 +6977,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (34847, 487, [640]),
+            (40380, 557, [721]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",

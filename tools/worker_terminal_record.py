@@ -753,12 +753,23 @@ def collect_receipts(
     receipts: list[dict[str, object]] = []
     for owner in sorted(ownership):
         record = records_by_owner[owner]
+        writer_base = record.get("expected_base", expected_base)
+        if writer_base != expected_base:
+            if (
+                root is None
+                or not isinstance(writer_base, str)
+                or not FULL_SHA.fullmatch(writer_base)
+            ):
+                raise WorkerReceiptError(
+                    [f"worker {owner!r} base requires repository provenance"]
+                )
+            _ancestor(root, expected_base, writer_base, owner)
         receipts.append(
             {
                 "actual_changed_paths": sorted(actual_by_owner[owner]),
                 "cards": sorted(ownership[owner]["cards"]),
                 "collector_status": record["collector_status"],
-                "expected_base": expected_base,
+                "expected_base": writer_base,
                 "final_head": record["final_head"],
                 "owner": owner,
                 "schema": SCHEMA,

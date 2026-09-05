@@ -47,6 +47,16 @@ Protected admission is an executable producer-to-consumer step: run
 runtime inventory before launching the fresh verifier, then consume the exact canonical bytes the
 selected Claude or Codex native-record adapter emits. Do not reconstruct or paste a direct receipt.
 
+Consume the generated ownership manifest, terminal records (including the integration writer for
+the orchestrator's own commits), and pre-launch `tier-resolution-v1` declaration. The producer is
+`python3 <resolved-toolkit>/tools/round_evidence.py collect --root <target-repository> --guide <guide>
+--wave <N> --capture <writer capture> --capture <integration capture> --admitted-head <full SHA>`;
+repeat `--capture` for every writer. Run after integration commits and before admission, from the
+original captures, and compare its receipts through `<resolved-toolkit>/tools/worker_terminal_record.py` as described
+in `references/runtime-execution.md` → `### Generated round inputs`. Never manufacture a declaration
+after launch or reconstruct `final_head` from report prose. A hand-written exception states why
+and still satisfies every existing consumer; generation grants no semantic admission.
+
 ## MUTATION-PROBE WORKSPACE
 
 Use the sole generic managed-probe CLI. Resolve `<resolved-toolkit>` from the real active installed

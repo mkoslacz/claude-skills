@@ -23,14 +23,99 @@ compute the offending set, report it sorted, and let its size speak for itself.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
+
+# Minimum observed working CLI; the adapter records both version observations.
+MINIMUM_CODEX_VERSION = (0, 153, 3)
+
+
+def codex_preflight(
+    version: str, catalogue: Mapping[str, Any], model: str, effort: str
+) -> None:
+    """Check the resolved pair against this dispatch's complete model/list result.
+
+    No agent is launched here. Tier calibration stays in the runtime adapter;
+    the catalogue comes from the active account, never a remembered model list.
+    """
+    label = f"DELEGATED_MODEL_UNREACHABLE: model {model!r} on {version.strip() or 'unknown codex-cli'}"
+    match = re.fullmatch(r"codex-cli (\d+)\.(\d+)\.(\d+)", version.strip())
+    if match is None or tuple(map(int, match.groups())) < MINIMUM_CODEX_VERSION:
+        minimum = ".".join(map(str, MINIMUM_CODEX_VERSION))
+        raise ValueError(f"{label}: requires codex-cli {minimum} or newer")
+    if not isinstance(catalogue, Mapping) or not model or not effort:
+        raise ValueError(f"{label}: model/list or resolved pair is unreadable")
+    result = catalogue.get("result", catalogue)
+    if not isinstance(result, Mapping) or result.get("nextCursor") is not None:
+        raise ValueError(f"{label}: model/list is incomplete")
+    rows = result.get("data")
+    if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
+        raise ValueError(f"{label}: model/list is unreadable")
+    matches = [row for row in rows if row.get("model") == model]
+    if len(matches) != 1:
+        raise ValueError(
+            f"{label}: resolved model is not uniquely available to this account"
+        )
+    efforts = matches[0].get("supportedReasoningEfforts", [])
+    if not isinstance(efforts, list) or effort not in {
+        row.get("reasoningEffort") for row in efforts if isinstance(row, Mapping)
+    }:
+        raise ValueError(f"{label}: resolved effort {effort!r} is unavailable")
+
+
+def installed_codex_version() -> str:
+    result = subprocess.run(
+        ["codex", "--version"], capture_output=True, text=True, check=False, timeout=10
+    )
+    if result.returncode:
+        raise ValueError(
+            "DELEGATED_MODEL_UNREACHABLE: installed codex-cli version is unreadable"
+        )
+    return result.stdout.strip()
+
+
+def _codex_preflight_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="launch_preconditions.py codex-preflight")
+    parser.add_argument(
+        "--catalogue",
+        type=Path,
+        required=True,
+        help="current dispatch's complete model/list JSON",
+    )
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--effort", required=True)
+    args = parser.parse_args(argv)
+    try:
+        version = installed_codex_version()
+        codex_preflight(
+            version, json.loads(args.catalogue.read_text()), args.model, args.effort
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(
+            f"delegated preflight blocked before launch: model {args.model!r}: {error}",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        json.dumps(
+            {
+                "status": "ready",
+                "version": version,
+                "model": args.model,
+                "effort": args.effort,
+            }
+        )
+    )
+    return 0
 
 
 def ownership_union(ownership: dict[str, list[str]]) -> set[str]:
@@ -152,6 +237,9 @@ def parse_ownership(groups: list[list[str]]) -> dict[str, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "codex-preflight":
+        return _codex_preflight_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--expected-base", required=True, help="the commit every agent must start on"

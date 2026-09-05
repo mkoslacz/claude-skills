@@ -4082,6 +4082,29 @@ class AllowlistContractTests(unittest.TestCase):
         self.assertIn(DELEGATED_REFUSED_SANDBOX, defects[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_delegated_grants_pin_the_model_before_the_final_sandbox_token(
+        self,
+    ) -> None:
+        granted = sorted(delegated_launch_permission_entries(live_allowlist_entries()))
+        self.assertEqual(len(granted), len(DELEGATED_PINNED_SANDBOXES))
+        for entry in granted:
+            tokens = _entry_command_tokens(entry)
+            assert tokens is not None
+            self.assertEqual(tokens[4:6], ["--model", "gpt-6-astra"])
+            self.assertEqual(tokens[-2], "--sandbox")
+            self.assertIn(tokens[-1], DELEGATED_PINNED_SANDBOXES)
+            self.assertEqual(
+                re.search(r"--sandbox (\S+?)\*?\)", entry).group(1), tokens[-1]
+            )
+            other = " ".join(tokens).replace(
+                "--model gpt-6-astra", "--model another-model"
+            )
+            missing = " ".join(tokens[:4] + tokens[6:])
+            self.assertFalse(
+                any(grant_admits(g, other) or grant_admits(g, missing) for g in granted)
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_delegated_launch_omitting_the_pinned_sandbox_is_not_granted(
         self,
     ) -> None:

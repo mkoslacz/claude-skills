@@ -128,6 +128,11 @@ These are intentionally excluded — never add them by default:
   `--sandbox workspace-write` for artifact-producing execution, one grant per value in this
   repository's own `.claude/settings.json`; a launch omitting the value its class pins falls
   outside every granted prefix and prompts
+- A delegated grant also pins the resolved model literally before `--sandbox`; no model wildcard
+  is granted. Its sandbox value stays the last token before the trailing `*`. The invocation adds
+  explicit `-c model_reasoning_effort=<resolved effort>` after that prefix. These repository-owned
+  grants stay out of this portable template; `references/runtime-execution.md` owns resolution
+  and the mandatory version/model preflight.
 - `python3 tools/probe_runner.py*` — mutates tracked files by design; excluded from every tier
   (a wrapper or absolute-path spelling too), enforced by
   `AllowlistContractTests.test_active_agent_permission_files_reject_direct_probe_runner_approvals`

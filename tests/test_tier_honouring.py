@@ -27,13 +27,16 @@ import re
 import sys
 import tempfile
 import unittest
+import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import tier_honouring as TIER  # noqa: E402
+from tools import launch_preconditions as launch  # noqa: E402
 from tools.protected_runtime_record import native_runtimes  # noqa: E402
 
 
@@ -1104,6 +1107,89 @@ class MatrixFreedomTests(unittest.TestCase):
             action for action in parser._actions if action.dest == "runtime"
         )
         self.assertEqual(tuple(runtime_action.choices or ()), native_runtimes())
+
+
+class DelegatedPreflightTests(unittest.TestCase):
+    def catalogue(self) -> dict[str, Any]:
+        return {
+            "result": {
+                "data": [
+                    {
+                        "model": "model-a",
+                        "supportedReasoningEfforts": [
+                            {"reasoningEffort": "effort-1"},
+                            {"reasoningEffort": "effort-2"},
+                        ],
+                    }
+                ],
+                "nextCursor": None,
+            }
+        }
+
+    def test_version_refusal_names_the_resolved_model_and_installed_version(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            "DELEGATED_MODEL_UNREACHABLE.*model-a.*codex-cli 0.151.0.*0.153.3",
+        ):
+            launch.codex_preflight(
+                "codex-cli 0.151.0", self.catalogue(), "model-a", "effort-1"
+            )
+
+    def test_one_model_account_accepts_distinct_explicit_efforts(self) -> None:
+        for effort in ("effort-1", "effort-2"):
+            launch.codex_preflight(
+                "codex-cli 0.153.3", self.catalogue(), "model-a", effort
+            )
+        for model, effort in (
+            ("absent-model", "effort-1"),
+            ("model-a", "absent-effort"),
+        ):
+            with (
+                self.subTest(model=model, effort=effort),
+                self.assertRaisesRegex(ValueError, "DELEGATED_MODEL_UNREACHABLE"),
+            ):
+                launch.codex_preflight(
+                    "codex-cli 0.153.3", self.catalogue(), model, effort
+                )
+
+    def test_incomplete_or_malformed_inventory_never_proves_reachability(self) -> None:
+        for catalogue in (
+            {},
+            {"data": [], "nextCursor": "another-page"},
+            {"data": ["model-a"]},
+        ):
+            with self.subTest(catalogue=catalogue), self.assertRaises(ValueError):
+                launch.codex_preflight(
+                    "codex-cli 0.153.3", catalogue, "model-a", "effort-1"
+                )
+
+    def test_cli_checks_installed_version_without_launching_a_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            catalogue = Path(directory) / "models.json"
+            catalogue.write_text(json.dumps(self.catalogue()))
+            arguments = [
+                "codex-preflight",
+                "--catalogue",
+                str(catalogue),
+                "--model",
+                "model-a",
+                "--effort",
+                "effort-1",
+            ]
+            for version, expected in (("0.151.0", 1), ("0.153.3", 0)):
+                result = subprocess.CompletedProcess(
+                    ["codex", "--version"], 0, f"codex-cli {version}\n", ""
+                )
+                with (
+                    patch.object(launch.subprocess, "run", return_value=result) as run,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(launch.main(arguments), expected)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.args[0], ["codex", "--version"])
 
 
 if __name__ == "__main__":  # pragma: no cover - direct invocation
