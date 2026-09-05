@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
+from tools.protected_runtime_record import _cli as protected_cli, produce_record
 from tools.worker_terminal_record import (
     WorkerReceiptError,
     collect_receipts,
@@ -96,6 +97,9 @@ class RoundEvidenceTests(unittest.TestCase):
             "committed": not agent,
             "terminal_state": "complete",
             "workspace": str(Path(self.directory.name) / "closed"),
+            "workspace_closeout": "retained-clean",
+            "worktree_list": f"worktree {Path(self.directory.name) / 'closed'}\nHEAD {head}\n",
+            "captured_at": "2026-09-05T10:00:00Z",
             "produced_entries": {
                 p: after.get(p)
                 for p in before.keys() | after.keys()
@@ -450,7 +454,9 @@ class RoundEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(status, 0)
         result = json.loads(output.getvalue())
-        self.assertEqual(set(result), {"manifest", "terminal_records", "receipts"})
+        self.assertEqual(
+            set(result), {"manifest", "terminal_records", "receipts", "writers"}
+        )
         validate_writer_provenance(self.root, result["receipts"], head)
         with redirect_stderr(io.StringIO()):
             self.assertEqual(
@@ -470,6 +476,323 @@ class RoundEvidenceTests(unittest.TestCase):
                     ]
                 ),
                 1,
+            )
+
+    def two_commit_fixture(self) -> tuple[str, list[dict], str, str]:
+        workspace = Path(self.directory.name) / "writer"
+        self.git("worktree", "add", "--detach", str(workspace), self.base)
+        (workspace / "code").mkdir()
+        (workspace / "code/a.py").write_text("writer A\n")
+        (workspace / "code/b.py").write_text("writer B\n")
+        writer = evidence.capture(
+            workspace, self.base, agent="Agent 1", runtime="codex", record=self.native()
+        )
+        evidence.git(workspace, "add", "--", "code")
+        evidence.git(workspace, "commit", "-qm", "verbatim writer output")
+        produced = evidence.git(workspace, "rev-parse", "HEAD").decode().strip()
+        self.git("merge", "--ff-only", produced)
+        (self.root / "code/a.py").write_text("integrator repair\n")
+        (self.root / "report.md").write_text("delivery evidence\n")
+        admitted = self.commit("integration repair and documents")
+        integration = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+        return (
+            guide(("Agent 1", "IMPL-1", "code/")),
+            [writer, integration],
+            produced,
+            admitted,
+        )
+
+    def test_two_commit_round_keeps_verbatim_writer_and_named_amendment(self) -> None:
+        plan, snapshots, produced, admitted = self.two_commit_fixture()
+        result = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        self.assertEqual(
+            [row["final_head"] for row in result["receipts"]], [produced, admitted]
+        )
+        self.assertEqual(result["manifest"]["workers"][1]["role"], "integration")
+        self.assertNotIn("role", result["manifest"]["workers"][0])
+        validate_writer_provenance(
+            self.root, result["receipts"], admitted_head=admitted
+        )
+        # The ordinary wave collector consumes the same role marker and retains
+        # each producer's own base, even where their exact path sets overlap.
+        receipts = collect_receipts(
+            result["manifest"],
+            self.base,
+            "isolated",
+            result["terminal_records"],
+            ["code/a.py", "code/b.py", "report.md"],
+            root=self.root,
+        )
+        validate_writer_provenance(self.root, receipts, admitted_head=admitted)
+        by_owner = {row["owner"]: row for row in result["writers"]}
+        for snapshot, receipt in zip(snapshots, result["receipts"], strict=True):
+            self.assertEqual(
+                by_owner[snapshot["owner"]],
+                {
+                    "owner": snapshot["owner"],
+                    "final_head": receipt["final_head"],
+                    "workspace_closeout": "clean",
+                    "joined_at": snapshot["captured_at"],
+                    "terminal_receipt": receipt,
+                },
+            )
+
+    def test_omitting_the_integration_capture_refuses_the_admitted_union(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        with self.assertRaisesRegex(
+            WorkerReceiptError,
+            "admitted tree changed paths differ from terminal writer union",
+        ):
+            evidence.generate_round(self.root, plan, 1, snapshots[:1], admitted)
+
+    def test_rewriting_the_writer_capture_to_integrator_bytes_is_not_laundered(
+        self,
+    ) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        snapshots[0]["produced_entries"]["code/a.py"] = evidence.tree(
+            self.root, admitted
+        )["code/a.py"]
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "has no commit matching its captured output"
+        ):
+            evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+
+    def test_two_plan_agents_claiming_the_same_output_still_refuse(self) -> None:
+        (self.root / "a.py").write_text("output")
+        head = self.commit("writer output")
+        snapshots = [self.capture(), self.capture("Agent 2", "worker:B")]
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError,
+            "ownership overlap: 'a.py' is claimed by more than one worker: worker:A, worker:B",
+        ):
+            evidence.generate_round(
+                self.root,
+                guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "a.py")),
+                1,
+                snapshots,
+                head,
+            )
+
+    def test_the_resolver_keeps_its_byte_exact_equality(self) -> None:
+        self.assertIn(
+            "        if changed == entries:\n", Path(evidence.__file__).read_text()
+        )
+
+    def test_capture_persists_every_blob_and_records_its_own_instant_and_closeout(
+        self,
+    ) -> None:
+        (self.root / "a.py").write_bytes(b"new output\x00")
+        (self.root / "link").symlink_to("a.py")
+        before = datetime.now(UTC)
+        snapshot = self.capture()
+        after = datetime.now(UTC)
+        for entry in snapshot["produced_entries"].values():
+            self.assertEqual(self.git("cat-file", "-t", entry.split()[-1]), "blob")
+        self.assertLessEqual(before, datetime.fromisoformat(snapshot["captured_at"]))
+        self.assertLessEqual(datetime.fromisoformat(snapshot["captured_at"]), after)
+        self.assertEqual(snapshot["workspace_closeout"], "dirty")
+        self.assertEqual(
+            snapshot["worktree_list"],
+            evidence.git(self.root, "worktree", "list", "--porcelain").decode(),
+        )
+        self.commit("writer")
+        self.assertEqual(self.capture()["workspace_closeout"], "retained-clean")
+
+    def test_removed_workspace_needs_a_recorded_clean_capture(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        workspace = Path(snapshots[0]["workspace"])
+        clean = evidence.capture(
+            workspace, self.base, agent="Agent 1", runtime="codex", record=self.native()
+        )
+        self.git("worktree", "remove", str(workspace))
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "workspace closeout is not clean"
+        ):
+            evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        snapshots[0] = clean
+        evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        for field in ("workspace_closeout", "worktree_list", "captured_at"):
+            with self.subTest(field=field):
+                altered = {key: value for key, value in clean.items() if key != field}
+                with self.assertRaises(evidence.RoundEvidenceError):
+                    evidence.generate_round(
+                        self.root, plan, 1, [altered, snapshots[1]], admitted
+                    )
+
+    def test_integration_native_record_supplies_identity_and_terminal_state(
+        self,
+    ) -> None:
+        native = Path(self.directory.name) / "integration.jsonl"
+        native.write_text(
+            json.dumps(
+                {
+                    "owner": "integrator",
+                    "terminal_state": "blocked",
+                    "timestamp": "2026-09-05T10:00:00Z",
+                }
+            )
+        )
+        snapshot = evidence.capture(
+            self.root,
+            self.base,
+            integration_owner="integrator",
+            runtime="claude",
+            record=native,
+        )
+        self.assertEqual(
+            (snapshot["owner"], snapshot["terminal_state"]), ("integrator", "blocked")
+        )
+        for options in (
+            {"runtime": "claude"},
+            {"record": native},
+            {"runtime": "codex", "record": self.native()},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaises(evidence.RoundEvidenceError),
+            ):
+                evidence.capture(
+                    self.root, self.base, integration_owner="integrator", **options
+                )
+        (self.root / "dirty").write_text("dirty")
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "clean committed"):
+            evidence.capture(
+                self.root,
+                self.base,
+                integration_owner="integrator",
+                runtime="claude",
+                record=native,
+            )
+
+    def test_ancestry_refusal_names_both_commits(self) -> None:
+        (self.root / "a.py").write_text("output")
+        head = self.commit("later")
+        with self.assertRaises(evidence.RoundEvidenceError) as raised:
+            evidence.git(self.root, "merge-base", "--is-ancestor", head, self.base)
+        self.assertIn(head, str(raised.exception))
+        self.assertIn(self.base, str(raised.exception))
+
+    def test_two_writers_and_their_integrator_amendments_keep_all_receipts(
+        self,
+    ) -> None:
+        (self.root / "a.py").write_text("A")
+        first_head = self.commit("A")
+        first = self.capture()
+        (self.root / "b.py").write_text("B")
+        second_head = self.commit("B")
+        second = self.capture("Agent 2", "worker:B", first_head)
+        noop = self.capture("Agent 3", "worker:C", second_head)
+        for path in ("a.py", "b.py"):
+            (self.root / path).write_text("repair")
+        head = self.commit("integrator repairs")
+        integration = evidence.capture(
+            self.root, second_head, integration_owner="integration"
+        )
+        result = evidence.generate_round(
+            self.root,
+            guide(
+                ("Agent 1", "IMPL-1", "a.py"),
+                ("Agent 2", "IMPL-2", "b.py"),
+                ("Agent 3", "IMPL-3", "unused"),
+            ),
+            1,
+            [first, second, noop, integration],
+            head,
+        )
+        self.assertEqual(
+            [row["final_head"] for row in result["receipts"]],
+            [first_head, second_head, second_head, head],
+        )
+        self.assertEqual(result["receipts"][2]["collector_status"], "no-op")
+
+    def test_admitted_state_cli_projects_both_files_without_hand_edited_fields(
+        self,
+    ) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        directory = Path(self.directory.name)
+        collection = directory / "collected.json"
+        collection.write_text(json.dumps(collected))
+        verifier = directory / "verifier.jsonl"
+        started = datetime.now(UTC).isoformat()
+        verifier.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "agentId": "verifier",
+                    "timestamp": started,
+                    "effort": "high",
+                    "message": {"model": "verifier-model"},
+                }
+            )
+        )
+        output = directory / "state.json"
+        with redirect_stdout(io.StringIO()):
+            status = evidence.main(
+                [
+                    "admitted-state",
+                    "--root",
+                    str(self.root),
+                    "--collected",
+                    str(collection),
+                    "--runtime",
+                    "claude",
+                    "--native",
+                    str(verifier),
+                    "--execution-owner",
+                    "verifier-exec",
+                    "--verdict-owner",
+                    "verifier-verdict",
+                    "--output",
+                    str(output),
+                ]
+            )
+        self.assertEqual(status, 0)
+        state = json.loads(output.read_text())
+        self.assertEqual(state["writers"], collected["writers"])
+        self.assertEqual(state["admission_started_at"], started)
+        result = json.loads(produce_record("claude", verifier, state))
+        self.assertEqual(
+            [row["owner"] for row in result["admitted_writer_rows"]],
+            ["orchestrator:integration", "worker:A"],
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                protected_cli(
+                    [
+                        "--runtime",
+                        "claude",
+                        "--native",
+                        str(verifier),
+                        "--state",
+                        str(output),
+                    ]
+                ),
+                0,
+            )
+        self.assertEqual(json.loads(stdout.getvalue()), result)
+
+    def test_admitted_state_refuses_a_changed_receipt_projection(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        collected["writers"] = []
+        verifier = Path(self.directory.name) / "verifier.jsonl"
+        verifier.write_text(
+            json.dumps(
+                {
+                    "model": "model",
+                    "effort": "high",
+                    "runId": "verifier",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                }
+            )
+        )
+        with self.assertRaisesRegex(evidence.RoundEvidenceError, "projection differs"):
+            evidence.admitted_state(
+                self.root, collected, "claude", verifier, "exec", "verdict"
             )
 
 

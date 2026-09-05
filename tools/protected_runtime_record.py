@@ -24,7 +24,9 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.worker_terminal_record import (  # noqa: E402
+    SCHEMA as TERMINAL_RECEIPT_SCHEMA,
     WorkerReceiptError,
+    _ancestor,
     validate_writer_provenance,
 )
 
@@ -324,7 +326,10 @@ def validate_record(
             else:
                 provenance.append(terminal)
         elif expected_base is not None and final_head != expected_base:
-            errors.append("writer final HEAD differs from expected/admitted HEAD")
+            try:
+                _ancestor(root or Path.cwd(), final_head, expected_base, str(owner))
+            except WorkerReceiptError:
+                errors.append("writer final HEAD differs from expected/admitted HEAD")
         joined = _instant(row.get("joined_at"))
         if joined is None:
             errors.append("writer join time is not RFC 3339")
@@ -1179,13 +1184,34 @@ def read_launch_coordinates(runtime: str, native_path: Path) -> dict[str, str | 
     return _adapter(runtime).launch_coordinates(native_path)
 
 
+def _captured_writer(row: object) -> dict[str, Any] | None:
+    """Read the collection's capture instant beside its code-owned receipt.
+
+    This supplies terminal facts for an orchestrator with no launched runtime.
+    The full receipt identity, commit and union are still validated below.
+    """
+    if not isinstance(row, Mapping) or _instant(row.get("joined_at")) is None:
+        return None
+    terminal = row.get("terminal_receipt")
+    if (
+        not isinstance(terminal, Mapping)
+        or terminal.get("schema") != TERMINAL_RECEIPT_SCHEMA
+    ):
+        return None
+    return {
+        "owner": terminal.get("owner"),
+        "terminal_state": terminal.get("terminal_state"),
+        "joined_at": row["joined_at"],
+    }
+
+
 def produce_record(
     runtime: str,
     native_path: Path,
     admitted_state: Mapping[str, Any],
     *,
-    writer_runtime: str | None = None,
-    writer_native_path: Path | None = None,
+    writer_runtime: str | Sequence[str] | None = None,
+    writer_native_path: Path | Sequence[Path] | None = None,
 ) -> str:
     """Produce canonical record bytes from native evidence and repo state.
 
@@ -1196,7 +1222,9 @@ def produce_record(
     ``native_path`` is the verifier's own launch receipt.  A handover whose
     writers ran in an earlier session -- or in another runtime entirely -- passes
     their terminal evidence as ``writer_native_path``, read by its own adapter.
-    Without it the verifier's record supplies both halves, exactly as before.
+    Both arguments accept parallel sequences for mixed-runtime writers. Without
+    native writer files, captured terminal receipts can supply the writer half;
+    any remaining owner still needs the verifier file's native terminal evidence.
     """
 
     if "direct_launch_receipt" in admitted_state or "record" in admitted_state:
@@ -1204,17 +1232,51 @@ def produce_record(
             "caller-supplied direct receipt objects are not launch evidence"
         )
     adapter = _adapter(runtime)
-    if writer_native_path is None:
+    paths = (
+        []
+        if writer_native_path is None
+        else [writer_native_path]
+        if isinstance(writer_native_path, Path)
+        else list(writer_native_path)
+    )
+    runtimes = (
+        [runtime] * len(paths)
+        if writer_runtime is None
+        else [writer_runtime]
+        if isinstance(writer_runtime, str)
+        else list(writer_runtime)
+    )
+    if not paths:
         if writer_runtime is not None:
             raise ProtectedAdmissionError(
                 "writer runtime needs its own writer native record"
             )
-        native = adapter.read(native_path)
-        writer_rows = native["writers"]
+        state_writers = admitted_state.get("writers", [])
+        if state_writers and all(
+            _captured_writer(row) is not None for row in state_writers
+        ):
+            native = adapter.read_verifier(native_path)
+            writer_rows = []
+        else:
+            native = adapter.read(native_path)
+            writer_rows = native["writers"]
     else:
+        if len(paths) != len(runtimes):
+            raise ProtectedAdmissionError(
+                "writer runtimes and native records must pair exactly"
+            )
         native = adapter.read_verifier(native_path)
-        writer_adapter = _adapter(runtime if writer_runtime is None else writer_runtime)
-        writer_rows = writer_adapter.read_writers(writer_native_path)["writers"]
+        writer_rows = []
+        for writer_kind, path in zip(runtimes, paths, strict=True):
+            incoming = _adapter(writer_kind).read_writers(path)["writers"]
+            duplicates = {row["owner"] for row in writer_rows} & {
+                row["owner"] for row in incoming
+            }
+            if duplicates:
+                raise ProtectedAdmissionError(
+                    "duplicate native writer owner: " + ", ".join(sorted(duplicates))
+                )
+            writer_rows = _merge_writers(writer_rows, incoming)
     required = (
         "admission_started_at",
         "expected_base",
@@ -1248,17 +1310,22 @@ def produce_record(
         if not isinstance(state_row, Mapping):
             raise ProtectedAdmissionError("admitted writer state is malformed")
         owner = state_row.get("owner")
-        if not _text(owner) or owner not in native_writers:
+        captured = _captured_writer(state_row)
+        native_row = native_writers.get(owner)
+        if not _text(owner) or (native_row is None and captured is None):
             raise ProtectedAdmissionError(
                 "admitted writer is absent from native terminal record"
             )
-        native_row = native_writers[owner]
+        writer_row = native_row if native_row is not None else captured
+        assert writer_row is not None
         rows.append(
             {
                 "final_head": state_row.get("final_head"),
-                "joined_at": native_row["joined_at"],
+                "joined_at": captured["joined_at"]
+                if captured is not None
+                else writer_row["joined_at"],
                 "owner": owner,
-                "terminal_state": native_row["terminal_state"],
+                "terminal_state": writer_row["terminal_state"],
                 "workspace_closeout": state_row.get("workspace_closeout"),
             }
         )
@@ -1313,8 +1380,8 @@ def emit_record(
     native_path: Path,
     admitted_state: Mapping[str, Any],
     *,
-    writer_runtime: str | None = None,
-    writer_native_path: Path | None = None,
+    writer_runtime: str | Sequence[str] | None = None,
+    writer_native_path: Path | Sequence[Path] | None = None,
 ) -> str:
     """Compatibility name for the native producer entry point."""
 
@@ -1360,11 +1427,13 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--writer-runtime",
         choices=sorted(ADAPTERS),
+        action="append",
         help="runtime of --writer-native; defaults to --runtime",
     )
     parser.add_argument(
         "--writer-native",
         type=Path,
+        action="append",
         help="separate native JSONL carrying writer terminal evidence",
     )
     parser.add_argument("--state", type=Path, help="current admitted-state JSON")

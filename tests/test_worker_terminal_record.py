@@ -13,6 +13,7 @@ from tools.worker_terminal_record import (
     WorkerReceiptError,
     canonical_json,
     collect_receipts,
+    normalize_ownership,
     parse_changed_paths,
     validate_writer_provenance,
 )
@@ -244,6 +245,58 @@ class ChangedPathInventoryTests(unittest.TestCase):
 
 
 class WorkerReceiptTests(unittest.TestCase):
+    def test_only_one_integration_amendment_to_one_writer_may_overlap(self) -> None:
+        for roles, admitted in (
+            ((None, "integration"), True),
+            (("integration", None), True),
+            ((None, None), False),
+            (("integration", "integration"), False),
+            ((None, "repair"), False),
+            ((None, None, "integration"), False),
+            ((None, "integration", "integration"), False),
+        ):
+            entries = [
+                {
+                    "owner": f"worker:{number}",
+                    "owned_paths": ["shared.py"],
+                    "role": role,
+                }
+                for number, role in enumerate(roles)
+            ]
+            with self.subTest(roles=roles):
+                _, errors = normalize_ownership(entries)
+                self.assertEqual(not errors, admitted, errors)
+                if not admitted:
+                    self.assertEqual(
+                        errors,
+                        [
+                            "ownership overlap: 'shared.py' is claimed by more than one worker: "
+                            + ", ".join(
+                                f"worker:{number}" for number in range(len(roles))
+                            )
+                        ],
+                    )
+
+    def test_integration_role_does_not_bypass_duplicate_owner_or_path_errors(
+        self,
+    ) -> None:
+        integration = {
+            "owner": "integration",
+            "role": "integration",
+            "owned_paths": ["shared.py"],
+        }
+        for entries, message in (
+            ([integration, integration], "duplicate worker owner"),
+            (
+                [{**integration, "owned_paths": ["shared.py", "shared.py"]}],
+                "duplicate paths",
+            ),
+            ([{**integration, "owned_paths": ["../outside"]}], "non-canonical path"),
+        ):
+            with self.subTest(entries=entries):
+                _, errors = normalize_ownership(entries)
+                self.assertIn(message, "; ".join(errors))
+
     def test_normal_and_explicit_no_op_receipts_are_canonical(self) -> None:
         result = collect_receipts(
             manifest(),

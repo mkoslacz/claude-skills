@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from references import finding_guard
+from tests.gate_scope import WHOLE_TREE_SCOPE, gate_scope
 from tools import lifecycle_gate_dispatch as dispatch
 
 
@@ -1202,6 +1203,233 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(json.loads(plan_output)["disposition"], "exact")
         self.assertEqual(transcript.gate_ids, (dispatch.GateId.LOSSLESS,))
         self.assertEqual(transcript.launched, 1)
+
+
+class GateCommitTests(unittest.TestCase):
+    git = LifecycleGateDispatchTests.git
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repo"
+        self.root.mkdir()
+        self.git(self.root, "init", "-q")
+        self.git(self.root, "config", "user.email", "test@example.invalid")
+        self.git(self.root, "config", "user.name", "Test")
+        self.git(self.root, "commit", "--allow-empty", "-qm", "base")
+        self.base = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.path = "docs/audits/review.md"
+        artifact = self.root / self.path
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text(SOURCE_WITH_MARKER)
+        self.git(self.root, "add", "--", self.path)
+        self.message = Path(directory.name) / "message.md"
+        self.message.write_text(
+            "fix: gated artifact\n\nLiteral $(touch MARKER) and `text`.\n"
+        )
+
+    def invoke(self, *flags: str, gate=None) -> tuple[int, str, str]:
+        def success(root, plan):
+            return tuple(SimpleNamespace(returncode=0) for _ in plan.gates)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "argv", ["dispatch", "--root", str(self.root), *flags]),
+            patch.object(dispatch, "dispatch_plan", side_effect=gate or success),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = dispatch.main()
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def commit_flags(self) -> tuple[str, ...]:
+        return (
+            "--path",
+            self.path,
+            "--execute",
+            "--then-commit",
+            "--message-file",
+            str(self.message),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_successful_dispatch_commits_exactly_its_artifact_and_prints_sha(
+        self,
+    ) -> None:
+        before_commands = dict(dispatch.GATE_COMMANDS)
+        hardened = dispatch._GUARD_MODULE._git
+        with patch.object(dispatch._GUARD_MODULE, "_git", wraps=hardened) as calls:
+            status, output, error = self.invoke(*self.commit_flags(), "--observer-json")
+        self.assertEqual(status, 0, error)
+        head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.assertNotEqual(head, self.base)
+        self.assertEqual(output.splitlines()[-1], head)
+        self.assertEqual(
+            self.git(
+                self.root, "diff-tree", "--no-commit-id", "--name-only", "-r", head
+            ).stdout.splitlines(),
+            [self.path],
+        )
+        payload = json.loads(output.splitlines()[0])
+        blob = self.git(self.root, "rev-parse", f"{head}:{self.path}").stdout.strip()
+        self.assertEqual(payload["paths"][0]["blob"], blob)
+        self.assertEqual(
+            self.git(self.root, "log", "-1", "--format=%B").stdout.strip(),
+            self.message.read_text().strip(),
+        )
+        self.assertFalse((self.root / "MARKER").exists())
+        commit_calls = [
+            call.args for call in calls.call_args_list if call.args[1] == "commit"
+        ]
+        self.assertEqual(
+            commit_calls,
+            [(self.root.resolve(), "commit", "-F", str(self.message.resolve()))],
+        )
+        _, transcript = dispatch.split_executed_gate_observer_output(output)
+        self.assertEqual(
+            transcript.gate_ids,
+            tuple(dispatch.GateId(value) for value in payload["gates"]),
+        )
+        self.assertEqual(transcript.launched, len(payload["gates"]))
+        self.assertEqual(dict(dispatch.GATE_COMMANDS), before_commands)
+        self.assertNotIn("--then-commit", str(transcript))
+        self.assertTrue(
+            all(
+                "--then-commit" not in command.argv and "commit" not in command.argv
+                for command in dispatch.GATE_COMMANDS.values()
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_foreign_path_staged_after_the_gate_refuses_the_commit(self) -> None:
+        def stage_foreign(root, plan):
+            (root / "foreign.py").write_text("foreign")
+            self.git(root, "add", "--", "foreign.py")
+            return tuple(SimpleNamespace(returncode=0) for _ in plan.gates)
+
+        status, _, error = self.invoke(*self.commit_flags(), gate=stage_foreign)
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "foreign staged work is outside the requested plan: foreign.py", error
+        )
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_restaging_the_gated_path_with_different_bytes_refuses_on_blob(
+        self,
+    ) -> None:
+        original = self.git(self.root, "rev-parse", f":{self.path}").stdout.strip()
+
+        def restage(root, plan):
+            (root / self.path).write_text(
+                SOURCE_WITH_MARKER + "\nChanged after gate.\n"
+            )
+            self.git(root, "add", "--", self.path)
+            return tuple(SimpleNamespace(returncode=0) for _ in plan.gates)
+
+        status, _, error = self.invoke(*self.commit_flags(), gate=restage)
+        self.assertEqual(status, 1)
+        self.assertIn("path/blob", error)
+        self.assertIn(self.path, error)
+        self.assertIn(original, error)
+        self.assertIn(
+            self.git(self.root, "rev-parse", f":{self.path}").stdout.strip(), error
+        )
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_then_commit_without_path_or_message_refuses_before_derivation(
+        self,
+    ) -> None:
+        for flags in (
+            ("--execute", "--then-commit", "--message-file", str(self.message)),
+            ("--execute", "--then-commit", "--path", self.path),
+            (*self.commit_flags(), "--internal-python-integration"),
+        ):
+            with (
+                self.subTest(flags=flags),
+                patch.object(dispatch, "derive_staged_gate_plan") as derive,
+            ):
+                status, _, error = self.invoke(*flags)
+                self.assertEqual(status, 1)
+                self.assertIn("requires --path and --message-file", error)
+                derive.assert_not_called()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_without_execute_the_commit_flags_never_commit(self) -> None:
+        status, _, error = self.invoke(
+            "--path", self.path, "--then-commit", "--message-file", str(self.message)
+        )
+        self.assertEqual(status, 0, error)
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_red_empty_and_incomplete_gate_results_never_commit(self) -> None:
+        for results, expected in (
+            ((), 1),
+            ((SimpleNamespace(returncode=0),), 1),
+            ((SimpleNamespace(returncode=7),), 7),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(dispatch, "_commit_gated_plan") as commit,
+            ):
+                status, _, error = self.invoke(
+                    *self.commit_flags(),
+                    gate=lambda root, plan, returned=results: returned,
+                )
+                self.assertEqual(status, expected)
+                self.assertIn("complete successful gate plan", error)
+                commit.assert_not_called()
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_commit_failure_and_hardened_runner_refusal_are_returned(self) -> None:
+        hardened = dispatch._GUARD_MODULE._git
+        for refusal, expected, message in (
+            (
+                subprocess.CompletedProcess([], 9, "", "commit lock refusal"),
+                9,
+                "commit lock refusal",
+            ),
+            ("git commit timed out (60s)", 1, "git commit timed out"),
+        ):
+
+            def fail_commit(root, *args, refusal=refusal, **kwargs):
+                return (
+                    refusal if args[0] == "commit" else hardened(root, *args, **kwargs)
+                )
+
+            with (
+                self.subTest(expected=expected),
+                patch.object(dispatch._GUARD_MODULE, "_git", side_effect=fail_commit),
+            ):
+                status, _, error = self.invoke(*self.commit_flags())
+                self.assertEqual(status, expected)
+                self.assertIn(message, error)
+            self.assertEqual(
+                self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_deleted_artifact_has_empty_blob_before_and_after_commit(self) -> None:
+        self.git(self.root, "commit", "-qm", "artifact")
+        (self.root / self.path).unlink()
+        self.git(self.root, "add", "--", self.path)
+        status, output, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 0, error)
+        self.assertEqual(json.loads(output.splitlines()[0])["paths"][0]["blob"], "")
+        self.assertEqual(
+            self.git(
+                self.root, "diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD"
+            ).stdout.strip(),
+            f"D\t{self.path}",
+        )
 
 
 class RetiredRouteFlagTests(unittest.TestCase):

@@ -9641,6 +9641,34 @@ class StagedArtifactRoleGatePlanTests(unittest.TestCase):
         return GUARD.derive_staged_gate_plan(root, requested)
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_path_evidence_binds_the_index_blob_and_deletion_is_empty(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "example.py", "original\n")
+            self.git(root, "add", "--", "example.py")
+            before = GUARD.derive_staged_gate_plan(root, ["example.py"])
+            blob = self.git(root, "rev-parse", ":example.py").stdout.strip()
+            self.assertTrue(before.executable, before.reasons)
+            self.assertEqual(before.evidence[0].blob, blob)
+            self.write(root, "example.py", "restaged\n")
+            self.git(root, "add", "--", "example.py")
+            after = GUARD.derive_staged_gate_plan(root, ["example.py"])
+            self.assertNotEqual(after.evidence[0].blob, blob)
+            self.assertEqual(
+                after.evidence[0].blob,
+                self.git(root, "rev-parse", ":example.py").stdout.strip(),
+            )
+            self.git(root, "commit", "-qm", "file")
+            (root / "example.py").unlink()
+            self.git(root, "add", "--", "example.py")
+            deleted = GUARD.derive_staged_gate_plan(root, ["example.py"])
+            self.assertTrue(deleted.executable, deleted.reasons)
+            self.assertEqual(deleted.evidence[0].blob, "")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_staged_blob_parser_admits_every_verification_outcome_word(
         self,
     ) -> None:

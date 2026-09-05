@@ -353,6 +353,7 @@ def normalize_ownership(
     if not entries:
         errors.append("ownership manifest has no worker entries")
     normalized: dict[str, dict[str, list[str]]] = {}
+    integration_owners: set[str] = set()
     for entry in entries:
         if not isinstance(entry, Mapping):
             errors.append("ownership manifest contains a malformed worker entry")
@@ -369,6 +370,8 @@ def normalize_ownership(
         paths = _path_list(raw_paths, f"owned paths for {owner!r}", errors)
         cards = _string_list(raw_cards, f"cards for {owner!r}", errors)
         normalized[owner] = {"cards": cards, "owned_paths": paths}
+        if entry.get("role") == "integration":
+            integration_owners.add(owner)
     simple_ownership = {
         owner: data["owned_paths"] for owner, data in normalized.items()
     }
@@ -376,18 +379,24 @@ def normalize_ownership(
     errors.extend(
         f"ownership overlap: {path!r} is claimed by more than one worker: "
         + ", ".join(owners)
-        for path, owners in _overlaps(simple_ownership).items()
+        for path, owners in _overlaps(simple_ownership, integration_owners).items()
     )
     return normalized, sorted(set(errors))
 
 
-def _overlaps(ownership: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+def _overlaps(
+    ownership: Mapping[str, Sequence[str]],
+    integration_owners: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, list[str]]:
     claimants: dict[str, list[str]] = {}
     for owner, paths in ownership.items():
         for path in paths:
             claimants.setdefault(path, []).append(owner)
     return {
-        path: sorted(owners) for path, owners in claimants.items() if len(owners) > 1
+        path: sorted(owners)
+        for path, owners in claimants.items()
+        if len(owners) > 1
+        and not (len(owners) == 2 and len(set(owners) & integration_owners) == 1)
     }
 
 

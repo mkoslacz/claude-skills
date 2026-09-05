@@ -318,6 +318,7 @@ class StagedPathEvidence:
     role: StagedRole
     parse_shape: str
     reason: str
+    blob: str = ""
 
 
 @dataclass(frozen=True)
@@ -2999,7 +3000,7 @@ def derive_staged_gate_plan(
                 f"; {entry.index} from {entry.source_path} adds its full safe superset"
             )
         evidence.append(
-            StagedPathEvidence(entry.path, entry.index, role, shape, reason)
+            StagedPathEvidence(entry.path, entry.index, role, shape, reason, _object)
         )
 
     if refusals:

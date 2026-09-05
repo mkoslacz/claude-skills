@@ -6,7 +6,7 @@ actual call arguments, never a retrospective implementation report. ``capture``
 snapshots one returned writer's output, including uncommitted bytes. ``collect``
 resolves those bytes to the commit that delivered them, checks guide ownership,
 and emits the existing manifest, terminal records and canonical receipts. Capture
-the integration writer separately, from its pre-documentation base. Nothing here
+the integrator separately, from its verbatim writer commit before amendments. Nothing here
 commits, launches an agent, changes a gate verdict or maintains lifecycle state.
 """
 
@@ -29,7 +29,7 @@ if __package__ in {None, ""}:
 
 from tools import tier_honouring as tier
 from tools.launch_preconditions import codex_preflight, installed_codex_version
-from tools.protected_runtime_record import ADAPTERS, ProtectedAdmissionError
+from tools.protected_runtime_record import ADAPTERS, ProtectedAdmissionError, _instant
 from tools.worker_terminal_record import (
     FULL_SHA,
     WorkerReceiptError,
@@ -50,8 +50,11 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
         ["git", "-C", str(root), *args], input=data, capture_output=True, check=False
     )
     if result.returncode:
+        command = (
+            " ".join(args) if args[:2] == ("merge-base", "--is-ancestor") else args[0]
+        )
         raise RoundEvidenceError(
-            f"Git {args[0]} refused: {result.stderr.decode().strip()}"
+            f"Git {command} refused: {result.stderr.decode().strip()}"
         )
     return result.stdout
 
@@ -173,13 +176,18 @@ def capture(
     git(root, "merge-base", "--is-ancestor", base, head)
     dirty = bool(git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
     if integration_owner:
-        if agent or runtime or record or dirty:
+        if agent or dirty:
             raise RoundEvidenceError(
                 "integration capture requires its own clean committed action"
             )
         owner, state = integration_owner, "complete"
-    else:
-        if not agent or runtime is None or runtime not in ADAPTERS or record is None:
+    if not integration_owner or runtime is not None or record is not None:
+        if (
+            not (agent or integration_owner)
+            or runtime is None
+            or runtime not in ADAPTERS
+            or record is None
+        ):
             raise RoundEvidenceError(
                 "worker capture requires agent, runtime and native return"
             )
@@ -189,6 +197,10 @@ def capture(
                 "native return must identify exactly one terminal writer"
             )
         owner, state = writers[0]["owner"], writers[0]["terminal_state"]
+        if integration_owner and owner != integration_owner:
+            raise RoundEvidenceError(
+                "integration owner differs from native terminal record"
+            )
     paths = git_changed_paths(root, base)
     entries: dict[str, str | None] = {}
     for relative in sorted(paths):
@@ -203,7 +215,7 @@ def capture(
             continue
         else:
             raise RoundEvidenceError(f"unsupported output type: {relative}")
-        oid = git(root, "hash-object", "--stdin", data=data).decode().strip()
+        oid = git(root, "hash-object", "-w", "--stdin", data=data).decode().strip()
         entries[relative] = f"{mode} blob {oid}"
     # A staged edit whose working bytes reverted is not delivered output.
     entries = {
@@ -218,6 +230,9 @@ def capture(
         "committed": not dirty,
         "produced_entries": entries,
         "workspace": str(root.resolve()),
+        "workspace_closeout": "dirty" if dirty else "retained-clean",
+        "worktree_list": git(root, "worktree", "list", "--porcelain").decode(),
+        "captured_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -298,8 +313,19 @@ def generate_round(
             raise RoundEvidenceError("integration writer has uncommitted output")
         final = resolve_produced_commit(root, snapshot, admitted_head)
         workspace = Path(snapshot["workspace"])
-        if workspace.exists() and git(
-            workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all"
+        closeout = snapshot.get("workspace_closeout")
+        # A dirty capture predates the orchestrator's verbatim commit. It needs
+        # a live clean closeout; a removed path can never satisfy it vacuously.
+        if (
+            closeout not in {"retained-clean", "dirty"}
+            or not snapshot.get("worktree_list")
+            or (closeout == "dirty" and not workspace.exists())
+            or (
+                workspace.exists()
+                and git(
+                    workspace, "status", "--porcelain=v1", "-z", "--untracked-files=all"
+                )
+            )
         ):
             raise RoundEvidenceError(
                 f"writer {owner!r} workspace closeout is not clean"
@@ -317,7 +343,11 @@ def generate_round(
             if paths
             else "no-op",
         }
+        if _instant(snapshot.get("captured_at")) is None:
+            raise RoundEvidenceError(f"writer {owner!r} capture time is not RFC 3339")
         manifest = {"owner": owner, "cards": cards, "owned_paths": paths}
+        if snapshot.get("agent") is None:
+            manifest["role"] = "integration"
         receipt = collect_receipts(
             [manifest],
             snapshot["expected_base"],
@@ -339,6 +369,51 @@ def generate_round(
         "manifest": {"workers": manifests},
         "terminal_records": records,
         "receipts": receipts,
+        "writers": sorted(
+            (
+                {
+                    "owner": receipt["owner"],
+                    "final_head": receipt["final_head"],
+                    "workspace_closeout": receipt["workspace_closeout"],
+                    "joined_at": snapshot["captured_at"],
+                    "terminal_receipt": receipt,
+                }
+                for snapshot, receipt in zip(snapshots, receipts, strict=True)
+            ),
+            key=lambda row: row["owner"],
+        ),
+    }
+
+
+def admitted_state(
+    root: Path,
+    collected: Mapping[str, Any],
+    runtime: str,
+    native: Path,
+    execution_owner: str,
+    verdict_owner: str,
+) -> dict[str, Any]:
+    """Project the collection and verifier's own native record into admission."""
+    launch = ADAPTERS[runtime].read_verifier(native)
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    writers = collected["writers"]
+    if [row["terminal_receipt"] for row in writers] != sorted(
+        collected["receipts"], key=lambda row: row["owner"]
+    ):
+        raise RoundEvidenceError(
+            "collected writer projection differs from terminal receipts"
+        )
+    validate_writer_provenance(root, collected["receipts"], admitted_head=head)
+    return {
+        "canonical_cwd": str(root.resolve()),
+        "expected_base": head,
+        "admission_started_at": launch["issued_at"],
+        "no_history_run_id": launch["no_history_run_id"],
+        "verifier_resolved_model": launch["accepted_model"],
+        "verifier_resolved_effort": launch["accepted_effort"],
+        "execution_owner": execution_owner,
+        "verdict_owner": verdict_owner,
+        "writers": writers,
     }
 
 
@@ -363,6 +438,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     collection.add_argument("--wave", type=int, required=True)
     collection.add_argument("--capture", type=Path, action="append", required=True)
     collection.add_argument("--admitted-head", required=True)
+    admission = commands.add_parser("admitted-state")
+    admission.add_argument("--root", type=Path, required=True)
+    admission.add_argument("--collected", type=Path, required=True)
+    admission.add_argument("--runtime", choices=tuple(ADAPTERS), required=True)
+    admission.add_argument("--native", type=Path, required=True)
+    admission.add_argument("--execution-owner", required=True)
+    admission.add_argument("--verdict-owner", required=True)
+    admission.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "declare":
@@ -378,7 +461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 record=args.record,
                 integration_owner=args.integration_owner,
             )
-        else:
+        elif args.command == "collect":
             result = generate_round(
                 args.root,
                 args.guide.read_text(),
@@ -386,6 +469,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
             )
+        else:
+            result = admitted_state(
+                args.root,
+                json.loads(args.collected.read_text()),
+                args.runtime,
+                args.native,
+                args.execution_owner,
+                args.verdict_owner,
+            )
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(canonical_json(result))
     except (
         OSError,
         ValueError,

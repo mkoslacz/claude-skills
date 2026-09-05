@@ -790,6 +790,7 @@ def _plan_json(plan: GatePlan) -> str:
                     "role": evidence.role.value,
                     "parse_shape": evidence.parse_shape,
                     "reason": evidence.reason,
+                    "blob": evidence.blob,
                 }
                 for evidence in plan.evidence
             ],
@@ -799,11 +800,60 @@ def _plan_json(plan: GatePlan) -> str:
     )
 
 
+def _commit_gated_plan(
+    root: Path, plan: GatePlan, paths: Sequence[str], message_file: Path
+) -> int:
+    """Re-read the gated subject immediately before an index-only commit."""
+    after = derive_staged_gate_plan(root, paths)
+    if not after.executable:
+        raise DispatchRefused("commit subject changed: " + "; ".join(after.reasons))
+    before_blobs = [(item.path, item.blob) for item in plan.evidence]
+    after_blobs = [(item.path, item.blob) for item in after.evidence]
+    if (after.disposition, after.gates, after_blobs) != (
+        plan.disposition,
+        plan.gates,
+        before_blobs,
+    ):
+        raise DispatchRefused(
+            "commit subject changed: "
+            f"disposition {plan.disposition!r} -> {after.disposition!r}; "
+            f"gates {plan.gates!r} -> {after.gates!r}; "
+            f"path/blob {before_blobs!r} -> {after_blobs!r}"
+        )
+    result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
+    if isinstance(result, str):
+        raise DispatchRefused(result)
+    if result.stdout:
+        print(result.stdout, end="")
+    if result.stderr:
+        print(result.stderr, end="", file=sys.stderr)
+    if result.returncode:
+        return int(result.returncode)
+    head = _GUARD_MODULE._git(root, "rev-parse", "HEAD")
+    if isinstance(head, str):
+        raise DispatchRefused(head)
+    if head.returncode:
+        print(head.stderr, end="", file=sys.stderr)
+        return int(head.returncode)
+    print(head.stdout.strip())
+    return int(result.returncode)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--path", action="append", dest="paths")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument(
+        "--then-commit",
+        action="store_true",
+        help="orchestrator-only: commit exactly the gated index after successful --execute",
+    )
+    parser.add_argument(
+        "--message-file",
+        type=Path,
+        help="commit message file passed directly to git -F",
+    )
     parser.add_argument(
         "--observer-json",
         action="store_true",
@@ -820,6 +870,18 @@ def main() -> int:
     root = args.root.resolve()
     if not root.is_dir():
         print(f"dispatcher refused: --root {root} is not a directory", file=sys.stderr)
+        return 1
+    if args.then_commit and (
+        not args.paths
+        or args.message_file is None
+        or args.internal_python_integration
+        or args.internal_shell_integration
+        or args.internal_node_integration
+    ):
+        print(
+            "dispatcher refused: --then-commit requires --path and --message-file in ordinary dispatch",
+            file=sys.stderr,
+        )
         return 1
     if args.observer_json and (
         not args.execute
@@ -857,6 +919,22 @@ def main() -> int:
             print(f"dispatcher refused: {error}", file=sys.stderr)
             return 1
         print(_executed_gate_observer_line(transcript))
+    if args.then_commit:
+        if (
+            not results
+            or len(results) != len(plan.gates)
+            or results[-1].returncode != 0
+        ):
+            print(
+                "dispatcher refused: commit requires a complete successful gate plan",
+                file=sys.stderr,
+            )
+            return int(results[-1].returncode) or 1 if results else 1
+        try:
+            return _commit_gated_plan(root, plan, args.paths, args.message_file)
+        except DispatchRefused as error:
+            print(f"dispatcher refused: {error}", file=sys.stderr)
+            return 1
     return int(results[-1].returncode) if results else 1
 
 

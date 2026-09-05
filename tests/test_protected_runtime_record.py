@@ -755,6 +755,205 @@ class ProtectedRuntimeRecordTests(unittest.TestCase):
     # cross-session, cross-runtime handover
     # ------------------------------------------------------------------
 
+    def test_multiple_native_writer_files_union_each_runtimes_own_terminal_rows(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(root, "verifier", self.legacy_claude_records()[:1])
+            codex = self.write(
+                root,
+                "codex",
+                self.codex_native_records(model="writer-model", effort="low"),
+            )
+            claude = self.write(
+                root,
+                "claude",
+                self.claude_native_records(model="integration-model", effort="low"),
+            )
+            state = self.state("run-1", self.CODEX_SESSION_ID)
+            state["writers"].append(
+                {
+                    "owner": self.CLAUDE_AGENT_ID,
+                    "final_head": self.HEAD,
+                    "workspace_closeout": "clean",
+                }
+            )
+            state["writers"].sort(key=lambda row: row["owner"])
+            result = json.loads(
+                produce_record(
+                    "claude",
+                    verifier,
+                    state,
+                    writer_runtime=["codex", "claude"],
+                    writer_native_path=[codex, claude],
+                )
+            )
+            self.assertEqual(
+                [row["owner"] for row in result["admitted_writer_rows"]],
+                sorted([self.CODEX_SESSION_ID, self.CLAUDE_AGENT_ID]),
+            )
+            self.assertEqual(result["verifier_resolved_model"], "accepted-model")
+            self.assertEqual(result["verifier_resolved_effort"], "high")
+            self.assertEqual(validate_record(result), [])
+            state_path = root / "state.json"
+            state_path.write_text(json.dumps(state))
+            status, output, error = self.run_cli(
+                [
+                    "--runtime",
+                    "claude",
+                    "--native",
+                    str(verifier),
+                    "--state",
+                    str(state_path),
+                    "--writer-runtime",
+                    "codex",
+                    "--writer-native",
+                    str(codex),
+                    "--writer-runtime",
+                    "claude",
+                    "--writer-native",
+                    str(claude),
+                ]
+            )
+            self.assertEqual(status, 0, error)
+            self.assertEqual(json.loads(output), result)
+
+    def test_duplicate_native_writer_owner_and_unpaired_runtime_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = self.write(root, "verifier", self.legacy_claude_records()[:1])
+            first = self.write(root, "codex", self.legacy_codex_records())
+            second = self.write(root, "claude", self.legacy_claude_records())
+            for runtimes, message in (
+                (["codex", "claude"], "duplicate native writer owner: writer-a"),
+                (["codex"], "must pair exactly"),
+            ):
+                with (
+                    self.subTest(runtimes=runtimes),
+                    self.assertRaisesRegex(ProtectedAdmissionError, message),
+                ):
+                    produce_record(
+                        "claude",
+                        verifier,
+                        self.state("run-1"),
+                        writer_runtime=runtimes,
+                        writer_native_path=[first, second],
+                    )
+
+    def test_collected_integration_receipt_and_capture_time_need_no_native_launch(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = WriterHistory(root)
+            verifier = self.write(root, "verifier", self.legacy_claude_records()[:1])
+            writer = self.write(root, "writer", self.legacy_codex_records())
+            state = self.state("run-1")
+            state.update(
+                expected_base=history.report_head, canonical_cwd=str(history.root)
+            )
+            state["writers"] = [
+                {
+                    "owner": receipt["owner"],
+                    "final_head": receipt["final_head"],
+                    "workspace_closeout": "clean",
+                    "joined_at": self.WRITER_JOIN,
+                    "terminal_receipt": receipt,
+                }
+                for receipt in (history.receipt(), history.receipt(report=True))
+            ]
+            result = json.loads(
+                produce_record(
+                    "claude",
+                    verifier,
+                    state,
+                    writer_runtime="codex",
+                    writer_native_path=writer,
+                )
+            )
+            self.assertEqual(
+                [row["owner"] for row in result["admitted_writer_rows"]],
+                ["writer-a", "writer-report"],
+            )
+            self.assertEqual(
+                result["admitted_writer_rows"][1]["joined_at"], self.WRITER_JOIN
+            )
+            self.assertEqual(validate_record(result, root=history.root), [])
+            # Neither a receipt alone nor a caller's timestamp alone replaces a
+            # missing native writer. The pair is the collection's projection.
+            for field in ("terminal_receipt", "joined_at"):
+                altered = json.loads(json.dumps(state))
+                del altered["writers"][1][field]
+                with (
+                    self.subTest(field=field),
+                    self.assertRaisesRegex(
+                        ProtectedAdmissionError, "absent from native terminal record"
+                    ),
+                ):
+                    produce_record(
+                        "claude",
+                        verifier,
+                        altered,
+                        writer_runtime="codex",
+                        writer_native_path=writer,
+                    )
+
+    def test_capture_time_cannot_move_a_writer_join_past_admission(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = WriterHistory(root)
+            native = self.write(root, "native", self.legacy_claude_records())
+            state = self.state("run-1")
+            state.update(
+                expected_base=history.report_head, canonical_cwd=str(history.root)
+            )
+            state["writers"] = [
+                {
+                    "owner": receipt["owner"],
+                    "final_head": receipt["final_head"],
+                    "workspace_closeout": "clean",
+                    "joined_at": self.START,
+                    "terminal_receipt": receipt,
+                }
+                for receipt in (history.receipt(), history.receipt(report=True))
+            ]
+            with self.assertRaisesRegex(
+                ProtectedAdmissionError, "joins at or after admission"
+            ):
+                produce_record("claude", native, state)
+
+    def test_receiptless_writer_head_may_be_an_ancestor_but_not_divergent_or_later(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            history = WriterHistory(root)
+            native = self.write(root, "native", self.legacy_claude_records())
+            state = self.state("run-1")
+            state.update(
+                expected_base=history.report_head, canonical_cwd=str(history.root)
+            )
+            state["writers"][0]["final_head"] = history.base
+            result = json.loads(produce_record("claude", native, state))
+            self.assertEqual(
+                result["admitted_writer_rows"][0]["final_head"], history.base
+            )
+            for head, base in (
+                (history.worker_head, history.report_head),
+                (history.report_head, history.base),
+            ):
+                state["expected_base"] = base
+                state["writers"][0]["final_head"] = head
+                with (
+                    self.subTest(head=head),
+                    self.assertRaisesRegex(
+                        ProtectedAdmissionError,
+                        "writer final HEAD differs from expected/admitted HEAD",
+                    ),
+                ):
+                    produce_record("claude", native, state)
+
     def test_cross_runtime_handover_produces_one_validating_record(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
