@@ -66,3 +66,13 @@ closes the round, not now.
 
 Executor: the harness, not Codex — `F-02`/`D-05` record why, and the operator's CLI upgrade landed
 during the round, so every wave from the next one on is delegated.
+
+## Bound raised by the operator — `D-12`
+
+`2026-09-05`, during round 5's verification, the operator: "Autoryzuje: masz nielimitowaną ilość rund." The
+plan-selected bound of 5 is lifted. The termination contract requires a finite hard bound beside the stall
+condition and the floor, so the loop continues with **bound 50** as a backstop, `K = 2` unchanged, floor
+`medium` unchanged; the expected terminator is the stall condition, never the bound. The cycle plan
+`docs/impl-guides/review-cycle-delivery-20260904-2130.md` is immutable and still reads 5; the decision
+register's `D-12` row is the authority, and every later `begin_implementation_attempt` rehydration passes
+`bound = 50` citing it. Rows below this note are read against that bound.
