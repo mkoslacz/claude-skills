@@ -212,17 +212,29 @@ class FakeServer:
 
 class CodexThreadTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="ct-")
+        # The client resolves CODEX_HOME, and macOS resolves /var/folders/... to
+        # /private/var/folders/..., so the length that matters is the RESOLVED socket
+        # path's, and the limit is sun_path (104 bytes). The default temp root is tried
+        # first; /tmp second, except under the managed probe's contained temp root,
+        # which forbids it; a root that fits nowhere skips by name rather than binding a
+        # path the kernel refuses (IV-02 of the round-4 verification).
+        suffix = "app-server-control/app-server-control.sock"
+        contained = os.environ.get("TMPDIR", "").endswith(".scratch-child-tmp")
+        roots = [None] + ([] if contained else ["/tmp"])
+        directory = None
+        for root in roots:
+            candidate = tempfile.TemporaryDirectory(prefix="ct-", dir=root)
+            if len(os.fsencode(Path(candidate.name).resolve() / suffix)) < 104:
+                directory = candidate
+                break
+            candidate.cleanup()
+        if directory is None:
+            self.skipTest(
+                "AF_UNIX socket path exceeds 103 bytes under every admissible temp root"
+            )
         self.addCleanup(directory.cleanup)
-        self.directory = Path(directory.name)
-        self.assertLess(
-            len(
-                os.fsencode(
-                    self.directory / "app-server-control/app-server-control.sock"
-                )
-            ),
-            104,
-        )
+        self.directory = Path(directory.name).resolve()
+        self.assertLess(len(os.fsencode(self.directory / suffix)), 104)
         self.environment = patch.dict(os.environ, {"CODEX_HOME": str(self.directory)})
         self.environment.start()
         self.addCleanup(self.environment.stop)
