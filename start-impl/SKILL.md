@@ -271,6 +271,15 @@ For each guide execution wave in the execution plan:
    bytes to the produced commit. Include an integration writer for the orchestrator's report,
    stage-table and preserved-report commits. Regenerate the complete collection after those commits,
    before protected admission; retain the pre-launch declaration unchanged.
+   Here `re-measured output` means the returned byte set after its claims were checked, not a repaired
+   set: commit delegated bytes verbatim first as the writer's own commit. A defect found by that
+   re-measurement is repaired only in a second integration-writer commit together with the round
+   reports, never folded into the writer commit. After the verbatim commit, refresh the capture to
+   record `retained-clean`, then run `git worktree remove <worker-checkout>`; a capture stores object
+   IDs, so closing the workspace before that commit exists is forbidden. Resolve the delegated route
+   with `python3 tools/codex_thread.py --resolve`: use the daemon-hosted `tools/codex_thread.py` route
+   when watchability is required, and its explicit `tools/codex exec` fallback otherwise; never let a
+   bare `codex` chosen from `PATH` stand in for either route.
    Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
    chained, and its exit status is this wave's own result:
 
@@ -286,6 +295,10 @@ For each guide execution wave in the execution plan:
    status**, one entry per guide execution wave; a compound command's status is not one, and a
    wave carrying no entry there is refused the way a missing worker record is
    (`references/worker-execution-protocol.md`).
+   The subject of wave *N*'s entry is the gate run over wave *N*'s own writer set at `<wave N
+   base>..<wave N integration commit>`, taken before any report, worker-report, stage-table,
+   `CLAUDE.md` or version commit. The regenerated post-report collection is a different subject and
+   is never recorded in this field.
    Then run, as its own command, `python3 <resolved-toolkit>/tools/tier_honouring.py check --guide
    <exact guide> --records <records dir>`; record its own exit status. A mismatch or `half-pair` outcome **stops the
    wave**, naming the agent, tier, and the coordinates actually present.
@@ -302,6 +315,10 @@ For each guide execution wave in the execution plan:
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
+   - When mandatory-path prose changed, run `python3 tools/context_budget_rerecord.py apply` before
+     the whole-tree run. Declare its three outputs — `tests/fixtures/skill-behaviour/context-budget.json`,
+     `tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration writer's owned set, then
+     run `python3 tools/context_budget_rerecord.py check` immediately before committing.
    - Run the full test suite to catch cross-workstream issues; this is the `full` depth. Here that
      is `python3 tools/concurrent_test_run.py --depth full`; in a target repository it is that
      repository's own whole-tree command. A shallower depth requires the recall admission in
@@ -445,7 +462,8 @@ nobody had looked for. A red reading is admissible; an absent, `unavailable`, or
 - **Previous verification-chain head:** {exact verification-report path of this guide | `none`}
 - **Newest prior implementation evidence:** {exact implementation-report path named by the feedback | `none — initial/full attempt`}
 - **Attempted card subset:** `{every exact guide path#IMPL-ID attempted in Card results}`
-- **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per worker, or the exact blocked reason}
+- **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked reason}
+- **Integration writer:** {the exact `round_evidence.py capture --integration-owner …` command and the base it will be taken from; the capture necessarily follows this commit | `not applicable`}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
 - **Wave gate exit status:** {`wave {N}: {exit code}` for every guide execution wave, or `wave {N}: blocked — {exact reason}`}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
@@ -581,6 +599,8 @@ Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/life
 the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
 shared checkout.
+
+Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
 Staging is a preceding command; the gate is its own command, never chained, and its exit status
 is the result — a compound command's timeout is not one, and forces a re-run.

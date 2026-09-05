@@ -165,6 +165,12 @@ terminal state plus Git and current bytes, including deletions, modes and untrac
 uncommitted output, the orchestrator commits those bytes and closes the worker workspace before
 collection. For a committed writer, retain its own commit even after a cherry-pick.
 
+The first commit is byte-verbatim: delegated bytes are committed verbatim first as the writer's own
+commit. Any defect found by the orchestrator's re-measurement belongs to a second integration-writer
+commit with the round reports and is never folded into the writer commit. After the verbatim commit,
+take a refreshed `retained-clean` capture and only then run `git worktree remove <worker-checkout>`;
+the order matters because a capture stores Git object IDs rather than file bytes.
+
 The orchestrator captures its own integration writer after committing reports, stage tables and
 preserved worker reports: `python3 <resolved-toolkit>/tools/round_evidence.py capture --root .
 --expected-base <HEAD recorded before these writes> --integration-owner orchestrator:integration`.
@@ -178,6 +184,9 @@ Each record retains its own base, proven downstream of the wave base. Collection
 non-committing writer's `final_head` by exact captured paths and mode/type/object IDs in Git, never
 by a typed guess. No change still emits a `no-op` receipt. The existing provenance validator checks
 the complete writer union against admission; omitting the integration writer refuses.
+An integration amendment to a writer-owned path is admissible only when the structurally marked
+integration capture claims that path; the caller cannot obtain the role by choosing an owner name.
+Collection also emits `writers`, the exact receipt-backed projection consumed by admission.
 
 ### Code-owned capability preflight
 
@@ -242,6 +251,16 @@ admitted state's `canonical_cwd`; report validation runs in that target checkout
 receipt or either provenance half failing blocks by name. Historical rows without a receipt
 retain the narrower rule: their final HEAD must equal the admitted HEAD; they cannot be mixed
 with provenance rows or establish cherry-pick provenance.
+
+Turn the collection into the verifier's state only with `python3
+<resolved-toolkit>/tools/round_evidence.py admitted-state --root <target-repository> --collected
+<collection.json> --runtime <verifier runtime> --native <verifier record> --execution-owner <id>
+--verdict-owner <id> --output <state.json>`; the command derives every writer row from `writers` and
+the verifier coordinates from that native record. A collected row carrying its code-owned
+`terminal_receipt` and capture-derived `joined_at` needs no native writer record, including the
+integration writer. If native writer records are supplied, enumerate each file with one paired,
+repeatable `--writer-runtime <runtime> --writer-native <path>`; their writer rows are unioned and a
+duplicate owner refuses.
 
 The existing `Protected admission` line carries exactly one parseable, backticked value for each of
 `resolved_model`, `resolved_effort`, `expected_base`, `no_history_run_id`, `execution_owner`, and
@@ -400,8 +419,9 @@ the returned work itself, after re-measuring it under the claim-set rule above.
 A conforming delegated launch pins model and effort explicitly on the invocation with `--model`
 and `-c model_reasoning_effort=<resolved effort>`; the operator's config supplies neither.
 Resolve the card's neutral tier in Step 2 and the dated CLI calibration under Advisory calibration.
-For an account offering one model, the model is fixed by that account's live enumeration and the
-tier moves the effort coordinate; this is an explicit resolution, never config inheritance.
+The live catalogue and tier mapping fix both coordinates; this is an explicit resolution, never
+config inheritance. Where an in-session Codex multi-agent call exposes per-sub-task model and
+reasoning selectors, resolve and record both for each child rather than inheriting a wave-wide pair.
 
 The delegated route requires at least **codex-cli 0.153.3**, the first version measured working in
 this cycle; 0.151.0 refused the resolved model. This is the tested floor, not a claim about untested
@@ -414,6 +434,45 @@ dispatch from the active account's `model/list`, collecting every page, with no 
 substitute; the API exposes available models and accepted efforts
 ([App Server model discovery](https://learn.chatgpt.com/docs/app-server#list-models-modellist)).
 The generator's `declare` also enforces this preflight. Do not launch on a refusal.
+
+**The launch resolves the executable it runs, and never lets `PATH` choose.** A delegated launch
+names its own binary; a bare `codex` cannot resolve the executable.
+This section names which Codex binary to launch: the installer-managed standalone, not the npm
+shim. This host carries two installs — an npm
+shim at `/usr/local/bin/codex` and the installer-managed standalone reached through
+`${CODEX_HOME:-$HOME/.codex}/packages/standalone/current/bin/codex` — and which one a shell resolves
+depends on whether that shell inherited the installer's `PATH` edit. Resolve the standalone under
+`CODEX_HOME`, run the version preflight against **that same** executable rather than against whatever
+`PATH` answers, and record the resolved absolute path and its `codex --version` in the round record
+beside the model and the effort. The grant stays repository-relative: no allowlist entry may carry
+one operator's absolute home path.
+
+**A delegated `codex exec` run is invisible to the local app-server daemon, and the binary is not
+the reason.** Measured 2026-09-05 against the running daemon: `codex exec` exposes no `--remote`,
+`--listen` or `--sock`, so it never attaches; `thread/loaded/list` — "Thread ids for sessions
+currently loaded in memory" — returned `[]` for an exec run; and `thread/list` excludes exec runs by
+default, because `sourceKinds` "when omitted or empty, defaults to interactive sources" while an
+exec run is recorded with `source: "exec"`. Re-querying with `sourceKinds: ["exec"]` returns those
+entries as `status: notLoaded`. Pinning the standalone binary therefore changes the version floor
+and reproducibility of the launch, and changes nothing about what the operator can watch.
+
+**To make a delegated round watchable, the daemon must host the thread.** The control socket at
+`${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock` speaks the app-server
+JSON-RPC protocol over a WebSocket upgraded on path `/`; `codex app-server proxy` relays raw bytes
+and performs no upgrade of its own, so a client that writes a bare JSON line to it is disconnected.
+A registering launch is `initialize` → `initialized` → `thread/start` → `turn/start`, consuming
+notifications until `turn/completed`. The shipped client admits only `read-only` and
+`workspace-write` in `thread/start.sandbox`; `danger-full-access` is refused. The model and effort
+are pinned as `thread/start.model` and `turn/start.effort` rather than inherited. Nothing about the
+evidence contract changes: the thread writes the same rollout JSONL, with the same `session_meta`
+and terminal `task_complete` the writer adapter already reads, and `thread/read` returns that exact
+rollout's `path` so the record is located rather than searched for.
+
+**The control socket is uid-gated and carries no token.** Any process running as the operator can
+open it and start turns that spend the operator's account. A client the toolkit ships for this route
+is granted with the same argv-shaped pin, one grant per admitted sandbox value, as the `codex exec`
+launch it replaces; a wildcard grant on that client is the same exposure as a wildcard
+`Bash(codex *)` and is refused for the same reason.
 
 The grant pins the model literally before the sandbox; its sandbox value remains the last token
 before the trailing `*`. The invocation appends the explicit effort selector after that granted
@@ -646,14 +705,20 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 
 ### Delegated Codex CLI calibration (measured 2026-09-05)
 
-The account used in this cycle exposes
-`gpt-6-astra` alone. Pin that model explicitly. Against its live accepted effort scale, `economy`
-uses `low`, `standard/default` uses `medium`, `standard/promoted` uses `high`, and `high` uses
-the strongest currently accepted effort, recording its exact token at launch. This account's
-effort coordinate therefore carries the tier distinction. Preflight every
-resolved pair against the current catalogue; an absent model or effort is a named refusal, not an
-inherited fallback. An account exposing other models follows Step 2's live enumeration and records
-its own resolved pair; this dated account calibration never overrides those options.
+The measured `model/list` catalogue contains seven models: `gpt-6-astra` (the catalogue default),
+`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and
+`gpt-5.3-codex-spark`. Astra, Sol, and Terra accept `low`, `medium`, `high`, `xhigh`, `max`, and
+`ultra`; Luna accepts through `max`; the final three accept through `xhigh`.
+
+Resolve this catalogue through the advisory table's GPT-5.6 column and Step 2's live enumeration:
+`high` routes to Sol at its strongest accepted effort (currently `ultra`), `standard` routes Luna →
+Terra, and `economy` routes to Luna. The catalogue-default label on Astra does not override that
+table. Preflight every resolved pair against the current complete catalogue; an absent model or
+effort is a named refusal, not an inherited fallback, and the round record carries the exact effort
+token accepted at launch. A Codex in-session multi-agent launch may expose child `model` and
+`reasoning` selectors per sub-task; use those coordinates only through Step 2's live capability and
+resolution rules, leaving room for the code-owned resolver, grants, and evidence contract that own
+their eventual admission.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
   retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.
@@ -715,6 +780,9 @@ Every agent prompt must carry the `## Mandatory HEAD precondition` block below a
 blocks of this section — first the fast-forward recovery, phrased for the agent that runs it, then
 the isolated setup/commit rule:
 
+That commit block is carried only for a harness-managed card worker. It is not carried for a
+delegated execution runtime: that runtime never commits, even when its checkout is isolated.
+
 > Report `git rev-parse HEAD` as your first action, before any work. If it already equals the
 > expected base, proceed. Otherwise run `git status --porcelain`; only empty output is **clean**.
 > Then run `git merge-base --is-ancestor HEAD <expected base>`; when that succeeds, run
@@ -734,6 +802,10 @@ the isolated setup/commit rule:
 > 3. `git tag impl-save/{workstream-letter} HEAD` — worktree cleanup deletes branches but not tags,
 >    so this keeps the commit reachable.
 > 4. Report the hash under `Commit:`. Never report a hash while `git status` is dirty.
+
+For delegated closeout, the orchestrator commits the returned bytes verbatim, takes the refreshed
+`retained-clean` capture, and then runs `git worktree remove <worker-checkout>`; the delegated runtime
+does not run the commit, tag, or removal steps itself.
 
 On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
 a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then directory; otherwise

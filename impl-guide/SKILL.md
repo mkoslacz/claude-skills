@@ -262,6 +262,8 @@ packing, from what a card already declares — its `- Files:` list, its Definiti
    value take an **ordered wave**. Derive it by running the reader that writes the value; no
    card's prose names it.
 
+The context-budget re-record is the integration writer's step, so two cards that both grow a mandatory-path file are not ordered by this relation; the integration writer reconciles their combined effect once, and the relation stays unchanged for every other recorded value.
+
 **Fail closed.** A pair whose relation cannot be derived from those declarations shares one agent or
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.

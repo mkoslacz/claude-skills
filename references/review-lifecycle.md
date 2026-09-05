@@ -444,6 +444,8 @@ integration/de-duplication behavior. `finding_guard.py`
 likewise has one reader and no `--reader-route`. A retired route flag is rejected by name rather
 than aliased to the surviving plan.
 
+Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
+
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes
 full/superset; foreign/unsafe/unreadable input refuses before subprocess. `gate-plan` is

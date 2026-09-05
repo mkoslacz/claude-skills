@@ -330,6 +330,10 @@ backgrounding it changes the launch, never that boundary.
 
 ### Step 6: Commit
 
+This commit obligation applies only to a card-carrying harness worker. It does not apply to a
+delegated execution runtime, which never commits; the orchestrator owns that runtime's verbatim
+writer commit, integration-writer repair commit, refreshed capture, and workspace closeout.
+
 **Who commits depends on the workspace mode** (`references/runtime-execution.md`). In an isolated
 workspace you MUST commit before finishing — uncommitted work is lost to worktree cleanup — and
 follow that reference's commit rule verbatim: clean `git status`, note the hash, tag it, report it.

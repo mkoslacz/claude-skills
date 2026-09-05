@@ -57,6 +57,15 @@ in `references/runtime-execution.md` → `### Generated round inputs`. Never man
 after launch or reconstruct `final_head` from report prose. A hand-written exception states why
 and still satisfies every existing consumer; generation grants no semantic admission.
 
+The verifier is handed the unchanged collection JSON (`manifest`, `terminal_records`, `receipts`,
+and `writers`), the pre-launch declaration, its own native verifier record, and one paired
+`--writer-runtime` / `--writer-native` value for each native writer record that remains necessary.
+Derive the only admissible `--state` file with `python3
+<resolved-toolkit>/tools/round_evidence.py admitted-state --root <target-repository> --collected
+<collection.json> --runtime <verifier runtime> --native <verifier record> --execution-owner <id>
+--verdict-owner <id> --output <state.json>`, then pass that output unchanged to
+`protected_runtime_record.py --state`; no writer row or verifier coordinate is hand-authored.
+
 ## MUTATION-PROBE WORKSPACE
 
 Use the sole generic managed-probe CLI. Resolve `<resolved-toolkit>` from the real active installed
@@ -355,6 +364,7 @@ On every repeat, that head is the previous attempt's exact path, never discovere
 - **Reasoning tier applied:** {verifier's final tier/profile/model/effort rung and final implementing
   rung from the implementation report; follow `references/runtime-execution.md`}
 - **Protected admission:** {complete recomputed envelope; six backticked bindings; record below}
+- **Round evidence collection:** {the exact `round_evidence.py collect` command, its exit status, and the admitted HEAD it ran against}
 - **Routing receipt:** {source/open set; route/authority/capability/rung; expected base; started HEAD; workspace;
   execution/verdict owners; fallback/escalation}
 - **Cost vector:** {independent token, spend, wall clock, and coordination evidence; runtime-only
@@ -582,6 +592,8 @@ Stage this report by exact path, then run `python3 <resolved-toolkit>/tools/life
 the index-blob role, retains the mandatory lossless check, refuses foreign/unstaged work before a
 subprocess, and never executes Markdown. Stage nothing you did not create; serialize or isolate a
 shared checkout.
+
+Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.

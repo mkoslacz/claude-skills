@@ -4814,6 +4814,18 @@ class ReportStagingBulletTests(unittest.TestCase):
 # copy alone reddens.
 GATE_BOUND_FILES = ("references/worker-execution-protocol.md", "start-impl/SKILL.md")
 
+GATED_COMMIT_FILES = (
+    "start-impl/SKILL.md",
+    "impl-verify/SKILL.md",
+    "references/review-lifecycle.md",
+)
+GATED_COMMIT_SENTENCE = (
+    "Commit exactly what this gate passed and nothing else: never commit while foreign "
+    "or unrelated work is staged, and re-derive the plan immediately before committing, "
+    "because a path added, removed or re-staged since the gate — an integrator repair to "
+    "a writer's file included — is its own staged gate and its own commit."
+)
+
 # The exact reader `OP-01` records, kept verbatim so the finding's own `Read how` and
 # this test cannot drift apart.
 GATE_REPETITION_BOUND = re.compile(
@@ -4911,6 +4923,86 @@ def gate_repetition_defects(texts: dict[str, str]) -> list[str]:
                 "pass"
             )
     return defects
+
+
+def gated_commit_defects(texts: dict[str, str]) -> list[str]:
+    """Every staged-role reader carries the same commit-subject sentence."""
+
+    required = " ".join(GATED_COMMIT_SENTENCE.split())
+    return [
+        f"{name} omits the gated-commit sentence"
+        for name in GATED_COMMIT_FILES
+        if name not in texts or required not in " ".join(texts[name].split())
+    ]
+
+
+def gated_commit_reading(texts: dict[str, str]) -> dict[str, int | bool]:
+    """`OP-02`'s exact published reader, kept beside its contract."""
+
+    s, v, lifecycle = (texts[name] for name in GATED_COMMIT_FILES)
+    return {
+        "files_saying_stage_by_exact_path": sum(
+            1
+            for text in (s, v, lifecycle)
+            if re.search(r"[Ss]tage (this|the) report by exact path", text)
+        ),
+        "files_forbidding_a_commit_while_foreign_work_is_staged": sum(
+            1
+            for text in (s, v, lifecycle)
+            if re.search(
+                r"commit[^.]{0,90}(foreign|another artifact|unrelated)[^.]{0,40}stag",
+                text,
+                re.IGNORECASE,
+            )
+        ),
+        "control_all_three_files_were_read": min(map(len, (s, v, lifecycle))) > 1000,
+    }
+
+
+class GatedCommitContractTests(unittest.TestCase):
+    """OP-02: a gate and its commit retain one immutable staged subject."""
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            name: (ROOT / name).read_text(encoding="utf-8")
+            for name in GATED_COMMIT_FILES
+        }
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_all_three_files_carry_the_byte_identical_gated_commit_sentence(
+        self,
+    ) -> None:
+        shipped = self.shipped()
+        self.assertEqual(len(GATED_COMMIT_SENTENCE.encode("utf-8")), 322)
+        self.assertEqual(gated_commit_defects(shipped), [])
+        for name, text in shipped.items():
+            with self.subTest(name=name):
+                self.assertEqual(text.count(GATED_COMMIT_SENTENCE), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_sentence_from_each_file_names_only_that_file(self) -> None:
+        shipped = self.shipped()
+        for name in GATED_COMMIT_FILES:
+            with self.subTest(name=name):
+                mutated = dict(shipped)
+                mutated[name] = mutated[name].replace(GATED_COMMIT_SENTENCE, "", 1)
+                self.assertEqual(
+                    gated_commit_defects(mutated),
+                    [f"{name} omits the gated-commit sentence"],
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_op_02_published_reading_moves_only_the_forbidden_commit_count(
+        self,
+    ) -> None:
+        self.assertEqual(
+            gated_commit_reading(self.shipped()),
+            {
+                "files_saying_stage_by_exact_path": 2,
+                "files_forbidding_a_commit_while_foreign_work_is_staged": 3,
+                "control_all_three_files_were_read": True,
+            },
+        )
 
 
 class GateRepetitionBoundTests(unittest.TestCase):

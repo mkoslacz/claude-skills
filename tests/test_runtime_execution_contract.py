@@ -515,6 +515,12 @@ DELEGATED_COORDINATE_CLAUSES = (
         "refuses an unreachable resolved model before launch as `DELEGATED_MODEL_UNREACHABLE`, naming the model and installed version",
     ),
     ("minimum CLI version", "requires at least **codex-cli 0.153.3**"),
+    (
+        "per-child coordinate resolution",
+        "Where an in-session Codex multi-agent call exposes per-sub-task model and "
+        "reasoning selectors, resolve and record both for each child rather than "
+        "inheriting a wave-wide pair.",
+    ),
 )
 
 DELEGATED_GATE_CLAUSES = (
@@ -529,6 +535,232 @@ DELEGATED_GATE_CLAUSES = (
     (
         "unavailable gate disposition",
         "When a delegated gate is unavailable, report the refusal and its cause and continue; never convert an unavailable gate into a card outcome or silently ignore a failing gate",
+    ),
+)
+
+DELEGATED_LAUNCH_ROUTE_CLAUSES = (
+    (
+        "resolved executable",
+        "**The launch resolves the executable it runs, and never lets `PATH` "
+        "choose.** A delegated launch names its own binary; a bare `codex` cannot "
+        "resolve the executable. This section names which Codex binary to launch: the "
+        "installer-managed standalone, not the npm shim. This host carries two "
+        "installs — an npm shim at "
+        "`/usr/local/bin/codex` and the installer-managed standalone reached through "
+        "`${CODEX_HOME:-$HOME/.codex}/packages/standalone/current/bin/codex` — and "
+        "which one a shell resolves depends on whether that shell inherited the "
+        "installer's `PATH` edit. Resolve the standalone under `CODEX_HOME`, run the "
+        "version preflight against **that same** executable rather than against "
+        "whatever `PATH` answers, and record the resolved absolute path and its "
+        "`codex --version` in the round record beside the model and the effort. The "
+        "grant stays repository-relative: no allowlist entry may carry one operator's "
+        "absolute home path.",
+    ),
+    (
+        "exec source-kind visibility",
+        "**A delegated `codex exec` run is invisible to the local app-server daemon, "
+        "and the binary is not the reason.** Measured 2026-09-05 against the running "
+        "daemon: `codex exec` exposes no `--remote`, `--listen` or `--sock`, so it "
+        'never attaches; `thread/loaded/list` — "Thread ids for sessions currently '
+        'loaded in memory" — returned `[]` for an exec run; and `thread/list` excludes '
+        'exec runs by default, because `sourceKinds` "when omitted or empty, defaults '
+        'to interactive sources" while an exec run is recorded with `source: '
+        '"exec"`. Re-querying with `sourceKinds: ["exec"]` returns those entries as '
+        "`status: notLoaded`. Pinning the standalone binary therefore changes the "
+        "version floor and reproducibility of the launch, and changes nothing about "
+        "what the operator can watch.",
+    ),
+    (
+        "daemon-hosted thread",
+        "**To make a delegated round watchable, the daemon must host the thread.** "
+        "The control socket at "
+        "`${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock` "
+        "speaks the app-server JSON-RPC protocol over a WebSocket upgraded on path "
+        "`/`; `codex app-server proxy` relays raw bytes and performs no upgrade of its "
+        "own, so a client that writes a bare JSON line to it is disconnected. A "
+        "registering launch is `initialize` → `initialized` → `thread/start` → "
+        "`turn/start`, consuming notifications until `turn/completed`. The shipped "
+        "client admits only `read-only` and `workspace-write` in "
+        "`thread/start.sandbox`; `danger-full-access` is refused. The model and effort "
+        "are pinned as `thread/start.model` and `turn/start.effort` rather than "
+        "inherited. Nothing about the evidence contract changes: the thread writes "
+        "the same rollout JSONL, with the same `session_meta` and terminal "
+        "`task_complete` the writer adapter already reads, and `thread/read` returns "
+        "that exact rollout's `path` so the record is located rather than searched "
+        "for.",
+    ),
+    (
+        "uid-gated control socket",
+        "**The control socket is uid-gated and carries no token.** Any process "
+        "running as the operator can open it and start turns that spend the operator's "
+        "account. A client the toolkit ships for this route is granted with the same "
+        "argv-shaped pin, one grant per admitted sandbox value, as the `codex exec` "
+        "launch it replaces; a wildcard grant on that client is the same exposure as "
+        "a wildcard `Bash(codex *)` and is refused for the same reason.",
+    ),
+)
+
+DELEGATED_CATALOGUE_CLAUSES = (
+    (
+        "seven-model catalogue",
+        "The measured `model/list` catalogue contains seven models: `gpt-6-astra` "
+        "(the catalogue default), `gpt-5.6-sol`, `gpt-5.6-terra`, "
+        "`gpt-5.6-luna`, `gpt-5.5`, `gpt-5.4-mini`, and "
+        "`gpt-5.3-codex-spark`. Astra, Sol, and Terra accept `low`, `medium`, "
+        "`high`, `xhigh`, `max`, and `ultra`; Luna accepts through `max`; the final "
+        "three accept through `xhigh`.",
+    ),
+    (
+        "GPT-5.6 advisory routing",
+        "Resolve this catalogue through the advisory table's GPT-5.6 column and "
+        "Step 2's live enumeration: `high` routes to Sol at its strongest accepted "
+        "effort (currently `ultra`), `standard` routes Luna → Terra, and `economy` "
+        "routes to Luna. The catalogue-default label on Astra does not override that "
+        "table. Preflight every resolved pair against the current complete catalogue; "
+        "an absent model or effort is a named refusal, not an inherited fallback, and "
+        "the round record carries the exact effort token accepted at launch. A Codex "
+        "in-session multi-agent launch may expose child `model` and `reasoning` "
+        "selectors per sub-task; use those coordinates only through Step 2's live "
+        "capability and resolution rules, leaving room for the code-owned resolver, "
+        "grants, and evidence contract that own their eventual admission.",
+    ),
+)
+DELEGATED_SINGLE_MODEL_PREMISE = re.compile(
+    r"\b(?:one|single) model\b|`gpt-6-astra` alone", re.IGNORECASE
+)
+
+ROUND_DELIVERY_CONTRACT_CLAUSES = (
+    (
+        "runtime two-commit and closeout paragraph",
+        "references/runtime-execution.md",
+        "The first commit is byte-verbatim: delegated bytes are committed verbatim "
+        "first as the writer's own commit. Any defect found by the orchestrator's "
+        "re-measurement belongs to a second "
+        "integration-writer commit with the round reports and is never folded into "
+        "the writer commit. After the verbatim commit, take a refreshed "
+        "`retained-clean` capture and only then run `git worktree remove "
+        "<worker-checkout>`; the order matters because a capture stores Git object "
+        "IDs rather than file bytes.",
+    ),
+    (
+        "runtime integration amendment paragraph",
+        "references/runtime-execution.md",
+        "An integration amendment to a writer-owned path is admissible only when "
+        "the structurally marked integration capture claims that path; the caller "
+        "cannot obtain the role by choosing an owner name. Collection also emits "
+        "`writers`, the exact receipt-backed projection consumed by admission.",
+    ),
+    (
+        "runtime admitted-state and native-writer paragraph",
+        "references/runtime-execution.md",
+        "Turn the collection into the verifier's state only with `python3 "
+        "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
+        "<target-repository> --collected <collection.json> --runtime <verifier "
+        "runtime> --native <verifier record> --execution-owner <id> --verdict-owner "
+        "<id> --output <state.json>`; the command derives every writer row from "
+        "`writers` and the verifier coordinates from that native record. A collected "
+        "row carrying its code-owned `terminal_receipt` and "
+        "capture-derived `joined_at` needs no native writer record, including the "
+        "integration writer. If native writer records are supplied, enumerate each "
+        "file with one paired, repeatable `--writer-runtime <runtime> "
+        "--writer-native <path>`; their writer rows are unioned and a duplicate owner "
+        "refuses.",
+    ),
+    (
+        "runtime isolated delegated exception paragraph",
+        "references/runtime-execution.md",
+        "That commit block is carried only for a harness-managed card worker. It is "
+        "not carried for a delegated execution runtime: that runtime never commits, "
+        "even when its checkout is isolated.",
+    ),
+    (
+        "runtime delegated workspace closeout paragraph",
+        "references/runtime-execution.md",
+        "For delegated closeout, the orchestrator commits the returned bytes "
+        "verbatim, takes the refreshed `retained-clean` capture, and then runs "
+        "`git worktree remove <worker-checkout>`; the delegated runtime does not run "
+        "the commit, tag, or removal steps itself.",
+    ),
+    (
+        "executor two-commit, closeout, and launch paragraph",
+        "start-impl/SKILL.md",
+        "Here `re-measured output` means the returned byte set after its claims were "
+        "checked, not a repaired set: commit delegated bytes verbatim first as the "
+        "writer's own commit. A defect found by that re-measurement is repaired only "
+        "in a second "
+        "integration-writer commit together with the round reports, never folded "
+        "into the writer commit. After the verbatim commit, refresh the capture to "
+        "record `retained-clean`, then run `git worktree remove <worker-checkout>`; a "
+        "capture stores object IDs, so closing the workspace before that commit "
+        "exists is forbidden. Resolve the delegated route with `python3 "
+        "tools/codex_thread.py --resolve`: use the daemon-hosted "
+        "`tools/codex_thread.py` route when watchability is required, and its explicit "
+        "`tools/codex exec` fallback otherwise; never let a bare `codex` chosen from "
+        "`PATH` stand in for either route.",
+    ),
+    (
+        "wave-gate subject paragraph",
+        "start-impl/SKILL.md",
+        "The subject of wave *N*'s entry is the gate run over wave *N*'s own writer "
+        "set at `<wave N base>..<wave N integration commit>`, taken before any "
+        "report, worker-report, stage-table, `CLAUDE.md` or version commit. "
+        "The regenerated post-report collection is a different subject and is never "
+        "recorded in this field.",
+    ),
+    (
+        "context-budget integration paragraph",
+        "start-impl/SKILL.md",
+        "When mandatory-path prose changed, run `python3 "
+        "tools/context_budget_rerecord.py apply` before the whole-tree run. Declare "
+        "its three outputs — "
+        "`tests/fixtures/skill-behaviour/context-budget.json`, "
+        "`tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration "
+        "writer's owned set, then "
+        "run `python3 tools/context_budget_rerecord.py check` immediately before "
+        "committing.",
+    ),
+    (
+        "card-carrying receipt scope",
+        "start-impl/SKILL.md",
+        "- **Worker terminal receipts:** {one canonical "
+        "worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked "
+        "reason}",
+    ),
+    (
+        "integration-writer report field",
+        "start-impl/SKILL.md",
+        "- **Integration writer:** {the exact `round_evidence.py capture "
+        "--integration-owner …` command and the base it will be taken from; the "
+        "capture necessarily follows this commit | `not applicable`}",
+    ),
+    (
+        "verifier generated-bundle and admitted-state paragraph",
+        "impl-verify/SKILL.md",
+        "The verifier is handed the unchanged collection JSON (`manifest`, "
+        "`terminal_records`, `receipts`, and `writers`), the pre-launch declaration, "
+        "its own native verifier record, and one paired `--writer-runtime` / "
+        "`--writer-native` value for each native writer record that remains necessary. "
+        "Derive the only admissible `--state` file with `python3 "
+        "<resolved-toolkit>/tools/round_evidence.py admitted-state --root "
+        "<target-repository> --collected <collection.json> --runtime <verifier "
+        "runtime> --native <verifier record> --execution-owner <id> --verdict-owner "
+        "<id> --output <state.json>`, then pass that output unchanged to "
+        "`protected_runtime_record.py --state`; no writer row or verifier coordinate "
+        "is hand-authored.",
+    ),
+    (
+        "verification collection field",
+        "impl-verify/SKILL.md",
+        "- **Round evidence collection:** {the exact `round_evidence.py collect` "
+        "command, its exit status, and the admitted HEAD it ran against}",
+    ),
+    (
+        "protocol delegated commit-scope paragraph",
+        "references/worker-execution-protocol.md",
+        "This commit obligation applies only to a card-carrying harness worker. It "
+        "does not apply to a delegated execution runtime, which never commits; the "
+        "orchestrator owns that runtime's verbatim writer commit, integration-writer "
+        "repair commit, refreshed capture, and workspace closeout.",
     ),
 )
 
@@ -570,6 +802,7 @@ def delegated_execution_defects(text: str) -> list[str]:
         DELEGATED_CLAIM_SET_CLAUSES
         + DELEGATED_SANDBOX_CORRECTIONS
         + DELEGATED_COORDINATE_CLAUSES
+        + DELEGATED_LAUNCH_ROUTE_CLAUSES
         + DELEGATED_GATE_CLAUSES
     ):
         if " ".join(clause.split()) not in body:
@@ -582,6 +815,33 @@ def delegated_execution_defects(text: str) -> list[str]:
     if " ".join(DELEGATED_NEVER_COMMITS.split()) not in body:
         defects.append("the delegated-execution contract omits the never-commits rule")
     return defects
+
+
+def delegated_catalogue_defects(text: str) -> list[str]:
+    """Keep the dated Codex calibration on the measured catalogue and live routing."""
+
+    collapsed = " ".join(text.split())
+    defects = [
+        f"the delegated Codex calibration omits the {label}"
+        for label, clause in DELEGATED_CATALOGUE_CLAUSES
+        if " ".join(clause.split()) not in collapsed
+    ]
+    if DELEGATED_SINGLE_MODEL_PREMISE.search(collapsed):
+        defects.append(
+            "the delegated Codex calibration restores a single-model premise"
+        )
+    return defects
+
+
+def round_delivery_contract_defects(texts: Mapping[str, str]) -> list[str]:
+    """Read the two-commit, closeout, admission, and report-field contract as one set."""
+
+    collapsed = {name: " ".join(text.split()) for name, text in texts.items()}
+    return [
+        f"{path} omits the {label}"
+        for label, path, clause in ROUND_DELIVERY_CONTRACT_CLAUSES
+        if path not in collapsed or " ".join(clause.split()) not in collapsed[path]
+    ]
 
 
 # IMPL-24 / OP-01 (…-1713). The dispatch reference specified isolation only *inside* one
@@ -6513,6 +6773,64 @@ class RuntimeExecutionContractTests(unittest.TestCase):
                     [f"the delegated-execution contract omits the {label}"],
                 )
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_launch_route_clauses_are_independently_load_bearing(
+        self,
+    ) -> None:
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        for label, clause in DELEGATED_LAUNCH_ROUTE_CLAUSES:
+            with self.subTest(clause=label):
+                self.assertEqual(
+                    delegated_execution_defects(
+                        replace_one_normalized_phrase(reference, clause, "")
+                    ),
+                    [f"the delegated-execution contract omits the {label}"],
+                )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_delegated_codex_calibration_carries_seven_models_and_no_single_model(
+        self,
+    ) -> None:
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_catalogue_defects(reference), [])
+        for label, clause in DELEGATED_CATALOGUE_CLAUSES:
+            with self.subTest(clause=label):
+                self.assertEqual(
+                    delegated_catalogue_defects(
+                        replace_one_normalized_phrase(reference, clause, "")
+                    ),
+                    [f"the delegated Codex calibration omits the {label}"],
+                )
+        planted = reference.replace(
+            "### Delegated Codex CLI calibration (measured 2026-09-05)",
+            "### Delegated Codex CLI calibration (measured 2026-09-05)\n\n"
+            "This account offers one model.",
+            1,
+        )
+        self.assertIn(
+            "the delegated Codex calibration restores a single-model premise",
+            delegated_catalogue_defects(planted),
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_round_delivery_contract_clauses_are_independently_load_bearing(
+        self,
+    ) -> None:
+        paths = {path for _, path, _ in ROUND_DELIVERY_CONTRACT_CLAUSES}
+        shipped = {
+            path: (ROOT / path).read_text(encoding="utf-8") for path in sorted(paths)
+        }
+        self.assertEqual(round_delivery_contract_defects(shipped), [])
+        for label, path, clause in ROUND_DELIVERY_CONTRACT_CLAUSES:
+            with self.subTest(clause=label, path=path):
+                mutated = dict(shipped)
+                mutated[path] = replace_one_normalized_phrase(mutated[path], clause, "")
+                self.assertEqual(
+                    round_delivery_contract_defects(mutated),
+                    [f"{path} omits the {label}"],
+                )
+
     def assert_delegated_gate_clause(self, index: int) -> None:
         reference = self.runtime_reference()
         self.assertEqual(delegated_execution_defects(reference), [])
@@ -6938,10 +7256,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 34847,
-        line 557, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 45201,
+        line 616, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        721 (re-measured after the delegated-launch cards). Both line
+        789 (re-measured after the delegated-launch cards). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -6977,7 +7295,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (40380, 557, [721]),
+            (45201, 616, [789]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
@@ -8407,6 +8725,12 @@ STEP_FOUR_BOUND_MEASUREMENT_SENTENCE = (
     "one recorded\n"
     "   value take an **ordered wave**."
 )
+STEP_FOUR_CONTEXT_BUDGET_EXCEPTION = (
+    "The context-budget re-record is the integration writer's step, so two cards "
+    "that both grow a mandatory-path file are not ordered by this relation; the "
+    "integration writer reconciles their combined effect once, and the relation "
+    "stays unchanged for every other recorded value."
+)
 MIXED_TIER_TABLE_HEADER = (
     "| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile "
     "| Dependencies | Target repository | Fast lane | Wave lane | Full lane |\n"
@@ -8519,6 +8843,22 @@ class WaveAxisRelationTests(unittest.TestCase):
         self.assertEqual(
             step_four_relation_reading(without_binding)["binds_a_recorded_measurement"],
             0,
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_context_budget_rerecord_is_the_relation_four_integration_exception(
+        self,
+    ) -> None:
+        planner = self.planner()
+        self.assertIn(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, planner)
+        without_exception = planner.replace(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, "", 1)
+        self.assertNotIn(STEP_FOUR_CONTEXT_BUDGET_EXCEPTION, without_exception)
+        self.assertGreater(
+            step_four_relation_reading(without_exception)[
+                "binds_a_recorded_measurement"
+            ],
+            0,
+            "the exception must not erase relation four itself",
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
