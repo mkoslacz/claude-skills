@@ -39,7 +39,7 @@ delivery — see `toolkit-help`. Bare planning language without a no-implementat
 perform intake and `/impl-guide`; `plan-only` stops before `/start-impl`.
 
 In `run`, follow `references/goal-loop.md`'s parent contract and invoke every legal next skill. The
-five cycle-governance gates below are the only phase transitions that ask for a product, scope, or
+six cycle-governance gates below are the only phase transitions that ask for a product, scope, or
 lifecycle decision; pre-package intake gates and runtime-resolution questions remain separate
 prerequisites owned by their cited references, and an unavailable independent executor ends
 `BLOCKED`. The longer review-to-re-audit route still needs explicit current-turn opt-in.
@@ -255,8 +255,10 @@ ID.**
 
 Measured in `docs/impl-guides/review-cycle-delivery-20260804-1057.md`: `left(n)` never emptied, yet
 one tier-row subject re-entered under new IDs and took three and a half hours across ~15
-sessions. Record each entering ref's subject and consumed cycles beside `left(n)`/`entered(n)`; the
-count, threshold, and accounting belong to `impl-guide/SKILL.md` Step 1 and are not restated here.
+sessions. Record each entering ref's subject and prior-cycle lines beside `left(n)`/`entered(n)`,
+including the exact card ref and recorded outcome for an attempt or `not attempted` and why. The
+attempted count, threshold, ratification rule, and separate paperwork-path count belong to
+`impl-guide/SKILL.md` Step 1 and are not restated here.
 
 ### 6. Why zero is not the default terminator
 
@@ -281,15 +283,18 @@ costs. Copy that into the ledger, naming `guide-me/SKILL.md` by path.
 
 ## Operator gates — the loop stops and asks; it never decides
 
-Five gates, enumerated; each ends the run `blocked` with complete state and an operator question:
+Six gates, enumerated; each ends the run `blocked` with complete state and an operator question:
 
 1. **A proposed decision row (`rejected`, `discharged`, or `landed`).** Only an operator-confirmed
    row closes a finding.
 2. **A version bump.** `CHANGELOG.md` and `version.txt` are operator acts outside card scope.
 3. **A scope change.** Do not adopt beyond target lineage; `full`'s checkpoint CRs are its sole exception.
 4. **Any card the guide marks as needing a decision.** Copy its exact card ref into the gate table.
-5. **A subject that is not converging.** `impl-guide` Step 1 supplies the count and threshold; print
-   it and wait.
+5. **A subject whose attempted work is not converging.** `impl-guide` Step 1 supplies the attempted
+   count, threshold, and ratification state; print them and wait. A ratification holds until another
+   attempt grows the count, so this gate is per attempt rather than per round.
+6. **A subject caught in paperwork spinning.** `impl-guide` Step 1 supplies the separate path count
+   and threshold; ask whether to attempt the subject, drop it, or keep writing about it.
 
 Print fired or waived gates in the ledger; none passes silently.
 
@@ -302,14 +307,15 @@ stage in it may gate on wall clock. When continuous mode is selected, read
 it was asked for in, and this section only names what is in it: the ordered per-lifecycle stage
 table that makes reporting completion illegal while `impl`, `impl-verify` or `outcome-review` is
 still owed; the durable run state kept in files rather than in the conversation, at minimum the
-iteration ledger, the **decision register** and that stage table; which of the five gates above
+iteration ledger, the **decision register** and that stage table; which of the six gates above
 defer into the decision register and which one still ends the run; and the end state — the floor met
 with the implementation finished, never "until nothing is open".
 
-Only in that mode, four of the five gates above defer instead of ending the run: a gate defers when
-its unanswered state has a conservative default the run can hold without touching the tree, and the
-non-converging-subject gate has none. The mode adds no terminator — the four in `## Termination`
-remain the only ones and it composes them.
+Only in that mode, five of the six gates above defer instead of ending the run: a gate defers when
+its unanswered state has a conservative default the run can hold without touching the tree. The
+non-converging-subject gate has none; the paperwork-spinning gate holds the corrective default of
+writing nothing further about that subject while every other subject proceeds. The mode adds no
+terminator — the four in `## Termination` remain the only ones and it composes them.
 
 At the loop's own end, a continuous run performs the same durable-state check: it refuses to report
 completion while any named record is absent and names each missing record. An empty register is
@@ -453,7 +459,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | stall window K | {K} | goal-loop default |
 | round bound | {N} implementation → fresh-verify attempts, cycle-wide; block only before `/start-impl` attempt {N + 1} | this plan (default 5) |
 | severity floor | {floor} | operator argument |
-| subject recurrence | {cycles each entering subject has consumed} | `impl-guide` Step 1 |
+| subject recurrence | {attempted cycles each entering subject accumulated, with per-cycle card/outcome lines} | `impl-guide` Step 1 |
 | success | floor/BC pass; machine target/queue empty, global gates complete; `full` closing re-audit accepted | this plan |
 
 ## Open set at emission
@@ -469,6 +475,7 @@ runtime-profile preservation, checkpoints, every terminator; defer only paths no
 | scope change | `entered(n)` contains a ref outside the exact target lineage | include it or leave it outside; never card it first |
 | decision-needed card | the guide marks a card as needing a decision | answer the card's exact question |
 | non-converging subject | recurrence reaches the recorded threshold | change scope or stop |
+| paperwork spinning | the separate path-only run reaches its recorded threshold | attempt the subject, drop it, or keep writing about it |
 
 ## Cost
 Σ attempt costs: `Σ(2 + implementation_agents(round))` through `{bound}` rounds, plus exact guide

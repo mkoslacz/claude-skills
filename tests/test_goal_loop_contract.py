@@ -825,6 +825,8 @@ class GoalConditionLengthContractTests(unittest.TestCase):
             [],
             f"the template gained a placeholder this test does not fill: {leftover}",
         )
+        self.assertIn("card/non-converging subject/paperwork gate,", filled)
+        self.assertNotIn("binarną pętlę", filled)
         self.assertLess(
             len(filled),
             GOAL_CONDITION_CHAR_BOUND,

@@ -175,31 +175,53 @@ package gate creates no cards and does not fall back to planning only the option
    An unconfirmed proposal gets no row and no card: it stays open and the guide reports it as open,
    same as a finding nobody triaged. This is a merit judgment on rows the filter above already let
    through, not a second filter — rows the filter itself excludes stay open and unproposed.
-7. **Count the cycles this finding's subject has already consumed, before it becomes a card.** A
-   finding carries an identity; a subject does not — so a subject that has already eaten three
-   rounds under three different IDs arrives looking like three first attempts, and no open-set
-   measurement can say otherwise. Walk the source report's lineage and write one line per prior
-   cycle that named the same subject: what that cycle changed, and what it emitted about the
-   subject afterwards. A round that recorded the subject as prose and declined to card it consumed
-   a cycle too, and counts. **Three or more prior cycles, two prior cycles that each emitted a
-   fresh finding about the subject, or two consecutive cycles that changed only this lineage's own
-   reports, guides and ledger, stops the loop and asks the operator whether to continue at
-   all** — before a card for it is written. That is an operator gate of the same class as a
-   proposed rejection, a version bump, or a scope change: state the count, the per-cycle lines, and
-   the cost they add up to, then wait for an answer in this conversation. What the count is
-   evidence of is that **the subject is not converging** — not that the next cycle will land it,
-   and not that the work does not matter. The accumulated cost is the consequence; nothing here
-   scores a finding on impact or value. The third arm reads the *what that cycle changed* half of
-   the lines you just wrote and nothing else, and it is a count of paths rather than a judgment of
-   worth: a cycle counts toward it only when every path it changed exists to produce or check this
-   lineage's own artifacts, so one changed test, tool, or product file breaks the run. Two
-   consecutive such cycles is a shape this family has already paid for — a lineage that spent six
-   rounds on the accuracy of its own reports, and on machinery to police that accuracy which
-   shipped two defects of its own before being deleted. The first two arms cannot see it, because
-   that lineage converged every subject it named.
-8. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+7. **Count the cycles this finding's subject spent on an attempt that did not land, before it
+   becomes a card.** A finding carries an identity; a subject does not — so a subject that has
+   already eaten three rounds under three different IDs arrives looking like three first attempts,
+   and no open-set measurement can say otherwise. Walk the source report's lineage and write one
+   line per prior cycle that named the same subject: what that cycle changed, and what it emitted
+   about the subject afterwards, and — the cell the count is derived from — the exact card ref a
+   guide wrote for it together with the outcome a report recorded for that card, or `not attempted`
+   and why. **An attempted cycle is one in which a card for this subject was written into a guide,
+   executed, and had an outcome recorded, and the subject still did not close.** A round that
+   recorded the subject as prose, declined to card it, planned a card nobody executed, or only
+   decided about it in a decision report is *not attempted*: it gets its line and counts zero.
+   Convergence measures work that was tried and did not land, never work nobody tried. **A cycle
+   that closed the findings it named is a converged cycle even when the wider subject later grew a
+   fresh one** — that growth is the next cycle's attempt to count, not a retroactive failure of the
+   one that closed. An attempt blocked by a defect of the toolkit rather than by the subject still
+   counts, because the cost was still paid; the line says which it was, so the operator answers on
+   what actually happened. **Three or more attempted cycles, or two attempted cycles that each
+   ended with a fresh finding about the same subject, stops the loop and asks the operator whether
+   to attempt it again at all** — before a card for it is written. That is an operator gate of the
+   same class as a proposed rejection, a version bump, or a scope change: state the attempted
+   count, the per-cycle lines it was derived from, and the cost they add up to, then wait for an
+   answer in this conversation. What the count is evidence of is that **the subject is not
+   converging** — not that the next cycle will land it, and not that the work does not matter. The
+   accumulated cost is the consequence; nothing here scores a finding on impact or value. **The
+   operator's answer is a ratification and it holds until the attempted count grows.** Record it in
+   the guide's own triage notes as `ratified at attempted={N}` beside the lines that produced `{N}`;
+   while the count is still `{N}` the subject is carded like any other and this gate does not fire
+   on it again. It fires again the first time an attempt takes the count to `{N} + 1`, and that
+   answer records the new number. Nothing else clears it, nothing expires it, and a subject that
+   closes leaves the lineage and stops being counted at all.
+8. **Paperwork spinning is the second gate here, and it is never the first one's verdict.** It
+   reads the *what that cycle changed* half of the lines you just wrote and nothing else, and it is
+   a count of paths rather than a judgment of worth: a cycle counts toward it only when every path
+   it changed exists to produce or check this lineage's own artifacts, so one changed test, tool, or
+   product file breaks the run. Call such a cycle a paperwork cycle. **Two consecutive paperwork
+   cycles stops the loop and asks whether to attempt this subject, drop it, or keep writing about
+   it** — a different question with a different answer, so it is reported under its own name and
+   never folded into the gate above: it fires on subjects with zero attempted cycles, and a subject
+   that resists implementation is often spinning no paperwork at all. Two consecutive such cycles is
+   a shape this family has already paid for — a lineage that spent six rounds on the accuracy of its
+   own reports, and on machinery to police that accuracy which shipped two defects of its own before
+   being deleted. The first two arms cannot see it, because that lineage converged every subject it
+   named. This gate is self-clearing and takes no ratification: one cycle that changes a test, tool
+   or product file for the subject ends the run, and the count starts again from zero.
+9. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
-9. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+10. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
    for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context

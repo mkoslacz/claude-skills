@@ -299,12 +299,12 @@ zmierzonych roots, outcome bez EFF oraz zielonych gates/BC. delivery_round to je
 /start-impl→fresh verify próba; outcome/waves/workstreams/phases/O(n) jej nie zużywają. Próba
 begin_implementation_attempt dla próby {N + 1} po {N}-tym verify, dwa puste left(n),
 proposed decision (rejected/discharged/landed)/version bump/scope change/decision-needed
-card/non-converging subject gate,
+card/non-converging subject/paperwork gate,
 niezielony gate lub zero kart kończy BLOCKED z immutable handoverem.
 Przy SUCCESS lub BLOCKED zapisz accumulated full terminal ledger dokładnie raz, staged-role check,
 commit i digest; protected owner mintuje attestation, a driver wywołuje
 terminal_goal_handoff(expected, marker, state). Tylko jego exact matched line spełnia Goal; raw marker
-nie. BLOCKED nigdy nie pasuje do SUCCESS, choć kończy binarną pętlę Goal.
+nie. BLOCKED nigdy nie pasuje do SUCCESS, choć kończy Goal.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

@@ -97,7 +97,7 @@ DURABLE_STATE_HEADING = "## Durable run state"
 GATES_HEADING = "## Operator gates in continuous mode"
 REQUIREMENTS_HEADING = "## The requirements"
 
-# The five gates `review-cycle/SKILL.md` `## Operator gates` enumerates, in the words the
+# The six gates `review-cycle/SKILL.md` `## Operator gates` enumerates, in the words the
 # composition table uses for them.
 OPERATOR_GATES = (
     "proposed decision row",
@@ -105,6 +105,7 @@ OPERATOR_GATES = (
     "scope change",
     "decision-needed card",
     "non-converging subject",
+    "paperwork spinning",
 )
 GATE_DISPOSITIONS = frozenset({"defers", "stops"})
 
@@ -301,7 +302,7 @@ def failure_register_defects(text: str) -> list[str]:
 
 
 def gate_composition_defects(text: str) -> list[str]:
-    """Every one of the five gates carries a disposition and a stated reason."""
+    """Every one of the six gates carries a disposition and a stated reason."""
     body = section_body(text, GATES_HEADING)
     if not body:
         return [f"{GATES_HEADING} is missing or not unique"]
@@ -336,7 +337,7 @@ def gate_composition_defects(text: str) -> list[str]:
         if disposition == "defers" and not row[2]:
             defects.append(f"{gate}: defers without naming the default it holds")
     defects.extend(
-        f"{extra}: a sixth gate the skill does not enumerate"
+        f"{extra}: a gate the skill does not enumerate"
         for extra in sorted(set(seen) - set(OPERATOR_GATES))
     )
     collapsed = collapse(body)
@@ -633,7 +634,7 @@ class FailureRegisterRecordTests(unittest.TestCase):
 
 
 class OperatorGateCompositionTests(unittest.TestCase):
-    """The composition problem the card names: five gates, each decided with a reason."""
+    """The composition problem the card names: six gates, each decided with a reason."""
 
     def setUp(self) -> None:
         self.text = read(REFERENCE_PATH)
@@ -641,7 +642,7 @@ class OperatorGateCompositionTests(unittest.TestCase):
     def test_every_gate_carries_a_decision_and_a_reason(self) -> None:
         self.assertEqual(gate_composition_defects(self.text), [])
 
-    def test_the_gates_the_composition_names_are_the_skills_own_five(self) -> None:
+    def test_the_gates_the_composition_names_are_the_skills_own_six(self) -> None:
         skill = read(SKILL_PATH)
         start = skill.index("## Operator gates — ")
         end = skill.index("\n## ", start + 1)
@@ -693,8 +694,23 @@ class OperatorGateCompositionTests(unittest.TestCase):
             ["non-converging subject"],
         )
         self.assertEqual(
-            sum(1 for value in dispositions.values() if value == "defers"), 4
+            sum(1 for value in dispositions.values() if value == "defers"), 5
         )
+        by_gate = {row[0]: row for row in rows}
+        self.assertEqual(
+            by_gate["paperwork spinning"][2],
+            "no further guide, card or report is written for this subject; every "
+            "other subject in the run proceeds",
+        )
+        self.assertIn(
+            "`floor met` is unreachable", by_gate["non-converging subject"][3]
+        )
+        self.assertIn(
+            "at most once per further attempt",
+            by_gate["non-converging subject"][3],
+        )
+        self.assertIn("zero attempted cycles", by_gate["paperwork spinning"][3])
+        self.assertIn("self-clears", by_gate["paperwork spinning"][3])
 
     def test_an_undecided_gate_is_refused(self) -> None:
         body = section_body(self.text, GATES_HEADING)
@@ -704,14 +720,20 @@ class OperatorGateCompositionTests(unittest.TestCase):
             if line.startswith("| proposed decision row |")
         )
         cells = row.strip("|").split("|")
-        mutated = self.text.replace(
-            row, "|" + "|".join([cells[0], " it depends "] + cells[2:]) + "|", 1
-        )
-        defects = gate_composition_defects(mutated)
-        self.assertTrue(
-            any("neither a deferral nor a stop" in defect for defect in defects),
-            defects,
-        )
+        for undecided in ("it depends", "defers and stops"):
+            with self.subTest(undecided=undecided):
+                mutated = self.text.replace(
+                    row,
+                    "|" + "|".join([cells[0], f" {undecided} "] + cells[2:]) + "|",
+                    1,
+                )
+                defects = gate_composition_defects(mutated)
+                self.assertTrue(
+                    any(
+                        "neither a deferral nor a stop" in defect for defect in defects
+                    ),
+                    defects,
+                )
 
 
 class EndStateTests(unittest.TestCase):
@@ -814,7 +836,7 @@ class SkillPointerTests(unittest.TestCase):
     ) -> None:
         collapsed = collapse(self.text)
         self.assertIn(
-            "four of the five gates above defer instead of ending the run", collapsed
+            "five of the six gates above defer instead of ending the run", collapsed
         )
         self.assertIn("The mode adds no terminator", collapsed)
 

@@ -271,12 +271,13 @@ OPERATOR_GATE_IDS = frozenset(
         "scope-change",
         "decision-needed-card",
         "non-converging-subject",
+        "paperwork-spinning",
     }
 )
 
 
 def operator_gate_ids(lines: list[str]) -> set[str]:
-    """Normalize the normative list and emitted-table wording to five semantic IDs."""
+    """Normalize the normative list and emitted-table wording to six semantic IDs."""
     found: set[str] = set()
     for line in lines:
         lowered = " ".join(line.lower().split())
@@ -297,6 +298,8 @@ def operator_gate_ids(lines: list[str]) -> set[str]:
             or "non-convergence" in lowered
         ):
             found.add("non-converging-subject")
+        if "paperwork spinning" in lowered or "paperwork gate" in lowered:
+            found.add("paperwork-spinning")
     return found
 
 
@@ -2625,7 +2628,9 @@ class PostRuleSubjectReadingTests(unittest.TestCase):
 #                added with the exact non-blank, exactly-one-match shape TIER_ROW_EXCEPTIONS
 #                enforces above, not a second design invented from scratch.
 CONFIRMATION_EVIDENCE_RULE_COMMIT = "f140905"  # 2026-08-06 20:53, this round's own base
-CONFIRMATION_CLAIM = re.compile(r"measurement (?:only|recorded)", re.IGNORECASE)
+CONFIRMATION_CLAIM = re.compile(
+    r"(?<![\w-])measurement (?:only|recorded)", re.IGNORECASE
+)
 QUOTED_SENTENCE = re.compile(r'"[^"\n]{15,}"')
 # A bare command *mention* with nothing recorded after it is not evidence — the same
 # "identified but not resolved" distinction NamedModelInReportsTests draws for a tier row
@@ -2878,6 +2883,19 @@ class ConfirmationEvidenceInReportsTests(unittest.TestCase):
             has_checkable_evidence(prose_scopes[0]),
             "an unrelated paragraph's quote leaked into this paragraph's scope",
         )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_claim_word_inside_a_longer_token_is_not_a_claim(self) -> None:
+        compliant = (
+            "The stale cache was a non-measurement recorded under warnings, not a "
+            "confirmation claim."
+        )
+        self.assertEqual(confirmation_claim_scopes(compliant), [])
+
+        defective = "The card records measurement recorded with no evidence."
+        scopes = confirmation_claim_scopes(defective)
+        self.assertEqual(len(scopes), 1, scopes)
+        self.assertFalse(has_checkable_evidence(scopes[0]))
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_probe_results_row_is_excluded_and_the_identical_row_elsewhere_is_not(
@@ -4862,6 +4880,7 @@ CELL_CLASSIFICATION: dict[str, str] = {
     "Newest prior implementation evidence": "measurable",
     "Attempted card subset": "measurable",
     "Worker terminal receipts": "measurable",
+    "Integration writer": "measurable",
     "Ownership result": "measurable",
     # The exit status a wave's gate returned when that wave ran. Like the other
     # execution-time cells below, re-running today would not reproduce it: the tree has
@@ -7190,17 +7209,17 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
         boundary = " ".join(section_body(text, BOUNDARY_HEADING).split())
         self.assertIn("defaults to `run`", boundary)
         self.assertIn("`plan-only` stops before", boundary)
-        self.assertIn("five cycle-governance gates", boundary)
+        self.assertIn("six cycle-governance gates", boundary)
         self.assertIn("pre-package intake gates", boundary)
         self.assertIn("runtime-resolution questions", boundary)
 
         # Element 3: the normative list, emitted table, and Goal directive carry the
-        # same five gates. Removing any single emitted row must change the derived set.
+        # same six gates. Removing any single emitted row must change the derived set.
         gates = section_body(text, OPERATOR_GATES_HEADING)
         gate_items = [
             line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
         ]
-        self.assertEqual(len(gate_items), 5)
+        self.assertEqual(len(gate_items), 6)
         self.assertEqual(operator_gate_ids(gate_items), set(OPERATOR_GATE_IDS))
 
         plan_start = text.index(
@@ -7212,7 +7231,7 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
             for line in text[plan_start:plan_end].splitlines()
             if line.startswith("|") and not line.startswith("|---")
         ][1:]
-        self.assertEqual(len(plan_rows), 5)
+        self.assertEqual(len(plan_rows), 6)
         self.assertEqual(operator_gate_ids(plan_rows), set(OPERATOR_GATE_IDS))
         for index, row in enumerate(plan_rows):
             with self.subTest(removed_row=row):
@@ -7339,11 +7358,14 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
     # all belong in both files by design, so a topic-keyed needle would assert something
     # false. The threshold is the one sentence that may exist exactly once.
     RECURRENCE_THRESHOLD_WORDING = re.compile(
-        r"three or more prior cycles|two prior cycles that each emitted",
+        r"three or more attempted cycles|two attempted cycles that each ended",
         re.IGNORECASE,
     )
     RECURRENCE_ITEM_OPENER = re.compile(
         r"^\d+\.\s+\*\*Count the cycles this finding's subject"
+    )
+    PAPERWORK_ITEM_OPENER = re.compile(
+        r"^\d+\.\s+\*\*Paperwork spinning is the second gate here"
     )
     # Asserted as a set equality against the spans derived from the artifact, both
     # directions — CLAUDE.md's fourth vacuous-guard instance was a guard that only
@@ -7352,14 +7374,39 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
     # a bold claim to the item without recording it here fails too.
     RECURRENCE_TRIAGE_CLAIMS = frozenset(
         {
-            "Count the cycles this finding's subject has already consumed, before it "
-            "becomes a card.",
-            "Three or more prior cycles, two prior cycles that each emitted a fresh "
-            "finding about the subject, or two consecutive cycles that changed only "
-            "this lineage's own reports, guides and ledger, stops the loop and asks "
-            "the operator whether to continue at all",
+            "Count the cycles this finding's subject spent on an attempt that did not "
+            "land, before it becomes a card.",
+            "An attempted cycle is one in which a card for this subject was written "
+            "into a guide, executed, and had an outcome recorded, and the subject "
+            "still did not close.",
+            "A cycle that closed the findings it named is a converged cycle even when "
+            "the wider subject later grew a fresh one",
+            "Three or more attempted cycles, or two attempted cycles that each ended "
+            "with a fresh finding about the same subject, stops the loop and asks the "
+            "operator whether to attempt it again at all",
             "the subject is not converging",
+            "The operator's answer is a ratification and it holds until the attempted "
+            "count grows.",
         }
+    )
+    PAPERWORK_GATE_CLAIMS = frozenset(
+        {
+            "Paperwork spinning is the second gate here, and it is never the first "
+            "one's verdict.",
+            "Two consecutive paperwork cycles stops the loop and asks whether to "
+            "attempt this subject, drop it, or keep writing about it",
+        }
+    )
+    SOURCE_RECURRENCE_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260905-1225-convergence-provenance-impl-guide-"
+        "20260905-1330.md"
+    )
+    SOURCE_RECURRENCE_HEADING = (
+        "## Subject recurrence (impl-guide Step 1.7) — counted under the definition "
+        "this guide repairs"
     )
     BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*")
     NUMBER_WORDS = {
@@ -7407,6 +7454,31 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         )
         return " ".join("\n".join(lines[start:end]).split())
 
+    def paperwork_item(self) -> str:
+        """The Step 1 item that defines the separate paperwork-spinning gate."""
+        lines = self.impl_guide().splitlines()
+        starts = [
+            index
+            for index, line in enumerate(lines)
+            if self.PAPERWORK_ITEM_OPENER.match(line)
+        ]
+        self.assertEqual(
+            len(starts),
+            1,
+            "the paperwork rule must open exactly one numbered Step 1 item; "
+            f"found {len(starts)}",
+        )
+        start = starts[0]
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(lines))
+                if re.match(r"^\d+\.\s", lines[index]) or lines[index].startswith("#")
+            ),
+            len(lines),
+        )
+        return " ".join("\n".join(lines[start:end]).split())
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_triage_counts_a_subjects_prior_cycles_before_carding_it(self) -> None:
         item = self.triage_item()
@@ -7420,21 +7492,20 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         self.assertIn(
             "what that cycle changed, and what it emitted about the subject", item
         )
-        # A round that only warned still spent the cycle — the second measured case.
-        self.assertIn("declined to card it consumed a cycle too, and counts", item)
-        # The third arm is a count of paths, not a judgment of worth, and it says so:
-        # without these needles the whole definition is non-bold prose the bold-span
-        # equality above cannot see — CLAUDE.md's sixth vacuous-guard shape.
-        for arm in (
-            "a count of paths rather than a judgment of worth",
-            "every path it changed exists to produce or check this lineage's own "
-            "artifacts",
-            "one changed test, tool, or product file breaks the run",
-            "six rounds on the accuracy of its own reports",
-            "The first two arms cannot see it",
-        ):
-            with self.subTest(third_arm=arm):
-                self.assertIn(arm, item)
+        self.assertIn("the exact card ref", item)
+        self.assertIn("outcome a report recorded for that card", item)
+        self.assertIn("or `not attempted` and why", item)
+        self.assertIn("it gets its line and counts zero", item)
+        self.assertNotIn("declined to card it consumed a cycle too, and counts", item)
+        self.assertIn(
+            "Convergence measures work that was tried and did not land, never work "
+            "nobody tried",
+            item,
+        )
+        # An attempt blocked by the toolkit still consumed the cost; an unexecuted
+        # card did not. Both directions are stated in the same rule.
+        self.assertIn("planned a card nobody executed", item)
+        self.assertIn("An attempt blocked by a defect of the toolkit", item)
         # The gate's class, named rather than implied.
         self.assertIn(
             "operator gate of the same class as a proposed rejection, a version bump, "
@@ -7446,6 +7517,69 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         # The framing the operator rejected must not creep back in as a second axis.
         self.assertIn("The accumulated cost is the consequence", item)
         self.assertIn("nothing here scores a finding on impact or value", item)
+        # Ratification is keyed to the attempted count, never to time or a round.
+        for claim in (
+            "ratified at attempted={N}",
+            "while the count is still `{N}`",
+            "does not fire on it again",
+            "the count to `{N} + 1`",
+            "Nothing else clears it, nothing expires it",
+            "closes leaves the lineage and stops being counted",
+        ):
+            with self.subTest(ratification=claim):
+                self.assertIn(claim, item)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_paperwork_spinning_is_a_separate_self_clearing_gate(self) -> None:
+        item = self.paperwork_item()
+        self.assertEqual(
+            set(self.BOLD_SPAN.findall(item)),
+            set(self.PAPERWORK_GATE_CLAIMS),
+            "the paperwork item's emphasized claims and the recorded ones have drifted",
+        )
+        # The path-only classification and its counterexample stay explicit.
+        for arm in (
+            "a count of paths rather than a judgment of worth",
+            "every path it changed exists to produce or check this lineage's own "
+            "artifacts",
+            "one changed test, tool, or product file breaks the run",
+            "six rounds on the accuracy of its own reports",
+            "The first two arms cannot see it",
+        ):
+            with self.subTest(third_arm=arm):
+                self.assertIn(arm, item)
+        self.assertIn("it fires on subjects with zero attempted cycles", item)
+        self.assertIn("a different question with a different answer", item)
+        self.assertIn("This gate is self-clearing and takes no ratification", item)
+        self.assertIn("the count starts again from zero", item)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_source_lineage_table_counts_attempts_not_mentions(self) -> None:
+        body = section_body(
+            self.SOURCE_RECURRENCE_GUIDE.read_text(encoding="utf-8"),
+            self.SOURCE_RECURRENCE_HEADING,
+        )
+        rows = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in body.splitlines()
+            if line.startswith("|") and not line.startswith("|---")
+        ][1:]
+
+        def one_row(subject: str) -> list[str]:
+            matches = [row for row in rows if subject in row[0]]
+            self.assertEqual(len(matches), 1, matches)
+            return matches[0]
+
+        def attempted_count(row: list[str]) -> int:
+            match = re.match(r"\*\*(\d+)\*\* attempted\b", row[2])
+            self.assertIsNotNone(match, row)
+            assert match is not None
+            return int(match.group(1))
+
+        self.assertEqual(
+            attempted_count(one_row("the red content-contract readers")), 0
+        )
+        self.assertEqual(attempted_count(one_row("writer evidence / HEAD equality")), 2)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_recurrence_threshold_has_exactly_one_home(self) -> None:
@@ -7514,6 +7648,13 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
             "exactly one operator gate is the non-converging-subject gate; "
             f"{len(naming)} named it",
         )
+        paperwork = [item for item in items if "paperwork spinning" in item]
+        self.assertEqual(
+            len(paperwork),
+            1,
+            "exactly one operator gate is the paperwork-spinning gate; "
+            f"{len(paperwork)} named it",
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_emitted_plan_carries_the_recurrence_row(self) -> None:
@@ -7533,6 +7674,14 @@ class SubjectRecurrenceContractTests(unittest.TestCase):
         ]
         self.assertEqual(len(rows), 1, "the plan's termination table omits the element")
         self.assertIn("`impl-guide` Step 1", rows[0])
+        self.assertEqual(
+            sum(
+                line.startswith("| paperwork spinning |")
+                for line in template.splitlines()
+            ),
+            1,
+            "the emitted operator-gate table omits the paperwork-spinning gate",
+        )
 
 
 # --- IMPL-16/17: the landed decision producer and SHA-resolution contract ------------
@@ -13572,6 +13721,7 @@ NUMBERED_STEP = re.compile(r"^(?P<number>\d+)\. +(?P<body>\S.*)$")
 REQUIRED_REPORT_ARTIFACT = re.compile(
     r"(?i)\b(?P<artifact>[a-z][a-z-]{2,})\s+(?:in|into)\s+the\s+implementation report\b"
 )
+CONDITIONAL_GUIDE_STEP = re.compile(r"(?i)^(?:if|unless|when)\b")
 # Words that reach the capture group as grammar rather than as the artifact being
 # ordered ("record it in the implementation report", "pick one and say in the
 # implementation report"). A pronoun, a determiner or a bare verb names nothing a reader
@@ -13691,8 +13841,12 @@ def guide_card_what_to_do(guide_text: str, card: str) -> list[tuple[int, str]]:
 
 def required_report_artifacts(step: str) -> list[str]:
     """Every artifact a `What to do` step orders into the implementation report."""
+    normalized = " ".join(step.split())
     artifacts: list[str] = []
-    for match in REQUIRED_REPORT_ARTIFACT.finditer(" ".join(step.split())):
+    for match in REQUIRED_REPORT_ARTIFACT.finditer(normalized):
+        sentence_prefix = re.split(r"(?<=[.!?])\s+", normalized[: match.start()])[-1]
+        if CONDITIONAL_GUIDE_STEP.match(sentence_prefix):
+            continue
         artifact = match.group("artifact").lower()
         if artifact not in NON_ARTIFACT_WORDS and artifact not in artifacts:
             artifacts.append(artifact)
@@ -13843,6 +13997,22 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
             guides={self.GUIDE: self.guide(destination="`tools/x.py`")},
         )
         self.assertEqual(errors, [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_conditional_step_raises_no_report_artifact_obligation(self) -> None:
+        conditional = (
+            "Prefer importing the real reader over parsing its source. If import cost "
+            "is prohibitive on this host, record the measured cost and the tradeoff in "
+            "the implementation report."
+        )
+        self.assertEqual(required_report_artifacts(conditional), [])
+        self.assertEqual(
+            required_report_artifacts(
+                "Prefer importing the real reader over parsing its source. Record the "
+                "measured cost and the tradeoff in the implementation report."
+            ),
+            ["tradeoff"],
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_card_with_no_such_step_yields_no_error(self) -> None:
@@ -14324,6 +14494,7 @@ PRE_RULE_INSTALLATION_VIOLATION_FLOOR = 113
 INSTALLATION_FIELD = "Installation"
 INSTALLATION_FIELD_LINE = re.compile(rf"^- \*\*{INSTALLATION_FIELD}:\*\*(?P<value>.*)$")
 INSTALLATION_TRACKED = re.compile(r"(?i)^tracked\s+(?P<count>\d+)$")
+INSTALLATION_FIRST_SEGMENT = re.compile(r"^`(?P<segment>[^`\n]+)`(?:\s|$)")
 
 
 def _installation_value(text: str) -> str | None:
@@ -14346,7 +14517,12 @@ def installation_field_errors(text: str) -> list[str]:
     value = _installation_value(text)
     if value is None:
         return [f"the implementation report carries no `{INSTALLATION_FIELD}` field"]
-    stripped = value.strip("` ")
+    first_segment = INSTALLATION_FIRST_SEGMENT.match(value)
+    stripped = (
+        first_segment.group("segment").strip()
+        if first_segment is not None
+        else value.strip("` ")
+    )
     if not stripped:
         return [f"`{INSTALLATION_FIELD}` records a blank value"]
     if stripped.lower() == "not applicable":
@@ -14418,6 +14594,34 @@ class InstallationEvidenceFieldTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_not_applicable_produces_no_error(self) -> None:
         self.assertEqual(installation_field_errors(self.report("not applicable")), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_only_the_leading_evidence_segment_is_interpreted(self) -> None:
+        self.assertEqual(
+            installation_field_errors(
+                self.report(
+                    "`not applicable` — no skill directory was added, renamed or removed"
+                )
+            ),
+            [],
+        )
+        self.assertEqual(
+            installation_field_errors(
+                self.report(
+                    "`tracked 29; agent 29` — ./install.sh exited 0 and linked both agents"
+                )
+            ),
+            [],
+        )
+        errors = installation_field_errors(
+            self.report(
+                "`tracked 29; agent 20` — the explanatory prose is not evidence"
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`agent`", errors[0])
+        self.assertIn("20", errors[0])
+        self.assertIn("29", errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_an_omitted_field_is_exactly_one_error(self) -> None:
@@ -14659,7 +14863,7 @@ RESULT_COMMIT_FIELD_LINE = re.compile(r"^- \*\*Result commit:\*\*(?P<value>.*)$"
 # count, a duration — can never be promoted into evidence by this reader.
 MEASUREMENT_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
 NO_READING_VALUE = re.compile(r"(?i)\b(?:unavailable|not\s+measured|n/?a)\b")
-NO_BASELINE_VALUE = re.compile(r"(?i)\b(?:none|not\s+applicable|unknown)\b")
+NO_BASELINE_VALUE = re.compile(r"(?i)\b(?:none|not\s+applicable|unknown|absent)\b")
 UNCOMMITTED_RESULT = re.compile(r"(?i)\buncommitted\b")
 
 
@@ -14833,6 +15037,22 @@ class WholeTreeReadingPreconditionTests(unittest.TestCase):
             ),
             [],
         )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_absent_baseline_owes_no_commit_but_a_figure_still_does(self) -> None:
+        self.assertEqual(
+            whole_tree_reading_errors(
+                self.report(
+                    baseline="baseline absent — the guide's baseline probe returned 0"
+                )
+            ),
+            [],
+        )
+        errors = whole_tree_reading_errors(
+            self.report(baseline="baseline recorded as 2378 tests")
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(BASELINE_TESTS_FIELD, errors[0])
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_measurement_commit_outside_the_result_is_refused(self) -> None:

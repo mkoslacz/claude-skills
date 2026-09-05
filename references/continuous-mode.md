@@ -235,7 +235,7 @@ their original numbering so the provenance stays readable.
 
 ## Operator gates in continuous mode
 
-`review-cycle/SKILL.md` `## Operator gates` enumerates five gates and says each ends the run
+`review-cycle/SKILL.md` `## Operator gates` enumerates six gates and says each ends the run
 `blocked`. Continuous mode adds no gate and changes what none of them asks. What it decides, per
 gate, is whether the *unanswered* gate has a **conservative default the run can hold without
 touching the tree** — that, and not how important the question is, is what makes deferral safe.
@@ -250,9 +250,10 @@ everything that does not depend on the entry (`R5`). A gate without one still en
 | version bump | defers | `version.txt` and `CHANGELOG.md` are left exactly as they are | The release act is outside every card's scope, so no card can need it to proceed. Not bumping costs the run nothing and touches nothing. |
 | scope change | defers | the entered ref stays outside the target lineage and is carded by nothing | The default is also the conservative direction: it never widens scope without the operator. The ref stays visible in `entered(n)` and in the register, so deferring hides nothing. |
 | decision-needed card | defers | the card is parked, unimplemented, and every sibling card in its guide proceeds | This gate is `R6` exactly. The card's own question is recorded with its re-test command and re-read each round under `R8`. |
-| non-converging subject | **stops** | none | Continuing *is* the expensive act this gate exists to prevent. Measured: one subject re-entered under fresh IDs for three cycles and cost about three and a half hours across ~15 sessions while every other terminator reported progress. There is no default that costs nothing, so this gate keeps its `BLOCKED` terminal state. |
+| non-converging subject | **stops** | none | Holding the subject un-carded leaves its open ref at or above the severity floor, so `floor met` is unreachable: the run would spend its round bound doing nothing about the subject that blocks its own terminator and end with a worse handover. There is no default that costs nothing, so this gate keeps its `BLOCKED` terminal state. A ratification holds until another attempt grows the count, so the stop fires at most once per further attempt rather than at the start of every round. |
+| paperwork spinning | defers | no further guide, card or report is written for this subject; every other subject in the run proceeds | The abstention is the corrective action and touches no file. This gate can fire with zero attempted cycles, so stopping would misstate work nobody tried as resistance to implementation; one cycle that changes a test, tool or product file self-clears the paperwork run. |
 
-Four gates defer and one stops. The `gate` terminator is unchanged by that split — it still fires
+Five gates defer and one stops. The `gate` terminator is unchanged by that split — it still fires
 when an operator gate fires; what continuous mode changes is which gates fire, which is why `R4`'s
 "redefines none" holds.
 
