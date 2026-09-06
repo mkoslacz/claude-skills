@@ -397,6 +397,13 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         and the shipped guard must reach it and derive its three findings as
         that repository's own open work.
         """
+        # The toolkit's own tests-review reports, by name and bytes, before the
+        # foreign run: the invariant is that the run leaves this set untouched,
+        # not that the set is empty — the toolkit reviews its own suite too.
+        own_reports_before = {
+            path.name: path.read_bytes()
+            for path in (ROOT / "docs" / "audits").glob("tests-review-report-v*.md")
+        }
         self.write("docs/audits/tests-review-report-v1.md", tests_review_report())
         self.commit("a tests-review report in someone else's repository")
 
@@ -409,9 +416,15 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         # One from setUp's code review, three from this report.
         self.assertIn("4 open", result.stdout)
 
-        # And nothing was written into the toolkit checkout to get there.
-        self.assertFalse(
-            (ROOT / "docs" / "audits" / "tests-review-report-v1.md").exists(),
+        # And nothing was written into the toolkit checkout to get there: the
+        # toolkit's own report set is byte-identical to what it was before.
+        own_reports_after = {
+            path.name: path.read_bytes()
+            for path in (ROOT / "docs" / "audits").glob("tests-review-report-v*.md")
+        }
+        self.assertEqual(
+            own_reports_before,
+            own_reports_after,
             "reviewing a foreign repository must not write a report here",
         )
 
