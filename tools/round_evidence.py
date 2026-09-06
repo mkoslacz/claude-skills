@@ -244,14 +244,51 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
     return list(calls)
 
 
+def wave_card_subset(
+    agents: Sequence[tier.PlanAgent], cards: Sequence[str] | None, wave: int
+) -> list[tier.PlanAgent]:
+    """The wave's agents that own any of *cards* — a dirty repair's launch set.
+
+    A repair launches one agent of a wave, never the wave, and the phase machine
+    admits it by card ids. Naming the same ids here selects exactly the agents
+    those cards belong to; a card no agent of the wave owns is refused by name
+    rather than silently ignored, and ``None`` keeps the whole-wave form.
+    """
+    if cards is None:
+        return list(agents)
+    wanted = {tier.normalise_card(card) for card in cards}
+    if not wanted:
+        raise RoundEvidenceError("card subset names no card")
+    owned = {tier.normalise_card(card) for agent in agents for card in agent.cards}
+    missing = sorted(wanted - owned)
+    if missing:
+        raise RoundEvidenceError(
+            f"card subset names cards outside wave {wave}: {missing}"
+        )
+    return [
+        agent
+        for agent in agents
+        if wanted & {tier.normalise_card(card) for card in agent.cards}
+    ]
+
+
 def declare(
-    guide: Path, wave: int, calls: Sequence[Mapping[str, Any]], output: Path
+    guide: Path,
+    wave: int,
+    calls: Sequence[Mapping[str, Any]],
+    output: Path,
+    cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     plan = [agent for agent in tier.read_plan(guide.read_text()) if agent.wave == wave]
+    plan = wave_card_subset(plan, cards, wave)
     if not plan or {agent.name for agent in plan} != {
         call.get("agent") for call in calls
     }:
-        raise RoundEvidenceError("launch calls do not cover the guide wave exactly")
+        raise RoundEvidenceError(
+            "launch calls do not cover the card subset exactly"
+            if cards is not None
+            else "launch calls do not cover the guide wave exactly"
+        )
     if len(calls) != len(plan):
         raise RoundEvidenceError("duplicate launch call")
     agents = []
@@ -440,14 +477,24 @@ def generate_round(
     wave: int,
     snapshots: Sequence[Mapping[str, Any]],
     admitted_head: str,
+    cards: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     ownership = plan_ownership(guide, wave)
     agents = {
-        agent.name: agent for agent in tier.read_plan(guide) if agent.wave == wave
+        agent.name: agent
+        for agent in wave_card_subset(
+            [agent for agent in tier.read_plan(guide) if agent.wave == wave],
+            cards,
+            wave,
+        )
     }
     named = [snapshot.get("agent") for snapshot in snapshots if snapshot.get("agent")]
     if len(named) != len(set(named)) or set(named) != set(agents):
-        raise RoundEvidenceError("captures do not cover every wave agent exactly once")
+        raise RoundEvidenceError(
+            "captures do not cover the card subset exactly once"
+            if cards is not None
+            else "captures do not cover every wave agent exactly once"
+        )
     owners = [snapshot["owner"] for snapshot in snapshots]
     if len(owners) != len(set(owners)):
         raise RoundEvidenceError("duplicate terminal writer")
@@ -631,6 +678,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     declaration.add_argument("--wave", type=int, required=True)
     declaration.add_argument("--calls", type=Path, required=True)
     declaration.add_argument("--output", type=Path, required=True)
+    declaration.add_argument(
+        "--cards", help="comma-separated card ids: declare only their agents (a repair)"
+    )
     snapshot = commands.add_parser("capture")
     snapshot.add_argument("--root", type=Path, required=True)
     snapshot.add_argument("--expected-base", required=True)
@@ -644,6 +694,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     collection.add_argument("--wave", type=int, required=True)
     collection.add_argument("--capture", type=Path, action="append", required=True)
     collection.add_argument("--admitted-head", required=True)
+    collection.add_argument(
+        "--cards", help="comma-separated card ids: collect only their agents (a repair)"
+    )
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
     admission.add_argument("--collected", type=Path, required=True)
@@ -655,6 +708,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     admission.add_argument("--verdict-owner")
     admission.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+    cards = (
+        [card.strip() for card in args.cards.split(",") if card.strip()]
+        if getattr(args, "cards", None)
+        else None
+    )
     if args.command == "admitted-state":
         # The full form keeps every argument it always required; the probe needs
         # only the head it claims, because it reads no verifier.
@@ -674,7 +732,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             admission.error(f"admitted-state needs {', '.join(missing)}")
     try:
         if args.command == "declare":
-            result = declare(args.guide, args.wave, read_calls(args.calls), args.output)
+            result = declare(
+                args.guide, args.wave, read_calls(args.calls), args.output, cards
+            )
         elif args.command == "capture":
             result = capture(
                 args.root,
@@ -691,6 +751,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.wave,
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
+                cards,
             )
         elif args.probe:
             result = admitted_probe(

@@ -65,6 +65,81 @@ class RoundEvidenceTests(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
+    def test_declare_and_collect_admit_a_card_subset_of_a_wave(self) -> None:
+        # A dirty repair launches one agent of a wave; the same card ids the phase
+        # machine admitted it with select exactly that agent here.
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(
+            guide(("Agent 1", "IMPL-1", "a.py"), ("Agent 2", "IMPL-2", "b.py"))
+        )
+        call = {
+            "agent": "Agent 2",
+            "runtime": "claude",
+            "record": "agent-2.jsonl",
+            "arguments": {"model": "claude-opus-5", "effort": "medium"},
+        }
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "do not cover the guide wave exactly"
+        ):
+            evidence.declare(plan, 1, [call], Path(self.directory.name) / "d0.json")
+        declared = evidence.declare(
+            plan, 1, [call], Path(self.directory.name) / "d1.json", ["IMPL-2"]
+        )
+        self.assertEqual([entry["agent"] for entry in declared["agents"]], ["Agent 2"])
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, r"outside wave 1: \['IMPL-9'\]"
+        ):
+            evidence.declare(
+                plan, 1, [call], Path(self.directory.name) / "d2.json", ["IMPL-9"]
+            )
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = self.capture(agent="Agent 2", owner="worker:B")
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "cover every wave agent exactly once"
+        ):
+            evidence.generate_round(self.root, plan.read_text(), 1, [snapshot], head)
+        result = evidence.generate_round(
+            self.root, plan.read_text(), 1, [snapshot], head, ["IMPL-2"]
+        )
+        self.assertEqual(
+            [worker["cards"] for worker in result["manifest"]["workers"]], [["IMPL-2"]]
+        )
+        self.assertEqual([r["cards"] for r in result["receipts"]], [["IMPL-2"]])
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "cover the card subset exactly once"
+        ):
+            evidence.generate_round(
+                self.root, plan.read_text(), 1, [snapshot], head, ["IMPL-1"]
+            )
+        snapshot_path = Path(self.directory.name) / "b.json"
+        snapshot_path.write_text(json.dumps(snapshot))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = evidence.main(
+                [
+                    "collect",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--cards",
+                    "IMPL-2",
+                    "--capture",
+                    str(snapshot_path),
+                    "--admitted-head",
+                    head,
+                ]
+            )
+        self.assertEqual(status, 0)
+        collected = json.loads(output.getvalue())
+        self.assertEqual(
+            [worker["owner"] for worker in collected["manifest"]["workers"]],
+            ["worker:B"],
+        )
+
     def native(self, owner: str = "worker:A", *, terminal: bool = True) -> Path:
         path = Path(self.directory.name) / f"{owner.replace(':', '-')}.jsonl"
         records = [

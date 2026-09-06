@@ -725,8 +725,13 @@ def compare(
     declaration: Declaration | None,
     *,
     wave: int | None = None,
+    cards: frozenset[str] | None = None,
 ) -> Comparison:
-    """Compare one round's plan against its launch records, both ways."""
+    """Compare one round's plan against its launch records, both ways.
+
+    *cards* restricts the comparison to the agents owning any of them — a dirty
+    repair's launch set, named by the same ids its admission used.
+    """
 
     rows: list[Row] = []
     refusals: list[str] = []
@@ -734,6 +739,12 @@ def compare(
     for record in records:
         agent, declared, binding_error = _bind(record, plan, declaration)
         if wave is not None and agent is not None and agent.wave != wave:
+            continue
+        if (
+            cards is not None
+            and agent is not None
+            and not cards & {normalise_card(card) for card in agent.cards}
+        ):
             continue
         row = Row(
             record=record.path.name,
@@ -961,6 +972,10 @@ def _parser() -> argparse.ArgumentParser:
         help="the native record format, when the declared resolution does not name it",
     )
     parser.add_argument("--wave", type=int, help="restrict the comparison to one wave")
+    parser.add_argument(
+        "--cards",
+        help="comma-separated card ids: restrict the comparison to their agents (a repair)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the rows as JSON")
     return parser
 
@@ -1001,7 +1016,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except TierHonouringError as error:
         print(f"tier honouring: {error}", file=sys.stderr)
         return EXIT_REFUSED
-    comparison = compare(plan, records, declaration, wave=args.wave)
+    cards = (
+        frozenset(
+            normalise_card(card) for card in args.cards.split(",") if card.strip()
+        )
+        if args.cards
+        else None
+    )
+    comparison = compare(plan, records, declaration, wave=args.wave, cards=cards)
     _emit(comparison, as_json=args.json, quiet=args.mode == "check")
     return comparison.exit_code
 

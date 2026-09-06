@@ -254,6 +254,39 @@ class TierHonouringFixture(unittest.TestCase):
 
 
 class ReportModeTests(TierHonouringFixture):
+    def test_a_card_subset_restricts_the_comparison_to_its_agents(self) -> None:
+        # A dirty repair launches one agent of the wave; `--cards` names its cards
+        # and only that agent's record is compared.
+        guide = self.three_tier_plan()
+        self.write_record("two", model="model-b", effort="effort-2")
+        self.write_declaration(
+            [self.declared("Agent 2", "two", "standard", "model-b", "effort-2")]
+        )
+        status, out, err = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--cards",
+            "IMPL-2",
+            "--json",
+        )
+        payload = json.loads(out)
+        self.assertEqual([row["agent"] for row in payload["rows"]], ["Agent 2"])
+        self.assertEqual(status, 0, msg=f"{out}\n{err}")
+        status, out, _ = self.run_cli(
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(self.records),
+            "--cards",
+            "IMPL-1",
+            "--json",
+        )
+        self.assertEqual(json.loads(out)["rows"], [])
+
     def test_report_prints_a_row_per_agent_and_exits_zero_when_all_agree(self) -> None:
         guide = self.three_tier_plan()
         self.write_record("one", model="model-a", effort="effort-1")
