@@ -23,6 +23,12 @@ from tools import codex_thread as subject
 from tools.protected_runtime_record import ADAPTERS
 
 ROOT = Path(__file__).resolve().parents[1]
+# The kernel copies the bytes handed to bind()/connect() into `sun_path` (104 bytes on
+# macOS) and never the path they resolve to, so a one-byte relative name from a process
+# that has changed into its own temporary root fits under every temporary root —
+# including the managed probe's contained one, where the resolved CODEX_HOME derivation
+# cannot. `setUp` chdirs; `subject.SOCKET_ENVIRONMENT` points the client at this name.
+SOCKET_NAME = "s"
 
 
 class FakeServer:
@@ -35,8 +41,7 @@ class FakeServer:
         fragmented=False,
         pages=None,
     ):
-        self.path = directory / "app-server-control/app-server-control.sock"
-        self.path.parent.mkdir(exist_ok=True)
+        self.path = Path(SOCKET_NAME)
         self.rollout = directory / "rollout.jsonl"
         self.failure, self.status, self.fragmented = failure, status, fragmented
         # One `thread/list` reply per entry, in order; the client asks again only
@@ -223,34 +228,29 @@ class FakeServer:
 
 class CodexThreadTests(unittest.TestCase):
     def setUp(self):
-        # The client resolves CODEX_HOME, and macOS resolves /var/folders/... to
-        # /private/var/folders/..., so the length that matters is the RESOLVED socket
-        # path's, and the limit is sun_path (104 bytes). The default temp root is tried
-        # first; a short directory under the user's home is the fallback. A root that
-        # fits nowhere skips by name rather than binding a path the kernel refuses
-        # (IV-02 of the round-4 verification).
-        suffix = "app-server-control/app-server-control.sock"
-        directory = None
-        measured_length = None
-        for root in (None, Path.home()):
-            try:
-                candidate = tempfile.TemporaryDirectory(prefix="ct-", dir=root)
-            except OSError:
-                continue
-            measured_length = len(os.fsencode(Path(candidate.name).resolve() / suffix))
-            if measured_length < 104:
-                directory = candidate
-                break
-            candidate.cleanup()
-        if directory is None:
-            self.skipTest(
-                "sun_path limit is 104 bytes; resolved socket path measured "
-                f"{measured_length} bytes and no writable short fallback fits"
-            )
+        # One root under the DEFAULT temporary root: no hard-coded system temporary
+        # directory, no fallback into the operator's home, no length-dependent skip.
+        # The bytes the kernel is handed are `SOCKET_NAME`'s, not this root's, so the
+        # fixture fits wherever `tempfile` may write. What the resolved CODEX_HOME
+        # derivation would have measured is recorded rather than relied on: 111 B under
+        # the default temporary root on this host and about 268 B under the managed
+        # probe's contained one, both over the 104-byte limit.
+        directory = tempfile.TemporaryDirectory(prefix="ct-")
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name).resolve()
-        self.assertLess(len(os.fsencode(self.directory / suffix)), 104)
-        self.environment = patch.dict(os.environ, {"CODEX_HOME": str(self.directory)})
+        # Restored before the root is removed: `addCleanup` runs last-in-first-out, so a
+        # failing test cannot leave the process inside a deleted directory.
+        previous = Path.cwd()
+        os.chdir(self.directory)
+        self.addCleanup(os.chdir, previous)
+        self.assertLess(len(os.fsencode(SOCKET_NAME)), 104)
+        self.environment = patch.dict(
+            os.environ,
+            {
+                "CODEX_HOME": str(self.directory),
+                subject.SOCKET_ENVIRONMENT: SOCKET_NAME,
+            },
+        )
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -420,7 +420,12 @@ class CodexThreadTests(unittest.TestCase):
             json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
         )
         declaration = json.loads((self.directory / "tier-resolution.json").read_text())
-        self.assertEqual(declaration["agents"][0]["launcher"]["argv"], command)
+        # The socket this dispatch actually used came from the environment, so the
+        # recorded argv names it exactly as a typed `--socket` would have.
+        self.assertEqual(
+            declaration["agents"][0]["launcher"]["argv"],
+            command + ["--socket", SOCKET_NAME],
+        )
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
 
     def test_cli_probe_form_resolves_the_economy_pair_and_pins_read_only(self):
@@ -460,6 +465,7 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(
             agent["launcher"]["argv"],
             command
+            + ["--socket", SOCKET_NAME]
             + ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
         )
         self.assertEqual(agent["declared_model"], "gpt-5.6-luna")
@@ -661,6 +667,76 @@ class CodexThreadTests(unittest.TestCase):
         for value in (0, -1, float("inf"), float("nan")):
             with self.assertRaisesRegex(subject.DaemonError, "CODEX_DAEMON_BOUND"):
                 subject.AppServer(subject.control_socket(), value)
+
+    def test_the_override_connects_to_the_relative_path_the_fixture_bound(self):
+        # The fixture's own arrangement, asserted rather than assumed: the client
+        # resolves the relative name, and the connection it opens is the one the
+        # fake server is listening on.
+        server = self.server()
+        self.assertEqual(subject.control_socket(), Path(SOCKET_NAME))
+        self.assertFalse(subject.control_socket().is_absolute())
+        with (
+            closing(subject.AppServer(subject.control_socket(), 3)) as client,
+            redirect_stdout(io.StringIO()),
+        ):
+            client.initialize()
+        server.worker.join(2)
+        self.assertEqual(
+            [message["method"] for message in server.messages],
+            ["initialize", "initialized"],
+        )
+
+
+class SocketOverrideTests(unittest.TestCase):
+    """IMPL-4 — the override is read before the derivation and never replaces it.
+
+    `CodexThreadTests` runs with the override set for every one of its tests, so the
+    absent-override branch has no subject there. It is the branch the card protects
+    byte-for-byte, which is why it is measured here on its own.
+    """
+
+    SUFFIX = "app-server-control/app-server-control.sock"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="so-")
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name).resolve()
+        environment = patch.dict(
+            os.environ, {"CODEX_HOME": str(self.home)}, clear=False
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(subject.SOCKET_ENVIRONMENT, None)
+
+    def test_with_no_override_the_codex_home_derivation_is_unchanged(self):
+        self.assertIsNone(subject.socket_override())
+        self.assertEqual(subject.control_socket(), self.home / self.SUFFIX)
+        # An empty environment value is an absent override, not a socket named "".
+        with patch.dict(os.environ, {subject.SOCKET_ENVIRONMENT: ""}):
+            self.assertIsNone(subject.socket_override())
+            self.assertEqual(subject.control_socket(), self.home / self.SUFFIX)
+
+    def test_an_override_is_taken_as_given_and_a_relative_one_stays_relative(self):
+        with patch.dict(os.environ, {subject.SOCKET_ENVIRONMENT: SOCKET_NAME}):
+            self.assertEqual(subject.socket_override(), SOCKET_NAME)
+            self.assertEqual(subject.control_socket(), Path(SOCKET_NAME))
+            self.assertFalse(subject.control_socket().is_absolute())
+            # A typed value wins over the environment, and an absolute one is kept.
+            typed = self.home / "typed.sock"
+            self.assertEqual(subject.control_socket(str(typed)), typed)
+
+    def test_the_recorded_argv_names_an_environment_supplied_socket_once(self):
+        base = ["--prompt", "fixture"]
+        self.assertEqual(
+            subject.socket_argv(base, SOCKET_NAME),
+            [*base, "--socket", SOCKET_NAME],
+        )
+        typed = [*base, "--socket", "already"]
+        self.assertEqual(subject.socket_argv(typed, "already"), typed)
+        self.assertEqual(
+            subject.socket_argv([*base, "--socket=already"], "already"),
+            [*base, "--socket=already"],
+        )
 
 
 class BufferedWireTests(unittest.TestCase):

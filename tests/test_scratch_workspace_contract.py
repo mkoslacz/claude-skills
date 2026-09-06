@@ -5495,5 +5495,89 @@ class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
             scratch_workspace._checkout_config_values(self.identity, "core.eol")
 
 
+# Each fact separately, so hollowing out any one of them reddens by name rather than
+# leaving a shorter note that still mentions sockets.
+SOCKET_LENGTH_NOTE_PARTS = (
+    "sun_path",
+    "104 bytes",
+    "111 B",
+    "194 B",
+    "213 B",
+    ".scratch-child-tmp",
+    "HOME",
+    "relative",
+)
+
+
+def sandbox_profile_socket_note() -> str:
+    """The module docstring that follows the child sandbox profile, or ``""``.
+
+    Read structurally rather than by substring: the note is only where a reader of
+    the profile will meet it if it is the string expression immediately after the
+    `_CHILD_SANDBOX_PROFILE` assignment, which is where the card put it. A copy that
+    drifted to the bottom of the module answers a question nobody asks there.
+    """
+
+    source = Path(scratch_workspace.__file__).resolve().read_text(encoding="utf-8")
+    body = ast.parse(source).body
+    for index, node in enumerate(body[:-1]):
+        targets = getattr(node, "targets", [])
+        if not any(
+            isinstance(target, ast.Name) and target.id == "_CHILD_SANDBOX_PROFILE"
+            for target in targets
+        ):
+            continue
+        following = body[index + 1]
+        if isinstance(following, ast.Expr) and isinstance(
+            following.value, ast.Constant
+        ):
+            value = following.value.value
+            return value if isinstance(value, str) else ""
+        return ""
+    return ""
+
+
+def sandbox_profile_socket_note_defects(note: str) -> list[str]:
+    """IMPL-4 / OP-04 — every measured fact the profile's socket note fails to carry.
+
+    `sun_path` is the one limit a probed fixture cannot negotiate with, and nothing
+    beside the profile said so: two rounds of socket-fixture repair each measured the
+    lengths again from scratch and each chose a root the next round had to undo.
+    """
+
+    return [
+        f"references/scratch_workspace.py's sandbox-profile note omits {part!r}"
+        for part in SOCKET_LENGTH_NOTE_PARTS
+        if part not in note
+    ]
+
+
+class SandboxProfileSocketNoteTests(unittest.TestCase):
+    """IMPL-4 — the measured `sun_path` lengths are recorded beside the profile."""
+
+    def test_the_note_sits_beside_the_profile_and_carries_every_measured_fact(
+        self,
+    ) -> None:
+        note = sandbox_profile_socket_note()
+        self.assertTrue(note, "no docstring follows the _CHILD_SANDBOX_PROFILE binding")
+        self.assertEqual(sandbox_profile_socket_note_defects(note), [])
+
+    def test_a_note_missing_a_measured_fact_is_named(self) -> None:
+        defects = sandbox_profile_socket_note_defects("sockets are hard")
+        self.assertEqual(len(defects), len(SOCKET_LENGTH_NOTE_PARTS))
+        self.assertTrue(
+            all("references/scratch_workspace.py" in defect for defect in defects)
+        )
+
+    def test_the_profile_itself_is_unchanged_by_the_note(self) -> None:
+        # The note is a sibling statement, never profile text: a rule reads the
+        # profile for its own literals and must not meet prose there.
+        self.assertNotIn("sun_path", scratch_workspace._CHILD_SANDBOX_PROFILE)
+        self.assertIn(
+            '(allow file-write* (subpath (param "WRITABLE_ROOT")))',
+            scratch_workspace._CHILD_SANDBOX_PROFILE,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

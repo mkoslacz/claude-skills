@@ -254,6 +254,15 @@ implemented package trace on its own `**Specification refs:**` line in the exact
 card also implements an original review finding, retain its original exact `**Source:**` line beside
 the OP source; do not substitute the package for that review identity.
 
+A card whose fixture binds a Unix socket names, in its DoD, the bytes the kernel is handed measured
+against `sun_path` (104 bytes) and against the managed probe's contained temp root; a short relative
+path from a `chdir`-ed temporary directory is the shape that fits everywhere, and neither the system
+temporary directory nor the operator's home is a root a fixture may fall back to.
+
+A DoD bullet measures the card's own files or states a rule; it never pins a repository-global count
+no card can hold still — a guard `open` count, a glob over every report, a grant total — because a
+later round legitimately moves that population and the card can then never converge.
+
 ### Step 4: Compose by ownership and dependencies, then apply launch-call tier constraints
 
 **Delivery-round boundary.** A guide execution wave (implementation wave) is a scheduling unit

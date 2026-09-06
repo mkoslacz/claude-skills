@@ -24,6 +24,14 @@ from tools import codex_wave as subject, context_packet, round_evidence, tier_ho
 from tools.protected_runtime_record import ADAPTERS
 
 
+# `sun_path` is 104 bytes and holds exactly the bytes handed to bind()/connect(), never
+# the path they resolve to. `WaveFixture` changes into its own temporary root, so this
+# one-byte relative name is what the kernel measures and the fixture fits under every
+# temporary root — including the managed probe's contained one, about 213 B here, where
+# an absolute path under the fixture root does not (`…-2320.md#IV-02`).
+SOCKET_NAME = "s"
+
+
 def git(root: Path, *arguments: str) -> str:
     result = subprocess.run(
         ["git", *arguments],
@@ -80,6 +88,11 @@ class WaveFixture:
         temporary = tempfile.TemporaryDirectory(prefix="cw-")
         case.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name).resolve()
+        # Restored before the root is removed: `addCleanup` runs last-in-first-out, so a
+        # failing test cannot leave the process inside a deleted directory.
+        previous = Path.cwd()
+        os.chdir(self.directory)
+        case.addCleanup(os.chdir, previous)
         self.root, self.guide, self.base = repository_fixture(self.directory)
         codex_home = self.directory / "codex-home"
         self.binary, _context = launch_fixture(codex_home)
@@ -103,12 +116,11 @@ class WaveServer:
 
     def __init__(
         self,
-        directory: Path,
         *,
         agents: int,
         withhold_completion: int | None = None,
     ) -> None:
-        self.path = directory / "s"
+        self.path = Path(SOCKET_NAME)
         self.agents = agents
         self.withhold_completion = withhold_completion
         self.events: list[str] = []
@@ -503,7 +515,7 @@ class CodexWaveTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = WaveFixture(self)
-        server = WaveServer(fixture.directory, agents=2)
+        server = WaveServer(agents=2)
         self.addCleanup(server.close)
         original_head = git(fixture.root, "rev-parse", "HEAD")
         original_status = git(fixture.root, "status", "--porcelain")
@@ -572,7 +584,7 @@ class CodexWaveTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = WaveFixture(self)
-        server = WaveServer(fixture.directory, agents=2, withhold_completion=2)
+        server = WaveServer(agents=2, withhold_completion=2)
         self.addCleanup(server.close)
         with redirect_stdout(io.StringIO()):
             result = subject.execute_wave(

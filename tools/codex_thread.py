@@ -42,6 +42,7 @@ from tools.protected_runtime_record import codex_spawned_thread_ids
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 SANDBOXES = {"read-only": "read-only", "workspace-write": "workspace-write"}
+SOCKET_ENVIRONMENT = "CODEX_APP_SERVER_SOCKET"
 DELEGATED_SOURCE_KINDS = (
     "subAgent",
     "subAgentReview",
@@ -55,7 +56,34 @@ class DaemonError(ValueError):
     """The daemon did not establish the requested result within the bound."""
 
 
-def control_socket() -> Path:
+def socket_override(typed: str | None = None) -> str | None:
+    """The socket this dispatch was handed explicitly, from argv or the environment.
+
+    Read before the `CODEX_HOME` derivation, never after it, so an override never
+    has to be longer than the derivation it replaces.
+    """
+
+    if typed is not None:
+        return typed
+    return os.environ.get(SOCKET_ENVIRONMENT) or None
+
+
+def control_socket(override: str | None = None) -> Path:
+    """The daemon's control socket: the explicit override, else the CODEX_HOME path.
+
+    The override is passed to `connect` exactly as given, so a relative path stays
+    relative — and that is the whole point. `bind`/`connect` copy the bytes they are
+    handed into `sun_path`, 104 bytes on macOS, and never the path those bytes
+    resolve to, so a short relative name from a process that has changed into its
+    own root fits under a temporary root whose resolved derivation cannot: measured
+    on this host, the `CODEX_HOME` derivation is 111 B under the default temporary
+    root and about 268 B under the managed probe's contained one. With no override
+    the derivation is unchanged.
+    """
+
+    value = socket_override(override)
+    if value is not None:
+        return Path(value)
     return codex_home() / "app-server-control/app-server-control.sock"
 
 
@@ -537,6 +565,20 @@ def probe_argv(argv: Sequence[str], model: str, effort: str, sandbox: str) -> li
     return completed
 
 
+def socket_argv(argv: Sequence[str], override: str) -> list[str]:
+    """Write an environment-supplied socket back into the argv that is recorded.
+
+    Same rule as `probe_argv`: a coordinate this process resolved rather than read
+    from its own command line still has to appear in the launch context exactly as a
+    typed one would, or the record names a different dispatch from the one that ran.
+    """
+
+    completed = list(argv)
+    if argv_flag_value(completed, "--socket") is None:
+        completed += ["--socket", override]
+    return completed
+
+
 def list_threads_mode(
     args: argparse.Namespace, argv: Sequence[str], parser: argparse.ArgumentParser
 ) -> int:
@@ -573,7 +615,7 @@ def list_threads_mode(
             route="app-server",
             degradation_reason=args.degradation_reason,
         )
-        with closing(AppServer(control_socket(), args.timeout)) as client:
+        with closing(AppServer(control_socket(args.socket), args.timeout)) as client:
             client.initialize()
             for row in client.list_threads(kinds):
                 print(json.dumps(row), flush=True)
@@ -598,6 +640,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--enable", action="append", choices=("multi_agent",))
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("--degradation-reason")
+    parser.add_argument(
+        "--socket",
+        metavar="PATH",
+        help="connect to this control socket as given, not the CODEX_HOME derivation",
+    )
     parser.add_argument("--task-class", choices=(PROBE_TASK_CLASS,))
     parser.add_argument(
         "--list-threads",
@@ -609,8 +656,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--launch-context", type=Path)
     parser.add_argument("--timeout", type=float, default=3600)
     args = parser.parse_args(argv)
+    override = socket_override(args.socket)
+    if override is not None:
+        argv = socket_argv(argv, override)
     if args.resolve:
-        print(json.dumps(resolve_launch(timeout=min(args.timeout, 5))))
+        print(
+            json.dumps(
+                resolve_launch(
+                    control_socket(args.socket), timeout=min(args.timeout, 5)
+                )
+            )
+        )
         return 0
     if args.list_threads is not None:
         return list_threads_mode(args, argv, parser)
@@ -663,7 +719,9 @@ def main(argv: list[str] | None = None) -> int:
                 route="app-server",
                 degradation_reason=args.degradation_reason,
             )
-            with closing(AppServer(control_socket(), args.timeout, log)) as client:
+            with closing(
+                AppServer(control_socket(args.socket), args.timeout, log)
+            ) as client:
                 client.initialize()
                 result, code = run_thread(
                     client,

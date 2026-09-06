@@ -3518,5 +3518,344 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         self.assertEqual(proxy_reading_defects(blocks[0]), [])
 
 
+IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
+DOD_HEADING = "#### Definition of Done"
+READING_HEADING = "#### Reading at guide time"
+# `len` and `sum` are the two ways this corpus counts. `.count(` is deliberately not
+# here: it is a substring reading of one artifact's own text, which is the shape the
+# rule *permits*.
+POPULATION_COUNTERS = frozenset({"len", "sum"})
+# Calls that enumerate a population rather than read one named thing.
+POPULATION_ENUMERATORS = frozenset(
+    {"glob", "rglob", "iterdir", "scandir", "listdir", "walk"}
+)
+# Wrappers that pass a population through unchanged.
+POPULATION_PASSTHROUGH = frozenset({"sorted", "list", "set", "tuple", "reversed"})
+# How far after a key an integer may sit and still be the value pinned for it. Both
+# measured bullets pin within twenty characters (`codex_grants: 2`,
+# `blocked_on_writer_owners` unchanged at 9).
+PINNED_INTEGER_WINDOW = 40
+PINNED_INTEGER = re.compile(r"(?<![A-Za-z0-9_.])(\d+)(?![A-Za-z0-9_.])")
+
+
+def card_blocks(guide: str) -> list[tuple[str, str]]:
+    """Every `### IMPL-nn` card of *guide*, as (card ID, block) pairs."""
+
+    lines = guide.splitlines()
+    fenced = fenced_line_indices(lines)
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if index not in fenced and re.match(r"^### (IMPL-[0-9]+)\b", line)
+    ]
+    blocks: list[tuple[str, str]] = []
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(lines)
+        match = re.match(r"^### (IMPL-[0-9]+)\b", lines[start])
+        assert match is not None
+        blocks.append((match.group(1), "\n".join(lines[start:end])))
+    return blocks
+
+
+def card_reading_command(block: str) -> str | None:
+    """The command a card's `Reading at guide time` prescribes, or None."""
+
+    if READING_HEADING not in block.splitlines():
+        return None
+    for line in section_of_block(block, READING_HEADING).splitlines():
+        command = read_how_command(line.strip())
+        if command is not None:
+            return command
+    return None
+
+
+def _selects_from_a_population(
+    node: ast.expr, assignments: dict[str, ast.expr], seen: frozenset[str]
+) -> bool:
+    """True when *node* is a set of items chosen out of an enumerated population."""
+
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        return True
+    if isinstance(node, ast.Call):
+        function = node.func
+        if isinstance(function, ast.Attribute):
+            if function.attr in POPULATION_ENUMERATORS:
+                return True
+            if function.attr in {"run", "check_output"} and isinstance(
+                function.value, ast.Name
+            ):
+                # A shelled-out reading answers over the repository, never over one
+                # named artifact; `finding_guard.py open` is the measured instance.
+                return function.value.id == "subprocess"
+        if isinstance(function, ast.Name) and function.id in POPULATION_PASSTHROUGH:
+            return bool(node.args) and _selects_from_a_population(
+                node.args[0], assignments, seen
+            )
+        return False
+    if isinstance(node, ast.Name) and node.id in assignments and node.id not in seen:
+        return _selects_from_a_population(
+            assignments[node.id], assignments, seen | {node.id}
+        )
+    if isinstance(node, ast.Subscript):
+        return _selects_from_a_population(node.value, assignments, seen)
+    return False
+
+
+def population_count_keys(command: str) -> set[str]:
+    """Keys of *command*'s printed dict whose value counts an enumerated population.
+
+    A count over one named artifact's own text — `len(re.findall(..., path.read_text()))`
+    — is not one of these: that is a measurement of the card's own file, which the rule
+    permits. What it catches is `len(<comprehension>)` and `len(<glob>)`, the shape
+    both measured bullets pinned.
+    """
+
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return set()
+    payload = _dash_c_payload(argv)
+    if payload is None:
+        return set()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        try:
+            tree = ast.parse(payload)
+        except SyntaxError:
+            return set()
+    assignments: dict[str, ast.expr] = {}
+    for statement in ast.walk(tree):
+        if isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                if isinstance(target, ast.Name):
+                    assignments.setdefault(target.id, statement.value)
+    keys: set[str] = set()
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            continue
+        for argument in node.args:
+            if not isinstance(argument, ast.Dict):
+                continue
+            for key, value in zip(argument.keys, argument.values, strict=True):
+                if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                    continue
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name)
+                    and value.func.id in POPULATION_COUNTERS
+                    and value.args
+                    and _selects_from_a_population(
+                        value.args[0], assignments, frozenset()
+                    )
+                ):
+                    keys.add(key.value)
+    return keys
+
+
+def dod_bullet_scope_defects(block: str) -> list[str]:
+    """OP-14 — every DoD bullet of *block* pinning a repository-global count.
+
+    Two second-pass verifications each failed one correct card on this shape: round 1
+    pinned `codex_grants: 2` and round 2 pinned `blocked_on_writer_owners` at 9, both
+    counts over populations a later round legitimately moved (4 and 12 at HEAD). The
+    work was done and could still never read `verified`, because the bullet asserted
+    something about the repository rather than about the card.
+
+    The key's own reading is what classifies it, never the wording of the bullet: a
+    bullet pinning an integer for a key the card counts out of an enumerated
+    population is a defect, and the same bullet shape over a key measured from one
+    named artifact is not.
+    """
+
+    command = card_reading_command(block)
+    if command is None:
+        return []
+    keys = population_count_keys(command)
+    if not keys or DOD_HEADING not in block.splitlines():
+        return []
+    defects: list[str] = []
+    for bullet in joined_bullets(section_of_block(block, DOD_HEADING)):
+        line = normalized(bullet)
+        for key in sorted(keys):
+            for match in re.finditer(
+                rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])", line
+            ):
+                window = line[match.end() : match.end() + PINNED_INTEGER_WINDOW]
+                # Stop before a clause that hands its number to a different key.
+                window = re.split(r"[;—]|, with ", window)[0]
+                pinned = PINNED_INTEGER.search(window)
+                if pinned is None:
+                    continue
+                defects.append(
+                    f"DoD bullet pins {key} at {pinned.group(1)}, a count this "
+                    "card's own reading takes over an enumerated population; a "
+                    "later round moves it and the card can never converge"
+                )
+                break
+    return defects
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class DoDBulletScopeTests(unittest.TestCase):
+    """IMPL-14 / OP-14 — a DoD bullet never pins a repository-global count.
+
+    Two halves, like `ProxyReadingDeclaresItselfTests` above. The prose half reads
+    the live `impl-guide/SKILL.md` for the rule it must state (`staged-artifact`, the
+    class default). The mechanical half exercises `dod_bullet_scope_defects` against
+    the two bullets that were actually measured, held here as fixtures, and against a
+    bullet over the card's own file as the negative control; each overrides the
+    default with `whole-tree`, because its subject is the reader itself.
+
+    Scope, deliberately: the reader is never pointed at the committed guide corpus.
+    The rule is prospective — the guides of rounds 1 and 2 are immutable and stay as
+    they are — so sweeping them would only record a pre-rule number that this round's
+    own artifacts then move, and the module's census idiom
+    (`ExecutableReadHowTests.CORPUS_DEFECTS`) exists for sweeps that are not in that
+    position.
+    """
+
+    # Round 1, `…-2155.md#IMPL-1`: `codex_grants` counts a filtered comprehension over
+    # the whole `permissions.allow` array, which every later round may extend.
+    ROUND_ONE_READING = (
+        '`python3 -c "import json,pathlib,re;'
+        "allow=[a for a in json.loads(pathlib.Path('.claude/settings.json')"
+        ".read_text())['permissions']['allow'] if 'codex exec' in a];"
+        "print({'codex_grants':len(allow),"
+        "'any_can_write':any(s!='read-only' for s in allow)})\"`"
+    )
+    ROUND_ONE_BULLET = (
+        "- [ ] The card's own reading above returns `codex_grants: 2` and "
+        "`any_can_write: True`, with `read-only` still among the pinned sandboxes\n"
+    )
+    # Round 2, `…-2300.md#IMPL-1`: `blocked_on_writer_owners` counts a comprehension
+    # over a glob of every committed verification report.
+    ROUND_TWO_READING = (
+        '`python3 -c "import pathlib,re;'
+        "vs=sorted(pathlib.Path('docs/impl-guides').glob('*verify-report-*.md'));"
+        "blocked=[p.name for p in vs if 'pre-admission-blocked-v1' in p.read_text()];"
+        "print({'verification_reports':len(vs),'blocked_on_writer_owners':len(blocked),"
+        "'start_impl_states_the_writer_barrier':bool(re.search(r'No commit may land',"
+        "pathlib.Path('start-impl/SKILL.md').read_text()))})\"`"
+    )
+    ROUND_TWO_BULLET = (
+        "- [ ] The card's own reading returns "
+        "`start_impl_states_the_writer_barrier: True`, with "
+        "`blocked_on_writer_owners` unchanged at 9 — the nine committed reports are "
+        "immutable and this card does not touch them\n"
+    )
+    # The negative control: an integer pinned for a key counted out of ONE named file
+    # the card owns. Same bullet shape, same `len(`, and it must be admitted.
+    OWN_FILE_READING = (
+        '`python3 -c "import pathlib,re;'
+        "t=pathlib.Path('impl-guide/SKILL.md').read_text();"
+        "print({'socket_rule_sentences':len(re.findall(r'sun_path',t)),"
+        "'control_read':len(t)>1000})\"`"
+    )
+    OWN_FILE_BULLET = (
+        "- [ ] The card's own reading returns `socket_rule_sentences: 2`, control "
+        "unchanged\n"
+    )
+
+    @staticmethod
+    def card(reading: str, dod: str) -> str:
+        return "\n".join(
+            [
+                "### IMPL-1: A fixture card",
+                "",
+                READING_HEADING,
+                "",
+                f"{reading} — run from the repository root.",
+                "",
+                DOD_HEADING,
+                "",
+                dod,
+                "- [ ] Existing tests pass",
+                "",
+            ]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_two_measured_bullets_are_flagged_by_name(self) -> None:
+        for reading, bullet, key in (
+            (self.ROUND_ONE_READING, self.ROUND_ONE_BULLET, "codex_grants"),
+            (self.ROUND_TWO_READING, self.ROUND_TWO_BULLET, "blocked_on_writer_owners"),
+        ):
+            with self.subTest(key=key):
+                defects = dod_bullet_scope_defects(self.card(reading, bullet))
+                self.assertEqual(len(defects), 1, defects)
+                self.assertIn(key, defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_bullet_over_the_cards_own_file_is_admitted(self) -> None:
+        self.assertEqual(
+            dod_bullet_scope_defects(
+                self.card(self.OWN_FILE_READING, self.OWN_FILE_BULLET)
+            ),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_boolean_key_and_an_exit_status_pin_nothing(self) -> None:
+        dod = (
+            "- [ ] The card's own reading returns "
+            "`start_impl_states_the_writer_barrier: True`\n"
+            "- [ ] `python3 -m unittest tests.test_codex_thread` exits 0\n"
+        )
+        self.assertEqual(
+            dod_bullet_scope_defects(self.card(self.ROUND_TWO_READING, dod)), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_card_without_a_readable_reading_is_not_guessed_about(self) -> None:
+        # The obligation is on the author; a reader that guessed would refuse cards
+        # written in good faith, the direction `read_how_command` already fails in.
+        self.assertEqual(
+            dod_bullet_scope_defects(
+                self.card("read it by hand", self.ROUND_ONE_BULLET)
+            ),
+            [],
+        )
+        self.assertEqual(population_count_keys("`not a command"), set())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_card_of_this_rounds_own_guide_is_readable(self) -> None:
+        # A floor on the extractor, not on the guides: `card_blocks` must still find
+        # cards and `card_reading_command` must still find their readings, or the
+        # reader above would be admitting everything by finding nothing.
+        guide = next(
+            path
+            for path in sorted(
+                (ROOT / "docs" / "impl-guides").glob(
+                    "operator-findings-20260906-0418-boundary-package-impl-guide-*.md"
+                )
+            )
+            if "verify-report" not in path.name
+        )
+        blocks = card_blocks(guide.read_text(encoding="utf-8"))
+        self.assertGreater(len(blocks), 1)
+        self.assertTrue(
+            all(card_reading_command(block) is not None for _, block in blocks)
+        )
+
+    def test_step_three_forbids_a_dod_bullet_pinning_a_repository_global_count(
+        self,
+    ) -> None:
+        step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
+        self.assertIn(
+            "A DoD bullet measures the card's own files or states a rule", step
+        )
+        self.assertIn("repository-global count no card can hold still", step)
+        self.assertIn(
+            "the card can then never converge",
+            step,
+            "the rule states the prohibition without the consequence that makes it "
+            "a rule rather than a preference",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

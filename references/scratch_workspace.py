@@ -161,6 +161,32 @@ _CHILD_SANDBOX_PROFILE = "\n".join(
         '(deny file-write* (literal (param "WORKTREE_GIT")))',
     )
 )
+"""Why a probed test may not bind an `AF_UNIX` socket at an absolute path.
+
+`sun_path` is 104 bytes and holds exactly the bytes handed to `bind`/`connect`,
+never the path they resolve to, so the limit is a property of what a fixture
+passes rather than of where it writes.  Measured on this host, 2026-09-06:
+`tempfile.gettempdir()` resolves to 56 B, so a socket derived under a default
+`TemporaryDirectory` with the app-server's own 43 B suffix measures **111 B** —
+already over the limit before any containment.  A probe child is longer still:
+the managed worktree path is 194 B and the `.scratch-child-tmp` root this module
+exports as `TMPDIR` is 213 B, so the same derivation measures about 268 B there.
+
+Neither escape route the two shapes suggest exists.  The system temporary
+directory is not one: the profile above denies `file-write*` everywhere except
+the null device and the writable checkout, so a node created outside the
+checkout is refused before its length is ever weighed.  The home directory is
+not one either: `_child_environment` remaps `HOME` to `.scratch-child-home`
+inside the same checkout, which is why a fixture that falls back there is
+contained in a probe and uncontained everywhere else.
+
+What fits is a short **relative** name from a process that has changed into its
+own temporary root — one byte reaches the kernel however long the root is.
+`impl-guide/SKILL.md` `### Step 3` states that as the rule a card's DoD owes,
+and `tests/test_codex_thread.py` and `tests/test_codex_wave.py` are its two
+worked fixtures.
+"""
+
 _CHILD_SHIM_DIRECTORY_NAME = ".scratch-child-bin"
 
 GIT_PLUMBING_TIMEOUT_SECONDS = 60.0

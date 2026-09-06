@@ -9510,6 +9510,92 @@ class ProbeResultsTemplateTests(unittest.TestCase):
         self.assertFalse(any("Target" in cell for cell in header))
 
 
+SOCKET_FIXTURE_STEP = "### Step 3: Generate implementation cards"
+# Each element of the rule separately, so hollowing out any one of them reddens by
+# name rather than leaving a shorter sentence that still contains the word "socket".
+SOCKET_FIXTURE_RULE_PARTS = (
+    "binds a Unix socket",
+    "in its DoD",
+    "the bytes the kernel is handed",
+    "sun_path (104 bytes)",
+    "managed probe's contained temp root",
+    "relative path from a chdir-ed temporary directory",
+)
+
+
+def card_step_body(text: str, heading: str) -> str:
+    """One `### Step n` body, normalized — bounded by the NEXT `###`, not the next `##`.
+
+    `section()` stops at `## `, which a sibling `### Step 4` does not match, so a rule
+    that had drifted three steps down the procedure would still read as present here.
+    """
+
+    lines = text.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() == heading.strip()), None
+    )
+    if start is None:
+        return ""
+    end = next(
+        (
+            i
+            for i in range(start + 1, len(lines))
+            if lines[i].startswith("## ") or lines[i].startswith("### ")
+        ),
+        len(lines),
+    )
+    body = EMPHASIS.sub("", "\n".join(lines[start + 1 : end])).replace("`", "")
+    return " ".join(body.split())
+
+
+def socket_fixture_rule_defects(text: str) -> list[str]:
+    """IMPL-4 / OP-04 — what `impl-guide` Step 3 fails to say about a socket fixture.
+
+    A card that relocates a fixture binding an `AF_UNIX` socket was measured three
+    times over two rounds without ever being told what to measure: the round-5 card
+    moved the fixture to a root whose RESOLVED path was still too long, and round 6's
+    repair escaped the temporary root entirely. The rule the planner owes is a DoD
+    obligation, so it lives in the step that writes DoDs.
+    """
+
+    body = card_step_body(text, SOCKET_FIXTURE_STEP)
+    return [
+        f"impl-guide/SKILL.md {SOCKET_FIXTURE_STEP} does not state {part!r}"
+        for part in SOCKET_FIXTURE_RULE_PARTS
+        if part not in body
+    ]
+
+
+class SocketFixtureRuleTests(unittest.TestCase):
+    """IMPL-4 — the socket-fixture DoD rule is stated where card authors read it."""
+
+    def test_step_three_carries_every_element_of_the_socket_fixture_rule(self) -> None:
+        self.assertEqual(
+            socket_fixture_rule_defects(read(skill_files()["impl-guide"])), []
+        )
+
+    def test_removing_the_rule_names_each_missing_element(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        without = "\n".join(
+            line
+            for line in text.splitlines()
+            if "binds a Unix socket" not in line and "sun_path" not in line
+        )
+        defects = socket_fixture_rule_defects(without)
+        self.assertTrue(defects)
+        self.assertTrue(all("impl-guide/SKILL.md" in defect for defect in defects))
+
+    def test_the_rule_is_read_from_step_three_and_not_from_a_later_step(self) -> None:
+        # A card author reads the step that writes DoDs; a rule that drifted into a
+        # sibling step would be invisible there, so the reader must not accept it.
+        text = read(skill_files()["impl-guide"])
+        relocated = (
+            text.replace("A card whose fixture binds a Unix socket", "MOVED", 1)
+            + "\n### Step 9: elsewhere\n\nA card whose fixture binds a Unix socket names, "
+        )
+        self.assertTrue(socket_fixture_rule_defects(relocated))
+
+
 class DoDQualifierGuidelineTests(unittest.TestCase):
     """IV-18 — `impl-guide`'s own guidance must warn against the compression that shipped
     a regression this round had to back out: the source finding said 'merge-base for the
