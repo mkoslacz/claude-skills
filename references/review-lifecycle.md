@@ -305,6 +305,12 @@ carries a worked findings row and its matching effects row.
   alone whether the effect landed. `"the code is correct"`, `"the issue is fixed"`, and any
   restatement of the recommendation are inadmissible: they name no observable, so there is no reading
   now and no comparison later.
+- A `Read how` never reproduces the finding's defect standalone: it reads the observable from the
+  finding's own subject — the exact path, symbol, or command the finding names — never from a
+  command that returns the same value before and after a correct repair; a cell whose command names
+  none of the finding's own paths or symbols is inadmissible. Measured in one round: a cell
+  reproduced a CPU-timing defect with its own synthetic child process instead of ever opening the
+  module it named, so it returned the same value before and after the correct repair landed.
 - Four shapes are inadmissible whatever else they satisfy: an **absolute line range** in a file
   the fix edits, because the round's own edits move the code and the reader then returns a
   stale-but-identical value — a false pass indistinguishable from a real one; **one spelling of a

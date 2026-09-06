@@ -537,6 +537,89 @@ def proxy_reading_defects(text: str) -> list[str]:
     return defects
 
 
+# `OP-06` (`docs/audits/operator-findings-20260906-1952-round-12-package.md#OP-06`,
+# evidence `E-07`): a `Read how` may reproduce the finding's defect standalone
+# instead of ever opening the finding's own subject, so it returns the same value
+# before and after a correct repair. The check is deliberately narrow and
+# mechanical: does the command name at least one path or symbol the finding's own
+# Area/Location cell also names? An Area cell that names no checkable path or
+# symbol at all (a bare descriptive label) gives the rule nothing to compare, so
+# that case is not this defect — a stricter cross-reference is a different rule.
+SUBJECT_SPAN = re.compile(r"`([^`]+)`")
+
+
+def subject_reading_defect(area: str, command: str) -> str | None:
+    """Why *command* names none of *area*'s own paths or symbols, or None.
+
+    *area* is the finding's own `Area`/`Location` cell text. `command` is the
+    `Read how` command. A cell that names no path or symbol at all gives the
+    rule nothing to check the command against, so it is not flagged: the rule
+    catches a standalone reproduction, not every reading a broader
+    cross-reference might someday also want.
+    """
+    subjects = [subject for subject in SUBJECT_SPAN.findall(area) if subject.strip()]
+    if not subjects or any(subject in command for subject in subjects):
+        return None
+    named = ", ".join(subjects)
+    return (
+        "reproduces the finding standalone: its command names none of the "
+        f"finding's own paths or symbols ({named})"
+    )
+
+
+# Three round-10 cells `E-07` names, quoted verbatim as fixtures — never edited,
+# since the rule is prospective and sweeps no committed report.
+#
+# Fixture 1 — `docs/audits/tests-review-report-v1.md#CR-01` (`IMPL-19`'s source):
+# the Location cell names the module and function; the Read how never opens
+# either, reproducing the old bracketing with its own synthetic child instead.
+SUBJECT_FIXTURE_CR01_LOCATION = "`tools/concurrent_test_run.py`, function `run_module`"
+SUBJECT_FIXTURE_CR01_READ_HOW = (
+    'python3 -c "import time,subprocess,sys;'
+    "cpu_before=time.process_time();"
+    "subprocess.run([sys.executable,'-c','sum(i*i for i in range(60000000))'],"
+    "check=False);"
+    "cpu_after=time.process_time();"
+    "print('cpu_seconds recorded for a real CPU-bound child:',"
+    'round(cpu_after-cpu_before,4))"'
+)
+
+# Fixture 2 — `docs/audits/operator-findings-20260827-1604-node-runtime-support.md
+# #OP-02` (`IMPL-16`'s source): the Area cell is a bare label naming no path or
+# symbol, so the rule has nothing to check the command against — clean, but not
+# because the command is right (it greps a phrase this round already retired).
+SUBJECT_FIXTURE_OP02_AREA = "Contract accuracy"
+SUBJECT_FIXTURE_OP02_READ_HOW = (
+    'python3 -c "import re,subprocess as s;'
+    "t=s.run(['git','grep','-h','-A2','-F','Node 22 is mandatory','--','CLAUDE.md'],"
+    "capture_output=True,text=True).stdout;"
+    "m=re.search(r'Node 26 changes ([^.]+)\\.',' '.join(t.split()));"
+    "print(m.group(1) if m else 'NOT-FOUND')\""
+)
+
+# Fixture 3 — `docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-
+# verify-report-20260819-1707.md#IV-02` (`IMPL-4`'s additional source): the
+# Location cell names `references/runtime-execution.md`, and the command opens
+# that same file — clean by this narrow rule, even though the phrase it then
+# searches for went stale, a defect this mechanical check does not claim to
+# catch.
+SUBJECT_FIXTURE_IV02_LOCATION = (
+    "`references/runtime-execution.md`, the wave-cleanup paragraph; "
+    "`start-impl/SKILL.md` Source-integrity template"
+)
+SUBJECT_FIXTURE_IV02_READ_HOW = (
+    'python3 -c "import pathlib,re;'
+    "rt=pathlib.Path('references/runtime-execution.md').read_text(encoding='utf-8');"
+    "para=next(b for b in rt.split(chr(10)+chr(10)) if 'delete the ' "
+    "+ chr(96) + 'impl-save/*' + chr(96) + ' tags' in b);"
+    "cats={'impl-save/* tag':r'impl-save','worktree':r'\\bworktree\\b',"
+    "'worktree-wf_* branch':r'worktree-wf_'};"
+    "print('required removed:',"
+    "sorted(c for c,p in cats.items() if re.search(p,para)));"
+    "print('required counted:',sorted(cats))\""
+)
+
+
 # `IV-01` (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
 # impl-guide-20260906-0836-verify-report-20260906-0948.md`): a declared negative
 # control can be vacuous the same way a proxy reading can. That row substituted
@@ -3647,6 +3730,130 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
             "nothing",
         )
         self.assertEqual(proxy_reading_defects(blocks[0]), [])
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class SubjectReadingReadsTheFindingTests(unittest.TestCase):
+    """IMPL-6 / OP-06 (`docs/audits/operator-findings-20260906-1952-round-12-
+    package.md#OP-06`) — a `Read how` reads the finding's own subject, never a
+    standalone reproduction that returns the same value after the repair.
+
+    Two halves, the shape every card in this module shares. The prose half
+    (`STAGED_ARTIFACT_SCOPE`, the class default) reads the rubric sentence out of
+    the live `references/review-lifecycle.md`. The mechanical half exercises
+    `subject_reading_defect` and is `WHOLE_TREE_SCOPE`, because its subject is
+    the reader itself, not the staged artifact — against the three round-10
+    cells `E-07` names: real, already-committed text quoted verbatim and never
+    edited, since the rule is prospective and sweeps no committed report.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    HEADING = "## Expected effects"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+
+    def rule(self, text: str) -> str:
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(section_outside_fences(text, self.HEADING))
+            if re.search(r"(?i)reproduc", bullet)
+            and re.search(r"(?i)standalone", bullet)
+        ]
+        self.assertEqual(
+            len(bullets),
+            1,
+            "the admissibility bar carries no single bullet obliging a reading "
+            "to come from the finding's own subject rather than a standalone "
+            "reproduction",
+        )
+        return bullets[0]
+
+    def test_the_rule_reads_the_subject_not_a_reproduction(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)reproduc[^.]{0,200}(subject|observable)",
+            "the rule does not say the observable comes from the finding's own "
+            "subject rather than a standalone reproduction",
+        )
+
+    def test_the_rule_states_the_mechanical_check(self) -> None:
+        rule = self.rule(self.text)
+        self.assertRegex(
+            rule,
+            r"(?i)names none of the finding's own paths or symbols",
+            "the rule does not state the mechanical check a reader can run",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_deleting_the_rule_reddens_this_class(self) -> None:
+        """Falsification: without the sentence, the prose tests above fail."""
+        without = "\n".join(
+            line
+            for line in self.text.splitlines()
+            if not re.search(r"(?i)reproduc", line)
+        )
+        with self.assertRaises(AssertionError):
+            self.rule(without)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_standalone_reproduction_is_flagged_by_name(self) -> None:
+        """Fixture 1 — `tests-review-report-v1.md#CR-01`, `IMPL-19`'s source.
+
+        The Location cell names the module and function; the command opens
+        neither, reproducing the old bracketing with its own synthetic child.
+        """
+        defect = subject_reading_defect(
+            SUBJECT_FIXTURE_CR01_LOCATION, SUBJECT_FIXTURE_CR01_READ_HOW
+        )
+        self.assertIsNotNone(
+            defect, "the standalone-reproduction fixture is not flagged"
+        )
+        self.assertIn("run_module", defect)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_area_cell_naming_no_path_or_symbol_gives_the_rule_nothing_to_check(
+        self,
+    ) -> None:
+        """Fixture 2 — `node-runtime-support.md#OP-02`, `IMPL-16`'s source.
+
+        The Area cell ("Contract accuracy") names no path or symbol at all, so
+        the rule has nothing to compare the command against — clean under this
+        narrow check, though the command itself greps a phrase this round
+        already retired (a different defect, `IMPL-16`'s own).
+        """
+        self.assertIsNone(
+            subject_reading_defect(
+                SUBJECT_FIXTURE_OP02_AREA, SUBJECT_FIXTURE_OP02_READ_HOW
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_command_naming_the_finding_own_path_is_clean(self) -> None:
+        """Fixture 3 — the `delivery-chain-live` verify report's `IV-02`,
+        `IMPL-4`'s additional source.
+
+        The Location cell names `references/runtime-execution.md`, and the
+        command opens that same file — clean by this rule, even though the
+        phrase it then searches for went stale (a staleness defect this
+        mechanical, path/symbol-only check does not claim to catch).
+        """
+        self.assertIsNone(
+            subject_reading_defect(
+                SUBJECT_FIXTURE_IV02_LOCATION, SUBJECT_FIXTURE_IV02_READ_HOW
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_cell_naming_the_finding_own_symbol_is_clean(self) -> None:
+        self.assertIsNone(
+            subject_reading_defect(
+                "`tools/skill_payload_budget.py`",
+                "python3 tools/skill_payload_budget.py",
+            )
+        )
 
 
 @gate_scope(STAGED_ARTIFACT_SCOPE)
