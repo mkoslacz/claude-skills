@@ -342,7 +342,11 @@ carries a worked findings row and its matching effects row.
   file rather than the block it meant, and passed for the wrong reason from its own base; and two
   controls that counted a mention of a symbol as an instruction to use it. Each cost a later repair
   agent a full round, and each was cheap to catch at emission. The rule reaches no row committed
-  before it landed.
+  before it landed. A declared negative control's substituted input reaches every printed key of
+  the reading too; where the reading prints more than one key and the control does not move them
+  all, the same clause names the unreached ones as `unreached: {key1, key2}`. `IV-01` of the
+  round-8 verification's own control substituted a module only one of that reading's two keys ever
+  referenced, and the row never said so — exactly the shape this sentence now catches.
 - Spec: target, byte-exact payload, command and the predicted reddened test set. `Probe results`: use exact seven
   columns ordered; zero rows = no claim/evidence; prose claim fails. Rows claim;
   entity-blank cells fail. ``probe-payload:v1:<base64url>`` = unpadded base64url of UTF-8 JSON keys
@@ -350,6 +354,11 @@ carries a worked findings row and its matching effects row.
   `before + old/new + after`. At commit: regular UTF-8 target; old unique in normalized text/bytes;
   change non-inert. Newlines and `|` round-trip. Prose/ellipses/flattening/ambiguity/
   spec/overlay refs fail. Runner restores; reports baseline difference.
+- `tools/probe_runner.py` refuses all 6 before measuring anything, all reachable from
+  `command_argv` and `validate_probe_content` alone — pure checks that run before any snapshot,
+  write, or test start: `command-refused`, `payload-absent`, `payload-ambiguous`, `payload-inert`,
+  `predicted-test-unknown`, `undeclared-green-prediction`. A code either function stops or starts
+  naming moves this count and this list, never the other way round.
 - An **incomplete prediction** — every predicted test reddened and further tests reddened with
   them — is amended and re-run inside the card, never reported as it stands: correct the spec's
   predicted set to the observed one, re-run the probe, and let the re-run's row be the one the

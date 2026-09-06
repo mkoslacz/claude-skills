@@ -39,9 +39,11 @@ normalized text; a rule split across two source lines is the same rule.
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 import shlex
+import subprocess
 import unittest
 import warnings
 from pathlib import Path
@@ -532,6 +534,135 @@ def proxy_reading_defects(text: str) -> list[str]:
         defect = proxy_declaration_defect(cell)
         if defect is not None:
             defects.append(f"{finding}: {defect} — {'; '.join(reasons)}")
+    return defects
+
+
+# `IV-01` (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
+# impl-guide-20260906-0836-verify-report-20260906-0948.md`): a declared negative
+# control can be vacuous the same way a proxy reading can. That row substituted
+# `tests/test_goal_loop_contract.py` "in place of the module" against a two-key
+# reading, but only one key's expression ever read the substituted module at all —
+# the other was a hard-coded structural call unrelated to it — so the substitution
+# necessarily left that key's value unchanged while the row's own DoD line called the
+# control unchanged. Nothing read for that: two dicts differing on fewer keys than
+# either carries is a control that never reached the rest, and this reader is what
+# review-lifecycle.md's own new sentence now obliges a row to admit.
+NEGATIVE_CONTROL_CLAUSE = re.compile(r"(?i)negative control:\s*(.*)", re.DOTALL)
+UNREACHED_KEYS_CLAUSE = re.compile(r"(?i)unreached\s*(?:keys)?\s*:\s*([^;]*)")
+_BALANCED_DICT_LITERAL = re.compile(r"\{[^{}]*\}")
+
+
+def expected_effect_full_rows(text: str) -> list[tuple[str, str, str]]:
+    """(`Finding`, `Read how`, `Value at emission`) for every unfenced
+    `## Expected effects` row. `expected_effect_rows` above answers most
+    callers with two cells; this one exists because the check below compares a
+    row's own `Read how` and `Value at emission` cells against each other, so
+    both are needed at once.
+    """
+    lines = text.splitlines()
+    fenced = fenced_line_indices(lines)
+    rows: list[tuple[str, str, str]] = []
+    finding: int | None = None
+    reading: int | None = None
+    value: int | None = None
+    width = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if index in fenced or not (
+            stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1
+        ):
+            finding = reading = value = None
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if "Read how" in cells and "Finding" in cells and "Value at emission" in cells:
+            finding = cells.index("Finding")
+            reading = cells.index("Read how")
+            value = cells.index("Value at emission")
+            width = len(cells)
+            continue
+        if finding is None or reading is None or value is None or len(cells) != width:
+            continue
+        read_cell = cells[reading]
+        if not read_cell or set(read_cell) <= set("-: "):
+            continue
+        rows.append((cells[finding], read_cell, cells[value]))
+    return rows
+
+
+def _literal_dicts(text: str) -> list[dict[str, object]]:
+    """Every balanced, non-nested `{...}` substring of *text* that evaluates as a
+    literal dict — a printed reading's own recorded values, never its code: a
+    command's `print({...})` argument contains calls and names, which
+    `ast.literal_eval` refuses, so only an actually-printed result ever
+    survives this filter.
+    """
+    dicts: list[dict[str, object]] = []
+    for match in _BALANCED_DICT_LITERAL.finditer(text):
+        try:
+            value = ast.literal_eval(match.group(0))
+        except (ValueError, SyntaxError):
+            continue
+        if isinstance(value, dict):
+            dicts.append(value)
+    return dicts
+
+
+def negative_control_key_coverage_defect(
+    read_how: str, value_at_emission: str
+) -> str | None:
+    """Why *read_how*'s declared negative control does not reach every printed
+    key, given the row's own *value_at_emission* cell — or None when the row
+    is out of this check's subject (no declared control, not exactly one
+    literal dict on each side, one printed key, or a mismatched key set) or
+    every unreached key is already named.
+
+    A printed key whose control-substitution value equals its value at
+    emission never moved under that substitution: it read something the
+    substitution did not touch. That is not itself forbidden — a control need
+    only be *honest* about it — so a row naming the keys it does not reach as
+    `unreached: {key1, key2}` in the same clause passes.
+    """
+    match = NEGATIVE_CONTROL_CLAUSE.search(read_how)
+    if match is None:
+        return None
+    control_dicts = _literal_dicts(match.group(1))
+    emission_dicts = _literal_dicts(value_at_emission)
+    if len(control_dicts) != 1 or len(emission_dicts) != 1:
+        return None
+    control_dict, emission_dict = control_dicts[0], emission_dicts[0]
+    if len(emission_dict) < 2 or set(control_dict) != set(emission_dict):
+        return None
+    unreached = sorted(
+        key for key in emission_dict if control_dict[key] == emission_dict[key]
+    )
+    if not unreached:
+        return None
+    named_match = UNREACHED_KEYS_CLAUSE.search(read_how)
+    named: set[str] = set()
+    if named_match:
+        named = {
+            token.strip(" `'\"")
+            for token in named_match.group(1).split(",")
+            if token.strip(" `'\"")
+        }
+    remaining = [key for key in unreached if key not in named]
+    if not remaining:
+        return None
+    return "declared negative control never moved " + ", ".join(
+        f"`{key}`" for key in remaining
+    )
+
+
+def negative_control_key_coverage_defects(text: str) -> list[str]:
+    """`{finding}: {defect}` for every `## Expected effects` row of *text* whose
+    declared negative control reaches fewer printed keys than the reading
+    prints, and does not name the rest.
+    """
+    defects: list[str] = []
+    for finding, read_how, value_at_emission in expected_effect_full_rows(text):
+        defect = negative_control_key_coverage_defect(read_how, value_at_emission)
+        if defect is not None:
+            defects.append(f"{finding}: {defect}")
     return defects
 
 
@@ -3518,6 +3649,275 @@ class ProxyReadingDeclaresItselfTests(unittest.TestCase):
         self.assertEqual(proxy_reading_defects(blocks[0]), [])
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class NegativeControlKeyCoverageTests(unittest.TestCase):
+    """IMPL-7 / IV-01 (`docs/impl-guides/operator-findings-20260906-0828-round-8-
+    boundary-package-impl-guide-20260906-0836-verify-report-20260906-0948.md#IV-01`)
+    — a declared negative control reaches every printed key of its reading, or
+    the row names the keys it does not reach.
+
+    Two halves, the shape every card in this module shares. The prose half (no
+    override, the class default) reads the live `references/review-lifecycle.md`
+    for the sentence it must state. The mechanical half exercises
+    `negative_control_key_coverage_defects` against the round-8 `IV-01` row's
+    own two cells, read out of that immutable committed report by exact path
+    rather than retyped here — retyping risks a transcription the report itself
+    would never carry — against the same row with the unreached key named, and
+    against a synthetic control that moves every key. Each mechanical test
+    overrides the default with `whole-tree`, because its subject is the reader
+    itself.
+
+    Scope, deliberately: the reader is never pointed at the committed report
+    corpus as a sweep. The rule is prospective and reaches no row committed
+    before it landed, so the round-8 report is read once, by exact ref, as the
+    one fixture that motivated the rule — never as the first member of a swept
+    set that would only record a pre-rule number.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+    HEADING = "## Expected effects"
+    ROUND_8_VERIFY_REPORT = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-"
+        "20260906-0836-verify-report-20260906-0948.md"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+        (cls.iv01_finding, cls.iv01_read_how, cls.iv01_value) = next(
+            row
+            for row in expected_effect_full_rows(
+                cls.ROUND_8_VERIFY_REPORT.read_text(encoding="utf-8")
+            )
+            if row[0].strip("`").endswith("#IV-01")
+        )
+
+    def rule(self, text: str) -> str:
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(section_outside_fences(text, self.HEADING))
+            if re.search(r"(?i)negative control[^.]{0,400}every (printed )?key", bullet)
+        ]
+        self.assertEqual(
+            len(bullets),
+            1,
+            "no single bullet obliges a declared negative control to reach "
+            "every printed key of its reading, or to name the ones it does not",
+        )
+        return bullets[0]
+
+    def table(self, read_how: str, value_at_emission: str) -> str:
+        return "\n".join(
+            [
+                self.HEADING,
+                "| Finding | Observable | Read how | Value at emission |",
+                "|---|---|---|---|",
+                f"| `docs/audits/review.md#CR-01` | an example | {read_how} | "
+                f"{value_at_emission} |",
+                "",
+            ]
+        )
+
+    def test_the_rule_is_stated(self) -> None:
+        self.rule(self.text)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_deleting_the_rule_reddens_this_class(self) -> None:
+        without = "\n".join(
+            line for line in self.text.splitlines() if "every printed key" not in line
+        )
+        with self.assertRaises(AssertionError):
+            self.rule(without)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_8_iv01_row_is_flagged(self) -> None:
+        table = self.table(self.iv01_read_how, self.iv01_value)
+        defects = negative_control_key_coverage_defects(table)
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("sweep_admits_a_single_selection_lifecycle_glob", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_control_naming_its_unreached_key_passes(self) -> None:
+        named = (
+            self.iv01_read_how
+            + "; unreached: `sweep_admits_a_single_selection_lifecycle_glob`"
+        )
+        table = self.table(named, self.iv01_value)
+        self.assertEqual(negative_control_key_coverage_defects(table), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_control_reaching_every_key_is_clean(self) -> None:
+        read_how = (
+            "`python3 -c \"print({'a': True, 'b': 2})\"` — run from the "
+            "repository root. proxy: an example; negative control: an "
+            "unrelated input -> ``{'a': False, 'b': 0}``, executed at emission"
+        )
+        table = self.table(read_how, "``{'a': True, 'b': 2}``")
+        self.assertEqual(negative_control_key_coverage_defects(table), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_single_printed_key_is_exempt(self) -> None:
+        read_how = (
+            "`python3 -c \"print({'a': True})\"` — run from the repository "
+            "root. proxy: an example; negative control: an unrelated input -> "
+            "``{'a': True}``, executed at emission"
+        )
+        table = self.table(read_how, "``{'a': True}``")
+        self.assertEqual(negative_control_key_coverage_defects(table), [])
+
+    def test_the_documented_worked_row_carries_no_defect(self) -> None:
+        blocks = [
+            block
+            for block in markdown_blocks(self.LIFECYCLE)
+            if "Value at emission" in block
+        ]
+        self.assertEqual(len(blocks), 1, "the worked effects block is not derivable")
+        self.assertEqual(negative_control_key_coverage_defects(blocks[0]), [])
+
+
+# `IV-01` (`docs/impl-guides/delivery-chain-live-impl-guide-20260819-1109-verify-
+# report-20260819-1707.md#IV-01`): the lifecycle's own account of what
+# `tools/probe_runner.py` refuses before any measurement had drifted from what the
+# runner's source actually reaches — by the time this card measured it, the
+# enumerating paragraph the finding named was gone entirely, and nothing had
+# replaced it. `validate_probe_content` and `command_argv` are both pure: neither
+# touches the filesystem or starts a test, so every refusal code either can ever
+# return is knowable from their own source, with no execution required.
+PRE_MEASUREMENT_REFUSAL_PATTERN = re.compile(
+    r"(?i)refuses all (\d+) before measuring anything"
+)
+PRE_MEASUREMENT_REFUSAL_NAME = re.compile(r"`([a-z]+(?:-[a-z]+)+)`")
+
+
+def probe_runner_pre_measurement_refusal_codes() -> set[str]:
+    """Refusal codes reachable from `command_argv` and `validate_probe_content`
+    before any snapshot, write, or test run — the same derivation `IV-01`'s own
+    reading used, applied to each function's live source via `inspect.getsource`
+    rather than a second raw-text parse of the file.
+    """
+    segments = "".join(
+        inspect.getsource(getattr(probe_runner, name))
+        for name in ("validate_probe_content", "command_argv")
+    )
+    return set(re.findall(r"\b([a-z]+(?:-[a-z]+)+):", segments))
+
+
+def pre_measurement_refusal_bullet(text: str) -> str | None:
+    """The lifecycle's own bullet stating `tools/probe_runner.py`'s
+    pre-measurement refusal set, or None when no such bullet exists — the
+    state `IV-01` measured before this rule landed."""
+    bullets = [
+        normalized(bullet)
+        for bullet in joined_bullets(
+            section_outside_fences(text, "## Expected effects")
+        )
+        if PRE_MEASUREMENT_REFUSAL_PATTERN.search(bullet)
+    ]
+    if len(bullets) != 1:
+        return None
+    return bullets[0]
+
+
+def pre_measurement_refusal_defects(bullet: str, live_codes: set[str]) -> list[str]:
+    """Why *bullet* no longer names exactly *live_codes* — a stale count, a code
+    the runner no longer reaches, or a code the runner reaches that the bullet
+    does not name."""
+    match = PRE_MEASUREMENT_REFUSAL_PATTERN.search(bullet)
+    if match is None:
+        return ["carries no `refuses all N before measuring anything` count"]
+    stated_count = int(match.group(1))
+    named = set(PRE_MEASUREMENT_REFUSAL_NAME.findall(bullet))
+    defects: list[str] = []
+    if stated_count != len(live_codes):
+        defects.append(
+            f"states {stated_count} but the runner's source reaches "
+            f"{len(live_codes)}: {sorted(live_codes)}"
+        )
+    missing = sorted(live_codes - named)
+    if missing:
+        defects.append(f"does not name {missing}")
+    extra = sorted(named - live_codes)
+    if extra:
+        defects.append(f"names {extra}, which the runner's source no longer reaches")
+    return defects
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class PreMeasurementRefusalParagraphTests(unittest.TestCase):
+    """IMPL-10 / IV-01 (`docs/impl-guides/delivery-chain-live-impl-guide-20260819-
+    1109-verify-report-20260819-1707.md#IV-01`) — the lifecycle's account of what
+    `tools/probe_runner.py` refuses before any measurement matches what the
+    runner's own source reaches today, and a reader pins the two together so they
+    cannot drift apart silently a second time.
+
+    Two halves, the shape every card in this module shares. The prose half (no
+    override, the class default) reads the live `references/review-lifecycle.md`
+    for the bullet it must state. The mechanical half compares that bullet
+    against `tools/probe_runner.py`'s own live source and overrides the default
+    with `whole-tree`, because its subject spans both files rather than the one
+    staged artifact.
+    """
+
+    LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = cls.LIFECYCLE.read_text(encoding="utf-8")
+
+    def test_the_bullet_exists(self) -> None:
+        self.assertIsNotNone(
+            pre_measurement_refusal_bullet(self.text),
+            "no single bullet states tools/probe_runner.py's pre-measurement "
+            "refusal set as `refuses all N before measuring anything`",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_bullet_matches_the_runners_live_refusal_codes(self) -> None:
+        bullet = pre_measurement_refusal_bullet(self.text)
+        assert bullet is not None
+        self.assertEqual(
+            pre_measurement_refusal_defects(
+                bullet, probe_runner_pre_measurement_refusal_codes()
+            ),
+            [],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_deleting_the_bullet_reddens_this_class(self) -> None:
+        without = "\n".join(
+            line
+            for line in self.text.splitlines()
+            if not PRE_MEASUREMENT_REFUSAL_PATTERN.search(line)
+        )
+        self.assertIsNone(pre_measurement_refusal_bullet(without))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_stale_count_is_flagged(self) -> None:
+        stale = (
+            "the runner refuses all 3 before measuring anything: `command-refused`, "
+            "`payload-absent`, `payload-ambiguous`"
+        )
+        self.assertTrue(
+            pre_measurement_refusal_defects(
+                stale, probe_runner_pre_measurement_refusal_codes()
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_renamed_code_is_flagged(self) -> None:
+        codes = probe_runner_pre_measurement_refusal_codes()
+        swapped = sorted(codes)
+        swapped[0] = "renamed-code"
+        bullet = (
+            f"the runner refuses all {len(codes)} before measuring anything: "
+            + ", ".join(f"`{code}`" for code in swapped)
+        )
+        self.assertTrue(pre_measurement_refusal_defects(bullet, codes))
+
+
 IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
 DOD_HEADING = "#### Definition of Done"
 READING_HEADING = "#### Reading at guide time"
@@ -3678,6 +4078,87 @@ def control_key_scope_defects(blocks: list[tuple[str, str]]) -> list[str]:
                         for other_key, other_value in entries
                     ):
                         defects.append(f"{card_id}:{key.value}")
+    return defects
+
+
+# `IV-02` (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
+# impl-guide-20260906-0836-verify-report-20260906-0948-impl-guide-20260906-1013-
+# verify-report-20260906-1118.md`): `control_key_scope_defects` above has exactly
+# three call sites, each with a subject pinned in this module's own text — the round-8
+# guide, this round-9 guide, and one synthetic card — while 406+ tracked implementation
+# guides exist. A guide written after the rule landed that repeats round 8's echo shape
+# would redden nothing. The rule commit is `a3cf542` — the round-9 guide that plans
+# `control_key_scope_defects` and `impl-guide/SKILL.md`'s control-key sentence into
+# existence; a guide added at or before it is a pre-rule fixture (the round-8 guide is
+# the one that must be flagged), and every guide added after it is swept and must be
+# clean.
+CONTROL_KEY_RULE_COMMIT = "a3cf542"
+
+
+def _paths_added_before(
+    boundary: str, pathspec: str, root: Path = ROOT
+) -> set[str] | None:
+    """Repository-relative *pathspec* matches whose adding commit is *boundary* or
+    an ancestor of it. None when history cannot be read (a shallow clone, or a
+    boundary that does not resolve) rather than an invented empty set.
+
+    A tracked path's *adding* commit is the oldest `--diff-filter=A` record for
+    it: `git log` walks newest-first, so the last assignment `added[record] =
+    commit` makes as the loop runs to completion is the oldest one.
+    """
+    ancestors = subprocess.run(
+        ["git", "-C", str(root), "rev-list", boundary],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    log = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "log",
+            "--diff-filter=A",
+            "--format=%H",
+            "--name-only",
+            "-z",
+            "--",
+            pathspec,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if ancestors.returncode or log.returncode:
+        return None
+    ancestor_commits = set(ancestors.stdout.split())
+    added: dict[str, str] = {}
+    commit: str | None = None
+    for token in log.stdout.split("\0"):
+        record = token.strip("\n")
+        if not record:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}", record):
+            commit = record
+        elif commit is not None:
+            added[record] = commit
+    return {record for record, sha in added.items() if sha in ancestor_commits}
+
+
+def control_key_scope_corpus_defects(records: list[tuple[str, str]]) -> list[str]:
+    """`path#card:key` for every echoed control key across a guide corpus.
+
+    *records* is `(path, text)` pairs. This is the one mechanism both the live
+    post-rule sweep below and its own fixture test share, so a synthetic
+    post-rule guide exercises the identical code the live sweep runs — never a
+    second, only-tested-in-isolation copy of the same idea.
+    """
+    defects: list[str] = []
+    for path, text in records:
+        defects.extend(
+            f"{path}#{defect}"
+            for defect in control_key_scope_defects(card_blocks(text))
+        )
     return defects
 
 
@@ -4338,6 +4819,81 @@ class ControlKeyScopeTests(unittest.TestCase):
             "A reading key named `control` must read something outside the "
             "card's own scope of changes, so the repair cannot move it",
             step,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_8_guide_is_classified_pre_rule(self) -> None:
+        before = _paths_added_before(
+            CONTROL_KEY_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
+        )
+        if before is None:
+            self.skipTest(
+                "no Git work tree: pre/post-rule guides cannot be partitioned"
+            )
+        record = self.ROUND_8_GUIDE.relative_to(ROOT).as_posix()
+        self.assertIn(
+            record,
+            before,
+            "the round-8 guide is no longer classified pre-rule, so the boundary moved",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_post_rule_guide_is_swept_and_clean(self) -> None:
+        records = tracked_records("docs/impl-guides/*-impl-guide-*.md")
+        if records is None:
+            self.skipTest("no Git work tree: the guide corpus cannot be derived")
+        before = _paths_added_before(
+            CONTROL_KEY_RULE_COMMIT, "docs/impl-guides/*-impl-guide-*.md"
+        )
+        if before is None:
+            self.skipTest(
+                "no Git work tree: pre/post-rule guides cannot be partitioned"
+            )
+        post = [record for record in records if record not in before]
+        self.assertGreater(
+            len(post),
+            0,
+            "the post-rule guide set is empty, so the sweep below measures nothing",
+        )
+        sources = [
+            (record, (ROOT / record).read_text(encoding="utf-8")) for record in post
+        ]
+        self.assertEqual(control_key_scope_corpus_defects(sources), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_post_rule_guide_repeating_the_echo_shape_reddens_the_sweep(self) -> None:
+        """Falsification: the sweep mechanism itself, not only the underlying
+        `control_key_scope_defects`, reddens on a synthetic post-rule guide that
+        repeats round 8's own defect shape — a `control_…` key whose expression
+        echoes a sibling key's, verbatim."""
+        echo_card = "\n".join(
+            [
+                "### IMPL-1: A synthetic post-rule fixture card",
+                "",
+                READING_HEADING,
+                "",
+                '`python3 -c "import pathlib;'
+                "g=pathlib.Path('references/version-display.md').read_text();"
+                "print({'declare_refuses_a_removed_glob':'*.md' not in g,"
+                "'control_glob_present_today':'*.md' not in g})\"`"
+                " — run from the repository root.",
+                "",
+            ]
+        )
+        defects = control_key_scope_corpus_defects(
+            [
+                (
+                    "docs/impl-guides/synthetic-fixture-impl-guide-99990101-0000.md",
+                    echo_card,
+                )
+            ]
+        )
+        self.assertEqual(
+            defects,
+            [
+                "docs/impl-guides/synthetic-fixture-impl-guide-99990101-0000.md#"
+                "IMPL-1:control_glob_present_today"
+            ],
         )
 
 
