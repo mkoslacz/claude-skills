@@ -449,8 +449,8 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   (`docs/audits/operator-findings-20260903-1121-context-ceilings-limit-capability.md#OP-01`) and
   the delegated-launch round (`IMPL-1`/`IMPL-2`/`IMPL-3` of
   `docs/impl-guides/operator-findings-20260905-1040-delegated-launch-impl-guide-20260905-1040.md`) last
-  re-recorded the maxima from a live re-derivation, so `review` is 161,474 B against
-  a 214,000 B ceiling and `delivery` is 195,400 B against a 255,000 B ceiling. Every figure in that
+  re-recorded the maxima from a live re-derivation, so `review` is 163,129 B against
+  a 214,000 B ceiling and `delivery` is 197,055 B against a 255,000 B ceiling. Every figure in that
   sentence is checked against `tests/fixtures/skill-behaviour/context-budget.json` — the source of
   truth for all five families — by `tests.test_version_consistency`, which also fails when the
   raise commit named here is not the one that fixture's `headroom_rule` names. That rule is now a
@@ -557,7 +557,10 @@ guard.
 - Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
   unavailable or invalid input; native coverage is a Node 22 measurement contract.
   `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
-  audit-policy exceptions remain reviewed and empty by default.
+  audit-policy exceptions remain reviewed; the list holds one entry, recorded by round 7 of the
+  `20260904-2130` cycle: `stream-json` advisory `1164823` (expires 2026-12-06), because the fixed
+  `>=3.5.0` exports map breaks `firebase-tools`' subpath requires — the reason and owner sit in
+  `design-prototype/tools/quality/npm-audit-policy.json`; `qs` is held at `^6.16.0` by an override.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.
 - Managed mutation probes use one detached, exact-SHA Git worktree per typed owner, not clones:
   registry/lock evidence drives conservative stale recovery and read-only audit, while foreign
