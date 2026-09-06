@@ -1,0 +1,903 @@
+#!/usr/bin/env python3
+"""Close one delivery round from the inputs that round already generated.
+
+``tools/codex_wave.py close`` owns the writer half of a wave.  This tool owns the
+orchestrator's half, which was a scratch script rewritten every round until now:
+integrate the wave, render the implementation report from a facts file and take it
+through the staged-role gate, append the stage-table row, write the ledger's
+``O(n)`` observation, retain the round's generated inputs in the repository, and
+replay the phase machine over those registers.
+
+Every step is its own ``subprocess.run`` whose exit status is read, never a shell
+chain whose exit nobody sees; the first failing step stops the run and is named in
+the refusal.  A step whose result is already in the tree — a writer commit already
+picked, a stage row already present, an observation already written — is reported
+``done`` and skipped rather than repeated.  Nothing here keeps a state store: every
+invocation re-derives its facts from Git, the guide, the registers and the caller's
+own generated inputs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
+FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
+#: One `finding_guard.py open` row: the ref is the backticked fourth cell.
+OPEN_ROW = re.compile(r"^\|[^|]*\|[^|]*\|[^|]*\|\s*`([^`|]+)`\s*\|")
+LEDGER_HEADER = "| Iter |"
+STAGE_HEADER = "| Lifecycle (guide) |"
+#: The evidence retention admits the round's own small generated inputs and
+#: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
+#: and neither is a generated round input.
+RETAINED_SUFFIXES = frozenset({".json", ".txt", ".md"})
+RETAINED_BYTE_LIMIT = 256 * 1024
+EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
+REPORT_TEMPLATE_MARKER = "```markdown\n# Implementation Report"
+SUMMARY_BULLET = re.compile(r"^- \*\*(?P<label>[^*]+):\*\* ")
+CARD_HEADING = re.compile(r"^### (IMPL-\d+):", re.MULTILINE)
+
+
+class RoundCloseError(ValueError):
+    """One step of the round's close cannot be established from its own inputs."""
+
+
+def canonical_json(value: object) -> str:
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        + "\n"
+    )
+
+
+def run_step(step: str, argv: Sequence[str], *, cwd: Path | None = None) -> str:
+    """Run one step as its own command and read its own exit status.
+
+    A compound command's status says nothing about the step inside it, so every
+    caller passes an exact argument vector here and gets either that step's stdout
+    or a refusal naming the step, its exit code and its stderr.
+    """
+
+    result = subprocess.run(
+        list(argv),
+        cwd=None if cwd is None else str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RoundCloseError(f"{step}: exit {result.returncode}: {detail}")
+    return result.stdout
+
+
+def git(root: Path, step: str, *arguments: str) -> str:
+    return run_step(step, ["git", "-C", str(root), *arguments]).strip()
+
+
+def _python() -> str:
+    return str(Path(sys.executable).resolve())
+
+
+def _require_sha(value: str, *, label: str) -> str:
+    if FULL_SHA.fullmatch(value) is None:
+        raise RoundCloseError(f"{label} must be one full lowercase commit SHA")
+    return value
+
+
+def _is_ancestor(root: Path, commit: str, head: str) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", commit, head],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode not in {0, 1}:
+        raise RoundCloseError(
+            "integrate/ancestry: exit "
+            f"{result.returncode}: {result.stderr.decode(errors='replace').strip()}"
+        )
+    return result.returncode == 0
+
+
+def _already_applied(root: Path, writer: str, head: str) -> bool:
+    """True when this writer's patch is already on the primary checkout.
+
+    A cherry-pick onto a HEAD that is not the writer's own parent mints a new
+    commit, so the writer's producing commit does not become an ancestor of HEAD
+    and ancestry cannot answer this. ``git cherry`` compares patch ids: it prints
+    ``+`` for a commit HEAD has not got, ``-`` for one it already carries under
+    another identity, and nothing at all when HEAD already reaches the writer.
+    That is what makes a second pass over an integrated wave report every pick
+    ``done`` instead of picking it twice.
+    """
+
+    lines = [
+        line
+        for line in git(root, "integrate/applied", "cherry", head, writer).splitlines()
+        if line.strip()
+    ]
+    return all(line.startswith("-") for line in lines)
+
+
+def _write_exclusive(path: Path, text: str, *, step: str) -> None:
+    """Write one generated artifact, refusing to overwrite a stale one.
+
+    A stale capture file left by an earlier attempt is one of the failures this
+    tool exists to stop, so the write is exclusive and its refusal names the path.
+    """
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+    except FileExistsError as error:
+        raise RoundCloseError(f"{step}: {path} already exists") from error
+
+
+def integrate(
+    *,
+    root: Path,
+    base: str,
+    writers: Sequence[str],
+    message_file: Path | None,
+    capture_base: str | None,
+    capture_output: Path | None,
+) -> dict[str, Any]:
+    """Cherry-pick the writers in order, commit the integrator, take its capture.
+
+    The primary checkout must still be at the wave base before the first pick, so a
+    commit that landed between cutting a writer's workspace and integrating it is
+    named as the intruder it is rather than as a writer defect, and the picks run on
+    a clean checkout so the integrator stages its own bytes only afterwards.  A
+    writer whose patch HEAD already carries, and an integration commit whose index is
+    empty, are both reported ``done`` instead of repeated — which is what makes the
+    two passes of an ordinary round idempotent.
+    """
+
+    root = root.resolve()
+    _require_sha(base, label="integrate --base")
+    for writer in writers:
+        _require_sha(writer, label="integrate --writer")
+    head = git(root, "integrate/head", "rev-parse", "HEAD")
+    steps: list[dict[str, Any]] = []
+    pending = [writer for writer in writers if not _already_applied(root, writer, head)]
+    if pending and head != base:
+        raise RoundCloseError(
+            f"integrate/base: HEAD {head} is not the wave base {base}; nothing may "
+            "land on the primary checkout between cutting a writer's workspace and "
+            "integrating its bytes"
+        )
+    if pending and git(root, "integrate/status", "status", "--porcelain"):
+        raise RoundCloseError(
+            "integrate/dirty: the primary checkout must be clean while writer commits "
+            "are still being picked; stage the integrator's own bytes afterwards"
+        )
+    if not pending and not _is_ancestor(root, base, head):
+        raise RoundCloseError(
+            f"integrate/base: HEAD {head} does not contain the wave base {base}"
+        )
+    for writer in writers:
+        if writer not in pending:
+            steps.append({"step": "cherry-pick", "writer": writer, "state": "done"})
+            continue
+        git(root, f"integrate/cherry-pick {writer}", "cherry-pick", writer)
+        steps.append({"step": "cherry-pick", "writer": writer, "state": "picked"})
+    integration_base = git(root, "integrate/head", "rev-parse", "HEAD")
+    integration_commit: str | None = None
+    if message_file is not None:
+        staged = subprocess.run(
+            ["git", "-C", str(root), "diff", "--cached", "--quiet"],
+            capture_output=True,
+            check=False,
+        )
+        if staged.returncode == 0:
+            steps.append({"step": "integration-commit", "state": "done"})
+        elif staged.returncode == 1:
+            git(
+                root,
+                "integrate/commit",
+                "commit",
+                "--quiet",
+                "--file",
+                str(message_file.resolve()),
+            )
+            integration_commit = git(root, "integrate/head", "rev-parse", "HEAD")
+            steps.append(
+                {
+                    "step": "integration-commit",
+                    "state": "committed",
+                    "commit": integration_commit,
+                }
+            )
+        else:
+            raise RoundCloseError(
+                f"integrate/index: exit {staged.returncode}: "
+                f"{staged.stderr.decode(errors='replace').strip()}"
+            )
+    capture: dict[str, Any] | None = None
+    if capture_output is not None:
+        if capture_output.exists():
+            steps.append({"step": "integration-capture", "state": "done"})
+        else:
+            expected = capture_base or integration_base
+            _require_sha(expected, label="integrate --capture-base")
+            stdout = run_step(
+                "integrate/capture",
+                [
+                    _python(),
+                    str(TOOLKIT_ROOT / "tools" / "round_evidence.py"),
+                    "capture",
+                    "--root",
+                    str(root),
+                    "--expected-base",
+                    expected,
+                    "--integration-owner",
+                    "orchestrator:integration",
+                ],
+            )
+            _write_exclusive(capture_output, stdout, step="integrate/capture")
+            capture = dict(json.loads(stdout))
+            steps.append(
+                {
+                    "step": "integration-capture",
+                    "state": "captured",
+                    "expected_base": expected,
+                    "output": str(capture_output),
+                }
+            )
+    return {
+        "schema": "round-close-integrate-v1",
+        "root": str(root),
+        "base": base,
+        "writers": list(writers),
+        "head": git(root, "integrate/head", "rev-parse", "HEAD"),
+        "integration_base": integration_base,
+        "integration_commit": integration_commit,
+        "capture": capture,
+        "steps": steps,
+    }
+
+
+def report_template(skill: Path) -> str:
+    """The implementation-report template `start-impl/SKILL.md` publishes."""
+
+    text = skill.read_text(encoding="utf-8")
+    try:
+        start = text.index(REPORT_TEMPLATE_MARKER)
+    except ValueError as error:
+        raise RoundCloseError(
+            f"report/template: {skill} publishes no implementation-report template"
+        ) from error
+    body = text[start + len("```markdown\n") :]
+    try:
+        return body[: body.index("\n```")]
+    except ValueError as error:
+        raise RoundCloseError(
+            f"report/template: {skill}'s report template is unterminated"
+        ) from error
+
+
+def template_shape(template: str) -> tuple[list[str], list[str]]:
+    """The template's Summary bullet labels and its sections after Card results."""
+
+    labels: list[str] = []
+    sections: list[str] = []
+    in_summary = False
+    for line in template.splitlines():
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            in_summary = heading == "Summary"
+            if heading not in {"Summary", "Card results"}:
+                sections.append(heading)
+            continue
+        match = SUMMARY_BULLET.match(line)
+        if in_summary and match is not None:
+            labels.append(match.group("label"))
+    return labels, sections
+
+
+def guide_cards(guide: Path) -> frozenset[str]:
+    return frozenset(CARD_HEADING.findall(guide.read_text(encoding="utf-8")))
+
+
+def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
+    """Render one implementation report from the shipped template and the facts.
+
+    The template supplies the shape — the Summary labels in their published order
+    and every section heading — so a template edit moves this renderer with it.
+    The facts supply the values, and a label or section the facts do not cover is a
+    refusal rather than an empty cell nobody notices.
+    """
+
+    labels, sections = template_shape(template)
+    summary = facts.get("summary")
+    if not isinstance(summary, dict):
+        raise RoundCloseError("report/facts: `summary` must be an object of labels")
+    missing = [label for label in labels if label not in summary]
+    if missing:
+        raise RoundCloseError(f"report/facts: no value for {', '.join(missing)}")
+    unknown = sorted(set(summary) - set(labels))
+    if unknown:
+        raise RoundCloseError(
+            f"report/facts: {', '.join(unknown)} names no template label"
+        )
+    cards = facts.get("cards")
+    if not isinstance(cards, list) or not cards:
+        raise RoundCloseError("report/facts: `cards` must be a non-empty list")
+    carried = guide_cards(guide)
+    rows: list[str] = []
+    for entry in cards:
+        card = str(entry["card"])
+        identity = card.rpartition("#")[2]
+        if identity not in carried:
+            raise RoundCloseError(
+                f"report/cards: {card} names a card {guide} does not carry"
+            )
+        rows.append(f"| `{card}` | {entry['outcome']} | {entry['evidence']} |")
+    bodies = facts.get("sections")
+    if not isinstance(bodies, dict):
+        raise RoundCloseError("report/facts: `sections` must be an object of headings")
+    absent = [heading for heading in sections if heading not in bodies]
+    if absent:
+        raise RoundCloseError(f"report/facts: no body for {', '.join(absent)}")
+    stray = sorted(set(bodies) - set(sections))
+    if stray:
+        raise RoundCloseError(
+            f"report/facts: {', '.join(stray)} names no template section"
+        )
+    lines = [
+        f"# Implementation Report — {facts['title']}",
+        "",
+        f"**Delivery round:** {facts['delivery_round']}",
+        f"**Source:** {facts['source']}",
+        "",
+        "## Summary",
+    ]
+    lines.extend(f"- **{label}:** {summary[label]}" for label in labels)
+    lines.extend(
+        [
+            "",
+            "## Card results",
+            "",
+            "| Card | Outcome | Evidence |",
+            "|------|---------|----------|",
+            *rows,
+        ]
+    )
+    for heading in sections:
+        lines.extend(["", f"## {heading}", "", str(bodies[heading]).rstrip("\n")])
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def report(
+    *,
+    root: Path,
+    guide: Path,
+    facts_file: Path,
+    output: Path,
+    message_file: Path,
+    capture_base: str,
+    capture_output: Path,
+    skill: Path,
+) -> dict[str, Any]:
+    """Render the report, stage it by exact path, then run its own staged gate."""
+
+    root = root.resolve()
+    _require_sha(capture_base, label="report --capture-base")
+    if not output.resolve().is_relative_to(root):
+        raise RoundCloseError(f"report/write: {output} lies outside {root}")
+    relative = output.resolve().relative_to(root).as_posix()
+    facts = json.loads(facts_file.read_text(encoding="utf-8"))
+    rendered = render_report(report_template(skill), guide, facts)
+    _write_exclusive(output, rendered, step="report/write")
+    git(root, "report/stage", "add", "--", relative)
+    gate = run_step(
+        "report/gate",
+        [
+            _python(),
+            str(TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+            "--root",
+            str(root),
+            "--path",
+            relative,
+            "--execute",
+            "--then-commit",
+            "--message-file",
+            str(message_file.resolve()),
+            "--capture-base",
+            capture_base,
+            "--capture-output",
+            str(capture_output),
+        ],
+    )
+    return {
+        "schema": "round-close-report-v1",
+        "guide": str(guide),
+        "report": relative,
+        "cards": [str(entry["card"]) for entry in facts["cards"]],
+        "committed_head": gate.strip().splitlines()[-1] if gate.strip() else None,
+    }
+
+
+def _table_bounds(lines: Sequence[str], header: str, *, step: str) -> tuple[int, int]:
+    """The header index and the index just past the table's last row."""
+
+    for index, line in enumerate(lines):
+        if line.startswith(header):
+            end = index + 1
+            while end < len(lines) and lines[end].startswith("|"):
+                end += 1
+            return index, end
+    raise RoundCloseError(f"{step}: no table starting {header.strip()} in the register")
+
+
+def _row(cells: Sequence[str], *, step: str) -> str:
+    for cell in cells:
+        if "|" in cell:
+            raise RoundCloseError(f"{step}: a raw bar is not writable in a table cell")
+    return "| " + " | ".join(cells) + " |"
+
+
+def append_row(
+    register: Path,
+    header: str,
+    cells: Sequence[str],
+    *,
+    identity: int,
+    step: str,
+) -> dict[str, Any]:
+    """Append one row to a register's own table, or report it already present.
+
+    The register's own header decides the row width, so a table that grew a column
+    refuses a short row here instead of writing a broken one.
+    """
+
+    text = register.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start, end = _table_bounds(lines, header, step=step)
+    width = len(lines[start].strip().strip("|").split("|"))
+    if width != len(cells):
+        raise RoundCloseError(
+            f"{step}: the register's table has {width} columns, the row has "
+            f"{len(cells)}"
+        )
+    wanted = cells[identity].strip()
+    for line in lines[start + 2 : end]:
+        existing = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(existing) == width and existing[identity] == wanted:
+            return {"register": str(register), "state": "done", "identity": wanted}
+    row = _row(cells, step=step)
+    lines.insert(end, row)
+    register.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {
+        "register": str(register),
+        "state": "appended",
+        "identity": wanted,
+        "row": row,
+    }
+
+
+def open_refs(root: Path) -> tuple[str, ...]:
+    """Every open ref `finding_guard.py open` prints, in the order it prints them."""
+
+    stdout = run_step(
+        "observe/open",
+        [
+            _python(),
+            str(TOOLKIT_ROOT / "references" / "finding_guard.py"),
+            "open",
+            "--root",
+            str(root),
+        ],
+    )
+    refs = [
+        match.group(1)
+        for line in stdout.splitlines()
+        if (match := OPEN_ROW.match(line)) is not None and "#" in match.group(1)
+    ]
+    if not refs:
+        raise RoundCloseError("observe/open: the guard printed no open finding rows")
+    return tuple(refs)
+
+
+def open_set_digest(refs: Iterable[str]) -> str:
+    """The ledger's own `O(n)` digest: sha256 over the sorted refs, one per line.
+
+    Identical by construction to `_open_set_digest` in
+    `references/review-cycle-phase-contract.py`; the ledger and the machine compare
+    the same value, so the two must agree on the payload byte for byte.
+    """
+
+    return hashlib.sha256("\n".join(sorted(refs)).encode("utf-8")).hexdigest()
+
+
+def _ref_cell(refs: Sequence[str]) -> str:
+    return ", ".join(f"`{ref}`" for ref in refs) if refs else "**empty**"
+
+
+def observe(
+    *,
+    root: Path,
+    ledger: Path,
+    iteration: int,
+    delivery_round: int,
+    phase: str,
+    guide: str,
+    target_subset: Sequence[str],
+    round_cost: str,
+    progress: str,
+    gate: str,
+    terminator: str,
+    previous: Path | None,
+) -> dict[str, Any]:
+    """Write one `O(n)` observation: digest, cardinality, left and entered."""
+
+    refs = open_refs(root.resolve())
+    current = frozenset(refs)
+    digest = open_set_digest(current)
+    if previous is None:
+        prior: frozenset[str] | None = None
+        left_cell = entered_cell = "— (first observation)"
+        left: list[str] = []
+        entered: list[str] = []
+    else:
+        loaded = json.loads(previous.read_text(encoding="utf-8"))
+        prior = frozenset(str(ref) for ref in loaded["refs"])
+        left = sorted(prior - current)
+        entered = sorted(current - prior)
+        left_cell, entered_cell = _ref_cell(left), _ref_cell(entered)
+    cells = (
+        str(iteration),
+        str(delivery_round),
+        phase,
+        f"`{digest}` · {len(current)}",
+        left_cell,
+        entered_cell,
+        _ref_cell(list(target_subset)),
+        f"`{guide}`",
+        round_cost,
+        progress,
+        gate,
+        terminator,
+    )
+    written = append_row(
+        ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
+    )
+    return {
+        "schema": "round-close-observe-v1",
+        "iteration": iteration,
+        "delivery_round": delivery_round,
+        "digest": digest,
+        "cardinality": len(current),
+        "refs": sorted(current),
+        "left": left,
+        "entered": entered,
+        "previous_cardinality": None if prior is None else len(prior),
+        "ledger": written,
+    }
+
+
+def stage_row(
+    *,
+    stages: Path,
+    guide: str,
+    implementation: str,
+    verification: str,
+    outcome: str,
+    note: str,
+) -> dict[str, Any]:
+    """Append this round's stage-table row, or report the guide's row present."""
+
+    written = append_row(
+        stages,
+        STAGE_HEADER,
+        (f"`{guide}`", implementation, verification, outcome, note),
+        identity=0,
+        step="stage-row",
+    )
+    return {"schema": "round-close-stage-row-v1", "guide": guide, "stages": written}
+
+
+def retain(
+    *, root: Path, delivery_round: int, records: Path, files: Sequence[str]
+) -> dict[str, Any]:
+    """Copy the round's generated inputs into the repository as read-only evidence.
+
+    Small JSON and text only, so a rollout transcript and a worktree stay outside;
+    a file above the byte limit and a name that escapes the records directory are
+    both refused by name.  A records directory that is gone is retained as an empty
+    round with one line saying so, never reconstructed from prose.
+    """
+
+    if delivery_round < 1:
+        raise RoundCloseError("retain --round must be positive")
+    records = records.resolve()
+    destination = (root.resolve() / EVIDENCE_ROOT / f"round-{delivery_round}").resolve()
+    if files:
+        candidates: list[Path] = []
+        for name in files:
+            candidate = (records / name).resolve()
+            if not candidate.is_relative_to(records):
+                raise RoundCloseError(
+                    f"retain: {name} resolves outside the records directory"
+                )
+            candidates.append(candidate)
+    elif records.is_dir():
+        candidates = sorted(item.resolve() for item in records.iterdir())
+    else:
+        candidates = []
+    copied: list[dict[str, Any]] = []
+    refused: list[dict[str, str]] = []
+    destination.mkdir(parents=True, exist_ok=True)
+    for candidate in candidates:
+        if not candidate.is_file():
+            refused.append({"name": candidate.name, "reason": "not a regular file"})
+            continue
+        if candidate.suffix not in RETAINED_SUFFIXES:
+            refused.append(
+                {
+                    "name": candidate.name,
+                    "reason": f"{candidate.suffix} is not retained",
+                }
+            )
+            continue
+        size = candidate.stat().st_size
+        if size > RETAINED_BYTE_LIMIT:
+            refused.append(
+                {
+                    "name": candidate.name,
+                    "reason": f"{size} bytes is above the {RETAINED_BYTE_LIMIT} limit",
+                }
+            )
+            continue
+        shutil.copyfile(candidate, destination / candidate.name)
+        copied.append({"name": candidate.name, "bytes": size})
+    note = (
+        f"Round {delivery_round} generated inputs copied from `{records}`: "
+        f"{len(copied)} file(s).\n"
+        if records.is_dir()
+        else (
+            f"Round {delivery_round} retained no generated inputs: `{records}` is "
+            "absent at retention time.\n"
+        )
+    )
+    (destination / "RETENTION.md").write_text(note, encoding="utf-8")
+    return {
+        "schema": "round-close-retain-v1",
+        "round": delivery_round,
+        "records": str(records),
+        "destination": str(destination),
+        "copied": copied,
+        "refused": refused,
+    }
+
+
+def _phase_contract() -> Any:
+    path = TOOLKIT_ROOT / "references" / "review-cycle-phase-contract.py"
+    spec = importlib.util.spec_from_file_location("review_cycle_phase_contract", path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise RoundCloseError(f"replay: cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _last_row(register: Path, header: str, *, step: str) -> list[str]:
+    lines = register.read_text(encoding="utf-8").splitlines()
+    start, end = _table_bounds(lines, header, step=step)
+    if end <= start + 2:
+        raise RoundCloseError(f"{step}: the register's table carries no row")
+    return [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
+
+
+def replay(*, facts_file: Path, ledger: Path, stages: Path) -> dict[str, Any]:
+    """Rehydrate the phase machine over the registers and print the admission.
+
+    The registers carry what the round already recorded — the guide the stage table
+    says is in flight and the last observation the ledger wrote — and the facts file
+    carries the package identity and open sets no Markdown cell holds.  The machine
+    is built at a fresh `O(0)`, the way every rehydrated round in this cycle was, and
+    the admission it returns is printed rather than assumed.
+    """
+
+    contract = _phase_contract()
+    facts = json.loads(facts_file.read_text(encoding="utf-8"))
+    pointers = dict(facts["pointers"])
+    package = dict(facts["terminal_context"])
+    stage_guide = _last_row(stages, STAGE_HEADER, step="replay/stages")[0].strip("`")
+    if stage_guide != pointers["current_guide"]:
+        raise RoundCloseError(
+            f"replay/stages: the stage table's last row names {stage_guide}, the "
+            f"facts replay {pointers['current_guide']}"
+        )
+    previous = _last_row(ledger, LEDGER_HEADER, step="replay/ledger")
+    floor = contract.SeverityFloor(pointers["severity_floor"])
+    machine = contract.DeliveryPhaseMachine(
+        pointers=contract.PhasePointers(
+            entry_projection=pointers.get("entry_projection"),
+            root_sources=tuple(pointers["root_sources"]),
+            work_source=pointers["work_source"],
+            effect_source=None,
+            closure_guide=pointers["closure_guide"],
+            current_guide=pointers["current_guide"],
+            outcome_pending=tuple(pointers["root_sources"]),
+            severity_floor=floor,
+            target_open_refs=frozenset(pointers["target_open_refs"]),
+            global_open_set=frozenset(pointers["global_open_set"]),
+            target_subset=frozenset(pointers["target_open_refs"]),
+            round_bound=int(pointers["round_bound"]),
+        ),
+        target_cards=frozenset(facts["target_cards"]),
+        target_findings=frozenset(facts["target_findings"]),
+        terminal_context=contract.TerminalPackageContext(
+            goal_doc=package["goal_doc"],
+            goal_sha256=package["goal_sha256"],
+            first_guide=package["first_guide"],
+            parent_cycle=package["parent_cycle"],
+            entry_guide=package["entry_guide"],
+            severity_floor=floor,
+            start_profile=package["start_profile"],
+            business_criterion_ids=tuple(package["business_criterion_ids"]),
+        ),
+    )
+    blocked = machine.begin_implementation_attempt(
+        guide=pointers["current_guide"],
+        attempted_cards=frozenset(facts["attempted_cards"]),
+    )
+    admission = machine.pointers.pending_implementation_attempt
+    return {
+        "schema": "round-close-replay-v1",
+        "guide": pointers["current_guide"],
+        "phase": str(machine.phase),
+        "previous_observation": previous[:4],
+        "blocked": None if blocked is None else blocked.render(),
+        "admission": None
+        if admission is None
+        else {
+            "guide": admission.guide,
+            "delivery_round": admission.delivery_round,
+            "round_bound": admission.round_bound,
+            "attempted_cards": sorted(admission.attempted_cards),
+        },
+    }
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    wave = commands.add_parser("integrate")
+    wave.add_argument("--root", type=Path, default=Path.cwd())
+    wave.add_argument("--base", required=True)
+    wave.add_argument("--writer", action="append", dest="writers", default=[])
+    wave.add_argument("--message-file", type=Path)
+    wave.add_argument("--capture-base")
+    wave.add_argument("--capture-output", type=Path)
+
+    rendered = commands.add_parser("report")
+    rendered.add_argument("--root", type=Path, default=Path.cwd())
+    rendered.add_argument("--guide", type=Path, required=True)
+    rendered.add_argument("--facts", type=Path, required=True)
+    rendered.add_argument("--output", type=Path, required=True)
+    rendered.add_argument("--message-file", type=Path, required=True)
+    rendered.add_argument("--capture-base", required=True)
+    rendered.add_argument("--capture-output", type=Path, required=True)
+    rendered.add_argument(
+        "--skill", type=Path, default=TOOLKIT_ROOT / "start-impl" / "SKILL.md"
+    )
+
+    stage = commands.add_parser("stage-row")
+    stage.add_argument("--stages", type=Path, required=True)
+    stage.add_argument("--guide", required=True)
+    stage.add_argument("--impl", required=True)
+    stage.add_argument("--impl-verify", required=True)
+    stage.add_argument("--outcome-review", required=True)
+    stage.add_argument("--note", required=True)
+
+    observation = commands.add_parser("observe")
+    observation.add_argument("--root", type=Path, default=Path.cwd())
+    observation.add_argument("--ledger", type=Path, required=True)
+    observation.add_argument("--iter", type=int, required=True)
+    observation.add_argument("--delivery-round", type=int, required=True)
+    observation.add_argument("--phase", required=True)
+    observation.add_argument("--guide", required=True)
+    observation.add_argument("--target-subset", action="append", default=[])
+    observation.add_argument("--round-cost", required=True)
+    observation.add_argument("--progress", required=True)
+    observation.add_argument("--gate", required=True)
+    observation.add_argument("--terminator", required=True)
+    observation.add_argument("--previous", type=Path)
+
+    retention = commands.add_parser("retain")
+    retention.add_argument("--root", type=Path, default=Path.cwd())
+    retention.add_argument("--round", type=int, required=True)
+    retention.add_argument("--from", dest="records", type=Path, required=True)
+    retention.add_argument("--file", action="append", dest="files", default=[])
+
+    rehydration = commands.add_parser("replay")
+    rehydration.add_argument("--facts", type=Path, required=True)
+    rehydration.add_argument("--ledger", type=Path, required=True)
+    rehydration.add_argument("--stages", type=Path, required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "integrate":
+            result: dict[str, Any] = integrate(
+                root=args.root,
+                base=args.base,
+                writers=args.writers,
+                message_file=args.message_file,
+                capture_base=args.capture_base,
+                capture_output=args.capture_output,
+            )
+        elif args.command == "report":
+            result = report(
+                root=args.root,
+                guide=args.guide,
+                facts_file=args.facts,
+                output=args.output,
+                message_file=args.message_file,
+                capture_base=args.capture_base,
+                capture_output=args.capture_output,
+                skill=args.skill,
+            )
+        elif args.command == "stage-row":
+            result = stage_row(
+                stages=args.stages,
+                guide=args.guide,
+                implementation=args.impl,
+                verification=args.impl_verify,
+                outcome=args.outcome_review,
+                note=args.note,
+            )
+        elif args.command == "observe":
+            result = observe(
+                root=args.root,
+                ledger=args.ledger,
+                iteration=args.iter,
+                delivery_round=args.delivery_round,
+                phase=args.phase,
+                guide=args.guide,
+                target_subset=args.target_subset,
+                round_cost=args.round_cost,
+                progress=args.progress,
+                gate=args.gate,
+                terminator=args.terminator,
+                previous=args.previous,
+            )
+        elif args.command == "retain":
+            result = retain(
+                root=args.root,
+                delivery_round=args.round,
+                records=args.records,
+                files=args.files,
+            )
+        else:
+            result = replay(
+                facts_file=args.facts, ledger=args.ledger, stages=args.stages
+            )
+    except (RoundCloseError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"round close blocked: {error}", file=sys.stderr)
+        return 1
+    print(canonical_json(result), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

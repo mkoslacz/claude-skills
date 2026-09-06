@@ -202,6 +202,26 @@ integrator, collects the N+1 above, then runs the wave gate and the tier-honouri
 `start-impl/SKILL.md` names next, refusing on the first non-zero exit and printing each receipt's
 owner, head and state. It commits nothing else and keeps no state store.
 
+**Round close.** After the wave gate, the orchestrator's own half of the round runs through
+`python3 <resolved-toolkit>/tools/round_close.py`, in this order: `integrate` (cherry-pick each
+writer's producing commit, commit the integrator's staged bytes from the message file, take the
+integration capture through `round_evidence.py capture`), `report` (render the implementation report
+from a JSON facts file into the template `start-impl/SKILL.md` publishes, stage it by exact path and
+run the staged-role dispatcher with `--execute --then-commit`), `stage-row` (append the stage
+table's row), `observe` (write the ledger's `O(n)` row — the digest of the sorted open refs, its
+cardinality, and the left and entered lists against the previous observation), `retain` (copy the
+round's generated inputs into the repository) and `replay` (rehydrate the phase machine over those
+registers and print the admission). Each step is its own subprocess whose exit status is read; the
+first failing step stops the run and is named, nothing is committed once a gate refused, and a step
+already in the tree is reported done rather than repeated.
+
+`retain --round N --from <records dir>` copies that round's small generated JSON and text —
+captures, collections, declarations, receipts and gate lines — under
+`docs/cycle-state/evidence/round-N/`, refusing a file above 256 KiB and any name resolving outside
+the records directory. Those copies are evidence a verifier on another host reads, never a state
+store the guard derives from: no ref resolves through them, and a round whose records directory is
+gone is retained as an empty round carrying one line that says so.
+
 Here `re-measured output` means the returned byte set after its claims were checked, not a
 repaired set: commit delegated bytes verbatim first as the writer's own commit. A defect found by
 that re-measurement is repaired only in a second integration-writer commit together with the round

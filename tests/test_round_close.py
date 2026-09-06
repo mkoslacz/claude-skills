@@ -1,0 +1,860 @@
+"""The orchestrator's half of closing a round is one tool, driven by a fixture.
+
+`IMPL-1` and `IMPL-7` of the round-12 package. The close chain was a scratch script
+rewritten every round and broke five times in one day, so the subject here is the
+ordering and the refusals rather than any one command's output: writers integrate in
+plan order with one integration capture, a failing step is named and commits nothing
+after it, a step already in the tree is reported done, and the ledger observation's
+digest and left/entered lists are computed from two real open sets rather than typed.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+from tools import round_close as subject
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
+EVIDENCE_README = ROOT / "docs" / "cycle-state" / "evidence" / "README.md"
+
+REPORT = """*fixture*
+
+# Findings report {name}
+
+## Findings
+
+| ID | Severity | Location | Problem | Recommendation |
+|----|----------|----------|---------|----------------|
+| OP-01 | medium | src/a.py | a defect | fix it |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/{name}#OP-01` | a marker | `python3 -c "print(1)"` | absent |
+
+## Handoff
+- Source: `operator`
+- Scope: `OP-01`
+- State: `open`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+LEDGER = """# Iteration ledger — fixture
+
+| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | \
+exact entered(n) | exact target subset | Current guide | Round cost | Progress | \
+Gate | Terminator |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+
+## A prose section the appended row must never reach
+"""
+
+STAGES = """# Stage table — fixture
+
+| Lifecycle (guide) | impl | impl-verify | outcome-review | Note |
+|---|---|---|---|---|
+| `docs/impl-guides/older.md` | done | done | done | the previous round |
+
+## A prose section the appended row must never reach
+"""
+
+
+def git(root: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *arguments],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def drive(*argv: str) -> tuple[int, str, str]:
+    """Run the shipped CLI, so the published invocation is what is measured."""
+
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = subject.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+def succeeds(case: unittest.TestCase, *argv: str) -> dict[str, Any]:
+    code, out, err = drive(*argv)
+    case.assertEqual(0, code, err)
+    return dict(json.loads(out))
+
+
+def refuses(case: unittest.TestCase, *argv: str) -> str:
+    code, _, err = drive(*argv)
+    case.assertEqual(1, code, err)
+    return err
+
+
+class GitFixture(unittest.TestCase):
+    """One repository per test, with git available or the case skipped."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the round close drives real git")
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.root = self.directory / "repository"
+        (self.root / "src").mkdir(parents=True)
+        git(self.root, "init", "--quiet", "--initial-branch", "main")
+        git(self.root, "config", "user.email", "close@example.com")
+        git(self.root, "config", "user.name", "Close")
+
+    def commit(self, message: str) -> str:
+        git(self.root, "add", "--all", "--")
+        git(self.root, "commit", "--quiet", "--message", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+
+class RoundCloseIntegrateTests(GitFixture):
+    """IMPL-1: the wave integrates in plan order, or the failing step is named."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("a.py", "b.py"):
+            (self.root / "src" / name).write_text(f"# {name}\n", encoding="utf-8")
+        self.base = self.commit("fixture base")
+        self.writers = tuple(
+            self.produce(f"writer-{index}", name, f"# {name} from writer {index}\n")
+            for index, name in enumerate(("a.py", "b.py"), start=1)
+        )
+        self.message = self.directory / "integration-message.txt"
+        self.message.write_text("chore: the round's integration\n", encoding="utf-8")
+
+    def produce(self, branch: str, name: str, body: str) -> str:
+        """One writer's producing commit, left reachable but off the main line."""
+
+        git(self.root, "switch", "--quiet", "--create", branch, self.base)
+        (self.root / "src" / name).write_text(body, encoding="utf-8")
+        producing = self.commit(f"feat: {branch} produced {name}")
+        git(self.root, "switch", "--quiet", "main")
+        return producing
+
+    def arguments(self, *extra: str) -> tuple[str, ...]:
+        return (
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            *(argument for writer in self.writers for argument in ("--writer", writer)),
+            *extra,
+        )
+
+    def test_a_two_writer_wave_integrates_in_order_with_one_integration_capture(
+        self,
+    ) -> None:
+        picks = succeeds(self, *self.arguments())
+        self.assertEqual(
+            ["picked", "picked"], [step["state"] for step in picks["steps"]]
+        )
+        # The integrator's own bytes are staged only once every writer is in, which
+        # is why the picks run on a clean checkout and this second pass commits.
+        (self.root / "src" / "c.py").write_text("# integrator\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        capture = self.directory / "integration-capture.json"
+        result = succeeds(
+            self,
+            *self.arguments(
+                "--message-file",
+                str(self.message),
+                "--capture-output",
+                str(capture),
+            ),
+        )
+        subjects = git(
+            self.root, "log", "--format=%s", f"{self.base}..HEAD"
+        ).splitlines()
+        self.assertEqual(
+            [
+                "chore: the round's integration",
+                "feat: writer-2 produced b.py",
+                "feat: writer-1 produced a.py",
+            ],
+            subjects,
+            "the writers must land in the order they were passed, integrator last",
+        )
+        self.assertEqual(
+            ["done", "done", "committed", "captured"],
+            [step["state"] for step in result["steps"]],
+        )
+        self.assertEqual(
+            result["integration_commit"], git(self.root, "rev-parse", "HEAD")
+        )
+        self.assertTrue(capture.exists(), "the integration capture must be retained")
+        self.assertEqual(
+            "orchestrator:integration", json.loads(capture.read_text())["owner"]
+        )
+
+    def test_a_completed_step_is_reported_done_and_never_repeated(self) -> None:
+        capture = self.directory / "integration-capture.json"
+        first = succeeds(
+            self,
+            *self.arguments(
+                "--message-file", str(self.message), "--capture-output", str(capture)
+            ),
+        )
+        head = git(self.root, "rev-parse", "HEAD")
+        second = succeeds(
+            self,
+            *self.arguments(
+                "--message-file", str(self.message), "--capture-output", str(capture)
+            ),
+        )
+        self.assertEqual(
+            ["done", "done", "done", "done"],
+            [step["state"] for step in second["steps"]],
+        )
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(first["head"], second["head"])
+        # Nothing was committed on the second pass, so the round has no integration
+        # commit of its own to report a second time.
+        self.assertIsNone(second["integration_commit"])
+
+    def test_a_failing_step_is_named_and_no_integration_commit_follows_it(self) -> None:
+        colliding = self.produce("writer-3", "a.py", "# a.py from a third writer\n")
+        capture = self.directory / "integration-capture.json"
+        error = refuses(
+            self,
+            "integrate",
+            "--root",
+            str(self.root),
+            "--base",
+            self.base,
+            "--writer",
+            self.writers[0],
+            "--writer",
+            colliding,
+            "--message-file",
+            str(self.message),
+            "--capture-output",
+            str(capture),
+        )
+        self.assertIn(f"integrate/cherry-pick {colliding}", error)
+        self.assertNotIn(
+            "chore: the round's integration",
+            git(self.root, "log", "--format=%s", f"{self.base}..HEAD"),
+            "a refused step must not be followed by the integration commit",
+        )
+        self.assertFalse(capture.exists(), "a refused round takes no capture")
+
+    def test_a_commit_that_landed_between_cutting_and_integrating_refuses(self) -> None:
+        (self.root / "src" / "d.py").write_text("# intruder\n", encoding="utf-8")
+        self.commit("an intruder that is not a writer")
+        error = refuses(self, *self.arguments())
+        self.assertIn("integrate/base", error)
+        self.assertIn("nothing may land on the primary checkout", error)
+        self.assertEqual(
+            [],
+            git(self.root, "log", "--format=%s", "--grep", "produced").splitlines(),
+            "the refusal must precede every pick",
+        )
+
+    def test_a_dirty_checkout_refuses_while_writer_commits_are_still_pending(
+        self,
+    ) -> None:
+        (self.root / "src" / "c.py").write_text("# integrator\n", encoding="utf-8")
+        git(self.root, "add", "--all", "--")
+        self.assertIn("integrate/dirty", refuses(self, *self.arguments()))
+
+    def test_a_stale_capture_file_is_reported_done_rather_than_overwritten(
+        self,
+    ) -> None:
+        capture = self.directory / "integration-capture.json"
+        succeeds(self, *self.arguments("--capture-output", str(capture)))
+        first = capture.read_text(encoding="utf-8")
+        self.assertIn("orchestrator:integration", first)
+        # A pre-existing file is reported done, never rewritten: the stale-capture
+        # failure this tool exists to stop is a second write onto the first one.
+        result = succeeds(self, *self.arguments("--capture-output", str(capture)))
+        self.assertEqual("done", result["steps"][-1]["state"])
+        self.assertEqual(first, capture.read_text(encoding="utf-8"))
+
+
+class RoundCloseObserveTests(GitFixture):
+    """IMPL-1: the ledger row's digest and its left and entered lists are computed."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "docs" / "audits").mkdir(parents=True)
+        self.write_report("first-report.md")
+        self.commit("one open finding")
+        self.ledger = self.root / "ledger.md"
+        self.ledger.write_text(LEDGER, encoding="utf-8")
+
+    def write_report(self, name: str) -> None:
+        (self.root / "docs" / "audits" / name).write_text(
+            REPORT.format(name=name), encoding="utf-8"
+        )
+
+    def observe(self, iteration: int, *extra: str) -> dict[str, Any]:
+        return succeeds(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.ledger),
+            "--iter",
+            str(iteration),
+            "--delivery-round",
+            str(iteration),
+            "--phase",
+            "verify",
+            "--guide",
+            "docs/impl-guides/guide.md",
+            "--target-subset",
+            "docs/audits/first-report.md#OP-01",
+            "--round-cost",
+            "one agent",
+            "--progress",
+            "measured",
+            "--gate",
+            "none fired",
+            "--terminator",
+            "continue",
+            *extra,
+        )
+
+    def test_two_open_sets_give_the_digest_and_the_left_and_entered_lists(self) -> None:
+        first = self.observe(0)
+        self.assertEqual(["docs/audits/first-report.md#OP-01"], first["refs"])
+        self.assertEqual(1, first["cardinality"])
+        self.assertEqual([], first["left"])
+        self.assertEqual([], first["entered"])
+        self.assertEqual(
+            subject.open_set_digest(first["refs"]),
+            first["digest"],
+            "the ledger's digest is the sorted open set's own sha256",
+        )
+
+        previous = self.directory / "observation-0.json"
+        previous.write_text(json.dumps(first), encoding="utf-8")
+        self.write_report("second-report.md")
+        (self.root / "docs" / "audits" / "first-report.md").unlink()
+        self.commit("one finding leaves, another enters")
+
+        second = self.observe(1, "--previous", str(previous))
+        self.assertEqual(["docs/audits/first-report.md#OP-01"], second["left"])
+        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+        self.assertEqual(1, second["previous_cardinality"])
+        self.assertNotEqual(first["digest"], second["digest"])
+
+        rows = [
+            line
+            for line in self.ledger.read_text(encoding="utf-8").splitlines()
+            if line.startswith(("| 0 |", "| 1 |"))
+        ]
+        self.assertEqual(2, len(rows), rows)
+        self.assertIn("— (first observation)", rows[0])
+        self.assertIn("`docs/audits/first-report.md#OP-01`", rows[1])
+        self.assertTrue(
+            self.ledger.read_text(encoding="utf-8").index("| 1 |")
+            < self.ledger.read_text(encoding="utf-8").index("## A prose section"),
+            "the row belongs inside the table, never after the register's prose",
+        )
+
+    def test_an_observation_already_written_for_that_iteration_is_reported_done(
+        self,
+    ) -> None:
+        self.observe(0)
+        again = self.observe(0)
+        self.assertEqual("done", again["ledger"]["state"])
+        self.assertEqual(
+            1,
+            self.ledger.read_text(encoding="utf-8").count("| 0 |"),
+            "an observation is written once, never twice",
+        )
+
+    def test_a_guard_that_prints_no_open_row_refuses_rather_than_writing_an_empty_set(
+        self,
+    ) -> None:
+        (self.root / "docs" / "audits" / "first-report.md").unlink()
+        self.commit("no findings left")
+        error = refuses(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.ledger),
+            "--iter",
+            "0",
+            "--delivery-round",
+            "0",
+            "--phase",
+            "verify",
+            "--guide",
+            "docs/impl-guides/guide.md",
+            "--round-cost",
+            "none",
+            "--progress",
+            "none",
+            "--gate",
+            "none",
+            "--terminator",
+            "none",
+        )
+        self.assertIn("observe/open", error)
+
+
+class OpenSetDigestAgreementTests(unittest.TestCase):
+    """The ledger's digest and the phase machine's are one value, not two claims."""
+
+    def test_the_digest_matches_the_phase_machine_s_own_open_set_digest(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "round_close_phase_contract_probe",
+            ROOT / "references" / "review-cycle-phase-contract.py",
+        )
+        assert spec is not None and spec.loader is not None
+        contract = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = contract
+        spec.loader.exec_module(contract)
+        refs = frozenset(
+            {
+                "docs/audits/b.md#OP-02",
+                "docs/audits/a.md#OP-01",
+                "docs/impl-guides/g-verify-report-1.md#IV-01",
+            }
+        )
+        self.assertEqual(
+            contract._open_set_digest(refs),
+            subject.open_set_digest(refs),
+            "an O(n) digest written to the ledger must be the one the machine "
+            "recomputes, or the two registers disagree about the same open set",
+        )
+
+
+class RoundCloseStageRowTests(unittest.TestCase):
+    """IMPL-1: the stage-table row is appended once, inside its own table."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.stages = Path(scratch.name) / "stages.md"
+        self.stages.write_text(STAGES, encoding="utf-8")
+
+    def append(self, guide: str, *, note: str = "this round") -> dict[str, Any]:
+        return succeeds(
+            self,
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            guide,
+            "--impl",
+            "done",
+            "--impl-verify",
+            "**owed**",
+            "--outcome-review",
+            "**owed**",
+            "--note",
+            note,
+        )
+
+    def test_the_row_lands_in_the_table_and_a_second_pass_reports_it_done(self) -> None:
+        first = self.append("docs/impl-guides/current.md")
+        self.assertEqual("appended", first["stages"]["state"])
+        text = self.stages.read_text(encoding="utf-8")
+        self.assertLess(
+            text.index("docs/impl-guides/current.md"),
+            text.index("## A prose section"),
+        )
+        self.assertGreater(
+            text.index("docs/impl-guides/current.md"),
+            text.index("docs/impl-guides/older.md"),
+            "the row appends after the table's existing rows",
+        )
+        second = self.append("docs/impl-guides/current.md", note="a second attempt")
+        self.assertEqual("done", second["stages"]["state"])
+        self.assertNotIn("a second attempt", self.stages.read_text(encoding="utf-8"))
+
+    def test_a_raw_bar_in_a_cell_refuses_rather_than_breaking_the_table(self) -> None:
+        error = refuses(
+            self,
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            "docs/impl-guides/current.md",
+            "--impl",
+            "done",
+            "--impl-verify",
+            "owed",
+            "--outcome-review",
+            "owed",
+            "--note",
+            "initial | repair",
+        )
+        self.assertIn("raw bar", error)
+
+    def test_a_register_without_that_table_refuses_by_name(self) -> None:
+        self.stages.write_text("# Nothing to append to\n", encoding="utf-8")
+        self.assertIn(
+            "Lifecycle (guide)",
+            refuses(
+                self,
+                "stage-row",
+                "--stages",
+                str(self.stages),
+                "--guide",
+                "docs/impl-guides/current.md",
+                "--impl",
+                "done",
+                "--impl-verify",
+                "owed",
+                "--outcome-review",
+                "owed",
+                "--note",
+                "none",
+            ),
+        )
+
+
+class RoundCloseReportTests(unittest.TestCase):
+    """IMPL-1: the report is rendered from the shipped template, not from prose."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.guide = self.directory / "guide.md"
+        self.guide.write_text(
+            "### IMPL-1: first\n\ntext\n\n### IMPL-2: second\n\ntext\n",
+            encoding="utf-8",
+        )
+        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
+        self.labels, self.sections = subject.template_shape(self.template)
+
+    def facts(self, cards: list[str]) -> dict[str, Any]:
+        return {
+            "title": "fixture",
+            "delivery_round": "1 of 50",
+            "source": "`docs/impl-guides/guide.md`, `none`",
+            "summary": dict.fromkeys(self.labels, "recorded"),
+            "cards": [
+                {
+                    "card": f"docs/impl-guides/guide.md#{card}",
+                    "outcome": "implemented",
+                    "evidence": "a commit",
+                }
+                for card in cards
+            ],
+            "sections": dict.fromkeys(self.sections, "none"),
+        }
+
+    def test_every_published_summary_label_and_section_is_rendered(self) -> None:
+        rendered = subject.render_report(
+            self.template, self.guide, self.facts(["IMPL-1", "IMPL-2"])
+        )
+        for label in self.labels:
+            self.assertIn(f"- **{label}:** recorded", rendered)
+        for heading in self.sections:
+            self.assertIn(f"## {heading}", rendered)
+        self.assertIn("| `docs/impl-guides/guide.md#IMPL-1` | implemented |", rendered)
+        self.assertTrue(self.labels and self.sections, "the template must publish both")
+
+    def test_a_card_the_guide_does_not_carry_refuses(self) -> None:
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, self.facts(["IMPL-9"]))
+        self.assertIn("IMPL-9", str(raised.exception))
+        self.assertIn("does not carry", str(raised.exception))
+
+    def test_a_summary_label_the_facts_omit_refuses(self) -> None:
+        facts = self.facts(["IMPL-1"])
+        dropped = self.labels[0]
+        del facts["summary"][dropped]
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        self.assertIn(dropped, str(raised.exception))
+
+
+class RoundCloseRetainTests(unittest.TestCase):
+    """IMPL-7: the round's generated inputs are retained inside the repository."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.root = self.directory / "repository"
+        self.root.mkdir()
+        self.records = self.directory / "records"
+        self.records.mkdir()
+
+    def retain(self, *extra: str) -> dict[str, Any]:
+        return succeeds(
+            self,
+            "retain",
+            "--root",
+            str(self.root),
+            "--round",
+            "12",
+            "--from",
+            str(self.records),
+            *extra,
+        )
+
+    def round_directory(self) -> Path:
+        return self.root / "docs" / "cycle-state" / "evidence" / "round-12"
+
+    def test_three_small_files_are_copied_and_a_large_one_is_refused_by_name(
+        self,
+    ) -> None:
+        for name in ("capture.json", "collection.json", "gate.txt"):
+            (self.records / name).write_text("{}\n", encoding="utf-8")
+        (self.records / "rollout.jsonl").write_text("{}\n", encoding="utf-8")
+        (self.records / "huge.json").write_text(
+            "x" * (subject.RETAINED_BYTE_LIMIT + 1), encoding="utf-8"
+        )
+        (self.records / "worktree").mkdir()
+        result = self.retain()
+        self.assertEqual(
+            ["capture.json", "collection.json", "gate.txt"],
+            sorted(entry["name"] for entry in result["copied"]),
+        )
+        refused = {entry["name"]: entry["reason"] for entry in result["refused"]}
+        self.assertIn("huge.json", refused)
+        self.assertIn(str(subject.RETAINED_BYTE_LIMIT), refused["huge.json"])
+        self.assertIn("rollout.jsonl", refused)
+        self.assertIn("worktree", refused)
+        self.assertEqual(
+            {"capture.json", "collection.json", "gate.txt", "RETENTION.md"},
+            {path.name for path in self.round_directory().iterdir()},
+        )
+
+    def test_a_name_resolving_outside_the_records_directory_refuses(self) -> None:
+        (self.directory / "elsewhere.json").write_text("{}\n", encoding="utf-8")
+        error = refuses(
+            self,
+            "retain",
+            "--root",
+            str(self.root),
+            "--round",
+            "12",
+            "--from",
+            str(self.records),
+            "--file",
+            "../elsewhere.json",
+        )
+        self.assertIn("outside the records directory", error)
+        self.assertFalse(self.round_directory().exists())
+
+    def test_a_records_directory_that_is_gone_is_retained_as_an_empty_round(
+        self,
+    ) -> None:
+        self.records.rmdir()
+        result = self.retain()
+        self.assertEqual([], result["copied"])
+        note = (self.round_directory() / "RETENTION.md").read_text(encoding="utf-8")
+        self.assertIn("absent at retention time", note)
+        self.assertIn(str(self.records), note)
+        self.assertEqual(
+            {"RETENTION.md"}, {path.name for path in self.round_directory().iterdir()}
+        )
+
+
+class RoundCloseReplayTests(unittest.TestCase):
+    """IMPL-1: the phase machine is replayed over the registers, not narrated."""
+
+    GUIDE = "docs/impl-guides/first-guide.md"
+    SOURCE = "docs/audits/source.md"
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name)
+        self.ledger = self.directory / "ledger.md"
+        self.ledger.write_text(
+            LEDGER.replace(
+                "|---|---|---|---|---|---|---|---|---|---|---|---|",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| 0 | 0 | intake | `"
+                + "a" * 64
+                + "` · 1 | — | — | — | `"
+                + self.GUIDE
+                + "` | 0 | baseline | none fired | none |",
+            ),
+            encoding="utf-8",
+        )
+        self.stages = self.directory / "stages.md"
+        self.stages.write_text(
+            STAGES.replace("`docs/impl-guides/older.md`", f"`{self.GUIDE}`"),
+            encoding="utf-8",
+        )
+        self.facts = self.directory / "replay-facts.json"
+        self.facts.write_text(json.dumps(self.package()), encoding="utf-8")
+
+    def package(self) -> dict[str, Any]:
+        return {
+            "pointers": {
+                "root_sources": [self.SOURCE],
+                "work_source": self.SOURCE,
+                "closure_guide": self.GUIDE,
+                "current_guide": self.GUIDE,
+                "severity_floor": "medium",
+                "round_bound": 50,
+                "target_open_refs": [f"{self.SOURCE}#OP-01"],
+                "global_open_set": [f"{self.SOURCE}#OP-01"],
+            },
+            "terminal_context": {
+                "goal_doc": "docs/impl-guides/first-guide-goal.md",
+                "goal_sha256": "b" * 64,
+                "first_guide": self.GUIDE,
+                "parent_cycle": "none — standalone goal",
+                "entry_guide": self.GUIDE,
+                "severity_floor": "medium",
+                "start_profile": "default",
+                "business_criterion_ids": ["BC-1"],
+            },
+            "target_cards": [f"{self.GUIDE}#IMPL-1"],
+            "target_findings": [f"{self.SOURCE}#OP-01"],
+            "attempted_cards": [f"{self.GUIDE}#IMPL-1"],
+        }
+
+    def replay(self) -> dict[str, Any]:
+        return succeeds(
+            self,
+            "replay",
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.stages),
+        )
+
+    def test_the_admission_the_machine_returns_is_printed_with_its_round(self) -> None:
+        result = self.replay()
+        self.assertEqual("implement", result["phase"])
+        self.assertIsNone(result["blocked"])
+        self.assertEqual(
+            {
+                "guide": self.GUIDE,
+                "delivery_round": 1,
+                "round_bound": 50,
+                "attempted_cards": [f"{self.GUIDE}#IMPL-1"],
+            },
+            result["admission"],
+        )
+        self.assertEqual("0", result["previous_observation"][0])
+
+    def test_a_stage_table_naming_another_guide_refuses_the_replay(self) -> None:
+        self.stages.write_text(STAGES, encoding="utf-8")
+        error = refuses(
+            self,
+            "replay",
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.stages),
+        )
+        self.assertIn("replay/stages", error)
+        self.assertIn("docs/impl-guides/older.md", error)
+
+    def test_a_card_outside_the_target_selection_is_refused_by_the_machine(
+        self,
+    ) -> None:
+        facts = self.package()
+        facts["attempted_cards"] = [f"{self.GUIDE}#IMPL-2"]
+        self.facts.write_text(json.dumps(facts), encoding="utf-8")
+        self.assertIn("repair selection", self.refusal())
+
+    def refusal(self) -> str:
+        return refuses(
+            self,
+            "replay",
+            "--facts",
+            str(self.facts),
+            "--ledger",
+            str(self.ledger),
+            "--stages",
+            str(self.stages),
+        )
+
+
+class RoundCloseContractTests(unittest.TestCase):
+    """IMPL-1 and IMPL-7: the runtime contract names the tool and the retention."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        text = RUNTIME_REFERENCE.read_text(encoding="utf-8")
+        start = text.index("### Generated round inputs")
+        cls.section = text[start : text.index("### Code-owned capability preflight")]
+
+    def flat(self) -> str:
+        return " ".join(self.section.split())
+
+    def test_the_contract_lists_the_close_tool_s_subcommands_in_order(self) -> None:
+        flat = self.flat()
+        self.assertIn("tools/round_close.py", flat)
+        positions = [
+            flat.index(f"`{command}`")
+            for command in (
+                "integrate",
+                "report",
+                "stage-row",
+                "observe",
+                "retain",
+                "replay",
+            )
+        ]
+        self.assertEqual(
+            sorted(positions),
+            positions,
+            "the contract must list the subcommands in the order the round runs them",
+        )
+
+    def test_the_contract_reads_every_exit_status_and_repeats_no_done_step(
+        self,
+    ) -> None:
+        flat = self.flat()
+        self.assertIn("its own subprocess whose exit status is read", flat)
+        self.assertIn("first failing step stops the run and is named", flat)
+        self.assertIn("reported done rather than repeated", flat)
+
+    def test_the_contract_names_the_retention_directory_and_its_boundary(self) -> None:
+        flat = self.flat()
+        self.assertIn("docs/cycle-state/evidence/round-N/", flat)
+        self.assertIn("256 KiB", flat)
+        self.assertIn("outside the records directory", flat)
+        self.assertIn("never a state store the guard derives from", flat)
+
+    def test_the_evidence_readme_states_the_layout_and_the_same_boundary(self) -> None:
+        lines = [
+            line
+            for line in EVIDENCE_README.read_text(encoding="utf-8").splitlines()
+            if line.startswith("- ")
+        ]
+        self.assertEqual(5, len(lines), "the layout is stated in five lines")
+        readme = " ".join(EVIDENCE_README.read_text(encoding="utf-8").split())
+        self.assertIn("round-N/", readme)
+        self.assertIn("tools/round_close.py retain", readme)
+        self.assertIn("never a state store", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()
