@@ -4611,6 +4611,7 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             "duplicate-free list",
             "Fold the whole verification chain",
             "open target `IV-nn`",
+            "declaration is generated with `--cards` before the agent launches",
         )
         errors.extend(
             f"missing fail-closed rule: {required}"
@@ -4792,6 +4793,11 @@ class StartImplRepairInvocationContractTests(unittest.TestCase):
             "broaden repair selection": (
                 "`repair_selection=exact`:",
                 "`repair_selection=subset`:",
+            ),
+            "drop the repair declaration's --cards sentence": (
+                "Once admission clears, the repair's declaration is generated with "
+                "`--cards` before the\nagent launches.",
+                "Once admission clears, the repair's declaration is generated.",
             ),
             "unstate that the target form is active": ("**active**", "documented"),
             "drop the second interface card": (

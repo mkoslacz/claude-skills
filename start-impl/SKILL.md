@@ -88,7 +88,8 @@ selected cards before any work begins. It checks phase, selection, and the plan-
 on
 `BLOCKED`, stop without attempting cards or emitting a lifecycle report; do not launch agents.
 `accept_implementation` is only the post-work attachment of the resulting report to that pending
-admission.
+admission. Once admission clears, the repair's declaration is generated with `--cards` before the
+agent launches.
 
 An open target `IV-nn` is not a same-guide repair. Record it in `O(n)`, issue its exact IV guide,
 and admit that replanned guide before agents run; no ordinary repair admission or implementation

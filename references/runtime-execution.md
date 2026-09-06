@@ -191,6 +191,11 @@ An integration amendment to a writer-owned path is admissible only when the stru
 integration capture claims that path; the caller cannot obtain the role by choosing an owner name.
 Collection also emits `writers`, the exact receipt-backed projection consumed by admission.
 
+A dirty repair's declaration, collection and tier-honouring report take `--cards
+IMPL-a,IMPL-b` beside the wave form, naming the exact card ids its admission used; `declare`,
+`collect` and `tier_honouring report` each refuse a call set that covers neither the whole wave
+nor that exact subset.
+
 **Wave close.** Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide
 <guide> --wave <N> --base <wave base> --records <records dir> --worktrees <worktrees dir>
 --message-file <one per plan-order agent>`: it captures each launched worktree, commits that

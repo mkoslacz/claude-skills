@@ -4548,6 +4548,81 @@ def delegation_baseline_fixture(rows: str = DELEGATION_BASELINE_FIXTURE_ROWS) ->
     )
 
 
+GENERATED_ROUND_INPUTS_HEADING = "### Generated round inputs"
+
+
+def generated_round_inputs_body(text: str) -> str:
+    """Read only the `### Generated round inputs` section.
+
+    IMPL-10: the dirty repair of round 10's `IMPL-3` landed `--cards` on `declare`,
+    `collect` and `tier_honouring report` as an integration-writer repair
+    (`047dc95`) because neither this contract nor `start-impl/SKILL.md` described the
+    subset form; the next repair would have rediscovered it by refusal.
+    """
+
+    lines = text.splitlines()
+    try:
+        start = lines.index(GENERATED_ROUND_INPUTS_HEADING)
+    except ValueError:
+        return ""
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ") or lines[index].startswith("### ")
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end])
+
+
+def repair_card_subset_defects(body: str) -> list[str]:
+    """The repair `--cards` form must sit beside the wave form, named exactly."""
+
+    flat = " ".join(body.split())
+    required = (
+        "A dirty repair's declaration, collection and tier-honouring report take "
+        "`--cards IMPL-a,IMPL-b` beside the wave form, naming the exact card ids its "
+        "admission used",
+        "`declare`, `collect` and `tier_honouring report` each refuse a call set "
+        "that covers neither the whole wave nor that exact subset",
+    )
+    return [
+        f"repair card-subset paragraph omits: {fragment}"
+        for fragment in required
+        if fragment not in flat
+    ]
+
+
+class RepairCardSubsetDeclarationTests(unittest.TestCase):
+    """IMPL-10: the contract describes the repair's `--cards` form beside the wave form."""
+
+    def reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_generated_round_inputs_names_the_repair_subset_form(self) -> None:
+        body = generated_round_inputs_body(self.reference())
+        self.assertTrue(body, "### Generated round inputs section not found")
+        self.assertEqual(repair_card_subset_defects(body), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_repair_subset_paragraph_reddens(self) -> None:
+        text = self.reference()
+        body = generated_round_inputs_body(text)
+        self.assertEqual(repair_card_subset_defects(body), [])
+        marker = "Collection also emits `writers`, the exact receipt-backed projection consumed by admission.\n\n"
+        self.assertIn(marker, text, "mutation subject disappeared")
+        paragraph_end = text.index("\n\n**Wave close.**")
+        paragraph_start = text.index(marker) + len(marker)
+        mutated = text[:paragraph_start] + text[paragraph_end + 2 :]
+        mutated_body = generated_round_inputs_body(mutated)
+        self.assertTrue(
+            repair_card_subset_defects(mutated_body),
+            "dropping the repair-subset paragraph left the contract green",
+        )
+
+
 class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
@@ -7535,10 +7610,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 46551,
-        line 633, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 51198,
+        line 691, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        808 (re-measured after the round-8 guide-less probe sentence). Both line
+        866 (re-measured after IMPL-10's `### Generated round inputs` addition). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -7574,7 +7649,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (50903, 686, [861]),
+            (51198, 691, [866]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
