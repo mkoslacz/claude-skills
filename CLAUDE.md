@@ -647,12 +647,13 @@ guard.
   `test_the_whole_tree_run_never_inherits_a_gate_scope_selector` in
   `tests/test_concurrent_test_run.py`, which asserts both directions in one test — the selector
   absent, and `COVERAGE_FILE` still pointing at this module's own shard.
-- `tests/test_report_content_contract.py` and `tests/test_gate_reader_scope_contract.py` are red
-  over artifacts that are already committed and therefore immutable. Their disposition is an **open
-  operator decision** and nothing here settles it: do not widen or create a baseline for either, and
-  read their current refs from `python3 references/finding_guard.py open` rather than from a count
-  written down here. A reader named above that lives in one of the two runs on its own; the module
-  around it does not.
+- `tests/test_report_content_contract.py` and `tests/test_gate_reader_scope_contract.py` are
+  **prospective** (`D5-A`, round 10 `IMPL-3`): both readers stopped checking the 12 already-committed,
+  immutable artifacts that predated the staged-role gate and now bind only new material — no
+  baseline file, no rule widened. The whole tree went green with both readers passing at the round's
+  result commit `5774972` (`Ran 3023 tests in 297.4s across 59 modules (0 failed)`). A new
+  post-rule violation is not a future open decision: the staged-role gate (`### Staged role gate` in
+  `references/review-lifecycle.md`) catches it over the report's own staged bytes before commit.
 
 ## Gotchas
 
