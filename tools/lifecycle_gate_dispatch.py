@@ -827,6 +827,15 @@ def _commit_gated_plan(
     """Re-read, commit, then capture the integration writer in-process."""
     if not FULL_SHA.fullmatch(capture_base):
         raise DispatchRefused("--capture-base must be a full lowercase SHA")
+    # OP-05 (`…-1336-round-10-boundary-package.md`): a stale capture file from a
+    # refused attempt used to be discovered only after the commit, via the
+    # exclusive `open(..., "x")` below, leaving the commit standing without its
+    # capture (`F-32`). Refuse before the commit instead, so a bad
+    # `--capture-output` costs nothing.
+    if capture_output.exists():
+        raise DispatchRefused(f"CAPTURE_OUTPUT_EXISTS: {capture_output}")
+    if not capture_output.parent.is_dir():
+        raise DispatchRefused(f"CAPTURE_OUTPUT_PARENT_MISSING: {capture_output}")
     after = derive_staged_gate_plan(root, paths)
     if not after.executable:
         raise DispatchRefused("commit subject changed: " + "; ".join(after.reasons))

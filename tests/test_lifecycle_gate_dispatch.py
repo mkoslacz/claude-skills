@@ -1461,6 +1461,32 @@ class GateCommitTests(unittest.TestCase):
         self.assertFalse(self.capture_output.exists())
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_existing_capture_output_refuses_before_the_commit(self) -> None:
+        self.capture_output.write_text('{"stale": true}')
+        status, _, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 1)
+        self.assertIn(f"CAPTURE_OUTPUT_EXISTS: {self.capture_output}", error)
+        self.assertNotIn("capture failed after commit", error)
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+        self.assertEqual(self.capture_output.read_text(), '{"stale": true}')
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_missing_capture_output_parent_refuses_before_the_commit(self) -> None:
+        self.capture_output = (
+            self.capture_output.parent / "missing-dir" / "capture.json"
+        )
+        status, _, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 1)
+        self.assertIn(f"CAPTURE_OUTPUT_PARENT_MISSING: {self.capture_output}", error)
+        self.assertNotIn("capture failed after commit", error)
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+        self.assertFalse(self.capture_output.exists())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_without_execute_the_commit_flags_never_commit(self) -> None:
         status, _, error = self.invoke(
             "--path",
