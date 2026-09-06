@@ -389,6 +389,9 @@ npm run format:check
 npm run lint
 ```
 
+Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
+commit's block before trusting an unchanged count — a count is not a reading.
+
 **No CI run has ever executed this block.** Every recorded `.github/workflows/tests.yml` run
 concludes `failure` in the same second it started with zero jobs, so the block above
 is the release gate until a `tests.yml` run reports `jobs.total_count > 0`.

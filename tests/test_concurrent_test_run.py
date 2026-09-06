@@ -50,12 +50,14 @@ class FakeSubprocess:
         timeouts: set[str] | None = None,
         combine_returncode: int = 0,
         output: str = "Ran 3 tests in 0.1s\n\nOK\n",
+        outputs: dict[str, str] | None = None,
     ) -> None:
         self.failures = failures or {}
         self.silent = silent or set()
         self.timeouts = timeouts or set()
         self.combine_returncode = combine_returncode
         self.output = output
+        self.outputs = outputs or {}
         self.commands: list[list[str]] = []
 
     def __call__(
@@ -75,7 +77,10 @@ class FakeSubprocess:
         if module not in self.silent:
             Path(environment["COVERAGE_FILE"]).write_text("shard", encoding="utf-8")
         return subprocess.CompletedProcess(
-            command, self.failures.get(module, 0), self.output, ""
+            command,
+            self.failures.get(module, 0),
+            self.outputs.get(module, self.output),
+            "",
         )
 
 
@@ -273,6 +278,64 @@ class RunTests(ConcurrentRunnerHarness):
         self.assertIn("tests.test_b", out)
         self.assertIn("=== tests.test_b ===", err)
         self.assertIn("1 failed", out)
+
+    def test_the_failing_record_block_lists_sorted_records_per_module(self) -> None:
+        """`OP-03`: a diffable block, ordered by module then by record, no timing.
+
+        Each fixture module carries its own `FAIL:`/`ERROR:` lines out of order,
+        so a plain "keep discovery order" build would fail this alongside a
+        plain "keep unittest's own order" build — sorting has to happen on
+        both axes for the assertion below to pass.
+        """
+
+        root = self.make_root()
+        fake = FakeSubprocess(
+            failures={"tests.test_a": 1, "tests.test_b": 1},
+            outputs={
+                "tests.test_a": (
+                    "FE\n"
+                    "======================================================================\n"
+                    "FAIL: test_zeta (tests.test_a.TestA)\n"
+                    "----------------------------------------------------------------------\n"
+                    "AssertionError\n\n"
+                    "======================================================================\n"
+                    "ERROR: test_alpha (tests.test_a.TestA)\n"
+                    "----------------------------------------------------------------------\n"
+                    "ValueError\n\n"
+                    "Ran 2 tests in 0.1s\n\nFAILED (failures=1, errors=1)\n"
+                ),
+                "tests.test_b": (
+                    "F\n"
+                    "======================================================================\n"
+                    "FAIL: test_only (tests.test_b.TestB)\n"
+                    "----------------------------------------------------------------------\n"
+                    "AssertionError\n\n"
+                    "Ran 1 tests in 0.1s\n\nFAILED (failures=1)\n"
+                ),
+            },
+        )
+        code, out, _ = self.drive(root, fake)
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "Failing records:\n"
+            "tests.test_a:\n"
+            "  ERROR: test_alpha (tests.test_a.TestA)\n"
+            "  FAIL: test_zeta (tests.test_a.TestA)\n"
+            "tests.test_b:\n"
+            "  FAIL: test_only (tests.test_b.TestB)",
+            out,
+        )
+
+    def test_a_green_run_prints_an_empty_failing_record_block_with_a_fixed_header(
+        self,
+    ) -> None:
+        """The header is present even with nothing to diff — never absent."""
+
+        root = self.make_root()
+        fake = FakeSubprocess()
+        code, out, _ = self.drive(root, fake)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.rstrip("\n").endswith("\nFailing records:"))
 
     def test_a_lost_shard_refuses_instead_of_reporting_a_low_floor(self) -> None:
         """The whole reason shards are named: a green child with no data."""

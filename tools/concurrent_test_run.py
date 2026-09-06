@@ -67,6 +67,12 @@ DEFAULT_TIMING_LOG = (
 
 _RAN_TESTS = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 
+#: `unittest`'s own per-failure summary line, printed once per failing test —
+#: never a traceback line, never a timing line, so this is exactly the part
+#: of a module's output that names *which* test broke rather than *how long*
+#: it took.
+_RECORD_LINE = re.compile(r"^(?:FAIL|ERROR): .+$", re.MULTILINE)
+
 #: Tracks how many module children are currently running, so each module can
 #: record how many siblings it started alongside.
 _INFLIGHT_LOCK = threading.Lock()
@@ -334,8 +340,44 @@ def default_jobs() -> int:
     return os.cpu_count() or 1
 
 
+def failing_records(output: str) -> list[str]:
+    """The sorted `FAIL:`/`ERROR:` record names one module's own output reported.
+
+    Stable and diffable across runs: no timing, no traceback body — just the
+    exact summary line `unittest` prints once per failing test, sorted so the
+    same failure set always renders in the same order regardless of run order
+    or discovery order.
+    """
+
+    return sorted(_RECORD_LINE.findall(output))
+
+
+def failing_record_block(results: list[ModuleResult]) -> str:
+    """The diffable block: this run's failing records, keyed by module.
+
+    A regression inside an already-red module changes this block even when
+    the module's own return code and test count do not
+    (`docs/audits/operator-findings-20260906-0418-boundary-package.md#OP-03`).
+    The header is fixed and always printed, so a green run's empty block is
+    still there to diff against — its absence is never what "nothing failed"
+    looks like. Modules are ordered by name, not by run order, so the block
+    does not reshuffle when discovery order changes.
+    """
+
+    lines = ["Failing records:"]
+    for result in sorted(results, key=lambda item: item.module):
+        if result.ok:
+            continue
+        records = failing_records(result.output)
+        if not records:
+            continue
+        lines.append(f"{result.module}:")
+        lines.extend(f"  {record}" for record in records)
+    return "\n".join(lines)
+
+
 def report(results: list[ModuleResult], elapsed: float) -> None:
-    """Print the slowest-first module table, then the failures in full."""
+    """Print the slowest-first module table, the failures, then the failing-record block."""
 
     for result in sorted(results, key=lambda item: item.seconds, reverse=True):
         status = "ok" if result.ok else f"FAILED ({result.returncode})"
@@ -350,6 +392,7 @@ def report(results: list[ModuleResult], elapsed: float) -> None:
         f"\nRan {total} tests in {elapsed:.1f}s across {len(results)} modules "
         f"({len(failures)} failed)"
     )
+    print(f"\n{failing_record_block(results)}")
 
 
 def main(argv: list[str] | None = None) -> int:
