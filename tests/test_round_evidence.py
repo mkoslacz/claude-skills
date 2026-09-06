@@ -587,6 +587,94 @@ class RoundEvidenceTests(unittest.TestCase):
             admitted,
         )
 
+    def test_a_dirty_writer_closeout_names_the_producing_commit_as_its_remedy(
+        self,
+    ) -> None:
+        # IMPL-5 (…-0421) / OP-05 / F-22. `collect` refused a single-writer round
+        # because the producing commit had never been made in the writer's own
+        # worktree — and the refusal named the state, not the step, so the
+        # orchestrator had to derive the remedy from the contract. It says it now.
+        workspace = Path(self.directory.name) / "writer"
+        self.git("worktree", "add", "--detach", str(workspace), self.base)
+        (workspace / "code").mkdir()
+        (workspace / "code/a.py").write_text("writer A\n")
+        writer = evidence.capture(
+            workspace, self.base, agent="Agent 1", runtime="codex", record=self.native()
+        )
+        self.assertEqual(writer["workspace_closeout"], "dirty")
+        # The orchestrator integrates the returned bytes without the writer ever
+        # having made its own producing commit — exactly the round F-22 recorded.
+        (self.root / "code").mkdir()
+        (self.root / "code/a.py").write_text("writer A\n")
+        produced = self.commit("verbatim bytes, committed by the orchestrator")
+        (self.root / "report.md").write_text("delivery evidence\n")
+        admitted = self.commit("round reports")
+        integration = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+        with self.assertRaises(evidence.RoundEvidenceError) as raised:
+            evidence.generate_round(
+                self.root,
+                guide(("Agent 1", "IMPL-1", "code/")),
+                1,
+                [writer, integration],
+                admitted,
+            )
+        self.assertEqual(
+            str(raised.exception),
+            "writer 'worker:A' workspace closeout is not clean — make the producing "
+            "commit in the writer's workspace from the captured bytes, then re-capture",
+        )
+
+    def test_declare_records_a_promoted_high_launch_as_it_records_default(
+        self,
+    ) -> None:
+        # IMPL-2 (…-0421) / OP-02. `('high', 'promoted')` refused
+        # `DELEGATED_PAIR_UNRESOLVED` while the Codex `high` row named one rung; with
+        # the ordered promoted rung in place the declaration records the promoted
+        # resolution in exactly the place it records the default one.
+        path = Path(self.directory.name) / "guide.md"
+        path.write_text(
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 1 — Workstream X: fixture** — IMPL-1 — files: `a.py` — "
+            "complexity: M — reasoning: high — starting profile: promoted\n"
+        )
+        catalogue = Path(self.directory.name) / "models.json"
+        catalogue.write_text(json.dumps(seven_model_catalogue()))
+        output = Path(self.directory.name) / "tier-resolution.json"
+        calls = [
+            {
+                "agent": "Agent 1",
+                "runtime": "codex",
+                "record": "native.jsonl",
+                "catalogue": str(catalogue),
+                "argv": [
+                    "codex",
+                    "exec",
+                    "--cd",
+                    ".",
+                    "--model",
+                    "gpt-6-astra",
+                    "-c",
+                    "model_reasoning_effort=ultra",
+                    "--sandbox",
+                    "workspace-write",
+                ],
+            }
+        ]
+        with patch.object(
+            evidence, "installed_codex_version", return_value="codex-cli 0.153.3"
+        ):
+            declared = evidence.declare(path, 1, calls, output)
+        agent = declared["agents"][0]
+        self.assertEqual(agent["start_profile"], "promoted")
+        self.assertEqual(agent["declared_model"], "gpt-6-astra")
+        self.assertEqual(
+            agent["resolution_reason"],
+            "resolved: gpt-6-astra/ultra from high/promoted",
+        )
+
     def test_two_commit_round_keeps_verbatim_writer_and_named_amendment(self) -> None:
         plan, snapshots, produced, admitted = self.two_commit_fixture()
         result = evidence.generate_round(self.root, plan, 1, snapshots, admitted)

@@ -1003,6 +1003,41 @@ def delegated_thread_permission_entries(entries: list[str]) -> set[str]:
     }
 
 
+def delegated_grant_matrix(entries: set[str]) -> set[tuple[str, str]]:
+    """The (model, sandbox) pairs one route's grants actually pin.
+
+    IV-01 of the round-5 verification: the eight delivered grants gave each routed
+    model exactly one sandbox, so no model a probe could route to had a read-only
+    grant and the very next conforming probe fell outside every granted prefix. The
+    shape the contract asks for — "one grant per admitted value" — is a product, so
+    it is read as one here instead of as a number.
+    """
+    matrix: set[tuple[str, str]] = set()
+    for entry in entries:
+        tokens = _entry_command_tokens(entry)
+        if tokens is None or DELEGATED_SANDBOX_FLAG not in tokens:
+            continue
+        index = tokens.index(DELEGATED_SANDBOX_FLAG)
+        models = [
+            tokens[position + 1]
+            for position, token in enumerate(tokens[:-1])
+            if token in {"-m", "--model"}
+        ]
+        if len(models) == 1 and index + 1 < len(tokens):
+            matrix.add((models[0], tokens[index + 1]))
+    return matrix
+
+
+def expected_delegated_grant_matrix() -> set[tuple[str, str]]:
+    """Every routed model against every admitted sandbox value."""
+
+    return {
+        (model, sandbox)
+        for model in codex_grant_models()
+        for sandbox in DELEGATED_PINNED_SANDBOXES
+    }
+
+
 def grant_admits(entry: str, command: str) -> bool:
     """Whether one `Bash(...)` allowlist entry admits a literal shell command.
 
@@ -4129,11 +4164,13 @@ class AllowlistContractTests(unittest.TestCase):
         all_delegated = delegated_launch_permission_entries(
             live
         ) | delegated_thread_permission_entries(live)
-        self.assertEqual(len(granted), len(admitted_models))
-        self.assertEqual(len(all_delegated), 2 * len(admitted_models))
+        expected = expected_delegated_grant_matrix()
+        self.assertEqual(delegated_grant_matrix(set(granted)), expected)
+        self.assertEqual(len(granted), len(expected))
+        self.assertEqual(len(all_delegated), 2 * len(expected))
         self.assertEqual(
             len([entry for entry in live if entry in all_delegated]),
-            2 * len(admitted_models),
+            2 * len(expected),
             "duplicate delegated grants must not collapse behind set readers",
         )
         pinned_models = set()
@@ -4168,7 +4205,7 @@ class AllowlistContractTests(unittest.TestCase):
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_managed_launcher_replaces_every_bare_exec_grant(self) -> None:
         granted = delegated_launch_permission_entries(live_allowlist_entries())
-        self.assertEqual(len(granted), len(codex_grant_models()))
+        self.assertEqual(len(granted), len(expected_delegated_grant_matrix()))
         for entry in granted:
             self.assertEqual(_entry_command_tokens(entry)[0], "tools/codex")
         self.assertFalse(
@@ -4182,7 +4219,10 @@ class AllowlistContractTests(unittest.TestCase):
     def test_the_python_client_has_its_own_pinned_grant_reader(self) -> None:
         granted = delegated_thread_permission_entries(live_allowlist_entries())
         admitted_models = set(codex_grant_models())
-        self.assertEqual(len(granted), len(admitted_models))
+        self.assertEqual(
+            delegated_grant_matrix(granted), expected_delegated_grant_matrix()
+        )
+        self.assertEqual(len(granted), len(expected_delegated_grant_matrix()))
         self.assertEqual(
             delegated_thread_permission_entries(documented_allowlist_entries()), set()
         )
@@ -4291,6 +4331,34 @@ class AllowlistContractTests(unittest.TestCase):
                     any(grant_admits(other, wider) for other in granted),
                     f"a grant admits the refused widest sandbox: {wider}",
                 )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_every_routed_model_can_be_launched_read_only(self) -> None:
+        """IMPL-1 (…-0421) / IV-01 (…-2320): the probe posture must be grantable.
+
+        `references/runtime-execution.md` `## Delegated execution` pins `--sandbox
+        read-only` for a launch that only asks a question or runs a probe, and routes
+        a probe to the `economy` pair. When each routed model carried one sandbox and
+        that sandbox was the writing one, that documented posture fell outside every
+        granted prefix and the next conforming probe prompted. The launch strings are
+        constructed and asked of the shipped reader, so this measures the allowlist's
+        own prefix semantics rather than a substring of the file.
+        """
+        live = live_allowlist_entries()
+        routes = (
+            "tools/codex exec --cd . --model {model} --sandbox read-only "
+            "-c model_reasoning_effort=max probe",
+            "python3 tools/codex_thread.py --cd . --model {model} --sandbox read-only "
+            "--effort max --prompt probe",
+        )
+        for model in codex_grant_models():
+            for route in routes:
+                command = route.format(model=model)
+                with self.subTest(model=model, command=command):
+                    self.assertTrue(
+                        any(grant_admits(entry, command) for entry in live),
+                        f"no grant admits the documented probe posture: {command}",
+                    )
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_local_clone_permission_probe_distinguishes_active_config_from_history(

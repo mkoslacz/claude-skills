@@ -412,6 +412,83 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(declaration["agents"][0]["launcher"]["argv"], command)
         self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
 
+    def test_cli_probe_form_resolves_the_economy_pair_and_pins_read_only(self):
+        # IMPL-1 (…-0421) / OP-01. Measured across this cycle: smoke turns and the
+        # first child probe ran `gpt-5.4-mini`/`low` because the pair was typed. With
+        # `--task-class probe` no model is typed at all — the client resolves the
+        # `economy` row from this dispatch's own catalogue, pins `read-only`, and
+        # writes those coordinates into the argv the launch context records.
+        server = self.server()
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        command = [
+            sys.executable,
+            str(ROOT / "tools/codex_thread.py"),
+            "--cd",
+            str(self.directory),
+            "--task-class",
+            "probe",
+            "--prompt",
+            "fixture",
+            "--log",
+            str(self.directory / "events.jsonl"),
+            "--launch-context",
+            str(context),
+            "--timeout",
+            "5",
+        ]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
+        )
+        self.assertEqual(server.messages[2]["params"]["model"], "gpt-5.6-luna")
+        self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
+        self.assertEqual(server.messages[3]["params"]["effort"], "max")
+        declaration = json.loads((self.directory / "tier-resolution.json").read_text())
+        agent = declaration["agents"][0]
+        self.assertEqual(
+            agent["launcher"]["argv"],
+            command
+            + ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
+        )
+        self.assertEqual(agent["declared_model"], "gpt-5.6-luna")
+        self.assertEqual(agent["declared_effort"], "max")
+        self.assertEqual(
+            agent["resolution_reason"],
+            "resolved: gpt-5.6-luna/max from economy/default",
+        )
+
+    def test_cli_probe_form_refuses_a_typed_model_that_disagrees(self):
+        # No daemon is started: the disagreement is refused before the client opens
+        # the control socket, so a launch that names a model of its own never runs.
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/codex_thread.py"),
+                "--cd",
+                str(self.directory),
+                "--task-class",
+                "probe",
+                "--model",
+                "gpt-5.4-mini",
+                "--prompt",
+                "fixture",
+                "--log",
+                str(self.directory / "events.jsonl"),
+                "--launch-context",
+                str(context),
+                "--timeout",
+                "5",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
+
     def test_cli_missing_completion_exits_nonzero_within_bound(self):
         self.server(failure="incomplete")
         _, context = launch_fixture(self.directory)

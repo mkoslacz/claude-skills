@@ -29,7 +29,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.launch_preconditions import (
+    PROBE_TASK_CLASS,
+    argv_flag_value,
     codex_home,
+    launch_context_catalogue,
+    probe_launch_coordinates,
     record_launch,
     require_delegated_children_binding,
 )
@@ -451,6 +455,25 @@ def run_thread(
     return result, 0 if status == "completed" else 1
 
 
+def probe_argv(argv: Sequence[str], model: str, effort: str, sandbox: str) -> list[str]:
+    """Write the resolved probe coordinates back into the argv that is recorded.
+
+    The launch context stores the argv this process dispatched, and `launch_pair`
+    reads the pair out of it, so a coordinate the resolver supplied has to appear
+    there exactly as a typed one would.
+    """
+
+    completed = list(argv)
+    for flag, value in (
+        ("--model", model),
+        ("--effort", effort),
+        ("--sandbox", sandbox),
+    ):
+        if argv_flag_value(completed, flag) is None:
+            completed += [flag, value]
+    return completed
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
@@ -466,6 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--enable", action="append", choices=("multi_agent",))
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("--degradation-reason")
+    parser.add_argument("--task-class", choices=(PROBE_TASK_CLASS,))
     parser.add_argument("--prompt")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--launch-context", type=Path)
@@ -474,6 +498,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.resolve:
         print(json.dumps(resolve_launch(timeout=min(args.timeout, 5))))
         return 0
+    if args.task_class == PROBE_TASK_CLASS:
+        try:
+            args.model, args.effort, args.sandbox = probe_launch_coordinates(
+                launch_context_catalogue(args.launch_context),
+                model=args.model,
+                effort=args.effort,
+                sandbox=args.sandbox,
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"delegated thread blocked: {error}", file=sys.stderr)
+            return 1
+        argv = probe_argv(argv, args.model, args.effort, args.sandbox)
     if not all(
         (
             args.cd,

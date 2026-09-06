@@ -165,6 +165,9 @@ terminal state plus Git and current bytes, including deletions, modes and untrac
 uncommitted output, the orchestrator commits those bytes and closes the worker workspace before
 collection. For a committed writer, retain its own commit even after a cherry-pick.
 
+The writer's producing commit is made in the writer's own workspace from the captured bytes, and
+the orchestrator cherry-picks it onto the primary checkout; `collect` resolves `final_head` from
+that clean workspace.
 The first commit is byte-verbatim: delegated bytes are committed verbatim first as the writer's own
 commit. Any defect found by the orchestrator's re-measurement belongs to a second integration-writer
 commit with the round reports and is never folded into the writer commit. After the verbatim commit,
@@ -412,6 +415,11 @@ the invocation **does** override that config, proven by `zsh:1: operation not pe
 probe transcript. Nothing here reads or modifies that config — the override is on the invocation,
 and a wider posture is an operator decision filed where the graph can see it.
 
+A probe — a question, a smoke turn, a child-thread check — is the `economy` task class, and it
+resolves its pair through the resolver exactly as a card does, never from a literal model typed
+into a recipe: `resolve_codex_pair('probe', 'default', <catalogue>)` is that resolution, and
+`--task-class probe` on either launch route performs it and pins the read-only sandbox above.
+
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to
 `<primary-checkout>/.git/worktrees/<name>/index.lock`, outside the directory `--sandbox
@@ -424,6 +432,9 @@ Resolve the card's neutral tier in Step 2 and the dated CLI calibration under Ad
 The live catalogue and tier mapping fix both coordinates; this is an explicit resolution, never
 config inheritance. Where an in-session Codex multi-agent call exposes per-sub-task model and
 reasoning selectors, resolve and record both for each child rather than inheriting a wave-wide pair.
+A `multi_agent` child's rollout is a writer row of its own: it carries its own accepted pair, is
+read by `parentThreadId` from the root thread, and a launch whose children cannot be read refuses
+`DELEGATED_CHILDREN_UNREADABLE` before any child row is admitted.
 
 The delegated route requires at least **codex-cli 0.153.3**, the first version measured working in
 this cycle; 0.151.0 refused the resolved model. This is the tested floor, not a claim about untested
@@ -701,7 +712,7 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 
 | Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (active 2026-08-15 Codex API: `ultra`; $5/$30) |
+| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at its strongest accepted effort (`default`; active 2026-08-15 Codex API: `ultra`; $5/$30) → Astra at its strongest accepted effort (`promoted`) |
 | `standard` | Sonnet 5 at `xhigh` (`default`; $3/$15) → Opus 5 at `medium` (`promoted`) | Luna at its strongest accepted effort (`default`) → Terra at its strongest accepted effort (`promoted`) |
 | `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at its strongest accepted effort |
 
@@ -713,14 +724,15 @@ The measured `model/list` catalogue contains seven models: `gpt-6-astra` (the ca
 `ultra`; Luna accepts through `max`; the final three accept through `xhigh`.
 
 Resolve this catalogue through the advisory table's GPT-5.6 column and Step 2's live enumeration:
-`high` routes to Sol at its strongest accepted effort (currently `ultra`), `standard` routes Luna →
+`high` routes Sol at its strongest accepted effort (currently `ultra`) → Astra at its strongest
+accepted effort, `standard` routes Luna →
 Terra, and `economy` routes to Luna. The catalogue-default label on Astra does not override that
 table. Preflight every resolved pair against the current complete catalogue; an absent model or
 effort is a named refusal, not an inherited fallback, and the round record carries the exact effort
 token accepted at launch. A Codex in-session multi-agent launch may expose child `model` and
 `reasoning` selectors per sub-task; use those coordinates only through Step 2's live capability and
-resolution rules, leaving room for the code-owned resolver, grants, and evidence contract that own
-their eventual admission.
+resolution rules, and the code-owned resolver, the grants and the evidence contract admit each
+child on the binding `## Delegated execution` states.
 
 - Both `standard` arrows are ordered, never alternatives. Claude: default Sonnet 5 `xhigh` → sole
   retry Opus 5 `medium`; promoted starts on Opus 5 `medium` → sole retry high/Opus 5 `xhigh`.
@@ -736,7 +748,8 @@ their eventual admission.
   combination. A prior `failed` attempt is evidence, not prediction: it selects the next calibrated
   rung described above. At `high`, that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`; for Sol it
   buys the strongest accepted effort only when the initial call was constrained below it. A Sol
-  call already at the strongest accepted effort is the top and has no retry rung. The only other
+  call already at the strongest accepted effort promotes to Astra at its strongest accepted
+  effort, the `high` row's own next calibrated rung. The only other
   route to either high-row alternative is a card genuinely architectural or structurally unusual,
   or carrying complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle
   contract is the worked example; being important, depended on, or verifying someone else's work

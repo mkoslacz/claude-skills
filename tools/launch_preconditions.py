@@ -43,6 +43,7 @@ _DELEGATED_CALIBRATION_SECTION = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _MODEL_AT_EFFORT = re.compile(r"^\s*([A-Z][A-Za-z0-9.-]*)\s+at\b")
+_CALIBRATION_MODEL_ID = re.compile(r"`(gpt-[A-Za-z0-9.-]+)`")
 
 RUNTIME_EXECUTION_CONTRACT = (
     Path(__file__).resolve().parents[1] / "references/runtime-execution.md"
@@ -52,6 +53,14 @@ RUNTIME_EXECUTION_CONTRACT = (
 MINIMUM_CODEX_VERSION = (0, 153, 3)
 
 _MULTI_AGENT_CONFIG = "features.multi_agent=true"
+
+# `references/runtime-execution.md` `## Delegated execution` routes a probe — a
+# question, a smoke turn, a child-thread check — to the `economy` task class and
+# pins its sandbox. These three names are that rule's resolver half: the pair comes
+# from `resolve_codex_pair`, never from a literal model typed into a recipe.
+PROBE_TASK_CLASS = "probe"
+PROBE_TASK_CLASS_TIER = "economy"
+PROBE_SANDBOX = "read-only"
 
 
 def _delegated_pair_unresolved(reason: str) -> ValueError:
@@ -102,6 +111,39 @@ def _markdown_cells(line: str) -> tuple[str, ...] | None:
     return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
 
 
+def _calibration_model_ids(contract: str) -> tuple[str, ...]:
+    """Every catalogue identifier the dated delegated calibration names."""
+
+    sections = _DELEGATED_CALIBRATION_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise _delegated_pair_unresolved(
+            "runtime contract has no unique delegated calibration section"
+        )
+    return tuple(dict.fromkeys(_CALIBRATION_MODEL_ID.findall(sections[0])))
+
+
+def _calibration_model_id(contract: str, display_name: str) -> str:
+    """Bind one advisory display name to its own catalogue identifier.
+
+    The advisory table names families (`Sol`, `Astra`); the catalogue names
+    identifiers (`gpt-5.6-sol`, `gpt-6-astra`). Deriving one from the other by a
+    fixed family prefix reads every row as `gpt-5.6-*`, which is wrong for any
+    model outside that family.
+    """
+
+    suffix = display_name.casefold()
+    matches = [
+        model
+        for model in _calibration_model_ids(contract)
+        if model.rsplit("-", 1)[-1] == suffix
+    ]
+    if len(matches) != 1:
+        raise _delegated_pair_unresolved(
+            f"delegated calibration names no unique model for {display_name!r}"
+        )
+    return matches[0]
+
+
 def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
     """Read tier/model arms from the advisory table's GPT-5.6 column."""
 
@@ -146,7 +188,7 @@ def _advisory_codex_routes(contract: str) -> dict[str, tuple[str, ...]]:
                 raise _delegated_pair_unresolved(
                     f"GPT-5.6 cell for tier {tier!r} has no model arm"
                 )
-            models.append(f"gpt-5.6-{match.group(1).casefold()}")
+            models.append(_calibration_model_id(contract, match.group(1)))
         if tier in routes:
             raise _delegated_pair_unresolved(
                 f"advisory table names tier {tier!r} more than once"
@@ -196,7 +238,7 @@ def resolve_codex_pair(
             f"cannot read {RUNTIME_EXECUTION_CONTRACT}"
         ) from error
     routes = _advisory_codex_routes(contract)
-    arms = routes.get(tier)
+    arms = routes.get(PROBE_TASK_CLASS_TIER if tier == PROBE_TASK_CLASS else tier)
     if arms is None:
         raise _delegated_pair_unresolved(f"advisory table names no tier {tier!r}")
     if profile == "default":
@@ -233,6 +275,102 @@ def resolve_codex_pair(
             f"advisory model {model!r} has no readable strongest effort"
         )
     return model, effort
+
+
+def argv_flag_value(argv: Sequence[str], flag: str) -> str | None:
+    """Read one `--flag value` or `--flag=value` argument, or None."""
+
+    for index, argument in enumerate(argv):
+        if argument == flag and index + 1 < len(argv):
+            return argv[index + 1]
+        if argument.startswith(f"{flag}="):
+            return argument.split("=", 1)[1]
+    return None
+
+
+def argv_effort(argv: Sequence[str]) -> str | None:
+    """Read the effort a `codex exec` argv pins, whichever selector spells it."""
+
+    for index, argument in enumerate(argv):
+        if argument in {"-c", "--config"} and index + 1 < len(argv):
+            value = argv[index + 1]
+        elif argument.startswith(("-c=", "--config=")):
+            value = argument.split("=", 1)[1]
+        else:
+            continue
+        if value.startswith("model_reasoning_effort="):
+            return value.split("=", 1)[1].strip("\"'")
+    return None
+
+
+def probe_launch_coordinates(
+    catalogue: Mapping[str, Any],
+    *,
+    model: str | None = None,
+    effort: str | None = None,
+    sandbox: str | None = None,
+) -> tuple[str, str, str]:
+    """Resolve a probe's model, effort and sandbox from the live catalogue.
+
+    A typed coordinate is never a second source of truth: it may only agree with
+    what the resolver answers, and a disagreement refuses under the same name
+    `round_evidence.declare` uses for the identical conflict.
+    """
+
+    resolved_model, resolved_effort = resolve_codex_pair(
+        PROBE_TASK_CLASS, "default", catalogue
+    )
+    if (model is not None and model != resolved_model) or (
+        effort is not None and effort != resolved_effort
+    ):
+        raise ValueError(
+            "DELEGATED_PAIR_DISAGREES: probe pins "
+            f"{model or resolved_model}/{effort or resolved_effort} against resolved "
+            f"{resolved_model}/{resolved_effort}"
+        )
+    if sandbox is not None and sandbox != PROBE_SANDBOX:
+        raise ValueError(
+            f"DELEGATED_SANDBOX_DISAGREES: a probe pins --sandbox {PROBE_SANDBOX}, "
+            f"not {sandbox!r}"
+        )
+    return resolved_model, resolved_effort, PROBE_SANDBOX
+
+
+def launch_context_catalogue(context: Path | None) -> Mapping[str, Any]:
+    """Read this dispatch's complete `model/list` through the launch context."""
+
+    if context is None:
+        raise ValueError("CODEX_LAUNCH_CONTEXT_REQUIRED: pass --launch-context JSON")
+    catalogue = json.loads(
+        Path(json.loads(context.read_text())["catalogue"]).read_text()
+    )
+    if not isinstance(catalogue, Mapping):
+        raise _delegated_pair_unresolved("model/list is unreadable")
+    return catalogue
+
+
+def probe_exec_command(command: Sequence[str], context: Path | None) -> list[str]:
+    """Complete a `codex exec` probe argv from the resolver, never from a recipe.
+
+    The resolved selectors are spliced in directly after the `exec` verb rather
+    than appended, so they never land behind the prompt positional.
+    """
+
+    model, effort, sandbox = probe_launch_coordinates(
+        launch_context_catalogue(context),
+        model=argv_flag_value(command, "--model"),
+        effort=argv_effort(command),
+        sandbox=argv_flag_value(command, "--sandbox"),
+    )
+    resolved: list[str] = []
+    if argv_flag_value(command, "--model") is None:
+        resolved += ["--model", model]
+    if argv_flag_value(command, "--sandbox") is None:
+        resolved += ["--sandbox", sandbox]
+    if argv_effort(command) is None:
+        resolved += ["-c", f"model_reasoning_effort={effort}"]
+    at = 1 if command[:1] == ["exec"] else 0
+    return [*command[:at], *resolved, *command[at:]]
 
 
 def codex_preflight(
@@ -352,9 +490,12 @@ def codex_launcher_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--launch-context", type=Path)
     parser.add_argument("--degradation-reason")
+    parser.add_argument("--task-class", choices=(PROBE_TASK_CLASS,))
     args, command = parser.parse_known_args(argv)
     try:
         require_delegated_children_binding(command, adapter_reads_child_threads=False)
+        if args.task_class == PROBE_TASK_CLASS:
+            command = probe_exec_command(command, args.launch_context)
         binary = resolved_codex_path()
         executed = [str(binary), *command]
         if command[:1] == ["exec"]:

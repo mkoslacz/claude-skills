@@ -75,9 +75,13 @@ def _expected_pair_from_table(
     arms = row[column].split("→")
     arm = arms[1] if profile == "promoted" else arms[0]
     display_name = re.match(r"\s*([A-Z][A-Za-z0-9.-]*)\s+at\b", arm).group(1)
-    model = f"gpt-5.6-{display_name.casefold()}"
     data = catalogue["data"]
     assert isinstance(data, list)
+    model = next(
+        item["model"]
+        for item in data
+        if item["model"].rsplit("-", 1)[-1] == display_name.casefold()
+    )
     model_row = next(item for item in data if item["model"] == model)
     return model, model_row["supportedReasoningEfforts"][-1]["reasoningEffort"]
 
@@ -97,6 +101,9 @@ class CodexPairResolverTests(unittest.TestCase):
         contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
         cases = (
             ("high", "default", ("gpt-5.6-sol", "ultra")),
+            # OP-02: the Codex `high` row gained the ordered promoted rung Claude's
+            # already had, so `('high', 'promoted')` resolves instead of refusing.
+            ("high", "promoted", ("gpt-6-astra", "ultra")),
             ("standard", "default", ("gpt-5.6-luna", "max")),
             ("standard", "promoted", ("gpt-5.6-terra", "ultra")),
             ("economy", "default", ("gpt-5.6-luna", "max")),
@@ -131,6 +138,74 @@ class CodexPairResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*sol"):
             launch_preconditions.resolve_codex_pair("high", "default", catalogue)
 
+    def test_the_promoted_high_rung_refuses_by_name_without_astra(self) -> None:
+        # OP-02's edge case: a catalogue exposing Sol but not the promoted rung
+        # refuses that rung by name while `('high', 'default')` still resolves.
+        catalogue = seven_model_catalogue()
+        data = catalogue["data"]
+        assert isinstance(data, list)
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-6-astra"]
+        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*astra"):
+            launch_preconditions.resolve_codex_pair("high", "promoted", catalogue)
+        self.assertEqual(
+            launch_preconditions.resolve_codex_pair("high", "default", catalogue),
+            ("gpt-5.6-sol", "ultra"),
+        )
+
+    def test_the_probe_task_class_resolves_the_economy_row(self) -> None:
+        # OP-01: a probe had a sandbox and no tier, so its pair was whatever the
+        # recipe typed — measured as `gpt-5.4-mini`/`low` across this cycle. The
+        # class now resolves through the same table every card does.
+        catalogue = seven_model_catalogue()
+        self.assertEqual(
+            launch_preconditions.resolve_codex_pair(
+                launch_preconditions.PROBE_TASK_CLASS, "default", catalogue
+            ),
+            launch_preconditions.resolve_codex_pair("economy", "default", catalogue),
+        )
+        self.assertEqual(
+            launch_preconditions.probe_launch_coordinates(catalogue),
+            ("gpt-5.6-luna", "max", "read-only"),
+        )
+
+    def test_a_probe_coordinate_may_only_agree_with_the_resolver(self) -> None:
+        catalogue = seven_model_catalogue()
+        resolved = launch_preconditions.probe_launch_coordinates(catalogue)
+        for field, value in (
+            ("model", "gpt-5.4-mini"),
+            ("effort", "low"),
+        ):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_DISAGREES"),
+            ):
+                launch_preconditions.probe_launch_coordinates(
+                    catalogue, **{field: value}
+                )
+        with self.assertRaisesRegex(ValueError, "DELEGATED_SANDBOX_DISAGREES"):
+            launch_preconditions.probe_launch_coordinates(
+                catalogue, sandbox="workspace-write"
+            )
+        self.assertEqual(
+            launch_preconditions.probe_launch_coordinates(
+                catalogue,
+                model=resolved[0],
+                effort=resolved[1],
+                sandbox=resolved[2],
+            ),
+            resolved,
+        )
+
+    def test_a_catalogue_without_the_economy_model_refuses_the_probe_by_name(
+        self,
+    ) -> None:
+        catalogue = seven_model_catalogue()
+        data = catalogue["data"]
+        assert isinstance(data, list)
+        catalogue["data"] = [row for row in data if row["model"] != "gpt-5.6-luna"]
+        with self.assertRaisesRegex(ValueError, "DELEGATED_PAIR_UNRESOLVED.*luna"):
+            launch_preconditions.probe_launch_coordinates(catalogue)
+
     def test_mutating_one_advisory_cell_moves_the_resolver(self) -> None:
         contract = launch_preconditions.RUNTIME_EXECUTION_CONTRACT.read_text()
         lines = contract.splitlines()
@@ -159,7 +234,7 @@ class CodexPairResolverTests(unittest.TestCase):
                 )
 
 
-def launch_fixture(directory: Path) -> tuple[Path, Path]:
+def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path]:
     """No account access: a standalone fixture only reports version or argv."""
     binary = directory / "packages/standalone/current/bin/codex"
     binary.parent.mkdir(parents=True)
@@ -172,7 +247,8 @@ def launch_fixture(directory: Path) -> tuple[Path, Path]:
     guide.write_text(
         "**Start profile:** default\n\n## Execution plan\n\n"
         "### Guide execution wave 1 (sequential)\n"
-        "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — reasoning: high\n"
+        "- **Agent 1 — Workstream B: fixture** — IMPL-3 — files: `a.py` — complexity: L — "
+        f"reasoning: {reasoning}\n"
     )
     catalogue = directory / "models.json"
     catalogue.write_text(json.dumps(seven_model_catalogue()))
@@ -271,6 +347,85 @@ class ManagedCodexLauncherTests(unittest.TestCase):
                 self.assertIn("multi_agent", result.stderr)
         self.assertFalse((self.directory / "calls.json").exists())
         self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_a_probe_launch_completes_its_pair_from_the_live_catalogue(self) -> None:
+        # OP-01: `--task-class probe` resolves the `economy` pair and pins the
+        # read-only sandbox, so the argv the launcher dispatches and records carries
+        # coordinates nobody typed.
+        from tools import round_evidence
+
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        binary, context = launch_fixture(directory, reasoning="economy")
+        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+            result = subprocess.run(
+                [
+                    str(ROOT / "tools/codex"),
+                    "exec",
+                    "--cd",
+                    ".",
+                    "--task-class",
+                    "probe",
+                    "--launch-context",
+                    str(context),
+                    "one question",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        executed = json.loads(result.stdout)
+        # The resolved selectors follow the `exec` verb, never the prompt positional.
+        self.assertEqual(
+            executed,
+            [
+                str(binary),
+                "exec",
+                "--model",
+                "gpt-5.6-luna",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "model_reasoning_effort=max",
+                "--cd",
+                ".",
+                "one question",
+            ],
+        )
+        call = round_evidence.read_calls(directory / "calls.json")[0]
+        self.assertEqual(call["argv"], executed)
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-5.6-luna", "max"))
+        declaration = json.loads((directory / "tier-resolution.json").read_text())
+        self.assertEqual(
+            declaration["agents"][0]["resolution_reason"],
+            "resolved: gpt-5.6-luna/max from economy/default",
+        )
+
+    def test_a_probe_launch_refuses_a_typed_model_that_disagrees(self) -> None:
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = launch_fixture(directory, reasoning="economy")
+        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+            result = subprocess.run(
+                [
+                    str(ROOT / "tools/codex"),
+                    "exec",
+                    "--cd",
+                    ".",
+                    "--model",
+                    "gpt-5.4-mini",
+                    "--task-class",
+                    "probe",
+                    "--launch-context",
+                    str(context),
+                    "one question",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
+        self.assertFalse((directory / "calls.json").exists())
 
     def test_multi_agent_argv_reader_accepts_only_feature_positions(self) -> None:
         for argv in (

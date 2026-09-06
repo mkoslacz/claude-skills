@@ -462,6 +462,8 @@ def generate_round(
         ):
             raise RoundEvidenceError(
                 f"writer {owner!r} workspace closeout is not clean"
+                " — make the producing commit in the writer's workspace from the "
+                "captured bytes, then re-capture"
             )
         state = snapshot["terminal_state"]
         record = {

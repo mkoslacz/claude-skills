@@ -506,6 +506,26 @@ DELEGATED_NEVER_COMMITS = (
     "A delegated runtime never commits, and the orchestrating session commits on its "
     "behalf"
 )
+# IMPL-1 (…-0421) / OP-01. The section already decided a probe's sandbox and said
+# nothing about its pair, so every probe ran on whatever model the recipe typed. The
+# tier is now stated beside the sandbox rule it completes, and the resolver — not the
+# recipe — answers it.
+DELEGATED_PROBE_TASK_CLASS = (
+    "A probe — a question, a smoke turn, a child-thread check — is the `economy` task "
+    "class, and it resolves its pair through the resolver exactly as a card does, never "
+    "from a literal model typed into a recipe: `resolve_codex_pair('probe', 'default', "
+    "<catalogue>)` is that resolution, and `--task-class probe` on either launch route "
+    "performs it and pins the read-only sandbox above."
+)
+# IMPL-7 (…-0421) / OP-07. The adapter reads child rollouts by `parentThreadId`; the
+# contract called their admission eventual until this sentence bound it to a writer row
+# and named the refusal a launch owes when the children cannot be read.
+DELEGATED_CHILD_EVIDENCE = (
+    "A `multi_agent` child's rollout is a writer row of its own: it carries its own "
+    "accepted pair, is read by `parentThreadId` from the root thread, and a launch "
+    "whose children cannot be read refuses `DELEGATED_CHILDREN_UNREADABLE` before any "
+    "child row is admitted."
+)
 DELEGATED_SANDBOX_CORRECTIONS = (
     (
         "not-a-CLI-default correction",
@@ -626,16 +646,18 @@ DELEGATED_CATALOGUE_CLAUSES = (
     (
         "GPT-5.6 advisory routing",
         "Resolve this catalogue through the advisory table's GPT-5.6 column and "
-        "Step 2's live enumeration: `high` routes to Sol at its strongest accepted "
-        "effort (currently `ultra`), `standard` routes Luna → Terra, and `economy` "
+        "Step 2's live enumeration: `high` routes Sol at its strongest accepted "
+        "effort (currently `ultra`) → Astra at its strongest accepted effort, "
+        "`standard` routes Luna → Terra, and `economy` "
         "routes to Luna. The catalogue-default label on Astra does not override that "
         "table. Preflight every resolved pair against the current complete catalogue; "
         "an absent model or effort is a named refusal, not an inherited fallback, and "
         "the round record carries the exact effort token accepted at launch. A Codex "
         "in-session multi-agent launch may expose child `model` and `reasoning` "
         "selectors per sub-task; use those coordinates only through Step 2's live "
-        "capability and resolution rules, leaving room for the code-owned resolver, "
-        "grants, and evidence contract that own their eventual admission.",
+        "capability and resolution rules, and the code-owned resolver, the grants and "
+        "the evidence contract admit each child on the binding "
+        "`## Delegated execution` states.",
     ),
 )
 DELEGATED_SINGLE_MODEL_PREMISE = re.compile(
@@ -643,6 +665,13 @@ DELEGATED_SINGLE_MODEL_PREMISE = re.compile(
 )
 
 ROUND_DELIVERY_CONTRACT_CLAUSES = (
+    (
+        "runtime producing-commit workspace sentence",
+        "references/runtime-execution.md",
+        "The writer's producing commit is made in the writer's own workspace from the "
+        "captured bytes, and the orchestrator cherry-picks it onto the primary "
+        "checkout; `collect` resolves `final_head` from that clean workspace.",
+    ),
     (
         "runtime two-commit and closeout paragraph",
         "references/runtime-execution.md",
@@ -827,6 +856,12 @@ def delegated_execution_defects(text: str) -> list[str]:
             defects.append(f"the delegated launch contract omits the {label}")
     if " ".join(DELEGATED_NEVER_COMMITS.split()) not in body:
         defects.append("the delegated-execution contract omits the never-commits rule")
+    if " ".join(DELEGATED_PROBE_TASK_CLASS.split()) not in body:
+        defects.append("the delegated-execution contract routes no probe to a tier")
+    if " ".join(DELEGATED_CHILD_EVIDENCE.split()) not in body:
+        defects.append(
+            "the delegated-execution contract binds no child rollout to a writer row"
+        )
     return defects
 
 
@@ -6014,9 +6049,12 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "and `high` uses its within-row alternative when one exists.",
             reference,
         )
+        # IMPL-2 (…-0421) / OP-02: the Codex `high` row gained the ordered promoted
+        # rung Claude's has always had, so the sentence that made Sol the top is now
+        # the sentence that names what it promotes to.
         self.assertIn(
-            "A Sol call already at the strongest accepted effort is the top and has "
-            "no retry rung.",
+            "A Sol call already at the strongest accepted effort promotes to Astra at "
+            "its strongest accepted effort, the `high` row's own next calibrated rung.",
             reference,
         )
 
@@ -6813,6 +6851,40 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_probe_is_a_task_class_whose_pair_comes_from_the_resolver(self) -> None:
+        # IMPL-1 (…-0421) / OP-01. The section decided a probe's sandbox and said
+        # nothing about its pair, so this cycle's probes ran whatever model the recipe
+        # typed. Deleting the sentence must redden here rather than quietly returning
+        # the choice of model to whoever writes the next recipe.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(
+                    reference,
+                    DELEGATED_PROBE_TASK_CLASS,
+                    "A probe runs on whatever model the recipe names.",
+                )
+            ),
+            ["the delegated-execution contract routes no probe to a tier"],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_child_thread_rollout_is_bound_to_a_writer_row(self) -> None:
+        # IMPL-7 (…-0421) / OP-07 / EFF-01. The adapter has read child rollouts by
+        # `parentThreadId` since round 5, while the contract still called their
+        # admission eventual — a class A outcome, work that conformed with an
+        # observable that never moved. The binding is the sentence, not a mechanism.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(reference, DELEGATED_CHILD_EVIDENCE, "")
+            ),
+            ["the delegated-execution contract binds no child rollout to a writer row"],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_delegated_coordinates_are_pinned_and_checked_before_launch(self) -> None:
         reference = self.runtime_reference()
         self.assertEqual(delegated_execution_defects(reference), [])
@@ -7310,10 +7382,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 45410,
-        line 618, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 46266,
+        line 629, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        791 (re-measured after the delegated-launch cards). Both line
+        804 (re-measured after the boundary-package cards). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -7349,7 +7421,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (45410, 618, [791]),
+            (46266, 629, [804]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
