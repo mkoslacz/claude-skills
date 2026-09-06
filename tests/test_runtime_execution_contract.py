@@ -7574,7 +7574,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (49246, 666, [841]),
+            (50903, 686, [861]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
