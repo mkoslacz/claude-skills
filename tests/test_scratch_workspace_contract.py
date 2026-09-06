@@ -28,6 +28,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests.gate_scope import E2E_LEVEL, test_level
 from references import scratch_workspace
 from references.scratch_workspace import (
     CapacityLimits,
@@ -124,6 +125,7 @@ class ScratchWorkspace(_ScratchWorkspace):
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
 
 
+@test_level(E2E_LEVEL)
 class ScratchWorkspaceContractTests(unittest.TestCase):
     """Disposable-repository proof for the managed probe-worktree contract."""
 
@@ -4818,6 +4820,7 @@ with ScratchWorkspace(
             )
 
 
+@test_level(E2E_LEVEL)
 class ScratchWorkspaceHelperOutcomeTests(unittest.TestCase):
     """Outcome assertions for the module's least-covered classification helpers.
 
@@ -5552,6 +5555,7 @@ def sandbox_profile_socket_note_defects(note: str) -> list[str]:
     ]
 
 
+@test_level(E2E_LEVEL)
 class SandboxProfileSocketNoteTests(unittest.TestCase):
     """IMPL-4 — the measured `sun_path` lengths are recorded beside the profile."""
 

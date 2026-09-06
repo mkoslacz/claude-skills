@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from references import finding_guard
-from tests.gate_scope import WHOLE_TREE_SCOPE, gate_scope
+from tests.gate_scope import E2E_LEVEL, WHOLE_TREE_SCOPE, gate_scope, test_level
 from tools import lifecycle_gate_dispatch as dispatch
 
 
@@ -44,6 +44,7 @@ SOURCE_WITH_MARKER = """# Review
 """
 
 
+@test_level(E2E_LEVEL)
 class LifecycleGateDispatchTests(unittest.TestCase):
     def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -190,6 +191,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "-m",
                 "unittest",
                 "tests.test_finding_guard",
+                "tests.test_finding_guard_2",
             ),
             dispatch.GateId.FALSIFIABILITY_READER: (
                 sys.executable,
@@ -214,6 +216,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "-m",
                 "unittest",
                 "tests.test_report_content_contract",
+                "tests.test_report_content_contract_2",
             ),
             dispatch.GateId.REVIEW_CYCLE_READER: (
                 sys.executable,
@@ -1210,6 +1213,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
         self.assertEqual(transcript.launched, 1)
 
 
+@test_level(E2E_LEVEL)
 class GateCommitTests(unittest.TestCase):
     git = LifecycleGateDispatchTests.git
 
@@ -1602,6 +1606,7 @@ class GateCommitTests(unittest.TestCase):
         )
 
 
+@test_level(E2E_LEVEL)
 class RetiredRouteFlagTests(unittest.TestCase):
     """OP-02: the arm selector is gone, and asking for one is not aliased to it."""
 
@@ -1817,6 +1822,7 @@ def unresolved_recipes(text: str, executables: frozenset[str]) -> tuple[str, ...
     return tuple(dict.fromkeys(found))
 
 
+@test_level(E2E_LEVEL)
 class InstalledToolkitRecipeSweepTests(unittest.TestCase):
     """OP-13's recipe half, measured over the tracked corpus, not a literal list."""
 
@@ -2056,11 +2062,15 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
 def _markdown_reader_modules(
     commands: Mapping[object, object] | None = None,
 ) -> dict[str, str]:
-    """Map each `markdown-*` gate's reader module path to that gate's ID value.
+    """Map each `markdown-*` gate's reader module path(s) to that gate's ID value.
 
     Derived from the dispatcher's own `GATE_COMMANDS` — no module name is written down
     anywhere in this function, only the `markdown-` naming convention every reader gate
-    already carries.
+    already carries, and the `unittest` marker `argv` already carries to introduce its
+    module-name arguments. `unittest` accepts more than one dotted module name in one
+    invocation (IMPL-5, round-12 package: a reader split into sibling shards so no one
+    module bounds the whole-tree wall clock), so every name after that marker is a
+    reader path for this gate, not only the last one.
     """
 
     table = dispatch.GATE_COMMANDS if commands is None else commands
@@ -2069,8 +2079,11 @@ def _markdown_reader_modules(
         value = str(getattr(gate, "value", gate))
         if not value.startswith("markdown-"):
             continue
-        dotted = str(command.argv[-1])
-        modules[dotted.replace(".", "/") + ".py"] = value
+        argv = command.argv
+        if "unittest" not in argv:
+            continue
+        for dotted in argv[argv.index("unittest") + 1 :]:
+            modules[str(dotted).replace(".", "/") + ".py"] = value
     return modules
 
 
@@ -2151,6 +2164,7 @@ def _unscoped_markdown_readers(
     return offenders
 
 
+@test_level(E2E_LEVEL)
 class MarkdownReaderClassClosureTests(unittest.TestCase):
     """IMPL-8: the class closes across every `markdown-*` reader, derived not listed.
 
@@ -2162,8 +2176,12 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
     """
 
     def test_the_reader_set_has_one_entry_per_gate_and_grows_to_eight(self) -> None:
+        # IMPL-5 (round-12 package) split two readers into sibling shards, so the
+        # module-path count (9) and the distinct-gate count (7) diverge on purpose;
+        # "grows to eight" is about gates, which a module split never changes.
         modules = _markdown_reader_modules()
-        self.assertEqual(len(modules), 7)
+        self.assertEqual(len(set(modules.values())), 7)
+        self.assertEqual(len(modules), 9)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
 
@@ -2176,7 +2194,8 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
         substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
         substitute[extra_gate] = extra_command
         grown = _markdown_reader_modules(substitute)
-        self.assertEqual(len(grown), 8)
+        self.assertEqual(len(set(grown.values())), 8)
+        self.assertEqual(len(grown), 10)
         self.assertIn("tests/test_extra_reader.py", grown)
 
     def test_the_derivation_names_no_reader_module_by_string_literal(self) -> None:
@@ -2211,11 +2230,10 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
 
     def test_the_seventh_reader_is_an_unmodified_negative_control(self) -> None:
         # `tests/test_report_content_contract.py` carries the reference
-        # implementation inline (`tests/gate_scope.py`'s own docstring says so) and is
-        # one of the two operator-reserved red modules at this guide's base. It is
-        # deliberately not touched by this card and must still pass THIS check
-        # unmodified — proof the check measures the real property rather than
-        # something this round's edits made true by construction.
+        # implementation inline (`tests/gate_scope.py`'s own docstring says so).
+        # IMPL-5 (round-12 package) split it into two shards for wall-clock reasons —
+        # this asserts the FIRST shard still carries a live gate_scope/load_tests
+        # census unmodified by that split, not that the module's bytes never moved.
         modules = _markdown_reader_modules()
         report_reader = next(
             path for path, gate in modules.items() if gate == "markdown-report-reader"

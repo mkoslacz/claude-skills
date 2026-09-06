@@ -34,6 +34,7 @@ from references.scratch_workspace import (
     recover_stale_workspaces,
     resolve_repository,
 )
+from tests.gate_scope import E2E_LEVEL, test_level
 from tools import probe_runner
 
 
@@ -54,6 +55,7 @@ _SANDBOX_BOUNDARY_AVAILABLE = _sandbox_boundary_available()
 _SANDBOX_BOUNDARY_SKIP_REASON = "the managed child boundary is macOS-only; run() refuses before allocation off Darwin"
 
 
+@test_level(E2E_LEVEL)
 class ManagedProbeEntrypointContractTests(unittest.TestCase):
     """Use a foreign repository with no toolkit files as the target."""
 
@@ -2345,6 +2347,7 @@ with ScratchWorkspace(
 
 
 @unittest.skipUnless(_SANDBOX_BOUNDARY_AVAILABLE, _SANDBOX_BOUNDARY_SKIP_REASON)
+@test_level(E2E_LEVEL)
 class ManagedSpecPackingTests(unittest.TestCase):
     """IMPL-04 serial spec packing, reset evidence, and cross-spec fail-stop."""
 

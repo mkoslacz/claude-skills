@@ -154,8 +154,17 @@ GATE_COMMANDS = MappingProxyType(
         # the mechanism land in one wave and the six splits proceed in parallel in
         # the next. It is also what makes the staged-subject binding below derivable:
         # a command that asks the question is a command whose sweeps can be narrowed.
+        # IMPL-5 (round-12 package): split by reader class so neither shard bounds the
+        # whole-tree wall clock on its own; `unittest` accepts multiple module names in
+        # one invocation, so both shards run under this one gate.
         GateId.FINDING_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_finding_guard"),
+            (
+                _PYTHON,
+                "-m",
+                "unittest",
+                "tests.test_finding_guard",
+                "tests.test_finding_guard_2",
+            ),
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
@@ -210,8 +219,15 @@ GATE_COMMANDS = MappingProxyType(
         # module at `c466267`: 252 tests, 151.4 s wall clock, of which 78 tests account
         # for 126.3 s of the 135.9 s of per-test time. This selection runs 192 of them
         # in 18.2 s.
+        # IMPL-5 (round-12 package): same split, same reason as FINDING_READER above.
         GateId.REPORT_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_report_content_contract"),
+            (
+                _PYTHON,
+                "-m",
+                "unittest",
+                "tests.test_report_content_contract",
+                "tests.test_report_content_contract_2",
+            ),
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
