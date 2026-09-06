@@ -4119,6 +4119,16 @@ class DeliveryPhaseMachine:
     def required_implementation_cards(
         self, *, changed_declared_scope: frozenset[str] = frozenset()
     ) -> frozenset[str]:
+        """Return the exact card set the next implementation attempt must cover.
+
+        An initial attempt (no measured outcomes yet) still covers every
+        target card by default, so guide size alone never lets a caller drop
+        a planned card *silently*. A caller that explicitly names
+        ``changed_declared_scope`` is not silent — it has declared exactly
+        which cards this attempt covers — so that declared subset is honoured
+        instead of the whole guide, letting one guide's cards be attempted
+        across sequential initial attempts without a second lifecycle phase.
+        """
         changed_declared_scope = _normalise_ref_set(
             changed_declared_scope,
             boundary="required_implementation_cards",
@@ -4137,7 +4147,7 @@ class DeliveryPhaseMachine:
                     "declared-scope changes contain non-target cards: "
                     + ", ".join(sorted(outsiders))
                 )
-            return self.target_cards
+            return changed_declared_scope or self.target_cards
         return select_repair_cards(
             target_cards=self.target_cards,
             latest_measured_outcomes=self.latest_measured_outcomes,
