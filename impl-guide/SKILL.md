@@ -305,6 +305,12 @@ The context-budget re-record is the integration writer's step, so two cards that
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.
 
+**Beyond those four, a pair of cards may conflict on what they claim rather than on what they touch.**
+When two cards' own Definition-of-Done claims are mutually unsatisfiable — one asserts an observable
+that the other card's own change makes false — that pair never shares a wave even with disjoint
+files; the plan separates them into ordered waves or names the conflict as a plan defect before
+either agent launches.
+
 An execution-plan agent line's files cell for a card that creates a minute-stamped artifact carries
 that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
 — the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.

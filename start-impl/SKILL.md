@@ -17,7 +17,10 @@ description: >
 
 **Runtime action declarations:** `implementation` / `advisory`; `mechanical evidence gathering` /
 `evidence-only`; `synthesis/integration` / `final`; `gates` / `final`. Resolve routes and
-capabilities only through `references/runtime-execution.md` → `## Task-class routing policy`.
+capabilities only through `references/runtime-execution.md` → `## Task-class routing policy`. A
+`mechanical evidence gathering` launch carries no card, so it is a read-only agent bound by
+`references/worker-execution-protocol.md` `## Read-only agent class` — it changes no files and
+commits nothing.
 
 Follow `references/review-lifecycle.md`. The exact guide path and card IDs are scope authority.
 Record every attempted card in `## Card results`, use exact `guide-path#IMPL-nn` refs in Handoff
@@ -500,8 +503,9 @@ exactly once.
 For a repair, `Verification feedback` must equal the admitted verification-chain head,
 `Previous verification-chain head` must equal that same feedback path, and the first pass records
 `none`,
-`Newest prior implementation evidence` must equal the implementation report that feedback names,
-and `Attempted card subset`, Card results, and Handoff Scope must be the same exact admitted set.
+and `Newest prior implementation evidence` must equal the implementation report that feedback names.
+Every implementation report's `Attempted card subset`, Card results, and Handoff Scope must be the
+same exact admitted set, whether or not it is a repair.
 The implementation report must also carry the canonical worker terminal receipts and
 ownership result; a prose-only worker completion or path list is not evidence.
 In-loop, Goal doc, First guide, Parent cycle, floor, and profile copy the package byte-for-byte; a

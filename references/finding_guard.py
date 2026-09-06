@@ -117,7 +117,7 @@ UNKNOWN_CELL = "—"
 HANDOFF_ITEM = re.compile(r"^[-*+]\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
 ATTEMPTED_CARD_SUBSET = re.compile(
     r"^\s*-\s+\*\*Attempted card subset:?\*\*\s*(?P<value>.*?)\s*$",
-    re.IGNORECASE,
+    re.IGNORECASE | re.DOTALL,
 )
 BACKTICK_REF = re.compile(
     rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
@@ -138,6 +138,16 @@ GROUPED_REF = re.compile(
 # unbackticked text mint a ref after all, which is the accept-what-should-
 # refuse direction of the very argument this form relies on.
 CONTINUATION_REF = re.compile(rf"`#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`")
+# A near-miss ref: `.md#ID` whose leading text is not a recognised
+# `docs/audits/` or `docs/impl-guides/` path — most often a path elided with
+# `…` to shorten a long filename in prose. `_pattern_refs` correctly does not
+# resolve it (nothing anywhere names the dropped root), but that silence reads
+# as "zero refs, zero problems" to a caller that only checks counts, so the
+# operator is handed a much later set-inequality error that never names the
+# one cell it could not read. This names it instead.
+UNREADABLE_REF_LIKE = re.compile(
+    rf"(?P<lead>[^\s`]*\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})\b"
+)
 # A physical line that opens a new block rather than continuing the previous
 # one. Antecedent scope is the *logical* line — every physical line a reader
 # sees as one — because a `**Source:**` line long enough to be worth
@@ -1087,6 +1097,17 @@ def _scan_refs(text: str, *, continuations: bool = True) -> _RefScan:
                     f"different report paths precede it on that line "
                     f"({', '.join(paths)}); name the exact `path#ID` ref"
                 )
+    for match in UNREADABLE_REF_LIKE.finditer(text):
+        start, end = match.span()
+        if any(start < other_end and other < end for other, other_end in spans):
+            continue
+        if match.group("lead").startswith(("docs/audits/", "docs/impl-guides/")):
+            continue
+        problems.append(
+            f"`{match.group(0)}` names a path finding_guard cannot resolve — it "
+            "does not start with `docs/audits/` or `docs/impl-guides/`; name "
+            "the exact `path#ID` ref"
+        )
     return _RefScan(
         tuple(dict.fromkeys(refs)), _blank_spans(text, spans), tuple(problems)
     )
@@ -1476,22 +1497,37 @@ def _parse_attempted_card_subset(
     summary = _section(lines, "## Summary")
     if not summary:
         return None
-    matches = [
-        match for line in summary if (match := ATTEMPTED_CARD_SUBSET.match(line))
+    match_indices = [
+        index for index, line in enumerate(summary) if ATTEMPTED_CARD_SUBSET.match(line)
     ]
     if (
         not any(line.startswith("- **Invocation mode:**") for line in summary)
-        and not matches
+        and not match_indices
     ):
         return None
-    if len(matches) != 1:
+    if len(match_indices) != 1:
         artifact.errors.append(
             "## Summary: implementation report must contain exactly one "
             "Attempted card subset field"
         )
         return set()
+    # A field value that soft-wraps onto the next physical line is still one
+    # logical line to a reader — `references/version-display.md`'s
+    # display-target rule says so explicitly elsewhere in this toolkit — so
+    # every non-blank continuation up to the next block opener joins the
+    # start line before the (now `DOTALL`) pattern reads the value back out,
+    # rather than losing everything past the first physical line.
+    index = match_indices[0]
+    block_lines = [summary[index]]
+    for line in summary[index + 1 :]:
+        if not line.strip() or BLOCK_OPENER.match(line):
+            break
+        block_lines.append(line)
+    match = ATTEMPTED_CARD_SUBSET.match("\n".join(block_lines))
+    assert match is not None
+    value = re.sub(r"\s+", " ", match.group("value")).strip()
     problems: list[str] = []
-    refs = _extract_refs(matches[0].group("value"), problems)
+    refs = _extract_refs(value, problems)
     for problem in problems:
         artifact.errors.append(f"Attempted card subset: {problem}")
     card_refs = {ref for ref in refs if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])}
@@ -2800,6 +2836,7 @@ def _artifact_from_text(path: str, content: str) -> tuple[Artifact, str]:
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
+    artifact.attempted_card_subset = _parse_attempted_card_subset(lines, artifact)
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
     _parse_effects(lines, artifact)
