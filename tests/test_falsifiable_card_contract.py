@@ -3569,6 +3569,118 @@ def card_reading_command(block: str) -> str | None:
     return None
 
 
+# IV-02 (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
+# impl-guide-20260906-0836-verify-report-20260906-0948.md`): two of round 8's five
+# reading cells carried a key named `control_…` that was the observable's own
+# complement — `control_alias_pair_today` called `launch_pair` with the very alias
+# the card teaches it to refuse (the exact call, `pair(a)`, that an observable key
+# also called: `str(pair(a)).startswith('refused')`), and `control_glob_present_today`
+# tested for the very glob the card removes (the exact membership test, negated,
+# that an observable key's own first clause already ran: `'…*.md' not in t`). The
+# other three cards' own `control_…` keys read the same *file* an observable key
+# reads too, but a genuinely different fact about it, and stayed correctly
+# unflagged. A key is not independent of the observable it is supposed to control
+# for when it is, itself, that observable's own expression (or a subexpression of
+# it) — verbatim, or negated one comparison-operator's polarity away (`in`/`not
+# in`, `is`/`is not`, `==`/`!=`). `control_key_scope_defects` below reads for
+# exactly that echo, never for which *file* a key merely touches.
+_COMPARE_POLARITY_PAIRS: dict[type[ast.cmpop], type[ast.cmpop]] = {
+    ast.In: ast.NotIn,
+    ast.NotIn: ast.In,
+    ast.Is: ast.IsNot,
+    ast.IsNot: ast.Is,
+    ast.Eq: ast.NotEq,
+    ast.NotEq: ast.Eq,
+}
+
+
+def _polarity_normalized_dump(node: ast.AST) -> str:
+    """`ast.dump(node)`, with a single-operator `Compare` node's operator folded to
+    a fixed representative of its negation pair (`in`/`not in`, `is`/`is not`,
+    `==`/`!=`) first. A reading's negated restatement of another key's own
+    membership/identity/equality check still names the same left/right pair, so it
+    dumps identically to the un-negated original under this normalization."""
+
+    if (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and type(node.ops[0]) in _COMPARE_POLARITY_PAIRS
+    ):
+        normalized = ast.Compare(
+            left=node.left, ops=[ast.In()], comparators=node.comparators
+        )
+        return ast.dump(normalized)
+    return ast.dump(node)
+
+
+def _echoes_another_expression(control: ast.expr, other: ast.expr) -> bool:
+    """True when *control*, up to comparison polarity, is *other* itself or one of
+    *other*'s own subexpressions — the shape both round-8 defects took."""
+
+    control_dump = _polarity_normalized_dump(control)
+    return any(
+        isinstance(node, ast.expr) and _polarity_normalized_dump(node) == control_dump
+        for node in ast.walk(other)
+    )
+
+
+def control_key_scope_defects(blocks: list[tuple[str, str]]) -> list[str]:
+    """`card:key` for every guide-time reading whose `control`-named key is,
+    verbatim or up to comparison polarity, another key's own expression (or a
+    subexpression of it) printed by the same reading — a "control" that
+    necessarily moves whenever the observable it sits beside does, because it
+    never read anything independent of that observable to begin with.
+
+    *blocks* is `(card ID, block)` pairs, the shape `card_blocks` returns. A card
+    with no reading, or whose reading prints no dict at all, contributes nothing.
+    A key is `control`-named when its first `_`-separated token is literally
+    `control` — the exact shape both round-8 fixture keys and this rule's own
+    negative examples use — never a looser word match inside a longer key name.
+    """
+
+    defects: list[str] = []
+    for card_id, block in blocks:
+        command = card_reading_command(block)
+        if command is None:
+            continue
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            continue
+        payload = _dash_c_payload(argv)
+        if payload is None:
+            continue
+        try:
+            tree = ast.parse(payload)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                continue
+            for argument in node.args:
+                if not isinstance(argument, ast.Dict):
+                    continue
+                entries = list(zip(argument.keys, argument.values, strict=True))
+                for key, value in entries:
+                    if not (
+                        isinstance(key, ast.Constant)
+                        and isinstance(key.value, str)
+                        and key.value.split("_")[0] == "control"
+                    ):
+                        continue
+                    if any(
+                        other_key is not key
+                        and _echoes_another_expression(value, other_value)
+                        for other_key, other_value in entries
+                    ):
+                        defects.append(f"{card_id}:{key.value}")
+    return defects
+
+
 def _selects_from_a_population(
     node: ast.expr, assignments: dict[str, ast.expr], seen: frozenset[str]
 ) -> bool:
@@ -3865,10 +3977,22 @@ class DoDBulletScopeTests(unittest.TestCase):
 # report suffixes a same-round report can carry — so the excluded-looking filter
 # still lets a report sort ahead of the guide it names. This sweep names every test
 # module carrying that same shape.
+#
+# IV-01 (`docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-
+# impl-guide-20260906-0836-verify-report-20260906-0948.md`): the report-suffix filter
+# above was never the actual defect — a lone wildcard `next((root /
+# "docs/impl-guides").glob("*impl-guide*.md"))`, with no suffix filter naming either
+# report at all, sorted ahead of nothing because the sweep only looked for a
+# one-of-two-suffixes filter and this statement carries zero. The rule's third arm is
+# widened here to the call's own consumption shape instead: a wildcard glob reaching a
+# lifecycle directory whose result is narrowed to one item — `next(...)`, an index, or
+# a one-element tuple/list unpacking — is an offender whatever it filters by. A call
+# whose every match is read (a `for` loop, an unwrapped comprehension assigned as a
+# whole) stays a corpus sweep, exactly as before.
 _LIFECYCLE_GLOB_METHODS = frozenset({"glob", "rglob"})
 _LIFECYCLE_PATH_MARKERS = ("impl-guides", "docs/audits")
-_REPORT_SUFFIX_MARKERS = ("impl-report", "verify-report")
 _GLOB_WILDCARD_CHARS = frozenset("*?[")
+_TRANSPARENT_GLOB_WRAPPER_CALLS = frozenset({"sorted", "list", "tuple", "set"})
 
 
 def _glob_string_constant(node: ast.expr | None) -> str | None:
@@ -3903,13 +4027,51 @@ def _ast_parent_map(tree: ast.AST) -> dict[ast.AST, ast.AST]:
     return parents
 
 
-def _enclosing_statement(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
+def _is_single_selection_consumption(
+    node: ast.AST, parents: dict[ast.AST, ast.AST]
+) -> bool:
+    """True when *node* (a glob call, walked outward) is narrowed to one item.
+
+    Climbs through transparent wrappers — `sorted(...)`/`list(...)`/`tuple(...)`/
+    `set(...)` around the call, and a comprehension's `for` clause up to its owning
+    generator/list comprehension — to the first context that actually decides how
+    many results are kept: `next(...)` (`True`), a subscript whose slice is a single
+    index rather than a `a:b` slice (`True`), the value side of a one-element
+    tuple/list unpacking assignment (`True`), a `for` loop's iterable or any other
+    shape (`False` — every match is read, or the shape is not one this reader
+    recognizes, and an unrecognized shape stays a corpus sweep rather than a false
+    offender).
+    """
+
     current = node
     while current in parents:
-        current = parents[current]
-        if isinstance(current, ast.stmt):
-            return current
-    return current
+        parent = parents[current]
+        if isinstance(parent, ast.Call):
+            if isinstance(parent.func, ast.Name) and parent.func.id == "next":
+                return True
+            if (
+                isinstance(parent.func, ast.Name)
+                and parent.func.id in _TRANSPARENT_GLOB_WRAPPER_CALLS
+                and current in parent.args
+            ):
+                current = parent
+                continue
+            return False
+        if isinstance(parent, ast.comprehension) and parent.iter is current:
+            current = parent
+            continue
+        if isinstance(parent, (ast.GeneratorExp, ast.ListComp)):
+            current = parent
+            continue
+        if isinstance(parent, ast.Subscript) and parent.value is current:
+            return not isinstance(parent.slice, ast.Slice)
+        if isinstance(parent, ast.Assign) and parent.value is current:
+            target = parent.targets[0] if len(parent.targets) == 1 else None
+            return isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 1
+        if isinstance(parent, ast.For) and parent.iter is current:
+            return False
+        return False
+    return False
 
 
 def lifecycle_glob_selector_offenders(sources: list[tuple[str, str]]) -> list[str]:
@@ -3919,12 +4081,12 @@ def lifecycle_glob_selector_offenders(sources: list[tuple[str, str]]) -> list[st
     so this never executes what it inspects. A `.glob(`/`.rglob(` call whose
     receiver or pattern reaches `docs/impl-guides` or `docs/audits` is a candidate;
     a pattern with no wildcard character (`*`, `?`, `[`) is an exact path and is
-    always admitted, whatever else the call does. Past that, the call's own
-    enclosing statement is read for string constants naming `impl-report` and
-    `verify-report`: naming neither is a corpus sweep reading every match, not a
-    single-guide selector, and is admitted exactly as it was before this reader
-    existed; naming both is `F-30`'s own repair; naming exactly one is the round-7
-    defect itself.
+    always admitted, whatever else the call does. Past that, `IV-01` widened the
+    remaining question from "which report suffix does it filter by" to "how many
+    results does it keep": `_is_single_selection_consumption` reads the call's own
+    consumption shape, and a wildcard glob reaching a lifecycle directory whose
+    result is narrowed to one item is an offender whatever it filters by — a call
+    whose every match is read stays a corpus sweep exactly as before this widening.
     """
 
     offenders: list[str] = []
@@ -3945,31 +4107,20 @@ def lifecycle_glob_selector_offenders(sources: list[tuple[str, str]]) -> list[st
                 continue
             if not _glob_pattern_has_a_wildcard(node):
                 continue
-            statement = _enclosing_statement(node, parents)
-            constants: list[str] = []
-            for descendant in ast.walk(statement):
-                value = _glob_string_constant(descendant)
-                if value is not None:
-                    constants.append(value)
-            named = {
-                marker
-                for marker in _REPORT_SUFFIX_MARKERS
-                if any(marker in value for value in constants)
-            }
-            if not named or len(named) == len(_REPORT_SUFFIX_MARKERS):
+            if not _is_single_selection_consumption(node, parents):
                 continue
             offenders.append(
                 f"{label}:{node.lineno}: `.{node.func.attr}(` reaches a lifecycle "
-                f"directory and excludes only {sorted(named)[0]!r} by name, not "
-                "both report suffixes — a same-round report can still be the "
-                "selected result"
+                "directory through a wildcard pattern and its result is narrowed "
+                "to one item — a same-round report can still be the selected "
+                "result, whatever the call filters by"
             )
     return offenders
 
 
 @gate_scope(WHOLE_TREE_SCOPE)
 class LifecycleGlobSelectorSweepTests(unittest.TestCase):
-    """IMPL-5 / OP-05 — no test selector reads a lifecycle report as a guide.
+    """IMPL-5 / OP-05 / IV-01 — no test selector reads a lifecycle report as a guide.
 
     `DoDBulletScopeTests.test_every_card_of_this_rounds_own_guide_is_readable`
     above is the repaired instance; `ROUND_SEVEN_GLOB` is a fixture copy of what it
@@ -3978,6 +4129,13 @@ class LifecycleGlobSelectorSweepTests(unittest.TestCase):
     sorting before `.` let the round's own implementation report sort ahead of the
     guide it named (`F-30`). The corpus check below is the same reader run over the
     live tree, re-measuring that no *other* test module carries the same shape.
+
+    `IV-01` measured that the original rule — offend only when the enclosing
+    statement names exactly one of the two report suffixes — missed a selector
+    naming neither: `tests/test_skill_behaviour.py`'s own two call sites had no
+    suffix filter at all. The rule now reads the call's consumption shape instead,
+    so `test_excluding_both_suffixes_no_longer_exempts_a_single_selection` replaces
+    the old exemption this measurement retired.
     """
 
     # A fixture reproducing exactly the shape `F-30` measured, parsed and never
@@ -4007,15 +4165,68 @@ class LifecycleGlobSelectorSweepTests(unittest.TestCase):
         )
         self.assertEqual(len(offenders), 1, offenders)
         self.assertIn("fixtures/round-seven-guide-selector.py:4:", offenders[0])
-        self.assertIn("verify-report", offenders[0])
+        self.assertIn("narrowed to one item", offenders[0])
 
-    def test_excluding_both_suffixes_is_admitted(self) -> None:
+    def test_excluding_both_suffixes_no_longer_exempts_a_single_selection(
+        self,
+    ) -> None:
+        # IV-01: the old rule read this as `F-30`'s own repair and admitted it,
+        # because it named both report suffixes. The call is still `next(...)` over
+        # a wildcard glob — a single selection whatever it filters by — so the
+        # widened rule still flags it, and the fixture the round-8 verifier actually
+        # measured (no suffix filter at all) is covered by the next test.
         repaired = self.ROUND_SEVEN_GLOB.replace(
             '"verify-report" not in path.name',
             '"verify-report" not in path.name and "impl-report" not in path.name',
         )
         self.assertNotEqual(repaired, self.ROUND_SEVEN_GLOB)
-        self.assertEqual(lifecycle_glob_selector_offenders([("f.py", repaired)]), [])
+        offenders = lifecycle_glob_selector_offenders([("f.py", repaired)])
+        self.assertEqual(len(offenders), 1, offenders)
+        self.assertIn("narrowed to one item", offenders[0])
+
+    def test_a_selector_naming_neither_suffix_at_all_is_now_an_offender(
+        self,
+    ) -> None:
+        # The round-8 verifier's exact source line (`IV-01`): no suffix filter
+        # whatsoever, which is exactly why the original rule missed it — "naming
+        # neither" was its own admission arm.
+        source = 'guide = next((root / "docs/impl-guides").glob("*impl-guide*.md"))\n'
+        offenders = lifecycle_glob_selector_offenders([("f.py", source)])
+        self.assertEqual(len(offenders), 1, offenders)
+        self.assertIn("narrowed to one item", offenders[0])
+
+    def test_an_index_selection_is_an_offender_the_same_way_next_is(self) -> None:
+        indexed = (
+            'guide = sorted((root / "docs/impl-guides").glob("*impl-guide*.md"))[0]\n'
+        )
+        offenders = lifecycle_glob_selector_offenders([("f.py", indexed)])
+        self.assertEqual(len(offenders), 1, offenders)
+        self.assertIn("narrowed to one item", offenders[0])
+
+    def test_a_slice_is_not_a_single_selection(self) -> None:
+        # A slice can still keep every match — `[:]`, `[:2]` — so it is not the
+        # narrowing shape this rule names, unlike a plain integer index.
+        sliced = (
+            'guides = sorted((root / "docs/impl-guides").glob("*impl-guide*.md"))[:2]\n'
+        )
+        self.assertEqual(lifecycle_glob_selector_offenders([("f.py", sliced)]), [])
+
+    def test_a_one_element_unpacking_is_an_offender(self) -> None:
+        unpacked = '(guide,) = (root / "docs/impl-guides").glob("*impl-guide*.md")\n'
+        offenders = lifecycle_glob_selector_offenders([("f.py", unpacked)])
+        self.assertEqual(len(offenders), 1, offenders)
+        self.assertIn("narrowed to one item", offenders[0])
+
+    def test_a_plain_assignment_with_no_further_narrowing_is_not_flagged(
+        self,
+    ) -> None:
+        # The sweep is a static, single-statement-shape reader with no data-flow
+        # analysis: assigning the raw iterator to one name, with no `next(`,
+        # index, or unpacking visible at the call site, is not a shape it
+        # recognizes as a single selection, so it stays admitted by the same
+        # conservative default an unrecognized shape always gets.
+        plain = 'guides = (root / "docs/impl-guides").glob("*impl-guide*.md")\n'
+        self.assertEqual(lifecycle_glob_selector_offenders([("f.py", plain)]), [])
 
     def test_an_exact_path_is_admitted_even_with_no_filter_at_all(self) -> None:
         exact = (
@@ -4054,6 +4265,80 @@ class LifecycleGlobSelectorSweepTests(unittest.TestCase):
             (record, (ROOT / record).read_text(encoding="utf-8")) for record in records
         ]
         self.assertEqual(lifecycle_glob_selector_offenders(sources), [])
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class ControlKeyScopeTests(unittest.TestCase):
+    """IMPL-2 / IV-02 — a guide-time reading's `control` key reads outside the card.
+
+    Two halves, the same shape as `DoDBulletScopeTests` above. The prose half (no
+    override, the class default) reads the live `impl-guide/SKILL.md` for the
+    sentence it must state. The mechanical half exercises `control_key_scope_defects`
+    against the round-8 guide's own two broken cells, held here by exact committed
+    path rather than as an inlined fixture string — the file is immutable lifecycle
+    evidence, read as data and never edited — against this guide's own two cells as
+    the positive proof the rule does not indict a legitimate control, and against a
+    synthetic card whose control reads an unrelated reference file as the negative
+    control. Each reader test overrides the default with `whole-tree`, because its
+    subject is the reader itself.
+    """
+
+    ROUND_8_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-20260906-0836.md"
+    )
+    THIS_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-0828-round-8-boundary-package-impl-guide-"
+        "20260906-0836-verify-report-20260906-0948-impl-guide-20260906-1013.md"
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_8_fixture_cells_are_flagged(self) -> None:
+        blocks = card_blocks(self.ROUND_8_GUIDE.read_text(encoding="utf-8"))
+        defects = control_key_scope_defects(blocks)
+        self.assertEqual(
+            defects,
+            ["IMPL-2:control_alias_pair_today", "IMPL-5:control_glob_present_today"],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_this_guides_own_cells_are_clean(self) -> None:
+        blocks = card_blocks(self.THIS_GUIDE.read_text(encoding="utf-8"))
+        self.assertEqual(control_key_scope_defects(blocks), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_control_key_reading_an_unrelated_reference_file_is_not_flagged(
+        self,
+    ) -> None:
+        card = "\n".join(
+            [
+                "### IMPL-1: A fixture card",
+                "",
+                READING_HEADING,
+                "",
+                '`python3 -c "import pathlib;'
+                "t=pathlib.Path('tools/round_evidence.py').read_text();"
+                "g=pathlib.Path('references/version-display.md').read_text();"
+                "print({'declare_reads_the_target_module':len(t)>0,"
+                "'control_unrelated_reference_reads':len(g)>0})\"`"
+                " — run from the repository root.",
+                "",
+            ]
+        )
+        self.assertEqual(control_key_scope_defects([("IMPL-1", card)]), [])
+
+    def test_impl_guide_documents_the_control_key_scope_rule(self) -> None:
+        step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
+        self.assertIn(
+            "A reading key named `control` must read something outside the "
+            "card's own scope of changes, so the repair cannot move it",
+            step,
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

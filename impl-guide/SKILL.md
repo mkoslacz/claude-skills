@@ -427,7 +427,13 @@ Why we're doing this. What exists now and why it's insufficient. Point to specif
 Copy the source finding's self-contained `## Expected effects` `Read how` cell verbatim and its
 `Value at emission`. The reading is either an exact executable command or a named manual
 observation that says who reads which observable. If no matching row exists, write exactly
-`source carries no expected-effect row`.
+`source carries no expected-effect row`. A reading key named `control` must read something
+outside the card's own scope of changes, so the repair cannot move it — never the exact
+expression, or a subexpression of it, that one of the reading's own observable keys already
+computes, and never its plain negation either. The negative control a source finding's own
+`Read how` cell declares (a different input, re-executed at verification to prove the reading
+is not vacuous) is a separate mechanism from this key: a declared negative control is never
+itself a printed dict key.
 
 #### What to do
 Direction, not a diff:

@@ -5339,6 +5339,11 @@ class OmissionTests(unittest.TestCase):
     DROPPED_FINDING = "docs/audits/vault-review-20260802-1220.md#VAULT-01"
     DROPPED_CARD = "IMPL-04"
     SCOPE_REF = f", `{DROPPED_FINDING}`"
+    # The fixture chain's own guide, named exactly rather than globbed: IV-01
+    # measured that a wildcard `.glob("*impl-guide*.md")` narrowed to one result
+    # by `next(...)` is a lifecycle-glob-selector offense whatever it filters
+    # by, and this chain carries exactly one guide under `docs/impl-guides`.
+    GUIDE_FILENAME = "closure-impl-guide-20260802-1230.md"
 
     def guide_of(self, analysis: Any) -> Any:
         return next(artifact for artifact in analysis.artifacts if artifact.cards)
@@ -5380,7 +5385,7 @@ class OmissionTests(unittest.TestCase):
         """An unplanned finding must surface as open, never as quietly resolved."""
         with tempfile.TemporaryDirectory() as directory:
             root = self.copy_chain(Path(directory))
-            guide = next((root / "docs/impl-guides").glob("*impl-guide*.md"))
+            guide = root / "docs/impl-guides" / self.GUIDE_FILENAME
             text = read(guide)
             card = re.search(
                 rf"### {self.DROPPED_CARD}:.*?(?=\n### |\n## )", text, re.DOTALL
@@ -5404,7 +5409,7 @@ class OmissionTests(unittest.TestCase):
         """Non-vacuity: the Scope rule is enforced, so the chain above proves something."""
         with tempfile.TemporaryDirectory() as directory:
             root = self.copy_chain(Path(directory))
-            guide = next((root / "docs/impl-guides").glob("*impl-guide*.md"))
+            guide = root / "docs/impl-guides" / self.GUIDE_FILENAME
             guide.write_text(read(guide).replace(self.SCOPE_REF, ""), encoding="utf-8")
 
             errors = GUARD.analyze(root).errors
