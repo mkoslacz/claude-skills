@@ -209,7 +209,7 @@ Local vault availability never implies MCP/network health.
 - Mutation probes use `references/scratch_workspace.py`: one lazy detached worktree per explicit
   owner, a pinned full SHA, declared overlays, per-command `-c core.symlinks=true`, Git registry +
   typed lock reason only, exact cleanup/recovery, and a read-only bloat audit. The canonical
-  operational boundary is `references/review-lifecycle.md#managed-mutation-probe-worktrees`; never
+  operational boundary is `references/managed-probe-worktrees.md#managed-mutation-probe-worktrees`; never
   retain a full-clone backend or modify shared Git administration from a probe child.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:

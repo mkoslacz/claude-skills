@@ -1,0 +1,55 @@
+# Managed Mutation-Probe Worktrees
+
+Shared reference for `start-impl`, `impl-verify`, and `review-cycle` — the three skills that can
+reach the probe entry point. Cited conditionally, so its bytes stay off the other 18 skills'
+mandatory invocation path. Moved verbatim from `references/review-lifecycle.md`
+(`## Managed mutation-probe worktrees`) by `docs/audits/pragmatic-review-report-v2.md#CR-02`.
+
+## Managed mutation-probe worktrees
+
+A mutation probe has one sole generic entry point:
+
+```text
+python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
+```
+
+Resolve `<resolved-toolkit>` from the real path of the active installed skill, independently of
+the target repository and current working directory. `--repo` names that target; specs and overlays
+are validated target-repository-relative paths. Callers never construct the workspace, open its
+low-level context, execute the child runner directly, or own a probe subprocess.
+
+- Give every parallel agent a unique role-qualified `worker:<identity>` owner. Use a distinct
+  `integrator:<identity>` for integrated-wave evidence and `verifier:<identity>` for fresh
+  verification; never reuse one identity across agents. Distinct owners may execute concurrently.
+  Each invocation retains its JSON admission, result, and exact owner-local closeout, which proves
+  only its lease, registration, and deterministic path absent while preserving valid live peers.
+- Supply all three positive capacity inputs explicitly. Admission counts live owners and records
+  the limits, conservative estimate and method, free-space input, observed pre/post managed bytes,
+  owner concurrency, and any refusal. It happens before managed-root creation and linked-worktree
+  allocation; refusal never falls back to source execution or another checkout route. Do not claim
+  a universal percentage or global zero while another valid owner is live.
+- The helper creates only a linked worktree, materialised with per-command
+  `git -c core.symlinks=true`; Git's registry and typed lock reason are the sole lease authority.
+  Never invoke `git clone`, create a private object store, write shared Git configuration, or retain
+  a marker, receipt, daemon, extra ref, sweeper, or parallel backend. Common Git administration is
+  shared, so the child may not mutate configuration, refs, hooks, worktree administration, reflogs,
+  or object maintenance. The boundary is macOS-only and deliberately non-reentrant on Darwin, and
+  does not promise network or hostile-code confinement; off Darwin the route refuses before
+  allocation and the card records that refusal.
+- The owner releases its exact registered path on success, setup/child failure, exception,
+  `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
+  revalidates before unlock/removal, and fails closed if a physical path remains. Unregistered
+  children such as `.DS_Store` stay foreign. Never use broad recursive cleanup or `git worktree
+  prune`; recover only an exact typed lease whose PID and process-start identity prove it dead.
+- The integrator waits until every worker has joined or reached a terminal state, closes its own
+  batch, verifies source status, tracked/untracked bytes, index, local/shared Git configuration,
+  refs, and Git administration unchanged, then runs the read-only global gate:
+
+  ```text
+  python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json
+  ```
+
+  A fresh verifier first establishes exclusive ownership, closes its verifier batch, repeats the
+  source-integrity proof, and repeats this global gate. Implementation and verification reports
+  retain the capacity inputs, estimate/method, observed bytes, concurrency, owner-local closeouts,
+  refusal evidence if exercised, source-integrity proof, and final post-join audit.

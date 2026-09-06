@@ -1011,7 +1011,7 @@ WORKER_PROTOCOL = ROOT / "references" / "worker-execution-protocol.md"
 UPLIFT_RULE_HOME = "references/runtime-execution.md"
 EFFORT_RULE_HOME = "references/runtime-execution.md"
 # The one active instruction allowed to mention `git clone`, for the same reason.
-CLONE_MENTION_HOME = "references/review-lifecycle.md"
+CLONE_MENTION_HOME = "references/managed-probe-worktrees.md"
 EXECUTOR_SKILL = ROOT / "start-impl" / "SKILL.md"
 VERIFIER_SKILL = ROOT / "impl-verify" / "SKILL.md"
 TESTING_SUBJECT = re.compile(r"\b(tests?|testing|suites?|coverage)\b", re.IGNORECASE)
@@ -9476,11 +9476,13 @@ class ManagedProbeWorkspaceContractTests(unittest.TestCase):
 
     @staticmethod
     def lifecycle_contract() -> str:
-        text = (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+        text = (ROOT / "references" / "managed-probe-worktrees.md").read_text(
+            encoding="utf-8"
+        )
         body = section_by_title(text, MANAGED_PROBE_HEADING)
         if not body:
             raise AssertionError(
-                "review-lifecycle carries no managed probe-worktree contract"
+                "managed-probe-worktrees carries no managed probe-worktree contract"
             )
         return " ".join(body.split())
 

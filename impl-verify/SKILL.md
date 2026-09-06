@@ -84,7 +84,7 @@ status, tracked/untracked bytes, index, local/shared Git configuration, refs, an
 unchanged; repeat the exclusive global gate with `python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json`. Record limits, conservative
 estimate/method, observed pre/post bytes, live owner concurrency, refusal, closeout, source integrity,
 and final audit. Never fall back to source execution, another checkout route, or a private object
-store. Follow `references/review-lifecycle.md`'s `## Managed mutation-probe worktrees` boundary:
+store. Follow `references/managed-probe-worktrees.md`'s `## Managed mutation-probe worktrees` boundary:
 macOS-only; otherwise refuse before allocation and record that refusal.
 
 ## HARNESS CONSTRAINTS

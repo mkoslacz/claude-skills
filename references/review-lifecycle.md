@@ -233,55 +233,6 @@ resolution, and the duplicate, dangling-ref, and Handoff rules every
 other lifecycle row already obeys. It never reads what a filled cell says; each such carve-out is
 stated at its own cell above.
 
-## Managed mutation-probe worktrees
-
-A mutation probe has one sole generic entry point:
-
-```text
-python3 <resolved-toolkit>/references/scratch_workspace.py run-probes --repo <target-repository> --ref <exact-40-character-commit-sha> --owner <worker|integrator|verifier>:<identity> --spec <source-relative-spec-path> [--spec <path> ...] [--overlay <source-relative-path> ...] --max-live-owners <positive-integer> --max-managed-bytes <positive-integer> --min-free-bytes <positive-integer> --json
-```
-
-Resolve `<resolved-toolkit>` from the real path of the active installed skill, independently of
-the target repository and current working directory. `--repo` names that target; specs and overlays
-are validated target-repository-relative paths. Callers never construct the workspace, open its
-low-level context, execute the child runner directly, or own a probe subprocess.
-
-- Give every parallel agent a unique role-qualified `worker:<identity>` owner. Use a distinct
-  `integrator:<identity>` for integrated-wave evidence and `verifier:<identity>` for fresh
-  verification; never reuse one identity across agents. Distinct owners may execute concurrently.
-  Each invocation retains its JSON admission, result, and exact owner-local closeout, which proves
-  only its lease, registration, and deterministic path absent while preserving valid live peers.
-- Supply all three positive capacity inputs explicitly. Admission counts live owners and records
-  the limits, conservative estimate and method, free-space input, observed pre/post managed bytes,
-  owner concurrency, and any refusal. It happens before managed-root creation and linked-worktree
-  allocation; refusal never falls back to source execution or another checkout route. Do not claim
-  a universal percentage or global zero while another valid owner is live.
-- The helper creates only a linked worktree, materialised with per-command
-  `git -c core.symlinks=true`; Git's registry and typed lock reason are the sole lease authority.
-  Never invoke `git clone`, create a private object store, write shared Git configuration, or retain
-  a marker, receipt, daemon, extra ref, sweeper, or parallel backend. Common Git administration is
-  shared, so the child may not mutate configuration, refs, hooks, worktree administration, reflogs,
-  or object maintenance. The boundary is macOS-only and deliberately non-reentrant on Darwin, and
-  does not promise network or hostile-code confinement; off Darwin the route refuses before
-  allocation and the card records that refusal.
-- The owner releases its exact registered path on success, setup/child failure, exception,
-  `SIGINT`, or `SIGTERM`. It Git-cleans only that checkout while its exact valid row is registered,
-  revalidates before unlock/removal, and fails closed if a physical path remains. Unregistered
-  children such as `.DS_Store` stay foreign. Never use broad recursive cleanup or `git worktree
-  prune`; recover only an exact typed lease whose PID and process-start identity prove it dead.
-- The integrator waits until every worker has joined or reached a terminal state, closes its own
-  batch, verifies source status, tracked/untracked bytes, index, local/shared Git configuration,
-  refs, and Git administration unchanged, then runs the read-only global gate:
-
-  ```text
-  python3 <resolved-toolkit>/references/scratch_workspace.py audit --repo <target-repository> --assert-clean --json
-  ```
-
-  A fresh verifier first establishes exclusive ownership, closes its verifier batch, repeats the
-  source-integrity proof, and repeats this global gate. Implementation and verification reports
-  retain the capacity inputs, estimate/method, observed bytes, concurrency, owner-local closeouts,
-  refusal evidence if exercised, source-integrity proof, and final post-join audit.
-
 ## Expected effects
 
 Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or
@@ -377,9 +328,10 @@ carries a worked findings row and its matching effects row.
   invocation may predict the same reddened test. An attribution a batch leaves ambiguous — two
   specs' predicted sets overlap, or the reddened set does not resolve to a single spec — is settled
   by re-running each mutation alone, never by reasoning about which one caused it.
-- Mutation probes follow `## Managed mutation-probe worktrees`; the shared working directory is
-  never their mutable checkout. The helper's per-command symlink configuration keeps tracked links
-  functional without changing shared Git configuration.
+- Mutation probes follow `references/managed-probe-worktrees.md`'s `## Managed mutation-probe
+  worktrees` boundary; the shared working directory is never their mutable checkout. The helper's
+  per-command symlink configuration keeps tracked links functional without changing shared Git
+  configuration.
 - `Read how` may name a manual observation when the observable lives outside the repository,
   provided it names what is read and by whom: the bar is reproducibility, not automation.
 - New expected effects need a mutable post-emission locus; committed lifecycle artifacts are only baseline,
@@ -426,31 +378,6 @@ committed lifecycle artifact. Fix the document; never bypass the failure.
 After a successful check, stage only new lifecycle artifacts and commit before handoff; a batch
 may share a commit. No push, merge, tag or unrelated stage unless asked. If commits are forbidden,
 report the result saved without the no-loss guarantee.
-
-### Retention boundary
-
-`_discover` splits the corpus on one path part: an artifact whose repository-relative path carries
-an `archive` part is *deferred* rather than parsed with the rest. The split is decided from the path
-alone, before anything is read — no age, no mtime, no stored decision — so a fresh clone reproduces
-it exactly and a newly written artifact is on the same side from its first run.
-
-Deferred is not dropped. `analyze` then parses back, to a fixpoint, every deferred artifact the
-retained graph names through any ref, so a downstream `**Source:**`, card outcome, projection,
-decision or expected-effect ref into a retired artifact still resolves and its findings still reach
-`open`.
-
-**What a deferred artifact loses is the participation nothing names.** If no retained ref reaches
-it, its findings, cards and outcomes leave the graph: an open finding there stops being reported and
-a `verified` row there stops closing the card it closed. The guard cannot check this — reading the
-file to find out is exactly the cost the boundary exists to avoid — so it is the operator's
-condition, not an enforced one: move a chain across only when it is closed, and move it **whole**,
-because retiring one downstream report alone reopens the cards its verification had closed.
-
-Two things the boundary deliberately does not touch. The immutability guard walks the paths `git
-diff` reports against the base and asks what the base blob was, reading nothing from `_discover`, so
-a rewrite of a committed deferred artifact is still refused. And a symlinked artifact is still
-refused rather than deferred: the symlink test runs first, because a boundary is a skip and a
-symlink is a refusal.
 
 ### Staged role gate
 

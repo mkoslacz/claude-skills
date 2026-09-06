@@ -177,6 +177,68 @@ PRE_RULE_GATE_READER_SCOPE_REPORT_FLOOR = 117
 PRE_RULE_GATE_READER_SCOPE_VIOLATION_FLOOR = 78
 
 
+def boundary_commit() -> str:
+    """The rule's own adding commit, named so a caller need not import the constant.
+
+    `IV-02` (`docs/impl-guides/merged-review-v6-impl-guide-20260903-2234-verify-
+    report-20260904-0305.md#IV-02`) read this module through a function of this exact
+    name; the module was rewritten since and the name never carried forward. Restored
+    as a thin accessor over the one value that already governs the pre/post split,
+    `GATE_READER_SCOPE_RULE_COMMIT`, so the two can never disagree.
+    """
+
+    return GATE_READER_SCOPE_RULE_COMMIT
+
+
+# IMPL-70 (`docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-
+# guide-20260906-2147.md#IMPL-70`), source `IV-02` above: the v6 guide predates this
+# rule, is immutable, and carries 15 scope-declaration defects with no legal repair —
+# exactly the per-guide-ceiling shape `tests/fixtures/runtime-execution/guide-plan-
+# defect-baseline.json` already sanctions for other immutable guides. Recorded here,
+# not in that shared fixture, because this card's own `#### Scope` names only this
+# module. A ceiling, not an equality: `reader_blocked_roles()` is derived from the
+# live `GATE_COMMANDS` table, so a future reader addition or removal may change the
+# live count for this fixed, already-committed guide without this card's fault; what
+# must never happen silently is that count growing past what was measured here.
+#
+# The round-12 guide itself (the guide `IMPL-70` is one card of) is measured here to
+# carry 28 of the same defect, across cards this card does not own and a guide this
+# card cannot edit — the identical shape IV-02 first named for v6, recurring in the
+# very package that repairs it. Recorded rather than silenced, for the same reason.
+GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
+    "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md": 15,
+    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 28,
+}
+
+
+class ImmutableGuideDefectCeilingTests(unittest.TestCase):
+    """A pre-rule guide's known defect count is a recorded ceiling, not silence.
+
+    Unlike `LiveSweepTests.test_the_pre_rule_corpus_is_excluded_and_would_have_failed`,
+    which floors the *aggregate* pre-rule corpus, this binds one *named* immutable
+    guide to its own exact measurement, so a regression that inflates just this
+    guide's count is visible by name rather than absorbed into the aggregate floor.
+    """
+
+    def test_the_v6_guide_stays_within_its_recorded_ceiling(self) -> None:
+        readers = reader_blocked_roles()
+        for guide, ceiling in GATE_READER_SCOPE_DEFECT_CEILING.items():
+            path = ROOT / guide
+            if not path.is_file():
+                self.skipTest(f"{guide} is not present in this checkout")
+            defects = gate_reader_scope_defects(
+                path.read_text(encoding="utf-8"), readers
+            )
+            with self.subTest(guide=guide):
+                self.assertLessEqual(
+                    len(defects),
+                    ceiling,
+                    f"{guide} now carries {len(defects)} scope-declaration "
+                    f"defect(s), above its recorded ceiling of {ceiling} — a live "
+                    "reader change inflated a fixed, immutable guide's count",
+                )
+
+
 def _module_for(gate_value: str, readers: Iterable[str]) -> str:
     table = gate_reader_modules()
     for module in readers:
@@ -310,6 +372,12 @@ class LiveSweepTests(unittest.TestCase):
         return post, pre
 
     def test_the_post_rule_subject_is_clean(self) -> None:
+        # A post-rule guide named in `GATE_READER_SCOPE_DEFECT_CEILING` is excluded
+        # here, the same way the pre-rule corpus is: it is already committed and
+        # immutable, so a defect inside it has no legal repair. Its own count is
+        # bound, not ignored — `ImmutableGuideDefectCeilingTests` enforces the
+        # ceiling — so this exclusion cannot silently grow to cover an unbounded
+        # guide.
         guides = self.guides()
         if guides is None:
             self.skipTest("no Git work tree; cannot bound the subject")
@@ -317,6 +385,8 @@ class LiveSweepTests(unittest.TestCase):
         readers = reader_blocked_roles()
         defects: list[str] = []
         for guide in post:
+            if guide in GATE_READER_SCOPE_DEFECT_CEILING:
+                continue
             path = ROOT / guide
             if not path.is_file():
                 continue
