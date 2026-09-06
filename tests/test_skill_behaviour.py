@@ -10509,5 +10509,56 @@ class TerminalBlockOperatorRoutingTests(unittest.TestCase):
                 )
 
 
+class DecisionBlockHeadingTests(unittest.TestCase):
+    """IMPL-6 (`operator-findings-20260906-1336-round-10-boundary-package.md#OP-06`) —
+    the Step 4 template headed a decision block `### D1-A — …`, so every block read as
+    already decided before the operator answered (the operator: "wygląda jakby już
+    była wybrana opcja A"). The heading now carries the decision number alone; the
+    `Code:` line and the table still carry the full `D{n}-{letter}` codes, and the
+    reply parser's grammar is unchanged.
+    """
+
+    def test_the_template_heading_carries_no_option_code(self) -> None:
+        """The exact reading `OP-06`'s row emits, reproduced as a unit test."""
+        text = read(skill_files()["guide-me"])
+        self.assertIn(
+            "### D1 — ",
+            text,
+            "guide-me/SKILL.md no longer templates a decision heading with the "
+            "decision number alone",
+        )
+        self.assertNotIn(
+            "### D1-A — ",
+            text,
+            "guide-me/SKILL.md still templates a decision heading with its first "
+            "option's code baked in, which reads as already decided",
+        )
+
+    def test_the_code_line_and_table_still_carry_the_full_codes(self) -> None:
+        """The repair narrows the heading only — codes stay where the operator
+        reply parser and the table already expect them."""
+        text = read(skill_files()["guide-me"])
+        self.assertIn(
+            "Code: the full codes this block displays, in order — D1-A, D1-B, D1-C",
+            text,
+            "the `Code:` line must still enumerate the full `D{n}-{letter}` codes",
+        )
+        self.assertIn(
+            "| D1-A | ... | ... | ... |",
+            text,
+            "the template table must still carry a `D1-A` row",
+        )
+
+    def test_t_n_task_headings_are_unaffected(self) -> None:
+        """Edge case: task headings use a different label and are untouched."""
+        text = read(skill_files()["guide-me"])
+        self.assertIn(
+            "`D{n}-{letter}` and `T-n` are local labels for this reply",
+            text,
+            "the `T-n` task-heading label must remain distinct from the decision "
+            "code and unaffected by the heading repair",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

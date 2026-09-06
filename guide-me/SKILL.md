@@ -90,7 +90,7 @@ is being asked to acknowledge; a one-option notification is not a decision and d
 fabricated alternative.
 
 ```text
-### D1-A — what is being decided, in one line
+### D1 — what is being decided, in one line
 Question: the exact question, verbatim
 Evidence: the exact evidence already gathered, with its source or command
 Why not decided here: evidence missing | product choice | irreversible act | authority — the specific reason
