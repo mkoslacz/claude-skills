@@ -15294,5 +15294,380 @@ class GateScopeDeclarationTests(unittest.TestCase):
         Reader().read()
 
 
+# --- IV-03 (`…-1410-verify-report-20260906-1707.md`): a `- Next:` invocation names a --
+# --- report path nothing produced ------------------------------------------------------
+#
+# The round-10 implementation report's `- Next:` line named
+# `docs/impl-guides/operator-findings-20260906-0828-round-8-boundary-package-impl-guide-
+# 20260906-0836-impl-report-20260906-1619.md` — the round-8 stem carrying round 10's own
+# minute stamp, a path nothing produced. A verifier who follows the Handoff's own next
+# step fails closed on a nonexistent path, and `impl-verify`'s input contract forbids
+# discovering a replacement.
+#
+# Boundary: reports committed at or after this repair's own base — the first commit at
+# which this reader exists. The cited row is immutable and stays exactly as it read.
+NEXT_INVOCATION_RULE_COMMIT = "b7427b6ed7e2b7aa8cd84389a7de7d68d890b9a5"
+HANDOFF_NEXT_FIELD = re.compile(r"^-\s+Next:\s*(?P<value>.*)$", re.IGNORECASE)
+NEXT_IMPL_VERIFY_INVOCATION = re.compile(
+    r"^`/impl-verify\s+(?P<guide>\S+)\s+(?P<report>\S+)`$"
+)
+
+
+def next_invocation_report_path(text: str) -> str | None:
+    """The implementation-report path named by one report's `- Next:` `/impl-verify`
+    invocation, or None when the line names no such invocation (a different next step,
+    an unparsed shape, or no `- Next:` line at all)."""
+    values = _section_field_values(text, "## Handoff", HANDOFF_NEXT_FIELD)
+    if len(values) != 1:
+        return None
+    match = NEXT_IMPL_VERIFY_INVOCATION.fullmatch(values[0].strip())
+    if match is None:
+        return None
+    return match.group("report")
+
+
+def next_invocation_errors(text: str, *, root: Path = ROOT) -> list[str]:
+    """Errors for a `- Next:` `/impl-verify` invocation naming a report path absent
+    from the tree — the shape `IV-03` measured."""
+    report_path = next_invocation_report_path(text)
+    if report_path is None or (root / report_path).exists():
+        return []
+    return [
+        f"`- Next:` names `{report_path}`, which does not exist in the tree — a "
+        "verifier that follows this handoff fails closed on a path nobody produced"
+    ]
+
+
+def _next_invocation_fixture(guide: str, report: str) -> str:
+    """One materialized `## Handoff` section naming one `/impl-verify` invocation."""
+    return "\n".join(
+        (
+            "# Implementation Report — fixture",
+            "",
+            "## Handoff",
+            f"- Source: `{guide}`",
+            f"- Next: `/impl-verify {guide} {report}`",
+        )
+    )
+
+
+class NextInvocationPathTests(unittest.TestCase):
+    """IV-03: a `- Next:` `/impl-verify` invocation names a report path that exists."""
+
+    GUIDE = "docs/impl-guides/example-impl-guide-20260823-1200.md"
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_existing_report_path_produces_no_error(self) -> None:
+        self.assertEqual(
+            next_invocation_errors(
+                _next_invocation_fixture(self.GUIDE, "start-impl/SKILL.md")
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_next_lines_report_path_resolves_or_is_refused_by_name(self) -> None:
+        missing = (
+            "docs/impl-guides/example-impl-guide-20260823-1200-"
+            "impl-report-20260823-1300.md"
+        )
+        errors = next_invocation_errors(_next_invocation_fixture(self.GUIDE, missing))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(missing, errors[0])
+        self.assertIn("does not exist", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_line_naming_no_impl_verify_invocation_is_not_guessed_about(
+        self,
+    ) -> None:
+        text = "\n".join(
+            (
+                "## Handoff",
+                f"- Source: `{self.GUIDE}`",
+                f"- Next: `/start-impl {self.GUIDE}`",
+            )
+        )
+        self.assertEqual(next_invocation_errors(text), [])
+
+
+class NextInvocationPathBindingTests(unittest.TestCase):
+    """Prospective staged reports name a `- Next:` path this tree actually carries."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            NEXT_INVOCATION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {NEXT_INVOCATION_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_names_a_next_path_that_exists(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    next_invocation_errors(text),
+                    [],
+                    f"{record}: `- Next:` names a path this tree does not carry",
+                )
+
+
+# --- IV-04 (`…-1410-verify-report-20260906-1707.md`): the Handoff summary upgrades a ---
+# --- blocked wave ------------------------------------------------------------------------
+#
+# The `- Evidence:` line claimed "both wave gates exit 0 with generated receipts" while
+# the same report's own `- **Wave gate exit status:**` field recorded `wave 1: 0; wave
+# 2: blocked — …` with no collection for wave 2. A reader who trusts the Handoff summary
+# is told the round's gate evidence is complete when the report's own field says half of
+# it is the blocked form.
+WAVE_GATE_EVIDENCE_RULE_COMMIT = "b7427b6ed7e2b7aa8cd84389a7de7d68d890b9a5"
+WAVE_GATE_EXIT_STATUS_FIELD = re.compile(
+    r"^-\s+\*\*Wave gate exit status:\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+HANDOFF_EVIDENCE_FIELD = re.compile(r"^-\s+Evidence:\s*(?P<value>.*)$", re.IGNORECASE)
+WAVE_GATE_BLOCKED_ENTRY = re.compile(r"(?i)\bwave\s+\d+\s*:\s*blocked\b")
+EVIDENCE_CLAIMS_EVERY_WAVE_GATE_GREEN = re.compile(
+    r"(?i)\bwave\s+gates?\b[^.]{0,60}\bexits?\s+0\b"
+)
+
+
+def wave_gate_evidence_errors(text: str) -> list[str]:
+    """Errors when a report's Handoff `- Evidence:` line claims every wave gate
+    exited clean while the report's own `- **Wave gate exit status:**` field records
+    a blocked wave — the contradiction `IV-04` measured."""
+    status_values = _section_field_values(
+        text, "## Summary", WAVE_GATE_EXIT_STATUS_FIELD
+    )
+    evidence_values = _section_field_values(text, "## Handoff", HANDOFF_EVIDENCE_FIELD)
+    if len(status_values) != 1 or len(evidence_values) != 1:
+        return []
+    status, evidence = status_values[0], evidence_values[0]
+    if WAVE_GATE_BLOCKED_ENTRY.search(status) and (
+        EVIDENCE_CLAIMS_EVERY_WAVE_GATE_GREEN.search(evidence)
+    ):
+        return [
+            f"`- Evidence:` claims every wave gate exited clean ({evidence!r}) "
+            "while `- **Wave gate exit status:**` records a blocked wave "
+            f"({status!r})"
+        ]
+    return []
+
+
+def _wave_gate_evidence_fixture(*, status: str, evidence: str) -> str:
+    """One materialized report carrying both fields the contradiction compares."""
+    return "\n".join(
+        (
+            "# Implementation Report — fixture",
+            "",
+            "## Summary",
+            f"- **Wave gate exit status:** {status}",
+            "",
+            "## Handoff",
+            f"- Evidence: `{evidence}`",
+        )
+    )
+
+
+class WaveGateEvidenceAgreementTests(unittest.TestCase):
+    """IV-04: the Handoff Evidence line never upgrades a blocked wave gate."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_blocked_wave_gate_field_contradicting_a_clean_evidence_line_is_refused(
+        self,
+    ) -> None:
+        errors = wave_gate_evidence_errors(
+            _wave_gate_evidence_fixture(
+                status="wave 1: 0; wave 2: blocked — no managed-probe capacity",
+                evidence="both wave gates exit 0 with generated receipts",
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("blocked", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_wave_gate_field_and_evidence_line_agree_when_both_are_clean(
+        self,
+    ) -> None:
+        self.assertEqual(
+            wave_gate_evidence_errors(
+                _wave_gate_evidence_fixture(
+                    status="wave 1: 0; wave 2: 0",
+                    evidence="both wave gates exit 0 with generated receipts",
+                )
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_blocked_wave_named_honestly_in_evidence_is_admitted(self) -> None:
+        self.assertEqual(
+            wave_gate_evidence_errors(
+                _wave_gate_evidence_fixture(
+                    status="wave 1: 0; wave 2: blocked — no managed-probe capacity",
+                    evidence=("wave 1 exits 0; wave 2 blocked, no receipt collected"),
+                )
+            ),
+            [],
+        )
+
+
+class WaveGateEvidenceBindingTests(unittest.TestCase):
+    """Prospective staged reports never let Evidence upgrade a blocked wave gate."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            WAVE_GATE_EVIDENCE_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {WAVE_GATE_EVIDENCE_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_agrees_evidence_with_the_wave_gate_field(
+        self,
+    ) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    wave_gate_evidence_errors(text),
+                    [],
+                    f"{record}: Handoff Evidence upgrades a blocked wave gate",
+                )
+
+
+# --- IV-05 (`…-1410-verify-report-20260906-1707.md`): a stale toolkit-version display --
+#
+# The report carried no `- **Toolkit version:**` field — the display target
+# `start-impl/SKILL.md`'s own `references/version-display.md` citation names — and its
+# banner read `*plumbrule v12.0.1*` while `version.txt` read `13.0.0` at the guide base,
+# the result commit, and the report's own commit alike. Nothing in the suite read a
+# produced report's version display, so the stale banner recurred across recent reports.
+TOOLKIT_VERSION_RULE_COMMIT = "b7427b6ed7e2b7aa8cd84389a7de7d68d890b9a5"
+TOOLKIT_VERSION_FIELD = re.compile(
+    r"^-\s+\*\*Toolkit version:\*\*\s*(?P<value>.*)$", re.IGNORECASE
+)
+BANNER_VERSION_LINE = re.compile(r"^\*plumbrule v(?P<value>\d+\.\d+\.\d+)\*\s*$")
+
+
+def _tree_toolkit_version(*, root: Path = ROOT) -> str:
+    """The tree's own `version.txt`, the single semver source `CLAUDE.md` names."""
+    return (root / "version.txt").read_text(encoding="utf-8").strip()
+
+
+def toolkit_version_errors(text: str, *, root: Path = ROOT) -> list[str]:
+    """Errors for a produced report whose declared or displayed toolkit version is
+    not the tree's own — a missing `- **Toolkit version:**` field or a stale banner,
+    the shape `IV-05` measured."""
+    tree_version = _tree_toolkit_version(root=root)
+    errors: list[str] = []
+    field_values = _section_field_values(text, "## Summary", TOOLKIT_VERSION_FIELD)
+    if len(field_values) != 1:
+        errors.append(
+            "expected exactly one `- **Toolkit version:**` Summary field, found "
+            f"{len(field_values)}"
+        )
+    elif field_values[0].strip("` ") != tree_version:
+        errors.append(
+            f"`- **Toolkit version:**` records {field_values[0]!r}, not the tree's "
+            f"own `{tree_version}`"
+        )
+    banners = [
+        match.group("value")
+        for line in reader_visible_markdown(text).visible
+        if (match := BANNER_VERSION_LINE.match(line))
+    ]
+    if banners and banners[0] != tree_version:
+        errors.append(
+            f"the banner reads `plumbrule v{banners[0]}`, not the tree's own "
+            f"`{tree_version}`"
+        )
+    return errors
+
+
+def _toolkit_version_fixture(*, field: str | None, banner: str | None) -> str:
+    """One materialized report carrying an optional banner and Summary field."""
+    lines: list[str] = []
+    if banner is not None:
+        lines.append(f"*plumbrule v{banner}*")
+        lines.append("")
+    lines.append("# Implementation Report — fixture")
+    lines.append("")
+    lines.append("## Summary")
+    if field is not None:
+        lines.append(f"- **Toolkit version:** {field}")
+    return "\n".join(lines)
+
+
+class ToolkitVersionDisplayTests(unittest.TestCase):
+    """IV-05: a produced report's declared and displayed version is the tree's own."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_toolkit_version_field_matching_the_tree_produces_no_error(
+        self,
+    ) -> None:
+        version = _tree_toolkit_version()
+        self.assertEqual(
+            toolkit_version_errors(
+                _toolkit_version_fixture(field=version, banner=version)
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_missing_toolkit_version_field_is_refused_by_name(self) -> None:
+        version = _tree_toolkit_version()
+        errors = toolkit_version_errors(
+            _toolkit_version_fixture(field=None, banner=version)
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("Toolkit version", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_stale_banner_is_refused_even_when_the_field_is_correct(self) -> None:
+        version = _tree_toolkit_version()
+        stale = "12.0.1" if version != "12.0.1" else "12.0.2"
+        errors = toolkit_version_errors(
+            _toolkit_version_fixture(field=version, banner=stale)
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("banner", errors[0])
+
+
+class ToolkitVersionDisplayBindingTests(unittest.TestCase):
+    """Prospective staged reports display the tree's own toolkit version."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            TOOLKIT_VERSION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {TOOLKIT_VERSION_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_displays_the_trees_own_toolkit_version(
+        self,
+    ) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    toolkit_version_errors(text),
+                    [],
+                    f"{record}: the declared or displayed toolkit version is stale",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
