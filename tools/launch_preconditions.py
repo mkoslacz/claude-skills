@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -449,10 +450,21 @@ def record_launch(
     Context names guide, wave, agent, record, catalogue, calls and output paths.
     It supplies identities only; selectors and the binary observation come from
     this launcher. The files are the existing ephemeral round inputs, not a store.
+
+    A probe context is the one shape that names no guide and no wave: a question
+    or a read-only listing runs outside every guide wave, so its call carries
+    `provenance` and the pair the resolver answered and no declaration follows.
+    The guide, never the task class, decides that. A context naming no inventory
+    has one allocated beside it, and the call names the path it was written to.
     """
-    from tools.round_evidence import declare, read_calls
+    from tools.round_evidence import declare, launch_pair, read_calls
 
     metadata = json.loads(context.read_text())
+    guide = metadata.get("guide")
+    named = metadata.get("calls")
+    probe = guide is None and metadata.get("task_class") == PROBE_TASK_CLASS
+    if guide is None and not probe:
+        raise KeyError("guide")
     binary = resolved_codex_path()
     version = installed_codex_version(binary)
     launcher: dict[str, Any] = {
@@ -463,7 +475,7 @@ def record_launch(
         "fallback": fallback,
     }
     call: dict[str, Any] = {
-        "agent": metadata["agent"],
+        "agent": metadata.get("agent") if probe else metadata["agent"],
         "runtime": "codex",
         "record": metadata["record"],
         "catalogue": metadata["catalogue"],
@@ -473,12 +485,31 @@ def record_launch(
     if degradation_reason is not None:
         call["degradation_reason"] = degradation_reason
         launcher["degradation_reason"] = degradation_reason
-    calls_path = Path(metadata["calls"])
-    with calls_path.open("x", encoding="utf-8") as stream:
+    if probe:
+        call["provenance"] = PROBE_TASK_CLASS
+        call["model"], call["effort"] = launch_pair(call)
+    calls_path: Path
+    mode: str
+    if named is None:
+        # Allocated exclusively beside the context, the guarantee the `x` mode
+        # below gives a named path: a probe recipe carries no inventory path of
+        # its own, and a pre-created one would refuse the launch.
+        handle, allocated = tempfile.mkstemp(
+            prefix="launch-calls-", suffix=".json", dir=context.parent
+        )
+        os.close(handle)
+        calls_path, mode = Path(allocated), "w"
+    else:
+        calls_path, mode = Path(named), "x"
+    if probe:
+        call["calls"] = str(calls_path)
+    with calls_path.open(mode, encoding="utf-8") as stream:
         json.dump([call], stream, indent=2)
         stream.write("\n")
+    if probe:
+        return
     declare(
-        Path(metadata["guide"]),
+        Path(guide),
         metadata["wave"],
         read_calls(calls_path),
         Path(metadata["output"]),

@@ -18,7 +18,7 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.test_launch_preconditions import launch_fixture
+from tests.test_launch_preconditions import launch_fixture, probe_launch_fixture
 from tools import codex_thread as subject
 from tools.protected_runtime_record import ADAPTERS
 
@@ -631,6 +631,77 @@ class CodexThreadTests(unittest.TestCase):
         self.assertIn("CODEX_DAEMON_UNAVAILABLE", result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertTrue((self.directory / "tier-resolution.json").exists())
+
+    def test_list_threads_runs_with_a_guide_less_probe_context(self):
+        # IMPL-3 (…-0836) / OP-03. Round 7's live listing could only be taken
+        # in-process: this same command demanded a guide and a wave to declare
+        # against, and a listing has neither. With a probe context that names none it
+        # reaches the daemon, prints the rows, and records the dispatch as a probe.
+        from tools import round_evidence
+
+        server = self.server(pages=[{"data": self.rows(2), "nextCursor": None}])
+        _, context = probe_launch_fixture(self.directory)
+        result = self.list_threads_cli(context)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 2)
+        server.worker.join(2)
+        self.assertEqual(
+            [message["method"] for message in server.messages],
+            ["initialize", "initialized", "thread/list"],
+        )
+        inventories = sorted(self.directory.glob("launch-calls-*.json"))
+        self.assertEqual(len(inventories), 1)
+        call = round_evidence.read_calls(inventories[0])[0]
+        self.assertEqual(call["provenance"], subject.PROBE_TASK_CLASS)
+        self.assertEqual((call["model"], call["effort"]), ("gpt-5.6-luna", "max"))
+        self.assertEqual(
+            call["argv"][-6:],
+            ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
+        )
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_cli_probe_turn_runs_with_a_guide_less_probe_context(self):
+        # The turn-taking half of the same form: a smoke turn is a probe too, and it
+        # has no more wave to declare against than the listing above has.
+        from tools import round_evidence
+
+        server = self.server()
+        _, context = probe_launch_fixture(self.directory)
+        command = [
+            sys.executable,
+            str(ROOT / "tools/codex_thread.py"),
+            "--cd",
+            str(self.directory),
+            "--task-class",
+            "probe",
+            "--prompt",
+            "fixture",
+            "--log",
+            str(self.directory / "events.jsonl"),
+            "--launch-context",
+            str(context),
+            "--timeout",
+            "5",
+        ]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout.splitlines()[-1])["path"], str(server.rollout)
+        )
+        self.assertEqual(server.messages[2]["params"]["model"], "gpt-5.6-luna")
+        self.assertEqual(server.messages[2]["params"]["sandbox"], "read-only")
+        self.assertEqual(server.messages[3]["params"]["effort"], "max")
+        inventories = sorted(self.directory.glob("launch-calls-*.json"))
+        self.assertEqual(len(inventories), 1)
+        call = round_evidence.read_calls(inventories[0])[0]
+        self.assertEqual(call["provenance"], subject.PROBE_TASK_CLASS)
+        self.assertEqual(
+            call["argv"],
+            command
+            + ["--socket", SOCKET_NAME]
+            + ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
+        )
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
 
     def test_cli_missing_completion_exits_nonzero_within_bound(self):
         self.server(failure="incomplete")

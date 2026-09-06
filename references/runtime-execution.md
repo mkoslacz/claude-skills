@@ -420,6 +420,10 @@ resolves its pair through the resolver exactly as a card does, never from a lite
 into a recipe: `resolve_codex_pair('probe', 'default', <catalogue>)` is that resolution, and
 `--task-class probe` on either launch route performs it and pins the read-only sandbox above.
 
+A probe or a read-only listing launches with a probe context that names no guide wave: its
+`task_class` is that probe class, its pair is resolved through the resolver above, and its call
+is recorded with `provenance` naming the probe, no wave being declared because a probe has none.
+
 **A delegated runtime never commits, and the orchestrating session commits on its behalf.** A
 linked worktree's `.git` is a pointer file whose index lock resolves to
 `<primary-checkout>/.git/worktrees/<name>/index.lock`, outside the directory `--sandbox

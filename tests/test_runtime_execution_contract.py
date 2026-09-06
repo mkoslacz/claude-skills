@@ -517,6 +517,16 @@ DELEGATED_PROBE_TASK_CLASS = (
     "<catalogue>)` is that resolution, and `--task-class probe` on either launch route "
     "performs it and pins the read-only sandbox above."
 )
+# IMPL-3 (…-0836) / OP-03. The probe rule above decided a probe's tier and sandbox while
+# every launch route still demanded a guide wave to declare against, so a question with no
+# guide behind it was refused before the daemon was reached. This sentence is the other
+# half: the context a probe launches with, and the declaration it does not owe.
+DELEGATED_GUIDE_LESS_PROBE = (
+    "A probe or a read-only listing launches with a probe context that names no guide "
+    "wave: its `task_class` is that probe class, its pair is resolved through the "
+    "resolver above, and its call is recorded with `provenance` naming the probe, no "
+    "wave being declared because a probe has none."
+)
 # IMPL-7 (…-0421) / OP-07. The adapter reads child rollouts by `parentThreadId`; the
 # contract called their admission eventual until this sentence bound it to a writer row
 # and named the refusal a launch owes when the children cannot be read.
@@ -858,6 +868,10 @@ def delegated_execution_defects(text: str) -> list[str]:
         defects.append("the delegated-execution contract omits the never-commits rule")
     if " ".join(DELEGATED_PROBE_TASK_CLASS.split()) not in body:
         defects.append("the delegated-execution contract routes no probe to a tier")
+    if " ".join(DELEGATED_GUIDE_LESS_PROBE.split()) not in body:
+        defects.append(
+            "the delegated-execution contract launches no probe outside a guide wave"
+        )
     if " ".join(DELEGATED_CHILD_EVIDENCE.split()) not in body:
         defects.append(
             "the delegated-execution contract binds no child rollout to a writer row"
@@ -6870,6 +6884,27 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_probe_or_a_listing_launches_outside_every_guide_wave(self) -> None:
+        # IMPL-3 (…-0836) / OP-03, the third attempt at this subject. The section
+        # already routed a probe to a tier and a sandbox, and every launch route still
+        # demanded a guide and a wave to declare against, so `--list-threads` — a read
+        # that starts no turn — was refused three times before the daemon was reached.
+        # Deleting the sentence must redden here rather than leaving the recipe the
+        # round-7 report promised describing a launch no route accepts.
+        reference = self.runtime_reference()
+        self.assertEqual(delegated_execution_defects(reference), [])
+        self.assertEqual(
+            delegated_execution_defects(
+                replace_one_normalized_phrase(
+                    reference,
+                    DELEGATED_GUIDE_LESS_PROBE,
+                    "A probe declares its wave like every other launch.",
+                )
+            ),
+            ["the delegated-execution contract launches no probe outside a guide wave"],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_child_thread_rollout_is_bound_to_a_writer_row(self) -> None:
         # IMPL-7 (…-0421) / OP-07 / EFF-01. The adapter has read child rollouts by
         # `parentThreadId` since round 5, while the contract still called their
@@ -7382,10 +7417,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 46266,
-        line 629, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 46551,
+        line 633, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        804 (re-measured after the boundary-package cards). Both line
+        808 (re-measured after the round-8 guide-less probe sentence). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -7421,7 +7456,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (46266, 629, [804]),
+            (46551, 633, [808]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",

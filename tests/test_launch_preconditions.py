@@ -269,6 +269,28 @@ def launch_fixture(directory: Path, reasoning: str = "high") -> tuple[Path, Path
     return binary.resolve(), context
 
 
+def probe_launch_fixture(directory: Path) -> tuple[Path, Path]:
+    """The guide-less probe context: no guide, no wave, no pre-named inventory.
+
+    `launch_fixture`'s context is a guide wave's. This one is what a question or a
+    read-only listing launches with, and the difference is the whole of IMPL-3: it
+    names the probe class instead of a guide, so there is no wave to declare against
+    and no inventory path typed in advance for the recorder to open.
+    """
+    binary, context = launch_fixture(directory, reasoning="economy")
+    metadata = json.loads(context.read_text())
+    context.write_text(
+        json.dumps(
+            {
+                "task_class": launch_preconditions.PROBE_TASK_CLASS,
+                "record": metadata["record"],
+                "catalogue": metadata["catalogue"],
+            }
+        )
+    )
+    return binary, context
+
+
 class ManagedCodexLauncherTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -426,6 +448,106 @@ class ManagedCodexLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
         self.assertFalse((directory / "calls.json").exists())
+
+    def probe_exec(
+        self, directory: Path, context: Path
+    ) -> subprocess.CompletedProcess[str]:
+        with patch.dict(os.environ, {"CODEX_HOME": str(directory)}):
+            return subprocess.run(
+                [
+                    str(ROOT / "tools/codex"),
+                    "exec",
+                    "--cd",
+                    ".",
+                    "--task-class",
+                    "probe",
+                    "--launch-context",
+                    str(context),
+                    "one question",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+
+    def test_a_guide_less_probe_context_records_a_probe_and_declares_no_wave(
+        self,
+    ) -> None:
+        # IMPL-3 (…-0836) / OP-03, the third attempt at this subject. `record_launch`
+        # indexed `metadata["calls"]` and `metadata["guide"]` and then declared against
+        # a wave's agent lines, so a question with no guide behind it was refused three
+        # times before the binary ran. It now allocates its own inventory beside the
+        # context, records the call as a probe, and declares nothing.
+        from tools import round_evidence
+
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        binary, context = probe_launch_fixture(directory)
+        result = self.probe_exec(directory, context)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        executed = json.loads(result.stdout)
+        self.assertEqual(executed[0], str(binary))
+        inventories = sorted(directory.glob("launch-calls-*.json"))
+        self.assertEqual(len(inventories), 1)
+        call = round_evidence.read_calls(inventories[0])[0]
+        self.assertEqual(call["argv"], executed)
+        self.assertEqual(call["provenance"], launch_preconditions.PROBE_TASK_CLASS)
+        self.assertEqual((call["model"], call["effort"]), ("gpt-5.6-luna", "max"))
+        self.assertEqual(call["calls"], str(inventories[0]))
+        self.assertEqual(round_evidence.launch_pair(call), ("gpt-5.6-luna", "max"))
+        self.assertFalse((directory / "tier-resolution.json").exists())
+
+    def test_a_guide_context_naming_the_probe_class_still_declares_its_wave(
+        self,
+    ) -> None:
+        # The guide, never the task class, decides whether `declare` runs: a context
+        # that names both keeps the wave path it had before this card.
+        from tools import round_evidence
+
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = launch_fixture(directory, reasoning="economy")
+        metadata = json.loads(context.read_text())
+        metadata["task_class"] = launch_preconditions.PROBE_TASK_CLASS
+        context.write_text(json.dumps(metadata))
+        result = self.probe_exec(directory, context)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = round_evidence.read_calls(directory / "calls.json")[0]
+        self.assertNotIn("provenance", call)
+        self.assertEqual(sorted(directory.glob("launch-calls-*.json")), [])
+        declaration = json.loads((directory / "tier-resolution.json").read_text())
+        self.assertEqual(
+            declaration["agents"][0]["resolution_reason"],
+            "resolved: gpt-5.6-luna/max from economy/default",
+        )
+
+    def test_a_context_with_neither_guide_nor_probe_class_is_still_refused(
+        self,
+    ) -> None:
+        # Only the probe class buys the guide-less branch; a context that simply lost
+        # its guide refuses under the same name it always did, before any file is made.
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = launch_fixture(directory, reasoning="economy")
+        metadata = json.loads(context.read_text())
+        del metadata["guide"]
+        context.write_text(json.dumps(metadata))
+        result = self.probe_exec(directory, context)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("guide", result.stderr)
+        self.assertFalse((directory / "calls.json").exists())
+        self.assertEqual(sorted(directory.glob("launch-calls-*.json")), [])
+
+    def test_a_named_inventory_that_already_exists_still_refuses_the_launch(
+        self,
+    ) -> None:
+        # The allocation is only for a context that names no inventory; a named path
+        # keeps its exclusive mode, so a pre-created file refuses rather than being
+        # overwritten by the launch that would have declared against it.
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        _, context = launch_fixture(directory, reasoning="economy")
+        (directory / "calls.json").write_text("[]")
+        result = self.probe_exec(directory, context)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("File exists", result.stderr)
+        self.assertEqual((directory / "calls.json").read_text(), "[]")
 
     def test_multi_agent_argv_reader_accepts_only_feature_positions(self) -> None:
         for argv in (
