@@ -26,9 +26,11 @@ and nothing else.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 import threading
@@ -37,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 # `python tools/concurrent_test_run.py` puts only `tools/` on `sys.path`; make
 # the repository package importable for the same direct CLI and module routes.
@@ -45,6 +48,17 @@ if __package__ in (None, ""):
 
 from tools.gate_depth import GateDepthRefused, modules_for_depth
 from tools.lifecycle_gate_dispatch import GATE_SCOPE_ENVIRONMENT
+
+#: `tests/gate_scope.py`'s own module name — resolved dynamically (see
+#: `_gate_scope_module`), never with a static `from tests import gate_scope`.
+#: This module is in mypy's `files` root alongside `references`, and a static
+#: import of the `tests` package pulls `tests/__init__.py` into the same
+#: checked graph as that root's own `references.scratch_workspace` — which
+#: `tests/__init__.py` also imports — producing "Source file found twice under
+#: different module names" for one file resolved two ways. `_module_level_census`
+#: already resolves other suite modules dynamically for the same reason this
+#: one does.
+_GATE_SCOPE_MODULE_NAME = "tests.gate_scope"
 
 #: `unittest discover`'s own default pattern. Discovery here must collect the
 #: same set the serial command did, so the pattern is the loader's, not a
@@ -188,6 +202,81 @@ def clear_shards(root: Path) -> None:
         stale.unlink()
 
 
+def _run_child(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float
+) -> tuple[int, str, float, bool]:
+    """Launch `command` as this ONE child and read ITS OWN CPU time from `os.wait4`.
+
+    `run_module` used to bracket `subprocess.run()` with `time.process_time()`,
+    which reports the **orchestrator's** own CPU time and undercounts a real
+    child's work by roughly 4,000x
+    (`docs/audits/tests-review-report-v1.md#CR-01`). A process-wide
+    `resource.getrusage(resource.RUSAGE_CHILDREN)` delta would not fix that
+    either: this runner reaps several module children **concurrently** from
+    different `ThreadPoolExecutor` threads, and `RUSAGE_CHILDREN` accumulates
+    over the whole process, so a sibling reaped in the same window would
+    corrupt the delta. `os.wait4` on this one pid returns exactly and only
+    what this pid — and any of its own children it already reaped before
+    exiting — used, never a sibling's.
+
+    A grandchild THIS child forks and does not itself reap before exiting (an
+    orphan reparented elsewhere) is outside that rusage and so outside
+    `cpu_seconds` too; that is the same bound `RUSAGE_CHILDREN` would have
+    carried and is not new here.
+
+    Returns `(returncode, output, cpu_seconds, timed_out)`; `output` is stdout
+    and stderr combined, in the order the child produced it. POSIX only,
+    matching this module's other platform-specific read (`_load_average`).
+    """
+
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    stream = process.stdout
+    assert stream is not None  # always set: stdout=PIPE above
+
+    chunks: list[str] = []
+
+    def _drain() -> None:
+        chunks.extend(iter(lambda: stream.read(65536), ""))
+
+    # Drained on a separate thread so a chatty child cannot deadlock this one
+    # on a full pipe while we are polling `os.wait4` rather than reading.
+    drain_thread = threading.Thread(target=_drain)
+    drain_thread.start()
+
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    status = 0
+    rusage: resource.struct_rusage | None = None
+    while True:
+        reaped_pid, status, rusage = os.wait4(process.pid, os.WNOHANG)
+        if reaped_pid == process.pid:
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            process.kill()
+            _, status, rusage = os.wait4(process.pid, 0)
+            break
+        time.sleep(0.02)
+
+    drain_thread.join()
+    stream.close()
+    assert rusage is not None  # the loop above always assigns it before exit
+    cpu_seconds = rusage.ru_utime + rusage.ru_stime
+    returncode = -1 if timed_out else os.waitstatus_to_exitcode(status)
+    # `os.wait4` above already reaped the child directly; tell `Popen` so its
+    # own `__del__` does not also try to poll or kill an already-gone pid and
+    # warn that "subprocess is still running" for one that is not.
+    process.returncode = returncode
+    return returncode, "".join(chunks), cpu_seconds, timed_out
+
+
 def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
     """Run one module in its own interpreter and return what it did."""
 
@@ -197,43 +286,25 @@ def run_module(root: Path, module: str, *, timeout: float) -> ModuleResult:
         _INFLIGHT_COUNT += 1
 
     load_before = _load_average()
-    cpu_before = time.process_time()
     started = time.monotonic()
     try:
-        try:
-            completed = subprocess.run(
-                child_command(module),
-                cwd=root,
-                env=child_environment(root, module),
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as expired:
-            elapsed = time.monotonic() - started
-            partial = expired.output or ""
-            if isinstance(partial, bytes):  # pragma: no cover - text=True keeps str
-                partial = partial.decode("utf-8", "replace")
-            return ModuleResult(
-                module=module,
-                returncode=-1,
-                seconds=elapsed,
-                output=f"{partial}\nTIMEOUT: killed after {timeout:g}s",
-                load_before=load_before,
-                load_after=_load_average(),
-                cpu_seconds=time.process_time() - cpu_before,
-                cpu_count=os.cpu_count(),
-                inflight_at_start=inflight_at_start,
-            )
+        returncode, output, cpu_seconds, timed_out = _run_child(
+            child_command(module),
+            cwd=root,
+            env=child_environment(root, module),
+            timeout=timeout,
+        )
+        elapsed = time.monotonic() - started
+        if timed_out:
+            output = f"{output}\nTIMEOUT: killed after {timeout:g}s"
         return ModuleResult(
             module=module,
-            returncode=completed.returncode,
-            seconds=time.monotonic() - started,
-            output=(completed.stdout or "") + (completed.stderr or ""),
+            returncode=returncode,
+            seconds=elapsed,
+            output=output,
             load_before=load_before,
             load_after=_load_average(),
-            cpu_seconds=time.process_time() - cpu_before,
+            cpu_seconds=cpu_seconds,
             cpu_count=os.cpu_count(),
             inflight_at_start=inflight_at_start,
         )
@@ -376,13 +447,55 @@ def failing_record_block(results: list[ModuleResult]) -> str:
     return "\n".join(lines)
 
 
+def _gate_scope_module() -> Any:
+    """`tests/gate_scope.py`, imported dynamically — see `_GATE_SCOPE_MODULE_NAME`."""
+
+    if _GATE_SCOPE_MODULE_NAME not in sys.modules:
+        importlib.import_module(_GATE_SCOPE_MODULE_NAME)
+    return sys.modules[_GATE_SCOPE_MODULE_NAME]
+
+
+def _module_level_census(module: str) -> dict[str, int] | None:
+    """`module`'s own tests, censused by declared architecture level (`CR-02`).
+
+    Imported here for inspection only — never executed. `None` when the module
+    cannot even be imported in this (the orchestrator's own) process; the real
+    gate already ran it for real in its own subprocess, so a census failure
+    here must never fail, or crash the printing of, the whole run's report.
+    """
+
+    try:
+        if module not in sys.modules:
+            importlib.import_module(module)
+        cases = _gate_scope_module().module_test_cases(module)
+    except Exception:  # noqa: BLE001 - inspection only, must never break the report
+        return None
+    result: dict[str, int] = _gate_scope_module().level_census(cases)
+    return result
+
+
+def _format_level_census(census: dict[str, int] | None) -> str:
+    """The exact, pinned text `report()` prints beside a module's record line.
+
+    Every declared level is always named, even at zero, so a module with no
+    `e2e` tests reads `e2e=0` rather than a silently missing key.
+    """
+
+    if census is None:
+        return "unavailable"
+    levels: frozenset[str] = _gate_scope_module().TEST_LEVELS
+    return " ".join(f"{level}={census[level]}" for level in sorted(levels))
+
+
 def report(results: list[ModuleResult], elapsed: float) -> None:
     """Print the slowest-first module table, the failures, then the failing-record block."""
 
     for result in sorted(results, key=lambda item: item.seconds, reverse=True):
         status = "ok" if result.ok else f"FAILED ({result.returncode})"
+        levels = _format_level_census(_module_level_census(result.module))
         print(
-            f"{result.seconds:8.1f}s  {result.module}  {result.tests} tests  {status}"
+            f"{result.seconds:8.1f}s  {result.module}  {result.tests} tests  "
+            f"{status}  levels: {levels}"
         )
     failures = [result for result in results if not result.ok]
     for failure in failures:

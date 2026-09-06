@@ -37,6 +37,15 @@ refused by name as a lost worker.
 **An undeclared test runs in BOTH gates, never neither.** That is what makes an
 incomplete migration safe and a wrong one visible: a module's census, not a promise,
 is what reports how far it got.
+
+### The orthogonal architecture-level axis
+
+`test_level(...)` declares a second, independent attribute — `unit`, `integration`
+or `e2e` — for whether a test is a pure in-memory assertion, one that touches the
+filesystem/network without forking this toolkit's own CLI, or one that forks a real
+process (`docs/audits/tests-review-report-v1.md#CR-02`). It composes freely with
+`gate_scope`: the two attributes never read each other. An undeclared test reads as
+`integration`, never `unit`, so an incomplete migration understates nothing.
 """
 
 from __future__ import annotations
@@ -278,3 +287,66 @@ def sweeping_the_whole_corpus() -> bool:
     """
 
     return staged_subject_paths() is None
+
+
+### The orthogonal architecture-level axis (`tests-review-report-v1.md#CR-02`)
+#
+# `gate_scope` above classifies WHERE a test runs (cost/risk tier). This axis
+# classifies WHAT it is (architecture level), and the two compose freely: a test
+# can be `staged-artifact` AND `unit` at once. Neither reads the other.
+
+UNIT_LEVEL = "unit"
+INTEGRATION_LEVEL = "integration"
+E2E_LEVEL = "e2e"
+TEST_LEVELS = frozenset({UNIT_LEVEL, INTEGRATION_LEVEL, E2E_LEVEL})
+TEST_LEVEL_ATTRIBUTE = "architecture_test_level"
+#: An undeclared test reads as this level, never as `unit`: the safe default lets
+#: an incomplete migration understate nothing — a test that actually forks a
+#: process still counts as the heavier bucket until someone names it `unit`,
+#: rather than hiding inside a nominally "fast, in-memory" subset unchecked.
+UNDECLARED_TEST_LEVEL = INTEGRATION_LEVEL
+
+
+def test_level[Subject](level: str) -> Callable[[Subject], Subject]:
+    """Declare, on the test itself, its architecture level.
+
+    Membership is declared and never inferred from a test's body, the same
+    fail-closed shape as `gate_scope`. An unknown level is refused here, at
+    import.
+    """
+
+    if level not in TEST_LEVELS:
+        raise ValueError(
+            f"unknown test level {level!r}; declare one of {sorted(TEST_LEVELS)}"
+        )
+
+    def declare(subject: Subject) -> Subject:
+        setattr(subject, TEST_LEVEL_ATTRIBUTE, level)
+        return subject
+
+    return declare
+
+
+def declared_test_level(test: unittest.TestCase) -> str:
+    """This test's own level: its method's declaration, else its class's, else
+    the undeclared default (`UNDECLARED_TEST_LEVEL` — never `unit`).
+    """
+
+    method = getattr(type(test), test._testMethodName, None)
+    declared = getattr(method, TEST_LEVEL_ATTRIBUTE, None)
+    if declared is None:
+        declared = getattr(type(test), TEST_LEVEL_ATTRIBUTE, None)
+    return str(declared) if declared is not None else UNDECLARED_TEST_LEVEL
+
+
+def level_census(cases: list[unittest.TestCase]) -> dict[str, int]:
+    """`cases` counted by declared (or defaulted) architecture level.
+
+    Every one of `TEST_LEVELS` is always a key, even at zero, so a module with
+    no `e2e` tests reads `e2e=0` rather than a key a caller must default.
+    """
+
+    counts = dict.fromkeys(TEST_LEVELS, 0)
+    for case in cases:
+        counts[declared_test_level(case)] += 1
+    return counts

@@ -22,23 +22,32 @@ from unittest.mock import patch
 
 from tests.gate_scope import (
     CORPUS_SWEEP_SCOPE,
+    E2E_LEVEL,
     GATE_SCOPE_ATTRIBUTE,
     GATE_SCOPE_ENVIRONMENT,
     GATE_SCOPES,
     GATE_SELECTORS,
+    INTEGRATION_LEVEL,
     SCOPE_GATES,
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
+    TEST_LEVEL_ATTRIBUTE,
+    TEST_LEVELS,
+    UNDECLARED_TEST_LEVEL,
+    UNIT_LEVEL,
     WHOLE_TREE_SCOPE,
     declared_gate_scopes,
+    declared_test_level,
     flatten_suite,
     gate_scope,
     gate_scope_load_tests,
     gate_scopes_running,
+    level_census,
     module_test_cases,
     narrow_to_staged_subject,
     staged_subject_paths,
     sweeping_the_whole_corpus,
+    test_level,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +86,31 @@ class Mixed(unittest.TestCase):
         pass
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_own(self) -> None:
+        pass
+
+
+class LevelUndeclared(unittest.TestCase):
+    """A test declaring no architecture level. It must read as `integration`."""
+
+    def test_nothing(self) -> None:
+        pass
+
+
+@test_level(UNIT_LEVEL)
+class LevelUnit(unittest.TestCase):
+    def test_nothing(self) -> None:
+        pass
+
+
+@test_level(E2E_LEVEL)
+class LevelMixed(unittest.TestCase):
+    """A class declaration a method may override — the method wins."""
+
+    def test_inherited(self) -> None:
+        pass
+
+    @test_level(UNIT_LEVEL)
     def test_own(self) -> None:
         pass
 
@@ -172,6 +206,52 @@ class GatesRunningTests(unittest.TestCase):
                 running = gate_scopes_running(_cases(case)["test_nothing"])
                 self.assertEqual(running, frozenset({expected}))
                 self.assertEqual(len(running), 1)
+
+
+class TestLevelDeclarationTests(unittest.TestCase):
+    """`CR-02`'s second axis: architecture level, orthogonal to `gate_scope`."""
+
+    def test_an_unknown_level_is_refused_at_declaration(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown test level"):
+            test_level("smoke")
+
+    def test_the_three_level_names_are_distinct(self) -> None:
+        self.assertEqual(len({UNIT_LEVEL, INTEGRATION_LEVEL, E2E_LEVEL}), 3)
+        self.assertEqual(len(TEST_LEVELS), 3)
+
+    def test_a_declaration_lands_on_the_subject_it_decorates(self) -> None:
+        self.assertEqual(getattr(LevelUnit, TEST_LEVEL_ATTRIBUTE), UNIT_LEVEL)
+        self.assertIsNone(getattr(LevelUndeclared, TEST_LEVEL_ATTRIBUTE, None))
+
+    def test_a_methods_own_declaration_wins_over_its_class(self) -> None:
+        cases = _cases(LevelMixed)
+        self.assertEqual(declared_test_level(cases["test_inherited"]), E2E_LEVEL)
+        self.assertEqual(declared_test_level(cases["test_own"]), UNIT_LEVEL)
+
+    def test_an_undeclared_test_reads_as_integration_never_unit(self) -> None:
+        # The safe default: a test nobody classified yet must not be able to hide
+        # inside the "fast, in-memory" bucket by omission.
+        level = declared_test_level(_cases(LevelUndeclared)["test_nothing"])
+        self.assertEqual(level, UNDECLARED_TEST_LEVEL)
+        self.assertEqual(level, INTEGRATION_LEVEL)
+        self.assertNotEqual(level, UNIT_LEVEL)
+
+
+class LevelCensusTests(unittest.TestCase):
+    def test_every_level_is_a_key_even_at_zero(self) -> None:
+        census = level_census(list(_cases(LevelUnit).values()))
+        self.assertEqual(census, {"unit": 1, "integration": 0, "e2e": 0})
+
+    def test_a_mixed_case_counts_each_test_under_its_own_declaration(self) -> None:
+        census = level_census(list(_cases(LevelMixed).values()))
+        self.assertEqual(census, {"unit": 1, "integration": 0, "e2e": 1})
+
+    def test_an_undeclared_case_counts_as_integration(self) -> None:
+        census = level_census(list(_cases(LevelUndeclared).values()))
+        self.assertEqual(census, {"unit": 0, "integration": 1, "e2e": 0})
+
+    def test_an_empty_case_list_still_names_every_level_at_zero(self) -> None:
+        self.assertEqual(level_census([]), {"unit": 0, "integration": 0, "e2e": 0})
 
 
 class LoadTestsSelectionTests(unittest.TestCase):

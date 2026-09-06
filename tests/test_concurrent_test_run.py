@@ -11,8 +11,11 @@ than towards the ways it visibly falls over.
 Every subprocess is faked in-process. A CLI exercised only through a real
 subprocess scores as dead code while being fully tested (`CLAUDE.md`), and
 `tools/*` carries a coverage floor, so the runner is driven through `main()`
-here with `subprocess.run` patched, exactly the shape `run_guard_in_process`
-has for the guard.
+here with the module-launch seam (`_run_child`) and `subprocess.run` (erase and
+combine) both patched, exactly the shape `run_guard_in_process` has for the
+guard. `ChildRusageTests` below is the one place that spawns a real child on
+purpose: `_run_child`'s whole reason to exist is what `os.wait4` actually
+returns for one, and a fake cannot stand in for the fix being verified.
 """
 
 from __future__ import annotations
@@ -22,20 +25,28 @@ import io
 import os
 import re
 import subprocess
+import sys
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from tests.gate_scope import E2E_LEVEL, test_level
 from tools import concurrent_test_run as runner
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: Child return type of `runner._run_child`: (returncode, output, cpu_seconds, timed_out).
+ChildResult = tuple[int, str, float, bool]
+
 
 class FakeSubprocess:
-    """A `subprocess.run` stand-in that records calls and writes coverage shards.
+    """Stands in for BOTH `subprocess.run` (erase/combine) and the module-launch
+    seam `_run_child` (one call per module), recording calls and writing
+    coverage shards.
 
     A real child writes its shard as a side effect of exiting, so the fake does
     too — the missing-shard check is only meaningful against a fake that can
@@ -51,6 +62,7 @@ class FakeSubprocess:
         combine_returncode: int = 0,
         output: str = "Ran 3 tests in 0.1s\n\nOK\n",
         outputs: dict[str, str] | None = None,
+        cpu_seconds: dict[str, float] | None = None,
     ) -> None:
         self.failures = failures or {}
         self.silent = silent or set()
@@ -58,29 +70,42 @@ class FakeSubprocess:
         self.combine_returncode = combine_returncode
         self.output = output
         self.outputs = outputs or {}
+        self.cpu_seconds = cpu_seconds or {}
         self.commands: list[list[str]] = []
+        self.child_calls: list[list[str]] = []
 
-    def __call__(
+    def run(
         self,
         command: list[str],
         **kwargs: object,
     ) -> subprocess.CompletedProcess[str]:
+        """Stands in for `subprocess.run` — only `erase`/`combine` reach this now."""
+
         self.commands.append(list(command))
-        if "unittest" not in command:
-            returncode = self.combine_returncode if "combine" in command else 0
-            return subprocess.CompletedProcess(command, returncode, "", "")
+        returncode = self.combine_returncode if "combine" in command else 0
+        return subprocess.CompletedProcess(command, returncode, "", "")
+
+    def run_child(
+        self,
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        timeout: float,
+    ) -> ChildResult:
+        """Stands in for `_run_child` — one call per module launch."""
+
+        self.child_calls.append(list(command))
         module = command[-1]
         if module in self.timeouts:
-            raise subprocess.TimeoutExpired(command, 1.0, output="partial output\n")
-        environment = kwargs.get("env")
-        assert isinstance(environment, dict)
+            return (-1, "partial output\n", 0.0, True)
         if module not in self.silent:
-            Path(environment["COVERAGE_FILE"]).write_text("shard", encoding="utf-8")
-        return subprocess.CompletedProcess(
-            command,
+            Path(env["COVERAGE_FILE"]).write_text("shard", encoding="utf-8")
+        return (
             self.failures.get(module, 0),
             self.outputs.get(module, self.output),
-            "",
+            self.cpu_seconds.get(module, 0.01),
+            False,
         )
 
 
@@ -106,7 +131,8 @@ class ConcurrentRunnerHarness(unittest.TestCase):
             mock.patch.dict(
                 os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
             ),
-            mock.patch.object(runner.subprocess, "run", fake),
+            mock.patch.object(runner.subprocess, "run", fake.run),
+            mock.patch.object(runner, "_run_child", fake.run_child),
             redirect_stdout(out),
             redirect_stderr(err),
         ):
@@ -259,6 +285,85 @@ class ChildContractTests(unittest.TestCase):
         self.assertGreaterEqual(runner.default_jobs(), 1)
 
 
+class ChildRusageTests(unittest.TestCase):
+    """`CR-01`: `_run_child`'s `cpu_seconds` must be the CHILD's own CPU time.
+
+    The one place in this module that spawns a real subprocess on purpose: the
+    defect this card fixes is specifically about what a real child's rusage
+    reports, so a fake standing in for the child would fake away exactly the
+    thing being verified. `test_level(E2E_LEVEL)` names that honestly.
+    """
+
+    #: Small enough to keep this test well under a second while still burning
+    #: comfortably more CPU than the old bracketing ever reported (~0.003s for
+    #: the audit's own 60,000,000-iteration reading) — a two-order-of-magnitude
+    #: margin is enough to tell the fix from the defect on any host.
+    _BURN_SCRIPT = "sum(i * i for i in range(3_000_000))"
+
+    @test_level(E2E_LEVEL)
+    def test_a_cpu_bound_childs_own_cpu_time_is_reported(self) -> None:
+        returncode, output, cpu_seconds, timed_out = runner._run_child(
+            [sys.executable, "-c", self._BURN_SCRIPT],
+            cwd=ROOT,
+            env=dict(os.environ),
+            timeout=30.0,
+        )
+        self.assertEqual(returncode, 0)
+        self.assertEqual(output, "")
+        self.assertFalse(timed_out)
+        # The old orchestrator-side bracket reads ~0.003s regardless of the
+        # child's real work (see the negative fixture below); this margin is
+        # what separates the fix from the defect it replaces.
+        self.assertGreater(cpu_seconds, 0.1)
+
+    @test_level(E2E_LEVEL)
+    def test_the_old_orchestrator_side_bracket_is_the_negative_fixture(self) -> None:
+        """What `CR-01` measured: `time.process_time()` around the call undercounts.
+
+        `run_module` no longer does this — this test pins the failure mode it
+        replaced, so a regression back to bracketing the caller would be
+        visible as this assertion's own margin collapsing, not just as the new
+        code changing.
+        """
+
+        cpu_before = time.process_time()
+        subprocess.run(
+            [sys.executable, "-c", self._BURN_SCRIPT], check=False, capture_output=True
+        )
+        cpu_after = time.process_time()
+        self.assertLess(cpu_after - cpu_before, 0.1)
+
+    @test_level(E2E_LEVEL)
+    def test_a_child_that_overruns_its_bound_is_killed_and_reaped(self) -> None:
+        returncode, output, cpu_seconds, timed_out = runner._run_child(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            cwd=ROOT,
+            env=dict(os.environ),
+            timeout=0.2,
+        )
+        self.assertTrue(timed_out)
+        self.assertEqual(returncode, -1)
+        self.assertEqual(output, "")
+        # A killed sleeper burns negligible CPU; the field must still be a real
+        # (non-negative) reading rather than absent or crashing the caller.
+        self.assertGreaterEqual(cpu_seconds, 0.0)
+
+    @test_level(E2E_LEVEL)
+    def test_combined_stdout_and_stderr_are_captured_in_order(self) -> None:
+        script = (
+            "import sys; "
+            "sys.stdout.write('out-line\\n'); "
+            "sys.stdout.flush(); "
+            "sys.stderr.write('err-line\\n')"
+        )
+        returncode, output, _, timed_out = runner._run_child(
+            [sys.executable, "-c", script], cwd=ROOT, env=dict(os.environ), timeout=10.0
+        )
+        self.assertEqual(returncode, 0)
+        self.assertFalse(timed_out)
+        self.assertEqual(output, "out-line\nerr-line\n")
+
+
 class RunTests(ConcurrentRunnerHarness):
     def test_a_green_run_combines_and_returns_zero(self) -> None:
         root = self.make_root()
@@ -391,6 +496,63 @@ class RunTests(ConcurrentRunnerHarness):
             code = runner.main(["--root", str(root), "--timeout", "0"])
         self.assertEqual(code, 2)
         self.assertIn("--timeout 0", err.getvalue())
+
+    def test_run_module_carries_the_childs_own_cpu_seconds_through(self) -> None:
+        """`run_module` must plumb `_run_child`'s reading straight into the field,
+        never re-derive it — the whole defect (`CR-01`) was a second, wrong
+        measurement layered on top of the child's own."""
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = FakeSubprocess(cpu_seconds={"tests.test_a": 12.5})
+            with (
+                mock.patch.dict(
+                    os.environ, {"COVERAGE_FILE": str(root / ".coverage")}, clear=False
+                ),
+                mock.patch.object(runner, "_run_child", fake.run_child),
+            ):
+                result = runner.run_module(root, "tests.test_a", timeout=5.0)
+        self.assertEqual(result.cpu_seconds, 12.5)
+
+
+class LevelCensusReportingTests(ConcurrentRunnerHarness):
+    """`CR-02`'s runner-side half: the per-module level census `report()` prints."""
+
+    def test_the_formatted_census_names_every_level_even_at_zero(self) -> None:
+        self.assertEqual(
+            runner._format_level_census({"unit": 2, "integration": 0, "e2e": 1}),
+            "e2e=1 integration=0 unit=2",
+        )
+
+    def test_an_unavailable_census_reads_as_unavailable_not_a_crash(self) -> None:
+        self.assertEqual(runner._format_level_census(None), "unavailable")
+
+    def test_a_module_that_cannot_be_imported_here_censuses_as_unavailable(
+        self,
+    ) -> None:
+        # The orchestrator process never has the temp fixture modules `drive()`
+        # writes on its own `sys.path`, exactly like a module whose collection
+        # import fails for real: the census must degrade, never raise.
+        self.assertIsNone(runner._module_level_census("tests.definitely_not_a_module"))
+
+    def test_a_real_modules_own_declared_levels_are_censused(self) -> None:
+        # `tests.gate_scope` is the shared helper itself and ships no `TestCase`,
+        # so its census is every level at zero rather than a crash — this is the
+        # one existing, always-importable module this test can read for real
+        # without adding a new fixture file (`New files: none`).
+        census = runner._module_level_census("tests.gate_scope")
+        self.assertEqual(census, {"unit": 0, "integration": 0, "e2e": 0})
+
+    def test_the_reports_per_module_line_carries_a_level_census(self) -> None:
+        root = self.make_root()
+        fake = FakeSubprocess()
+        code, out, _ = self.drive(root, fake)
+        self.assertEqual(code, 0)
+        # The fixture modules `drive()` writes cannot be imported by the
+        # orchestrator (see above), so this pins the degrade path end to end:
+        # every per-module line still carries the field, reading `unavailable`.
+        self.assertIn("tests.test_a", out)
+        self.assertRegex(out, r"tests\.test_a\s+\d+ tests\s+\w+.*levels: unavailable")
 
 
 class TimingLogTests(ConcurrentRunnerHarness):
