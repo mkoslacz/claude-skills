@@ -4940,11 +4940,17 @@ GATED_COMMIT_SENTENCE = (
 )
 
 VERIFIER_ADMISSION_FILES = ("start-impl/SKILL.md", "impl-verify/SKILL.md")
+# OP-06 (…-0418): the sentence named the full form, which reads a verifier's own
+# native launch record — a record that does not exist until that verifier is
+# launched. The one round that obeyed it borrowed a previous round's transcript and
+# got `writer joins at or after admission start` for its trouble. `--probe` is the
+# form that answers the collection half alone, so the pre-launch step names it.
 VERIFIER_ADMISSION_SENTENCE = (
     "Before any verifier launch, the orchestrator runs `python3 "
-    "<resolved-toolkit>/tools/round_evidence.py admitted-state …` against current HEAD "
-    "with the round's collection; it must exit 0, and a refusal is repaired by a "
-    "capture to HEAD and a re-collect before launch, never discovered by the verifier."
+    "<resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against "
+    "current HEAD with the round's collection; it must exit 0, and a refusal is "
+    "repaired by a capture to HEAD and a re-collect before launch, never discovered "
+    "by the verifier."
 )
 
 # The exact reader `OP-01` records, kept verbatim so the finding's own `Read how` and
@@ -5167,6 +5173,32 @@ class VerifierAdmissionContractTests(unittest.TestCase):
                     verifier_admission_defects(mutated),
                     [f"{name} omits admission before verifier launch"],
                 )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_op_06_published_reading_names_the_probe_form_in_both_skills(self) -> None:
+        """The step both skills publish must be one a caller can actually run.
+
+        `OP-06`'s own cell reads the two halves separately, and so does this: the
+        pre-launch requirement is worthless if the named form needs a record that
+        exists only after the launch it is supposed to precede.
+        """
+        shipped = self.shipped()
+        self.assertEqual(
+            {
+                "both_skills_name_the_probe_form": all(
+                    "admitted-state --probe" in text for text in shipped.values()
+                ),
+                "both_skills_require_admission_before_launch": all(
+                    "Before any verifier launch" in text for text in shipped.values()
+                ),
+                "control_both_files_were_read": min(map(len, shipped.values())) > 1000,
+            },
+            {
+                "both_skills_name_the_probe_form": True,
+                "both_skills_require_admission_before_launch": True,
+                "control_both_files_were_read": True,
+            },
+        )
 
 
 class GateRepetitionBoundTests(unittest.TestCase):

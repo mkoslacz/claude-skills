@@ -27,12 +27,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class FakeServer:
     def __init__(
-        self, directory, *, failure=None, status="completed", fragmented=False
+        self,
+        directory,
+        *,
+        failure=None,
+        status="completed",
+        fragmented=False,
+        pages=None,
     ):
         self.path = directory / "app-server-control/app-server-control.sock"
         self.path.parent.mkdir(exist_ok=True)
         self.rollout = directory / "rollout.jsonl"
         self.failure, self.status, self.fragmented = failure, status, fragmented
+        # One `thread/list` reply per entry, in order; the client asks again only
+        # while a page hands it a `nextCursor`.
+        self.pages = list(pages or [])
         self.messages = []
         self.errors = []
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -185,6 +194,8 @@ class FakeServer:
                                     )
                                 )
                             )
+                        elif method == "thread/list":
+                            result = self.pages.pop(0)
                         elif method == "thread/read":
                             result = {
                                 "thread": {
@@ -488,6 +499,132 @@ class CodexThreadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("DELEGATED_PAIR_DISAGREES", result.stderr)
         self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    # IMPL-12 (…-0421) / OP-12. Round 4's `IMPL-4` owed one live read-only check
+    # against the daemon and stayed `partial` on it, because reading a thread list
+    # meant hand-writing JSON-RPC frames every time. `--list-threads` is that
+    # reading as one command: it starts no turn, reads no thread, and prints each
+    # row's own `status` — `notLoaded` for a thread the daemon has not loaded,
+    # which is what proves the listing loaded nothing.
+    def list_threads_cli(self, context, kinds="exec", extra=()):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/codex_thread.py"),
+                "--list-threads",
+                kinds,
+                "--launch-context",
+                str(context),
+                "--timeout",
+                "5",
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    @staticmethod
+    def rows(count, status="notLoaded"):
+        return [
+            {
+                "id": f"thread-{index}",
+                "sourceKind": "exec",
+                "status": {"type": status},
+                "path": f"/rollouts/thread-{index}.jsonl",
+            }
+            for index in range(count)
+        ]
+
+    def test_list_threads_prints_every_row_read_only_and_starts_no_turn(self):
+        server = self.server(
+            pages=[{"data": self.rows(3), "nextCursor": None}],
+        )
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        result = self.list_threads_cli(context)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        printed = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(
+            printed,
+            [
+                {
+                    "id": f"thread-{index}",
+                    "sourceKind": "exec",
+                    "status": "notLoaded",
+                    "path": f"/rollouts/thread-{index}.jsonl",
+                }
+                for index in range(3)
+            ],
+        )
+        server.worker.join(2)
+        self.assertEqual(
+            [message["method"] for message in server.messages],
+            ["initialize", "initialized", "thread/list"],
+        )
+        self.assertEqual(server.messages[2]["params"]["sourceKinds"], ["exec"])
+        # The recorded launch pins the probe pair and `read-only`, exactly as a
+        # turn-taking probe does — a read that reaches the daemon is a dispatch.
+        agent = json.loads((self.directory / "tier-resolution.json").read_text())[
+            "agents"
+        ][0]
+        self.assertEqual(agent["declared_model"], "gpt-5.6-luna")
+        self.assertEqual(
+            agent["launcher"]["argv"][-6:],
+            ["--model", "gpt-5.6-luna", "--effort", "max", "--sandbox", "read-only"],
+        )
+
+    def test_list_threads_follows_pagination_and_reports_an_empty_list(self):
+        server = self.server(
+            pages=[
+                {"data": self.rows(2), "nextCursor": "page-2"},
+                {"data": [], "nextCursor": None},
+            ],
+        )
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        result = self.list_threads_cli(context, kinds="exec,subAgent")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 2)
+        server.worker.join(2)
+        listings = [
+            message["params"]
+            for message in server.messages
+            if message["method"] == "thread/list"
+        ]
+        self.assertEqual(
+            [params.get("cursor") for params in listings], [None, "page-2"]
+        )
+        self.assertEqual(listings[0]["sourceKinds"], ["exec", "subAgent"])
+
+    def test_list_threads_refuses_a_daemon_that_will_not_initialize(self):
+        server = self.server(failure="initialize")
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        result = self.list_threads_cli(context)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CODEX_DAEMON_RPC: initialize", result.stderr)
+        self.assertEqual(result.stdout, "")
+        server.worker.join(2)
+        self.assertNotIn("thread/list", [m["method"] for m in server.messages])
+
+    def test_list_threads_takes_no_prompt_and_refuses_a_second_sandbox(self):
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        refused = self.list_threads_cli(context, extra=("--prompt", "anything"))
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("starts no turn", refused.stderr)
+        widened = self.list_threads_cli(context, extra=("--sandbox", "workspace-write"))
+        self.assertEqual(widened.returncode, 1)
+        self.assertIn("DELEGATED_SANDBOX_DISAGREES", widened.stderr)
+        self.assertFalse((self.directory / "tier-resolution.json").exists())
+
+    def test_list_threads_names_a_daemon_that_is_not_running(self):
+        # No `self.server(...)`: nothing is listening on the control socket. The
+        # dispatch is still recorded — an attempt that reached for the daemon is
+        # a dispatch — and then the client refuses under the name it already uses.
+        _, context = launch_fixture(self.directory, reasoning="economy")
+        result = self.list_threads_cli(context)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CODEX_DAEMON_UNAVAILABLE", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue((self.directory / "tier-resolution.json").exists())
 
     def test_cli_missing_completion_exits_nonzero_within_bound(self):
         self.server(failure="incomplete")

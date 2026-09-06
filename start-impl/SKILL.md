@@ -582,7 +582,7 @@ card whose named artifact is neither present nor deviated may not be recorded `i
 
 ## Follow-up
 
-Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
+Before any verifier launch, the orchestrator runs `python3 <resolved-toolkit>/tools/round_evidence.py admitted-state --probe …` against current HEAD with the round's collection; it must exit 0, and a refusal is repaired by a capture to HEAD and a re-collect before launch, never discovered by the verifier.
 
 - **Verify next:** in a fresh session run
   `/impl-verify {guide} {latest-impl-report}` using this exact implementation-report path; never

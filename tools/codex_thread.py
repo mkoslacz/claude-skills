@@ -304,6 +304,69 @@ class AppServer:
         parent = spawn.get("parent_thread_id") if isinstance(spawn, Mapping) else None
         return parent if isinstance(parent, str) and parent else None
 
+    def list_threads(self, source_kinds: Sequence[str]) -> list[dict[str, Any]]:
+        """List threads of the given source kinds without loading one of them.
+
+        `thread/list` scans the sessions on disk and reports each row's own status;
+        a row the daemon has not loaded reads `status.type` `notLoaded`, and that
+        value is the evidence the listing resumed nothing. It is reported as the
+        daemon gave it rather than normalized away, and no turn and no `thread/read`
+        follows — which is what makes this the one mode that costs a session
+        nothing.
+        """
+
+        rows: list[Mapping[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            params: dict[str, Any] = {
+                "sourceKinds": list(source_kinds),
+                "limit": 100,
+            }
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = self.request("thread/list", params)
+            data = page.get("data")
+            if not isinstance(data, list) or any(
+                not isinstance(row, Mapping) for row in data
+            ):
+                raise DaemonError(
+                    "CODEX_DAEMON_PROTOCOL: thread/list returned unreadable rows"
+                )
+            rows.extend(data)
+            next_cursor = page.get("nextCursor")
+            if next_cursor is None:
+                break
+            if (
+                not isinstance(next_cursor, str)
+                or not next_cursor
+                or next_cursor in seen_cursors
+            ):
+                raise DaemonError(
+                    "CODEX_DAEMON_PROTOCOL: thread/list pagination is unreadable"
+                )
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        listed: list[dict[str, Any]] = []
+        for row in rows:
+            identity = row.get("id")
+            if not isinstance(identity, str) or not identity:
+                raise DaemonError(
+                    "CODEX_DAEMON_PROTOCOL: listed thread identity is absent"
+                )
+            status = row.get("status")
+            listed.append(
+                {
+                    "id": identity,
+                    "sourceKind": self._source_kind(row),
+                    "status": status.get("type")
+                    if isinstance(status, Mapping)
+                    else None,
+                    "path": row.get("path"),
+                }
+            )
+        return listed
+
     def child_rollouts(
         self, parent_thread_id: str, spawned_thread_ids: Sequence[str] = ()
     ) -> list[dict[str, str]]:
@@ -474,6 +537,52 @@ def probe_argv(argv: Sequence[str], model: str, effort: str, sandbox: str) -> li
     return completed
 
 
+def list_threads_mode(
+    args: argparse.Namespace, argv: Sequence[str], parser: argparse.ArgumentParser
+) -> int:
+    """Read the daemon's thread list; a probe by the contract's own definition.
+
+    `## Delegated execution` calls a question or a child-thread check the `economy`
+    class, so the coordinates come from the resolver and the sandbox is pinned
+    `read-only` — even though no turn starts and the daemon is never told a model.
+    The launch is recorded like every other dispatch: a read that reaches the
+    daemon is still a dispatch, and an unrecorded one is invisible to the round.
+    """
+
+    kinds = [kind.strip() for kind in args.list_threads.split(",") if kind.strip()]
+    if not kinds:
+        parser.error("--list-threads needs at least one source kind")
+    if args.prompt is not None:
+        parser.error("--list-threads starts no turn and takes no --prompt")
+    if not args.launch_context:
+        parser.error("--list-threads requires --launch-context")
+    try:
+        model, effort, sandbox = probe_launch_coordinates(
+            launch_context_catalogue(args.launch_context),
+            model=args.model,
+            effort=args.effort,
+            sandbox=args.sandbox,
+        )
+        record_launch(
+            args.launch_context,
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                *probe_argv(argv, model, effort, sandbox),
+            ],
+            route="app-server",
+            degradation_reason=args.degradation_reason,
+        )
+        with closing(AppServer(control_socket(), args.timeout)) as client:
+            client.initialize()
+            for row in client.list_threads(kinds):
+                print(json.dumps(row), flush=True)
+        return 0
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"delegated thread blocked: {error}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
@@ -490,6 +599,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("--degradation-reason")
     parser.add_argument("--task-class", choices=(PROBE_TASK_CLASS,))
+    parser.add_argument(
+        "--list-threads",
+        metavar="SOURCEKIND[,SOURCEKIND...]",
+        help="list threads of these source kinds read-only; start no turn",
+    )
     parser.add_argument("--prompt")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--launch-context", type=Path)
@@ -498,6 +612,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.resolve:
         print(json.dumps(resolve_launch(timeout=min(args.timeout, 5))))
         return 0
+    if args.list_threads is not None:
+        return list_threads_mode(args, argv, parser)
     if args.task_class == PROBE_TASK_CLASS:
         try:
             args.model, args.effort, args.sandbox = probe_launch_coordinates(

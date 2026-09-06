@@ -520,6 +520,56 @@ def generate_round(
     }
 
 
+def collection_reaches(
+    root: Path, collected: Mapping[str, Any], head: str
+) -> list[Any]:
+    """Derive the collection side of admission and return its writer projection.
+
+    The projection must be the receipts themselves, the writer union must produce
+    exactly the tree at ``head``, and every closeout must be clean. This is the
+    whole of what a probe can check before a verifier exists, and the full form
+    checks nothing else about the collection.
+    """
+    writers = collected["writers"]
+    if [row["terminal_receipt"] for row in writers] != sorted(
+        collected["receipts"], key=lambda row: row["owner"]
+    ):
+        raise RoundEvidenceError(
+            "collected writer projection differs from terminal receipts"
+        )
+    validate_writer_provenance(root, collected["receipts"], admitted_head=head)
+    return list(writers)
+
+
+def admitted_probe(
+    root: Path, collected: Mapping[str, Any], head: str
+) -> dict[str, Any]:
+    """Answer the collection half of admission with no verifier record at all.
+
+    The full form reads a verifier's native launch record, which does not exist
+    until that verifier is launched — so the check both skills owe *before* a
+    launch could only ever be run against a borrowed transcript, and the borrowed
+    coordinates then read as `writer joins at or after admission start`. This form
+    asks the question the orchestrator actually has: does the collection reach the
+    head it claims. Both owners are ``probe`` and no verifier coordinate is
+    recorded, so `protected_runtime_record.py --state` refuses this state rather
+    than admitting a launch from it.
+    """
+    checkout = git(root, "rev-parse", "HEAD").decode().strip()
+    if head != checkout:
+        raise RoundEvidenceError(
+            f"admitted head {head} is not the checkout's HEAD {checkout}"
+        )
+    return {
+        "admission_kind": "probe",
+        "canonical_cwd": str(root.resolve()),
+        "expected_base": head,
+        "execution_owner": "probe",
+        "verdict_owner": "probe",
+        "writers": collection_reaches(root, collected, head),
+    }
+
+
 def admitted_state(
     root: Path,
     collected: Mapping[str, Any],
@@ -531,14 +581,7 @@ def admitted_state(
     """Project the collection and verifier's own native record into admission."""
     launch = ADAPTERS[runtime].read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
-    writers = collected["writers"]
-    if [row["terminal_receipt"] for row in writers] != sorted(
-        collected["receipts"], key=lambda row: row["owner"]
-    ):
-        raise RoundEvidenceError(
-            "collected writer projection differs from terminal receipts"
-        )
-    validate_writer_provenance(root, collected["receipts"], admitted_head=head)
+    writers = collection_reaches(root, collected, head)
     return {
         "canonical_cwd": str(root.resolve()),
         "expected_base": head,
@@ -576,12 +619,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
     admission.add_argument("--collected", type=Path, required=True)
-    admission.add_argument("--runtime", choices=tuple(ADAPTERS), required=True)
-    admission.add_argument("--native", type=Path, required=True)
-    admission.add_argument("--execution-owner", required=True)
-    admission.add_argument("--verdict-owner", required=True)
-    admission.add_argument("--output", type=Path, required=True)
+    admission.add_argument("--probe", action="store_true")
+    admission.add_argument("--head")
+    admission.add_argument("--runtime", choices=tuple(ADAPTERS))
+    admission.add_argument("--native", type=Path)
+    admission.add_argument("--execution-owner")
+    admission.add_argument("--verdict-owner")
+    admission.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "admitted-state":
+        # The full form keeps every argument it always required; the probe needs
+        # only the head it claims, because it reads no verifier.
+        required = (
+            (("--head", args.head),)
+            if args.probe
+            else (
+                ("--runtime", args.runtime),
+                ("--native", args.native),
+                ("--execution-owner", args.execution_owner),
+                ("--verdict-owner", args.verdict_owner),
+                ("--output", args.output),
+            )
+        )
+        missing = [name for name, value in required if value is None]
+        if missing:
+            admission.error(f"admitted-state needs {', '.join(missing)}")
     try:
         if args.command == "declare":
             result = declare(args.guide, args.wave, read_calls(args.calls), args.output)
@@ -602,6 +664,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
             )
+        elif args.probe:
+            result = admitted_probe(
+                args.root, json.loads(args.collected.read_text()), args.head
+            )
+            if args.output is not None:
+                with args.output.open("x", encoding="utf-8") as stream:
+                    stream.write(canonical_json(result))
         else:
             result = admitted_state(
                 args.root,

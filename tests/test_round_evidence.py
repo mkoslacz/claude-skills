@@ -13,7 +13,11 @@ from unittest.mock import patch
 
 from tools import round_evidence as evidence
 from tools import tier_honouring as tier
-from tools.protected_runtime_record import _cli as protected_cli, produce_record
+from tools.protected_runtime_record import (
+    ProtectedAdmissionError,
+    _cli as protected_cli,
+    produce_record,
+)
 from tools.worker_terminal_record import (
     WorkerReceiptError,
     collect_receipts,
@@ -965,6 +969,114 @@ class RoundEvidenceTests(unittest.TestCase):
             evidence.admitted_state(
                 self.root, collected, "claude", verifier, "exec", "verdict"
             )
+
+    # IMPL-6 (…-0421) / OP-06 / E-11. The rule both skills publish says admission
+    # must pass before a verifier is launched, but the full form reads that
+    # verifier's own native record — which does not exist yet. The one round that
+    # obeyed the rule borrowed round 4's transcript and read `writer joins at or
+    # after admission start` off the borrowed coordinates. The probe form asks the
+    # collection half alone and needs no runtime, no native record and no owners.
+    def probe_cli(self, *arguments: str) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = evidence.main(["admitted-state", "--probe", *arguments])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_probe_admits_the_collection_without_any_verifier_record(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        collection = Path(self.directory.name) / "collected.json"
+        collection.write_text(json.dumps(collected))
+        output = Path(self.directory.name) / "probe-state.json"
+        status, stdout, _ = self.probe_cli(
+            "--root",
+            str(self.root),
+            "--collected",
+            str(collection),
+            "--head",
+            admitted,
+            "--output",
+            str(output),
+        )
+        self.assertEqual(status, 0)
+        state = json.loads(stdout)
+        self.assertEqual(state, json.loads(output.read_text()))
+        self.assertEqual(state["admission_kind"], "probe")
+        self.assertEqual(state["execution_owner"], "probe")
+        self.assertEqual(state["verdict_owner"], "probe")
+        self.assertEqual(state["expected_base"], admitted)
+        self.assertEqual(state["writers"], collected["writers"])
+        # No verifier coordinate is recorded, because none was read.
+        self.assertEqual(
+            [
+                key
+                for key in (
+                    "admission_started_at",
+                    "no_history_run_id",
+                    "verifier_resolved_model",
+                    "verifier_resolved_effort",
+                )
+                if key in state
+            ],
+            [],
+        )
+
+    def test_a_probe_state_can_never_stand_in_for_a_verifiers_admission(self) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        state = evidence.admitted_probe(self.root, collected, admitted)
+        verifier = Path(self.directory.name) / "verifier.jsonl"
+        verifier.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "agentId": "verifier",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "effort": "high",
+                    "message": {"model": "verifier-model"},
+                }
+            )
+        )
+        with self.assertRaisesRegex(
+            ProtectedAdmissionError, "missing admission_started_at"
+        ):
+            produce_record("claude", verifier, state)
+
+    def test_a_stale_collection_or_a_head_that_is_not_the_checkouts_refuses(
+        self,
+    ) -> None:
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        collected = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        collection = Path(self.directory.name) / "collected.json"
+        collection.write_text(json.dumps(collected))
+        # The collection is now stale: HEAD carries a path no admitted writer produced.
+        (self.root / "later.md").write_text("work after the collection\n")
+        moved = self.commit("a commit the collection never saw")
+        status, _, stderr = self.probe_cli(
+            "--root", str(self.root), "--collected", str(collection), "--head", moved
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "admitted tree changed paths differ from terminal writer union", stderr
+        )
+        # And the other direction: the stale head the collection *does* reach is
+        # refused, so a probe cannot be made to pass by naming yesterday's commit.
+        status, _, stderr = self.probe_cli(
+            "--root", str(self.root), "--collected", str(collection), "--head", admitted
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(f"admitted head {admitted} is not the checkout's HEAD", stderr)
+
+    def test_each_form_requires_only_its_own_arguments(self) -> None:
+        collection = Path(self.directory.name) / "collected.json"
+        collection.write_text("{}")
+        common = ["--root", str(self.root), "--collected", str(collection)]
+        with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
+            evidence.main(["admitted-state", "--probe", *common])
+        self.assertIn("admitted-state needs --head", captured.getvalue())
+        with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
+            evidence.main(["admitted-state", *common])
+        self.assertIn("--runtime, --native", captured.getvalue())
 
 
 if __name__ == "__main__":
