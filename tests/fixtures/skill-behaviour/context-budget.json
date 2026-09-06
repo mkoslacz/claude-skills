@@ -707,8 +707,8 @@
       "outcome-review"
     ],
     "chain_length": 4,
-    "mandatory_path_bytes": 701459,
-    "distinct_bytes": 339793,
+    "mandatory_path_bytes": 701995,
+    "distinct_bytes": 340329,
     "no_ceiling_applies": "No ceiling applies to this figure. It is a recorded intent, not a bound: a round whose reading exceeds it fails nothing, and no test may turn it into a ceiling. The per-invocation ceilings in `families` are the only bounds this fixture carries. It is here because `what_is_measured` used to rest the per-invocation scope on the claim that nobody invokes three skills at once, which `review-cycle`'s `### delivery` chain contradicts for this family: four mandated invocations, forced into four separate sessions, so the shared files really are re-read."
   }
 }
