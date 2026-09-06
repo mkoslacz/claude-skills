@@ -191,6 +191,39 @@ An integration amendment to a writer-owned path is admissible only when the stru
 integration capture claims that path; the caller cannot obtain the role by choosing an owner name.
 Collection also emits `writers`, the exact receipt-backed projection consumed by admission.
 
+**Wave close.** Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide
+<guide> --wave <N> --base <wave base> --records <records dir> --worktrees <worktrees dir>
+--message-file <one per plan-order agent>`: it captures each launched worktree, commits that
+writer's captured bytes there, proves the commit's tree difference equals the capture, then
+cherry-picks each onto the primary checkout — whose HEAD it requires to equal the wave base first.
+After the orchestrator's own integration commit, re-run it as `close --integration
+--integration-base <HEAD before those writes>`: it re-captures every writer, captures the
+integrator, collects the N+1 above, then runs the wave gate and the tier-honouring check
+`start-impl/SKILL.md` names next, refusing on the first non-zero exit and printing each receipt's
+owner, head and state. It commits nothing else and keeps no state store.
+
+Here `re-measured output` means the returned byte set after its claims were checked, not a
+repaired set: commit delegated bytes verbatim first as the writer's own commit. A defect found by
+that re-measurement is repaired only in a second integration-writer commit together with the round
+reports, never folded into the writer commit. After the verbatim commit, refresh the capture to
+record `retained-clean`, then run `git worktree remove <worker-checkout>`; a capture stores object
+IDs, so closing the workspace before that commit exists is forbidden. Resolve the delegated route
+with `python3 <resolved-toolkit>/tools/codex_thread.py --resolve`: use the daemon-hosted
+`<resolved-toolkit>/tools/codex_thread.py` route when watchability is required, and its explicit
+`tools/codex exec` fallback otherwise; never let a bare `codex` chosen from `PATH` stand in for
+either route.
+
+**Wave-close pruning.** Once the round's verification commit lands, `codex_wave.py close --prune
+--root <target-repository>` removes writer-worktree residue by rule: a worktree beyond the primary
+checkout, or a `worktree-wf_*` branch, whose commit is an ancestor of `main` or patch-equivalent to
+a commit on it (`git cherry` prints no `+`) is removed; one whose commit is unique is kept and
+named in the round's registers, never removed by rule. A dirty worktree is reported and left alone;
+a worktree checked out on a `wip/*`, `codex/*`, or `feat/*` branch is never touched — a parked
+delivery is the ledger's business, not this rule's. This paragraph, together with the
+`impl-save/*` tag sweep in `## Isolated workspace`, owns all three residue categories
+`start-impl`'s Source-integrity template counts: worktree count beyond the primary checkout,
+`impl-save/*` tag count, and `worktree-wf_*` branch count.
+
 ### Code-owned capability preflight
 
 The protected route is admitted by `tools/protected_runtime_record.py::preflight_launch` before

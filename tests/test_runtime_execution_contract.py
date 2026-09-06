@@ -734,8 +734,8 @@ ROUND_DELIVERY_CONTRACT_CLAUSES = (
         "the commit, tag, or removal steps itself.",
     ),
     (
-        "executor two-commit, closeout, and launch paragraph",
-        "start-impl/SKILL.md",
+        "wave-close two-commit, closeout, and launch paragraph",
+        "references/runtime-execution.md",
         "Here `re-measured output` means the returned byte set after its claims were "
         "checked, not a repaired set: commit delegated bytes verbatim first as the "
         "writer's own commit. A defect found by that re-measurement is repaired only "
@@ -7456,7 +7456,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (46551, 633, [808]),
+            (49246, 666, [841]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",

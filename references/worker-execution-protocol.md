@@ -184,11 +184,12 @@ repeating an unchanged verdict and on nothing else: the breadth of a single pass
 and a worker may run a module outside its named file set in that one pass whenever its own change
 could reach that module.
 
-**The whole-tree run is the gate that decides a wave; a green quick gate is a fast signal, never a
-verdict.** Measured at `c619a3d`: `finding_guard.py check`, `skill_payload_budget.py`, `ruff format
---check`, `ruff check` and `mypy` each exited 0 while three modules were red, and only the
-whole-tree run found them. Those five read no test outcome at all, so a green sweep of them says
-nothing about the suite; a recorded fast lane is a fast signal of exactly the same kind.
+**The whole-tree run decides the round once, at its final integration — never once per wave.**
+A wave's own verdict is its cards' named modules plus the wave gate; a card that needs more
+records the reason in its own text and the wave report names it. A late regression the final
+run finds is attributed to its wave by diffing `tools/concurrent_test_run.py`'s own
+failing-record-set block against each wave's own block (round 7 `IMPL-3`), never by re-running
+the whole tree at an earlier wave.
 
 ## HOW TO IMPLEMENT A CARD
 

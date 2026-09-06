@@ -266,25 +266,9 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
    integration (`references/runtime-execution.md`).
-   Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide <guide> --wave
-   <N> --base <wave base> --records <records dir> --worktrees <worktrees dir> --message-file <one
-   per plan-order agent>`: it captures each launched worktree, commits that writer's captured bytes
-   there, proves the commit's tree difference equals the capture, then cherry-picks each onto the
-   primary checkout — whose HEAD it requires to equal the wave base first. After your own
-   integration commit re-run it as `close --integration --integration-base <HEAD before those
-   writes>`: it re-captures every writer, captures the integrator, collects the N+1 (`capture` and
-   `collect` are in `### Generated round inputs`), then runs both gates below as their own commands,
-   refusing on the first non-zero exit and printing each receipt's owner, head and state. It commits
-   nothing else and keeps no state store.
-   Here `re-measured output` means the returned byte set after its claims were checked, not a repaired
-   set: commit delegated bytes verbatim first as the writer's own commit. A defect found by that
-   re-measurement is repaired only in a second integration-writer commit together with the round
-   reports, never folded into the writer commit. After the verbatim commit, refresh the capture to
-   record `retained-clean`, then run `git worktree remove <worker-checkout>`; a capture stores object
-   IDs, so closing the workspace before that commit exists is forbidden. Resolve the delegated route
-   with `python3 <resolved-toolkit>/tools/codex_thread.py --resolve`: use the daemon-hosted `<resolved-toolkit>/tools/codex_thread.py` route
-   when watchability is required, and its explicit `tools/codex exec` fallback otherwise; never let a
-   bare `codex` chosen from `PATH` stand in for either route.
+   Close the wave, and close it again after your own integration commit: both `codex_wave.py close`
+   invocations, their order, and the `retained-clean` rule live in
+   `references/runtime-execution.md` → `### Generated round inputs`.
    Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
    chained, and its exit status is this wave's own result:
 
@@ -317,6 +301,13 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before the next wave: keep the better abstraction, remove the duplicate
+   - **The whole-tree run decides the round once, at its final integration — never once per wave.**
+     A wave's own verdict is its cards' named modules plus the wave gate below; a card that needs
+     more records the reason in its own text and the wave report names it. A late regression the
+     final run finds is attributed to its wave by diffing `tools/concurrent_test_run.py`'s own
+     failing-record-set block against each wave's own block (round 7 `IMPL-3`), never by re-running
+     the whole tree at an earlier wave. The context-budget re-record and whole-tree bullets below
+     therefore run only at the round's last guide execution wave.
    - When mandatory-path prose changed, run `python3 <resolved-toolkit>/tools/context_budget_rerecord.py apply` before
      the whole-tree run. Declare its three outputs — `tests/fixtures/skill-behaviour/context-budget.json`,
      `tests/test_skill_behaviour.py`, and `CLAUDE.md` — in the integration writer's owned set, then
@@ -334,11 +325,6 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
      it, and is re-run only after a change that could alter its result — otherwise **do not re-run**
      it. The bound is on repeating an unchanged verdict, never on the breadth of one pass: an agent
      may still run a module outside its named file set in that single pass.
-   - **The whole-tree run is the gate that decides a wave; a green quick gate is a fast signal, never a
-     verdict.** Measured at `c619a3d`: `finding_guard.py check`, `skill_payload_budget.py`, `ruff format
-     --check`, `ruff check` and `mypy` each exited 0 while three modules were red, and only the
-     whole-tree run found them. Those five read no test outcome at all, so a green sweep of them says
-     nothing about the suite; a recorded fast lane is a fast signal of exactly the same kind.
    - At the wave gate, run the target repository's recorded `Fast lane` cell only when this
      invocation carries the explicit project-execution opt-in (`--allow-package-scripts` or
      `REFRESH_ALLOW_PACKAGE_SCRIPTS`). Without that opt-in, treat the recorded command as inert
@@ -444,6 +430,8 @@ the result commit or an ancestor of it, so the reading provably covers a tree th
 a commit the result does not reach measured some other delivery. A card can be deferred; a report
 precondition cannot — the round that shipped `Final tests: unavailable` shipped two regressions
 nobody had looked for. A red reading is admissible; an absent, `unavailable`, or undated one is not.
+One whole-tree run satisfies it per round, taken once at the round's final integration commit —
+never once per wave.
 
 ```markdown
 # Implementation Report — {guide name}

@@ -4970,36 +4970,31 @@ GATE_BREADTH_PERMISSION = re.compile(
 )
 
 
-# OP-02 (…-2115): measured at `c619a3d`, `finding_guard.py check`,
-# `skill_payload_budget.py`, `ruff format --check`, `ruff check` and `mypy` each exited 0
-# while `python3 tools/concurrent_test_run.py` read five failing modules against an
-# expected two. `start-impl` already separated a worker's green run from the integrated
-# one, but that contrast is between two *trees*; it never said the whole-tree run outranks
-# the quick gate *set*, and neither file named a single quick gate. Both halves are read
-# here, in both copies, because a sentence praising the whole-tree run while naming
-# nothing it outranks is the verdict-of-record rule under a new name.
-WHOLE_TREE_DECIDES = re.compile(r"whole-tree[^.]{0,80}\bdecides\b", re.IGNORECASE)
-WHOLE_TREE_FAST_SIGNAL = re.compile(
-    r"quick gate is a fast signal, never a verdict", re.IGNORECASE
+# OP-01 (round 10): the predecessor rule pinned "The whole-tree run is the gate that
+# decides a wave" plus a `c619a3d` measurement — which is exactly what made a four-wave
+# round pay five whole-tree runs (5-10 min each) before the verifier's own sixth. The
+# operator's rule (`D-17`, `D-27`): a wave's own verdict is its cards' named modules plus
+# the wave gate; the whole-tree command runs once, at the round's final integration, and a
+# late regression is attributed to its wave by diffing the failing-record-set block
+# `tools/concurrent_test_run.py` already emits (round 7 `IMPL-3`), never by re-running the
+# whole tree at an earlier wave. Both copies are read as a pair, and the old per-wave
+# sentence must not have crept back into either.
+WHOLE_TREE_DECIDES_A_WAVE = re.compile(
+    r"whole-tree run is the gate that decides a wave", re.IGNORECASE
 )
-# The five the repository's own `## Quality gates` block actually runs, never an invented
-# list: `test_the_named_quick_gates_are_the_repository_s_own` reads each one back out of
-# that block.
-WHOLE_TREE_QUICK_GATES = (
-    "finding_guard.py check",
-    "skill_payload_budget.py",
-    "ruff format --check",
-    "ruff check",
-    "mypy",
+WHOLE_TREE_ONCE_PER_ROUND = re.compile(
+    r"whole-tree run decides the round once, at its final integration", re.IGNORECASE
 )
-# The rule is one passage. Looking for the gate names anywhere in a 24 kB file would let a
-# bare "the whole-tree run decides" pass on names written pages away, so the window is
-# bounded to the passage the ranking clause opens.
-WHOLE_TREE_PASSAGE_CHARS = 400
+WAVE_VERDICT_IS_NAMED_MODULES = re.compile(
+    r"wave's own verdict is its cards' named modules plus the wave gate", re.IGNORECASE
+)
+RECORD_SET_ATTRIBUTION = re.compile(
+    r"failing-record-set block[^.]{0,120}round 7[^.]{0,20}IMPL-3", re.IGNORECASE
+)
 
 
-def whole_tree_verdict_defects(texts: dict[str, str]) -> list[str]:
-    """Defects in the deciding-gate rule as carried by one file set.
+def whole_tree_once_per_round_defects(texts: dict[str, str]) -> list[str]:
+    """Defects in the once-per-round whole-tree rule as carried by one file set.
 
     Soft wraps are collapsed first, exactly as `gate_repetition_defects` does: both copies
     wrap, and a Markdown soft wrap is one line to a reader.
@@ -5007,22 +5002,21 @@ def whole_tree_verdict_defects(texts: dict[str, str]) -> list[str]:
     defects: list[str] = []
     for name, raw in sorted(texts.items()):
         text = " ".join(raw.split())
-        match = WHOLE_TREE_DECIDES.search(text)
-        if match is None:
+        if WHOLE_TREE_DECIDES_A_WAVE.search(text):
+            defects.append(f"{name} still decides a wave instead of a round")
+        if not WHOLE_TREE_ONCE_PER_ROUND.search(text):
             defects.append(
-                f"{name} never names the whole-tree run as the gate that decides"
+                f"{name} never says the whole-tree run decides the round once, at its "
+                "final integration"
             )
-            continue
-        passage = text[match.start() : match.end() + WHOLE_TREE_PASSAGE_CHARS]
-        if not WHOLE_TREE_FAST_SIGNAL.search(passage):
+        if not WAVE_VERDICT_IS_NAMED_MODULES.search(text):
             defects.append(
-                f"{name} does not call a green quick gate a fast signal rather than a "
-                "verdict"
+                f"{name} never names a wave's own verdict as its cards' named modules "
+                "plus the wave gate"
             )
-        missing = [gate for gate in WHOLE_TREE_QUICK_GATES if gate not in passage]
-        if missing:
+        if not RECORD_SET_ATTRIBUTION.search(text):
             defects.append(
-                f"{name} names no quick gate beside the deciding one: {missing}"
+                f"{name} names no failing-record-set attribution for a late regression"
             )
     return defects
 
@@ -5278,86 +5272,113 @@ class GateRepetitionBoundTests(unittest.TestCase):
                 )
 
 
-class WholeTreeVerdictTests(unittest.TestCase):
-    """OP-02: the deciding gate and the fast signal travel as one, in both copies."""
+class WholeTreeOncePerRoundTests(unittest.TestCase):
+    """OP-01 (round 10): the whole-tree run decides the round once, never every wave."""
 
     def shipped(self) -> dict[str, str]:
         return {
-            name: " ".join((ROOT / name).read_text(encoding="utf-8").split())
-            for name in GATE_BOUND_FILES
+            name: (ROOT / name).read_text(encoding="utf-8") for name in GATE_BOUND_FILES
         }
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_both_copies_carry_the_deciding_gate_rule(self) -> None:
-        self.assertEqual(whole_tree_verdict_defects(self.shipped()), [])
-
-    @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_the_finding_s_own_reader_now_returns_both_files(self) -> None:
-        """`OP-02`'s own `Read how` counted zero files at emission; both copies are
-        inside the paths it globs, so it must now return both."""
-        naming = [
-            name
-            for name in GATE_BOUND_FILES
-            if WHOLE_TREE_DECIDES.search((ROOT / name).read_text(encoding="utf-8"))
-        ]
-        self.assertEqual(sorted(naming), sorted(GATE_BOUND_FILES), naming)
+    def test_both_copies_carry_the_once_per_round_rule(self) -> None:
+        self.assertEqual(whole_tree_once_per_round_defects(self.shipped()), [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_deleting_the_rule_from_either_copy_reddens_only_this_reader(self) -> None:
-        """The bound and the ranking are separate rules, so removing one must leave the
-        other's reader green — otherwise one is silently carrying the other."""
+    def test_reintroducing_the_retired_per_wave_sentence_reddens(self) -> None:
         for name in GATE_BOUND_FILES:
             with self.subTest(name=name):
                 texts = self.shipped()
-                texts[name] = WHOLE_TREE_DECIDES.sub("the run is optional", texts[name])
-                self.assertEqual(
-                    whole_tree_verdict_defects(texts),
-                    [f"{name} never names the whole-tree run as the gate that decides"],
-                )
-                self.assertEqual(gate_repetition_defects(texts), [])
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_rule_naming_no_quick_gate_does_not_satisfy_the_reader(self) -> None:
-        """The finding is about the contrast, not about praising one command: strip the
-        named gates and the ranking clause alone must not carry it."""
-        for name in GATE_BOUND_FILES:
-            with self.subTest(name=name):
-                texts = self.shipped()
-                stripped = texts[name]
-                for gate in WHOLE_TREE_QUICK_GATES:
-                    stripped = stripped.replace(gate, "a gate")
-                texts[name] = stripped
-                defects = whole_tree_verdict_defects(texts)
-                self.assertTrue(
-                    any(
-                        defect.startswith(f"{name} names no quick gate")
-                        for defect in defects
-                    ),
-                    defects,
-                )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_dropping_the_fast_signal_half_reddens(self) -> None:
-        for name in GATE_BOUND_FILES:
-            with self.subTest(name=name):
-                texts = self.shipped()
-                texts[name] = WHOLE_TREE_FAST_SIGNAL.sub(
-                    "quick gate is also worth running", texts[name]
+                texts[name] = (
+                    texts[name]
+                    + "\n\nThe whole-tree run is the gate that decides a wave.\n"
                 )
                 self.assertIn(
-                    f"{name} does not call a green quick gate a fast signal rather than "
-                    "a verdict",
-                    whole_tree_verdict_defects(texts),
+                    f"{name} still decides a wave instead of a round",
+                    whole_tree_once_per_round_defects(texts),
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_named_quick_gates_are_the_repository_s_own(self) -> None:
-        """The five must be the ones `## Quality gates` runs, read back out of that
-        block, so the rule cannot name a plausible invented set."""
-        block = read_gate_blocks(ROOT)["CLAUDE.md"]
-        for gate in WHOLE_TREE_QUICK_GATES:
-            with self.subTest(gate=gate):
-                self.assertIn(gate, block)
+    def test_removing_the_once_per_round_sentence_names_it(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = WHOLE_TREE_ONCE_PER_ROUND.sub(
+                    "runs whenever convenient", texts[name]
+                )
+                self.assertIn(
+                    f"{name} never says the whole-tree run decides the round once, at "
+                    "its final integration",
+                    whole_tree_once_per_round_defects(texts),
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_wave_verdict_sentence_names_it(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = WAVE_VERDICT_IS_NAMED_MODULES.sub(
+                    "is whatever the agent thinks", texts[name]
+                )
+                self.assertIn(
+                    f"{name} never names a wave's own verdict as its cards' named "
+                    "modules plus the wave gate",
+                    whole_tree_once_per_round_defects(texts),
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_record_set_attribution_names_it(self) -> None:
+        for name in GATE_BOUND_FILES:
+            with self.subTest(name=name):
+                texts = self.shipped()
+                texts[name] = RECORD_SET_ATTRIBUTION.sub(
+                    "nothing attributes it", texts[name]
+                )
+                self.assertIn(
+                    f"{name} names no failing-record-set attribution for a late "
+                    "regression",
+                    whole_tree_once_per_round_defects(texts),
+                )
+
+
+# IV-01 (…-1733/round 10): the delivered declared-commit template line was pinned by no
+# assertion anywhere in the suite. Probe `V-09` removed its backticks — reproducing
+# exactly the `OP-01` defect this round's package was raised to fix — and the reddened
+# set over the whole 224-test `tests.test_skill_behaviour` module was empty.
+RESULT_COMMIT_TEMPLATE_LINE = (
+    "- **Result commit:** `{SHA}`, or `uncommitted` with reason"
+)
+
+
+def result_commit_template_defects(text: str) -> list[str]:
+    """The one exact template line `V-09` broke by removing its backticks."""
+
+    if RESULT_COMMIT_TEMPLATE_LINE not in text:
+        return ["start-impl/SKILL.md carries no verbatim Result commit template line"]
+    return []
+
+
+class ResultCommitTemplateLineTests(unittest.TestCase):
+    """IV-01: `start-impl/SKILL.md` carries the template line byte-for-byte."""
+
+    def shipped(self) -> str:
+        return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_template_line_is_present_verbatim_and_once(self) -> None:
+        shipped = self.shipped()
+        self.assertEqual(result_commit_template_defects(shipped), [])
+        self.assertEqual(shipped.count(RESULT_COMMIT_TEMPLATE_LINE), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_backticks_reddens(self) -> None:
+        mutated = self.shipped().replace(
+            "Result commit:** `{SHA}`", "Result commit:** {SHA}", 1
+        )
+        self.assertEqual(
+            result_commit_template_defects(mutated),
+            ["start-impl/SKILL.md carries no verbatim Result commit template line"],
+        )
 
 
 if __name__ == "__main__":

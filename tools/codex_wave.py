@@ -872,6 +872,153 @@ def close_integration(
     }
 
 
+@dataclass(frozen=True)
+class PruneDisposition:
+    """One writer worktree or harness branch's prune classification."""
+
+    kind: str
+    identity: str
+    commit: str
+    disposition: str
+
+
+def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
+    """True when ``commit`` is an ancestor of ``upstream``; false, not an error, on exit 1."""
+
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, upstream],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise CodexWaveError(
+            f"CODEX_WAVE_PRUNE_ANCESTOR: git merge-base refused: {result.stderr.strip()}"
+        )
+    return result.returncode == 0
+
+
+def _is_patch_equivalent(root: Path, commit: str, upstream: str) -> bool:
+    """True when ``git cherry`` prints no ``+`` line for ``commit`` against ``upstream``."""
+
+    lines = [
+        line
+        for line in _git(root, "cherry", upstream, commit).splitlines()
+        if line.strip()
+    ]
+    return bool(lines) and all(line.startswith("-") for line in lines)
+
+
+def _worktree_entries(root: Path) -> list[dict[str, str]]:
+    """Parse ``git worktree list --porcelain`` into one dict per worktree."""
+
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for line in _git(root, "worktree", "list", "--porcelain").splitlines():
+        if not line:
+            if current:
+                entries.append(current)
+                current = {}
+            continue
+        key, _, value = line.partition(" ")
+        current.setdefault(key, value)
+    if current:
+        entries.append(current)
+    return entries
+
+
+PARKED_BRANCH_PREFIXES = ("wip/", "codex/", "feat/")
+
+
+def prune_writers(*, root: Path, upstream: str = "main") -> dict[str, Any]:
+    """Remove writer-worktree residue equivalent to ``upstream``, by rule.
+
+    Run after the round's verification commit
+    (`references/runtime-execution.md` `### Generated round inputs`). A worktree beyond
+    the primary checkout, or a ``worktree-wf_*`` branch, whose commit is an ancestor of
+    ``upstream`` or patch-equivalent to a commit on it (``git cherry`` prints no ``+``)
+    is removed; one whose commit is unique is kept and named in the result, never
+    removed by rule. A dirty worktree is reported and left alone. A worktree checked
+    out on a `PARKED_BRANCH_PREFIXES` branch (a parked delivery) is never touched — not
+    removed, not reported — because that worktree is the ledger's business, not this
+    rule's.
+    """
+
+    root = root.resolve()
+    dispositions: list[PruneDisposition] = []
+
+    for entry in _worktree_entries(root):
+        raw_path = entry.get("worktree")
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        if not path.exists() or path.resolve() == root:
+            continue
+        branch = entry.get("branch", "").removeprefix("refs/heads/")
+        if branch.startswith(PARKED_BRANCH_PREFIXES):
+            continue
+        commit = entry.get("HEAD", "")
+        if _git(path, "status", "--porcelain"):
+            dispositions.append(
+                PruneDisposition("worktree", str(path), commit, "dirty-skipped")
+            )
+            continue
+        if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
+            root, commit, upstream
+        ):
+            _git(root, "worktree", "remove", str(path))
+            dispositions.append(
+                PruneDisposition("worktree", str(path), commit, "removed")
+            )
+        else:
+            dispositions.append(PruneDisposition("worktree", str(path), commit, "kept"))
+
+    checked_out = {
+        entry["branch"].removeprefix("refs/heads/")
+        for entry in _worktree_entries(root)
+        if "branch" in entry
+    }
+    branch_list = _git(
+        root,
+        "for-each-ref",
+        "--format=%(refname:short) %(objectname)",
+        "refs/heads/worktree-wf_*",
+    )
+    for line in branch_list.splitlines():
+        if not line.strip():
+            continue
+        name, commit = line.split(" ", 1)
+        if name in checked_out:
+            continue
+        if _is_ancestor(root, commit, upstream) or _is_patch_equivalent(
+            root, commit, upstream
+        ):
+            _git(root, "branch", "-D", name)
+            dispositions.append(PruneDisposition("branch", name, commit, "removed"))
+        else:
+            dispositions.append(PruneDisposition("branch", name, commit, "kept"))
+
+    return {
+        "schema": "codex-wave-prune-v1",
+        "upstream": upstream,
+        "dispositions": [
+            {
+                "kind": d.kind,
+                "identity": d.identity,
+                "commit": d.commit,
+                "disposition": d.disposition,
+            }
+            for d in dispositions
+        ],
+        "kept": [d.identity for d in dispositions if d.disposition == "kept"],
+        "removed": [d.identity for d in dispositions if d.disposition == "removed"],
+        "dirty_skipped": [
+            d.identity for d in dispositions if d.disposition == "dirty-skipped"
+        ],
+    }
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--guide", type=Path, required=True)
@@ -912,18 +1059,13 @@ def _close_parser() -> argparse.ArgumentParser:
         "close",
         help="close one launched wave; repeat with --integration after the I commit",
     )
-    close.add_argument("--guide", type=Path, required=True)
-    close.add_argument("--wave", type=int, required=True)
-    close.add_argument("--base", required=True, help="the wave base commit")
+    close.add_argument("--guide", type=Path)
+    close.add_argument("--wave", type=int)
+    close.add_argument("--base", help="the wave base commit")
     close.add_argument("--root", type=Path, default=Path.cwd())
+    close.add_argument("--records", type=Path, help="the launcher's records directory")
     close.add_argument(
-        "--records", type=Path, required=True, help="the launcher's records directory"
-    )
-    close.add_argument(
-        "--worktrees",
-        type=Path,
-        required=True,
-        help="the launcher's worktrees directory",
+        "--worktrees", type=Path, help="the launcher's worktrees directory"
     )
     close.add_argument(
         "--message-file",
@@ -942,6 +1084,20 @@ def _close_parser() -> argparse.ArgumentParser:
         "--integration-base", help="the HEAD recorded before the integrator's writes"
     )
     close.add_argument("--integration-owner", default="orchestrator:integration")
+    close.add_argument(
+        "--prune",
+        action="store_true",
+        help=(
+            "after the round's verification commit: remove a writer worktree or "
+            "worktree-wf_* branch that is an ancestor of --upstream or "
+            "patch-equivalent to one; keep and print a unique one; skip a dirty one"
+        ),
+    )
+    close.add_argument(
+        "--upstream",
+        default="main",
+        help="the branch --prune classifies commits against",
+    )
     close.add_argument("--output", type=Path)
     return parser
 
@@ -949,6 +1105,26 @@ def _close_parser() -> argparse.ArgumentParser:
 def _close_main(argv: Sequence[str]) -> int:
     parser = _close_parser()
     args = parser.parse_args(list(argv))
+    if args.prune:
+        if (
+            args.integration
+            or args.message_file
+            or args.guide
+            or args.wave
+            or args.base
+        ):
+            parser.error("close --prune takes no other close argument")
+        try:
+            result = prune_writers(root=args.root, upstream=args.upstream)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"codex wave close blocked: {error}", file=sys.stderr)
+            return 1
+        if args.output is not None:
+            _write_json(args.output, result)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    if args.guide is None or args.wave is None or args.base is None:
+        parser.error("close needs --guide, --wave and --base")
     if args.integration:
         if args.integration_base is None:
             parser.error("close --integration needs --integration-base")
@@ -956,6 +1132,8 @@ def _close_main(argv: Sequence[str]) -> int:
             parser.error("close --integration makes no producing commit")
     elif not args.message_file:
         parser.error("close needs one --message-file per agent in plan order")
+    if args.records is None or args.worktrees is None:
+        parser.error("close needs --records and --worktrees")
     guide = args.guide if args.guide.is_absolute() else args.root / args.guide
     try:
         result = (

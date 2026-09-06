@@ -994,5 +994,133 @@ class CodexWaveCloseTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2, err.getvalue())
 
 
+def _prune_repository_fixture(directory: Path) -> Path:
+    """A one-commit repository on branch ``main``, used only by prune fixtures."""
+
+    root = directory / "prune-repo"
+    root.mkdir()
+    git(root, "init", "--quiet", "--initial-branch=main")
+    git(root, "config", "user.email", "fixture@example.com")
+    git(root, "config", "user.name", "Fixture")
+    (root / "a.py").write_text("# a\n", encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "--quiet", "-m", "root")
+    return root
+
+
+class CodexWavePruneTests(unittest.TestCase):
+    """OP-04 (round 10): equivalent writer residue is removed by rule, unique is kept."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="cw-prune-")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name).resolve()
+        self.root = _prune_repository_fixture(self.directory)
+
+    def worktree_paths(self) -> set[str | None]:
+        return {entry.get("worktree") for entry in subject._worktree_entries(self.root)}
+
+    def test_an_equivalent_worktree_is_removed_and_a_unique_one_is_kept(self) -> None:
+        root_commit = git(self.root, "rev-parse", "HEAD")
+
+        equivalent = self.directory / "equivalent"
+        git(self.root, "worktree", "add", "--detach", str(equivalent), root_commit)
+
+        unique = self.directory / "unique"
+        git(self.root, "worktree", "add", "--detach", str(unique), root_commit)
+        (unique / "unique.py").write_text("# unique\n", encoding="utf-8")
+        git(unique, "add", ".")
+        git(unique, "commit", "--quiet", "-m", "unique work")
+
+        # `main` advances past the base commit, so the equivalent worktree's own
+        # commit becomes a strict ancestor rather than the tip it was cut from.
+        (self.root / "b.py").write_text("# b\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "--quiet", "-m", "main advances")
+
+        result = subject.prune_writers(root=self.root, upstream="main")
+
+        self.assertIn(str(equivalent), result["removed"])
+        self.assertIn(str(unique), result["kept"])
+        self.assertEqual(result["dirty_skipped"], [])
+        remaining = self.worktree_paths()
+        self.assertNotIn(str(equivalent), remaining)
+        self.assertIn(str(unique), remaining)
+
+    def test_a_dirty_worktree_is_reported_and_left_alone(self) -> None:
+        root_commit = git(self.root, "rev-parse", "HEAD")
+        dirty = self.directory / "dirty"
+        git(self.root, "worktree", "add", "--detach", str(dirty), root_commit)
+        (dirty / "a.py").write_text("# a\n# uncommitted\n", encoding="utf-8")
+
+        result = subject.prune_writers(root=self.root, upstream="main")
+
+        self.assertIn(str(dirty), result["dirty_skipped"])
+        self.assertEqual(result["removed"], [])
+        self.assertIn(str(dirty), self.worktree_paths())
+
+    def test_a_parked_branch_worktree_is_never_touched(self) -> None:
+        root_commit = git(self.root, "rev-parse", "HEAD")
+        parked = self.directory / "parked"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "wip/parked-thing",
+            str(parked),
+            root_commit,
+        )
+
+        result = subject.prune_writers(root=self.root, upstream="main")
+
+        identities = {row["identity"] for row in result["dispositions"]}
+        self.assertNotIn(str(parked), identities)
+        self.assertIn(str(parked), self.worktree_paths())
+
+    def test_an_orphaned_worktree_wf_branch_is_pruned_by_the_same_rule(self) -> None:
+        root_commit = git(self.root, "rev-parse", "HEAD")
+
+        equivalent_path = self.directory / "temp-equivalent"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "worktree-wf_equivalent",
+            str(equivalent_path),
+            root_commit,
+        )
+        git(self.root, "worktree", "remove", str(equivalent_path))
+
+        unique_path = self.directory / "temp-unique"
+        git(
+            self.root,
+            "worktree",
+            "add",
+            "-b",
+            "worktree-wf_unique",
+            str(unique_path),
+            root_commit,
+        )
+        (unique_path / "unique.py").write_text("# unique\n", encoding="utf-8")
+        git(unique_path, "add", ".")
+        git(unique_path, "commit", "--quiet", "-m", "unique work")
+        git(self.root, "worktree", "remove", str(unique_path))
+
+        result = subject.prune_writers(root=self.root, upstream="main")
+
+        self.assertIn("worktree-wf_equivalent", result["removed"])
+        self.assertIn("worktree-wf_unique", result["kept"])
+        remaining_branches = git(
+            self.root,
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/worktree-wf_*",
+        ).splitlines()
+        self.assertNotIn("worktree-wf_equivalent", remaining_branches)
+        self.assertIn("worktree-wf_unique", remaining_branches)
+
+
 if __name__ == "__main__":
     unittest.main()
