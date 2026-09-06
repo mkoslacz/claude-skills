@@ -9596,6 +9596,129 @@ class SocketFixtureRuleTests(unittest.TestCase):
         self.assertTrue(socket_fixture_rule_defects(relocated))
 
 
+MINUTE_STAMPED_BOUNDARY_STEPS = (
+    "### Step 3: Generate implementation cards",
+    "### Step 4: Compose by ownership and dependencies, then apply launch-call tier constraints",
+)
+# Each element separately, so a rewrite that drops the trailing-slash form or the
+# placeholder name reddens by name rather than leaving a shorter, still-matching line.
+MINUTE_STAMPED_BOUNDARY_RULE_PARTS = (
+    "minute-stamped artifact",
+    "trailing slash",
+    "docs/audits/",
+    "YYYYMMDD-HHMM",
+)
+
+
+def minute_stamped_boundary_defects(text: str) -> list[str]:
+    """IMPL-1 / OP-01 — Step 3 and Step 4 each name the directory-boundary form for
+    a minute-stamped artifact, in the words the ownership reader admits, so a
+    planner never declares the `YYYYMMDD-HHMM` placeholder no reader can match
+    (`F-27`).
+    """
+    defects = []
+    for heading in MINUTE_STAMPED_BOUNDARY_STEPS:
+        body = card_step_body(text, heading)
+        defects.extend(
+            f"impl-guide/SKILL.md {heading} does not state {part!r}"
+            for part in MINUTE_STAMPED_BOUNDARY_RULE_PARTS
+            if part not in body
+        )
+    return defects
+
+
+class MinuteStampedBoundaryRuleTests(unittest.TestCase):
+    """IMPL-1 — the trailing-slash directory-boundary rule is stated in both the
+    step that writes a card's Files entry and the step that writes agent lines."""
+
+    def test_step_three_and_step_four_both_carry_the_boundary_rule(self) -> None:
+        self.assertEqual(
+            minute_stamped_boundary_defects(read(skill_files()["impl-guide"])), []
+        )
+
+    def test_removing_step_threes_sentence_names_it_missing_there_only(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        without = text.replace(
+            "A card that creates a minute-stamped artifact declares its Scope "
+            "Files entry",
+            "MOVED",
+            1,
+        )
+        defects = minute_stamped_boundary_defects(without)
+        self.assertTrue(defects)
+        self.assertTrue(
+            all(MINUTE_STAMPED_BOUNDARY_STEPS[0] in defect for defect in defects)
+        )
+
+    def test_removing_step_fours_sentence_names_it_missing_there_only(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        without = text.replace(
+            "An execution-plan agent line's files cell for a card that creates a "
+            "minute-stamped artifact",
+            "MOVED",
+            1,
+        )
+        defects = minute_stamped_boundary_defects(without)
+        self.assertTrue(defects)
+        self.assertTrue(
+            all(MINUTE_STAMPED_BOUNDARY_STEPS[1] in defect for defect in defects)
+        )
+
+
+REASONING_TIER_HEADING = "## REASONING TIER AND CAPABILITY REQUIREMENTS"
+# Each element of the rule separately, so hollowing out any one of them reddens by
+# name rather than leaving a shorter sentence that still contains "standard".
+REASONING_TIER_RULE_PARTS = (
+    "Default: `standard`",
+    "recorded `failed` or `partial` in an earlier round",
+    "own triage line names the architectural change",
+    "Creates a pattern",
+    "redesigns a guard",
+)
+
+
+def reasoning_tier_default_defects(text: str) -> list[str]:
+    """IMPL-4 / OP-04 — the tier default is `standard`, and `high` needs a
+    recorded `failed`/`partial` attempt on this same subject or a named
+    architectural reason, never a difficulty guess. Round 7 tiered 12 of 14
+    cards `high` under the old "when uncertain, prefer the stronger tier"
+    default, and both `standard` cards landed first time (`D-15`).
+    """
+    body = " ".join(section(text, REASONING_TIER_HEADING))
+    return [
+        f"impl-guide/SKILL.md {REASONING_TIER_HEADING} does not state {part!r}"
+        for part in REASONING_TIER_RULE_PARTS
+        if part not in body
+    ]
+
+
+class ReasoningTierDefaultTests(unittest.TestCase):
+    """IMPL-4 — the cheaper tier is the default, and `high` is evidence-gated."""
+
+    def test_reasoning_tier_section_states_the_standard_default_and_high_gate(
+        self,
+    ) -> None:
+        self.assertEqual(
+            reasoning_tier_default_defects(read(skill_files()["impl-guide"])), []
+        )
+
+    def test_removing_the_default_sentence_names_it_missing(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        without = text.replace("**Default: `standard`**", "**Default: MOVED**", 1)
+        defects = reasoning_tier_default_defects(without)
+        self.assertTrue(defects)
+        self.assertTrue(all("impl-guide/SKILL.md" in defect for defect in defects))
+
+    def test_the_old_high_default_no_longer_stands(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        self.assertNotIn(
+            "Default: `high`",
+            text,
+            "impl-guide/SKILL.md still defaults new cards to `high`, the reading "
+            "D-15 exists to correct",
+        )
+
+
 class DoDQualifierGuidelineTests(unittest.TestCase):
     """IV-18 — `impl-guide`'s own guidance must warn against the compression that shipped
     a regression this round had to back out: the source finding said 'merge-base for the

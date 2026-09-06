@@ -75,7 +75,14 @@ def tree(root: Path, ref: str) -> dict[str, str]:
 
 
 def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
-    """Read the files cell in the same original agent bullets the tier reader uses."""
+    """Read the files cell in the same original agent bullets the tier reader uses.
+
+    A boundary admits exactly two forms: an exact path, or a directory boundary
+    ending in a trailing slash that admits every path it prefixes. A card that
+    creates a minute-stamped artifact must declare the trailing slash form
+    (e.g. ``docs/audits/``), never a ``YYYYMMDD-HHMM`` placeholder no writer can
+    produce before the stamp exists.
+    """
     result: dict[str, list[str]] = {}
     for number, entry in tier._agent_entries_by_wave(tier.plan_section(guide)):
         if number != wave:
@@ -95,11 +102,32 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     return result
 
 
+# The canonical runtime identifier the Claude adapter reads from a transcript, e.g.
+# `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`. A harness alias (`opus`,
+# `sonnet`) never matches it — there is no alias table, so `launch_pair` refuses
+# rather than guessing a translation.
+CANONICAL_CLAUDE_MODEL_ID = re.compile(r"^claude-[a-z]+-\d+(-\d+)?$")
+
+
 def launch_pair(call: Mapping[str, Any]) -> tuple[str, str]:
     """Read explicit selectors from the actual call, with no config-file fallback."""
     if call.get("runtime") != "codex":
         params = call.get("arguments", {})
         pair = (params.get("model"), params.get("effort"))
+        model = pair[0]
+        if (
+            isinstance(model, str)
+            and model
+            and not CANONICAL_CLAUDE_MODEL_ID.match(model)
+        ):
+            raise RoundEvidenceError(
+                "DECLARED_MODEL_IS_AN_ALIAS: "
+                f"{model!r} is a harness alias, not the canonical runtime "
+                "identifier the Claude adapter reads from the transcript "
+                "(claude-<family>-<version>, e.g. claude-opus-5, claude-sonnet-5, "
+                "claude-fable-5-1); declare the exact transcript id — no alias "
+                "table, no translation"
+            )
     else:
         argv = call.get("argv", [])
         if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):

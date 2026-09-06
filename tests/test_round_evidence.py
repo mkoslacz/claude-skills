@@ -283,6 +283,38 @@ class RoundEvidenceTests(unittest.TestCase):
                 self.root, guide(("Agent 1", "IMPL-1", "b.py")), 1, [snapshot], head
             )
 
+    def test_a_minute_stamped_capture_is_owned_by_its_directory_boundary(
+        self,
+    ) -> None:
+        # OP-01/F-27: the round-7 guide declared the `YYYYMMDD-HHMM` placeholder no
+        # reader can match; a `docs/audits/` trailing-slash boundary admits the
+        # writer's actual stamped path, and the placeholder form still refuses it.
+        (self.root / "docs" / "audits").mkdir(parents=True)
+        (self.root / "docs" / "audits" / "open-threads-20260906-0451.md").write_text(
+            "open threads\n"
+        )
+        head = self.commit("stamped capture")
+        snapshot = self.capture()
+        result = evidence.generate_round(
+            self.root, guide(("Agent 1", "IMPL-1", "docs/audits/")), 1, [snapshot], head
+        )
+        self.assertEqual(
+            [row["actual_changed_paths"] for row in result["receipts"]],
+            [["docs/audits/open-threads-20260906-0451.md"]],
+        )
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "outside guide ownership"
+        ):
+            evidence.generate_round(
+                self.root,
+                guide(
+                    ("Agent 1", "IMPL-1", "docs/audits/open-threads-YYYYMMDD-HHMM.md")
+                ),
+                1,
+                [snapshot],
+                head,
+            )
+
     def test_a_live_native_record_is_not_a_terminal_capture(self) -> None:
         with self.assertRaisesRegex(ValueError, "writer_terminal_evidence"):
             evidence.capture(
@@ -478,24 +510,78 @@ class RoundEvidenceTests(unittest.TestCase):
     def test_launch_pair_requires_explicit_coordinates_and_supports_native_calls(
         self,
     ) -> None:
+        # A non-Codex model must be the canonical transcript id (IMPL-2); a
+        # synthetic fixture name like "model-a" is exactly the harness-alias
+        # shape the declare step now refuses.
         self.assertEqual(
             evidence.launch_pair(
                 {
                     "runtime": "claude",
-                    "arguments": {"model": "model-a", "effort": "effort-1"},
+                    "arguments": {"model": "claude-opus-5", "effort": "effort-1"},
                 }
             ),
-            ("model-a", "effort-1"),
+            ("claude-opus-5", "effort-1"),
         )
         for call in (
             {"runtime": "codex", "argv": ["codex", "exec"]},
-            {"runtime": "claude", "arguments": {"model": "model-a"}},
+            {"runtime": "claude", "arguments": {"model": "claude-opus-5"}},
         ):
             with (
                 self.subTest(call=call),
                 self.assertRaises(evidence.RoundEvidenceError),
             ):
                 evidence.launch_pair(call)
+
+    def test_declare_refuses_a_harness_alias_and_names_the_canonical_form(
+        self,
+    ) -> None:
+        # OP-02/F-28: wave 1's declaration carried the harness alias `opus`, the
+        # Claude adapter compares the canonical id the transcript records, and
+        # every pair read `mismatch` although each was the declared rung.
+        with self.assertRaises(evidence.RoundEvidenceError) as caught:
+            evidence.launch_pair(
+                {
+                    "runtime": "claude",
+                    "arguments": {"model": "opus", "effort": "xhigh"},
+                }
+            )
+        message = str(caught.exception)
+        self.assertIn("DECLARED_MODEL_IS_AN_ALIAS", message)
+        self.assertIn("opus", message)
+        self.assertIn("claude-opus-5", message)
+
+    def test_declare_records_the_canonical_claude_id_untranslated(self) -> None:
+        for model in ("claude-opus-5", "claude-sonnet-5", "claude-fable-5-1"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    evidence.launch_pair(
+                        {
+                            "runtime": "claude",
+                            "arguments": {"model": model, "effort": "xhigh"},
+                        }
+                    ),
+                    (model, "xhigh"),
+                )
+
+    def test_declare_alias_refusal_is_scoped_to_the_non_codex_branch(self) -> None:
+        # Edge case: a Codex call is read from argv as before; the canonical-id
+        # grammar applies to the non-Codex branch only.
+        self.assertEqual(
+            evidence.launch_pair(
+                {
+                    "runtime": "codex",
+                    "argv": [
+                        "codex",
+                        "exec",
+                        "--model",
+                        "opus",
+                        "-c",
+                        "model_reasoning_effort=xhigh",
+                    ],
+                }
+            ),
+            ("opus", "xhigh"),
+        )
 
     def test_cli_capture_and_collect_generate_the_same_consumer_shapes(self) -> None:
         (self.root / "a.py").write_text("A")

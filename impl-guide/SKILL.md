@@ -263,6 +263,11 @@ A DoD bullet measures the card's own files or states a rule; it never pins a rep
 no card can hold still — a guard `open` count, a glob over every report, a grant total — because a
 later round legitimately moves that population and the card can then never converge.
 
+A card that creates a minute-stamped artifact declares its Scope Files entry as a directory boundary
+with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` placeholder no writer can produce
+before the stamp exists; the ownership reader admits exactly the two forms, an exact path or a
+trailing slash prefix, and the boundary stays as narrow as the artifact's own directory.
+
 ### Step 4: Compose by ownership and dependencies, then apply launch-call tier constraints
 
 **Delivery-round boundary.** A guide execution wave (implementation wave) is a scheduling unit
@@ -299,6 +304,10 @@ The context-budget re-record is the integration writer's step, so two cards that
 **Fail closed.** A pair whose relation cannot be derived from those declarations shares one agent or
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.
+
+An execution-plan agent line's files cell for a card that creates a minute-stamped artifact carries
+that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
+— the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.
 
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
@@ -557,18 +566,17 @@ global value on every guide, including a guide with no standard card, and projec
 standard cards and their agent lines only. Never use it as a difficulty prediction or emit the card
 field on another tier. The runtime adapter maps the profile and owns its bounded failure promotion.
 
-**Assign `standard` when ALL of these are true:**
-- Card touches ≤3 files
-- Complexity is S or M
-- The change follows an existing pattern (add endpoint like existing ones, add field, rename, move)
-- No cross-module reasoning needed — the card is self-contained
+**Assign `standard` for most cards** — mechanical work with a stated DoD that still leaves some
+design or cross-module judgment to the executor. This is the rung a card gets absent either
+condition below.
 
-**Assign `high` when ANY of these is true:**
-- Card touches >3 files or multiple modules
-- Complexity is L or XL
-- Refactoring, architectural change, or new shared mechanism
-- Card creates a pattern others depend on (listed in "New Patterns This Guide Introduces")
-- Cross-cutting concern (auth, error handling, middleware) affecting multiple layers
+**Assign `high` only when EITHER of these is true:**
+- The card repeats one that recorded `failed` or `partial` in an earlier round — the promoted rung
+  and the retry ladder of `references/runtime-execution.md` are the escalation path, so it is the
+  evidence, not the subject matter, that buys the stronger model
+- The card's own triage line names the architectural change: a new shared mechanism other cards
+  depend on, or a contract rewrite across modules. "Creates a pattern", "touches more than three
+  files" and "redesigns a guard" alone do not select it.
 
 **Assign `economy` only when ALL of these are true:**
 - The card is well-specified mechanical work: exact DoD, ≤3 files, revert-checkable tests
@@ -576,8 +584,9 @@ field on another tier. The runtime adapter maps the profile and owns its bounded
   design decisions to the executor
 - The card is not planning- or verification-related; those never go below `standard`
 
-**Default: `high`** — when uncertain, prefer the stronger tier; when torn between `economy` and
-`standard`, keep `standard`. The cost difference is worth it for correctness.
+**Default: `standard`** — when uncertain, keep `standard`. `high` needs a recorded `failed` (or
+`partial`) attempt on this same subject, or a named architectural reason; neither is a difficulty
+guess.
 
 **`Requires:`** names a capability the card cannot run without — most often `isolated workspace`,
 when two parallel agents would otherwise write the same file. Add the line only when it is true; an
