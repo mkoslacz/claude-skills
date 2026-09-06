@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [13.0.0] - 2026-09-06
+
+### Changed
+
+- **The reasoning-tier default is `standard`, and `high` needs a recorded failure or a written
+  architectural reason** (`impl-guide/SKILL.md`, operator decision `D-15`): "when uncertain, prefer
+  the stronger tier" was a default in disguise that tiered 12 of 14 round-7 cards to Opus; the
+  promoted rung and the retry ladder are the escalation path.
+- **`declare` refuses a harness alias for a non-Codex call** (`DECLARED_MODEL_IS_AN_ALIAS`): the
+  model of a Claude-harness launch is declared by its canonical identifier, never translated.
+- **A probe or a read-only listing launches without a guide wave**: `record_launch` accepts a probe
+  context naming no guide, records `provenance: probe` with the resolver's pair, allocates its own
+  inventory and declares nothing; `codex_thread.py --list-threads` shares the form.
+- **The Codex `high` row gains its promoted rung** (Sol → Astra) and the probe task class routes to
+  `economy` (Luna at its strongest accepted effort), by operator decision `D-11`.
+- **`references/finding_guard.py` refuses a new `## Expected effects` row whose cell count is not
+  four**, so a raw bar inside a `Read how` cell can no longer ship an unreadable closure; `discharged`
+  admits one card ref in the sole-planning-card case.
+- **A DoD bullet never pins a repository-global count** (`impl-guide` Step 3 and its reader).
+- **A minute-stamped artifact is declared by its directory boundary**; the ownership reader's
+  admitted forms are written where planners read them.
+
+### Added
+
+- `tools/codex_wave.py close` and `close --integration`: producing commit → tree equality →
+  cherry-pick, then integration capture → collect → wave gate → tier honouring, in one tool.
+- `tools/round_evidence.py admitted-state --probe`: the pre-launch admission check without a
+  verifier native record.
+- `tools/concurrent_test_run.py` ends every run with the `Failing records:` block, so a regression
+  inside a permanently red module is visible.
+- The lifecycle-glob selector sweep and the control-key scope reader in
+  `tests/test_falsifiable_card_contract.py`.
+
+### Fixed
+
+- The socket fixtures bind a one-byte relative name from a `chdir`-ed temporary directory and the
+  client takes `--socket`/`CODEX_APP_SERVER_SOCKET`, so a long temporary root no longer fails
+  `AF_UNIX path too long` or writes under `$HOME`.
+- The published `npm audit` policy check is green under Node 22 (seven advisories resolved, `qs`
+  held by an override, one reviewed exception with owner, reason and expiry).
+
 ## [12.0.1] - 2026-08-27
 
 ### Fixed
