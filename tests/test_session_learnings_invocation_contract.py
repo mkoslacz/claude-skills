@@ -261,6 +261,14 @@ GATE_TIMING_DEFAULT_PATH = (
 )
 GATE_TIMING_FLAG = "--timing-log"
 GATE_TIMING_CONTENTION_SPREAD = "292.3, 158.8, 101.5 and 111.5 seconds"
+# IMPL-18 / `merged-review-v7-…-1901.md#IV-03`: the guard read four elements plus the
+# closing refusal but never the section's own opening directive — check the persisted
+# record before asking an agent to re-measure. This is that fifth needle, named the way
+# the other four are, chosen from the single physical source line so a Markdown soft wrap
+# cannot split it.
+GATE_TIMING_OPENING_DIRECTIVE = (
+    "Before asking an agent to re-measure how long a gate command took"
+)
 
 
 def gate_duplication_section(skill_text: str) -> str:
@@ -290,6 +298,10 @@ def gate_duplication_defects(skill_text: str) -> list[str]:
         defects.append("no longer states the absent-record fallback")
     if "never re-run a command" not in section:
         defects.append("no longer refuses to re-run a command to find out its duration")
+    if GATE_TIMING_OPENING_DIRECTIVE not in section:
+        defects.append(
+            "no longer states the opening directive to check the persisted record first"
+        )
     return defects
 
 
@@ -339,6 +351,10 @@ class GateDuplicationTimingRecordContractTests(unittest.TestCase):
             "refuses to re-run a command": (
                 "never re-run a command",
                 "feel free to re-run a command",
+            ),
+            "opening directive to check the persisted record first": (
+                GATE_TIMING_OPENING_DIRECTIVE,
+                "Feel free to ask an agent to re-measure how long a gate command took",
             ),
         }
         for name, (needle, replacement) in removals.items():
