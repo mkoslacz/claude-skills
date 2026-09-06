@@ -1763,6 +1763,41 @@ DISCHARGE_ROW = (
     "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge |"
 )
 
+SOLE_CARD_GUIDE = """# Guide planning one finding once
+
+### IMPL-01: The card whose DoD pinned a count later rounds moved
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/sole-card-guide.md`
+"""
+
+SOLE_CARD_VERIFICATION = """# Verification of the sole-card guide
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/sole-card-guide.md#IMPL-01` | {outcome} | the pinned count moved |
+
+## Handoff
+- Source: `docs/impl-guides/sole-card-guide.md`
+- Scope: `docs/impl-guides/sole-card-guide.md#IMPL-01`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/sole-card-verify.md`
+"""
+
+SOLE_CARD_ROW = (
+    "| `docs/audits/review.md#CR-02` | discharged | operator | IMPL-01's DoD pins a "
+    "count later rounds legitimately moved, so no legal edit satisfies it | the "
+    "pinned count becomes the current reading again | "
+    "`docs/impl-guides/sole-card-guide.md#IMPL-01` cannot converge |"
+)
+
 ONE_DISCHARGE = """# Operator decision
 
 ## Finding decisions
@@ -1832,6 +1867,19 @@ EFFECT_ROW_TWO = (
     "| `python3 references/finding_guard.py open` | 12 open |"
 )
 EFFECT_ROWS = f"{EFFECT_ROW_ONE}\n{EFFECT_ROW_TWO}"
+
+# The published shape of `…-1922.md#OP-05`, kept verbatim in structure: four raw
+# bars inside one regex alternation, which CommonMark reads as four extra column
+# separators. The author wrote a four-column row; the reader sees eight cells and
+# `Value at emission` becomes a fragment of the command that was meant to read it.
+EFFECT_ROW_WITH_LITERAL_BARS = (
+    "| `docs/audits/review.md#CR-01` | whether either skill requires admission "
+    'before a verifier is launched | `python3 -c "import re;'
+    "f=lambda t:bool(re.search(r'admitted-state[^.]{0,200}(before|prior to)"
+    "[^.]{0,80}(launch|verifier)',t)) or bool(re.search(r'(before|prior to)"
+    "[^.]{0,80}(launch|verifier)[^.]{0,200}admitted-state',t));print(f(v))\"` "
+    "| prior to)[^.]{0,80}(launch |"
+)
 
 EFFECT_SOURCE = """# Review carrying expected effects
 
@@ -8592,34 +8640,183 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_discharge_naming_one_card_is_refused(self) -> None:
-        """One ref cannot name both roles, and three leave the roles ambiguous."""
-        cases = {
-            1: DISCHARGE_ROW.replace(
-                "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge", "done"
-            ),
-            3: DISCHARGE_ROW.replace(
-                "cannot converge |",
-                "cannot converge; `docs/impl-guides/discharge-guide.md#IMPL-03` too |",
-            ),
-        }
-        for count, row in cases.items():
+    def test_a_discharge_naming_three_cards_is_refused(self) -> None:
+        """Three refs leave the two roles ambiguous, and the parser says so.
+
+        One ref left this refusal when `_one_card_discharge` landed: the count
+        alone no longer decides, because a finding a single card plans has no
+        second card to name. What the parser still settles is the shape — three
+        refs name neither the pair nor a sole card, so no graph reading could
+        resolve which two of them carry the roles.
+        """
+        row = DISCHARGE_ROW.replace(
+            "cannot converge |",
+            "cannot converge; `docs/impl-guides/discharge-guide.md#IMPL-03` too |",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root, row=row)
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "## Finding decisions: docs/audits/review.md#CR-02 row needs two "
+                "exact card refs in convergence evidence — the verified card and "
+                "the card that cannot converge — or one, for a finding a single "
+                "card plans; row names 3",
+                [error.split(": ", 1)[1] for error in analysis.errors],
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def sole_card_tree(self, root: Path, outcome: str = "partial") -> None:
+        """The graph `…-2115.md#OP-01` is in: one planning card, and it is `partial`."""
+        self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+        self.write(root, "docs/impl-guides/sole-card-guide.md", SOLE_CARD_GUIDE)
+        self.write(
+            root,
+            "docs/impl-guides/sole-card-verify.md",
+            SOLE_CARD_VERIFICATION.format(outcome=outcome),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_sole_planning_card_discharge_names_one_ref(self) -> None:
+        """`OP-13`: the measured shape no decision word could reach.
+
+        `…-2115.md#OP-01` is planned by exactly one card whose first DoD point
+        pinned `codex_grants: 2`; rounds 2–5 legitimately moved the reading to 4,
+        so the card can never reach `verified` and only a revert of committed work
+        would make it. `rejected` is refused because an active guide plans it,
+        `landed` because a card planned it, and `discharged` wanted a second card
+        that does not exist. One ref closes it — and both preconditions are
+        re-derived from the graph, so the row cannot assert its own admission.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.sole_card_tree(root)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DISCHARGE.format(row=SOLE_CARD_ROW),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                self.open_refs(analysis),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_one_ref_discharge_is_refused_where_a_second_card_plans_the_finding(
+        self,
+    ) -> None:
+        """The count comes from the graph, so a second card refuses the row by name.
+
+        The two-card tree is the one the two-ref rule was measured on; a one-ref
+        row over it names only half the planned work, and the refusal prints both
+        cards rather than the one the row chose to mention.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(
+                root,
+                row=DISCHARGE_ROW.replace(
+                    "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge",
+                    "done",
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "discharged decision on docs/audits/review.md#CR-02: one ref in "
+                "convergence evidence is admissible only where the graph shows a "
+                "sole planning card; this finding is planned by "
+                "docs/impl-guides/discharge-guide.md#IMPL-01, "
+                "docs/impl-guides/discharge-guide.md#IMPL-02",
+                [error.split(": ", 1)[1] for error in analysis.errors],
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_one_ref_discharge_is_refused_unless_the_sole_card_is_partial(
+        self,
+    ) -> None:
+        """`partial` is the whole admissible set, and each other word is ordinary work.
+
+        `failed` and `blocked` are cards that have not converged at all; `not
+        checked` is the abstention `_silent_downgrades` already treats as settling
+        nothing. A card that reached none of `partial` is open work, not a card
+        that has gone as far as it can.
+        """
+        for outcome in ("failed", "blocked", "not checked"):
             with (
-                self.subTest(refs=count),
+                self.subTest(outcome=outcome),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 root = Path(directory)
-                self.discharge_tree(root, row=row)
+                self.sole_card_tree(root, outcome=outcome)
+                self.write(
+                    root,
+                    "docs/audits/decisions.md",
+                    ONE_DISCHARGE.format(row=SOLE_CARD_ROW),
+                )
                 analysis = GUARD.analyze(root)
 
                 self.assertIn(
-                    "## Finding decisions: docs/audits/review.md#CR-02 row needs "
-                    "exactly two exact card refs in convergence evidence — the "
-                    "verified card and the card that cannot converge; row names "
-                    f"{count}",
+                    "discharged decision on docs/audits/review.md#CR-02: the sole "
+                    "planning card docs/impl-guides/sole-card-guide.md#IMPL-01 is "
+                    f"{outcome}, not `partial`, so it is not a card that has "
+                    "converged as far as it can; that is ordinary open work",
                     [error.split(": ", 1)[1] for error in analysis.errors],
                 )
                 self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_one_ref_discharge_naming_no_defined_card_is_refused(self) -> None:
+        """A ref no guide defines names nothing the graph can re-derive."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.sole_card_tree(root)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DISCHARGE.format(row=SOLE_CARD_ROW.replace("IMPL-01", "IMPL-09")),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "discharged decision on docs/audits/review.md#CR-02: convergence "
+                "evidence names docs/impl-guides/sole-card-guide.md#IMPL-09, which "
+                "no active guide defines",
+                [error.split(": ", 1)[1] for error in analysis.errors],
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_one_ref_discharge_of_work_no_guide_plans_is_refused(self) -> None:
+        """The one-ref route inherits the rule the two-ref route already states.
+
+        `rejected` already closes a finding no guide plans, so admitting it here
+        would make the strong word the default closure through its narrower door.
+        The card named exists; what it does not do is plan this finding, so the
+        sole-planning-card count is zero rather than one.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.sole_card_tree(root)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DISCHARGE.format(row=SOLE_CARD_ROW).replace("#CR-02", "#CR-03"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "discharged decision on docs/audits/review.md#CR-03: one ref in "
+                "convergence evidence is admissible only where the graph shows a "
+                "sole planning card; this finding is planned by no active guide",
+                [error.split(": ", 1)[1] for error in analysis.errors],
+            )
+            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_discharge_of_work_no_guide_plans_is_refused(self) -> None:
@@ -9171,6 +9368,122 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             self.assertEqual(
                 self.effects(root, "docs/audits/review.md"),
                 ["docs/audits/review.md#CR-02"],
+            )
+
+    def effect_cell_count_tree(
+        self, root: Path, row: str, commit: bool, base: str = "HEAD"
+    ) -> list[str]:
+        """One report carrying `row`, added on top of a committed base.
+
+        `commit` decides which side of the prospective boundary the report sits
+        on: committed with the base, or written after it. Nothing else differs,
+        so the assertions below isolate the scoping and not the parse. `base` is
+        the coordinate the comparison is run against, which the scoping must be
+        independent of.
+        """
+        self.init_git(root)
+        self.write(root, "README.md", "base\n")
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "base")
+        self.write(
+            root,
+            "docs/audits/review.md",
+            EFFECT_SOURCE.format(rows=f"{row}\n{EFFECT_ROW_TWO}"),
+        )
+        if commit:
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "the report")
+        analysis = GUARD.analyze(root)
+        self.assertEqual(analysis.errors, [])
+        return GUARD.guard_changes(root, base, analysis)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_refuses_an_expected_effect_row_the_reader_does_not_split_into_four(
+        self,
+    ) -> None:
+        """`OP-11`: a literal bar splits the row and the guard said nothing.
+
+        The published `Value at emission` of the measured row is
+        `prior to)[^.]{0,80}(launch` — a fragment of its own regex — because four
+        raw bars turned four columns into eight. The old reader refused fewer than
+        four cells and empty cells only, so the eight-cell row passed and
+        `outcome-review` compared a later tree against that fragment.
+
+        The count is the **reader's**, never a character search: a bar inside a
+        code span is still a column separator to CommonMark, which is why the row
+        below keeps its backticks and is still refused.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            errors = self.effect_cell_count_tree(
+                root, EFFECT_ROW_WITH_LITERAL_BARS, commit=False
+            )
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/review.md: ## Expected effects: "
+                    "docs/audits/review.md#CR-01 row splits into 8 cells, not four; "
+                    "a literal bar inside a cell separates columns, so the published "
+                    "value at emission is a fragment nobody can re-read — write the "
+                    "alternation without a bar"
+                ],
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            self.assertEqual(
+                self.effect_cell_count_tree(root, EFFECT_ROW_ONE, commit=False), []
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_committed_row_with_extra_cells_is_read_exactly_as_it_stands(
+        self,
+    ) -> None:
+        """The refusal is prospective, because the corpus it would refuse is immutable.
+
+        63 committed reports carry such a row and `references/committed-artifact-repair.md`
+        is the only route to any of them, so an unconditional refusal would leave
+        `check` red with no legal repair. The row still registers its subject —
+        dropping it would trade one silent defect for a completeness error on the
+        same immutable file.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            errors = self.effect_cell_count_tree(
+                root, EFFECT_ROW_WITH_LITERAL_BARS, commit=True
+            )
+
+            self.assertEqual(errors, [])
+            self.assertEqual(
+                self.effects(root, "docs/audits/review.md"),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+            )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_scope_is_absence_from_head_and_not_the_callers_base(self) -> None:
+        """A base older than the report must not put an immutable file back in scope.
+
+        Measured on this repository while the rule was scoped to `changed`:
+        `check --base 1f99533^` refused
+        `…-0418-boundary-package.md#OP-07` — committed, immutable, six cells —
+        while `--base HEAD` passed the same tree. `changed` answers "does this
+        differ from the caller's coordinate?", which is not the question; the
+        question is whether the author can still fix the row, and only presence
+        at HEAD answers that for every base.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            self.assertEqual(
+                self.effect_cell_count_tree(
+                    root,
+                    EFFECT_ROW_WITH_LITERAL_BARS,
+                    commit=True,
+                    base="HEAD~1",
+                ),
+                [],
             )
 
     @gate_scope(WHOLE_TREE_SCOPE)

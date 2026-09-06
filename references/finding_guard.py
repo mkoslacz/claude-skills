@@ -204,6 +204,10 @@ class Artifact:
     discharges: dict[str, tuple[str, ...]] = field(default_factory=dict)
     landed: dict[str, str] = field(default_factory=dict)
     effects: list[str] = field(default_factory=list)
+    # Every expected-effects row the reader splits into more than four cells,
+    # as ref -> count. Carried rather than raised: `guard_changes` is the only
+    # caller that knows which artifacts are still editable.
+    effect_row_cells: dict[str, int] = field(default_factory=dict)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
     # ``None`` means this is a legacy/minimal artifact without the full
@@ -1568,12 +1572,14 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     word the row's meaning would depend on whether the checker happened to find a
     conflict, and a plain rejection that grew an extra cell would silently gain
     override power over planned work. Declared, the strong word carries a
-    mandatory sixth cell naming exactly two exact card refs — the verified card
-    that carried the finding's substance and the card that cannot converge — and
-    every precondition behind it is re-derived in `analyze`, where the cards and
-    their outcomes are visible; this parser sees one artifact and can only check
-    the row's shape. Why that card cannot converge is the reason cell's job, and
-    no checker reads it, exactly as with `Confirmed by` and `Revisit when`.
+    mandatory sixth cell naming two exact card refs — the verified card that
+    carried the finding's substance and the card that cannot converge — or one,
+    for the sole-planning-card case `_one_card_discharge` settles. Every
+    precondition behind it is re-derived in `analyze`, where the cards and their
+    outcomes are visible; this parser sees one artifact and can only check the
+    row's shape, so it admits either count and decides neither. Why that card
+    cannot converge is the reason cell's job, and no checker reads it, exactly as
+    with `Confirmed by` and `Revisit when`.
     """
     if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOT):
         artifact.errors.append(
@@ -1640,11 +1646,12 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 for cited_ref in _extract_refs(cells[5])
                 if CARD_ID.fullmatch(cited_ref.rsplit("#", 1)[1])
             ]
-            if len(set(cited)) != 2:
+            if not 1 <= len(set(cited)) <= 2:
                 artifact.errors.append(
-                    f"## Finding decisions: {ref} row needs exactly two exact card "
-                    f"refs in {DISCHARGE_FIELD} — the verified card and the card that "
-                    f"cannot converge; row names {len(set(cited))}"
+                    f"## Finding decisions: {ref} row needs two exact card refs in "
+                    f"{DISCHARGE_FIELD} — the verified card and the card that cannot "
+                    "converge — or one, for a finding a single card plans; row names "
+                    f"{len(set(cited))}"
                 )
                 continue
             artifact.discharges[ref] = tuple(dict.fromkeys(cited))
@@ -1743,6 +1750,14 @@ def _parse_effects(lines: list[str], artifact: Artifact) -> None:
                 "(finding, observable, read how, value at emission)"
             )
             continue
+        # More than four cells means a literal bar inside a cell, which CommonMark
+        # reads as a column separator: the published `Value at emission` is then a
+        # fragment of the `Read how` command and no outcome review can re-read it.
+        # The count travels to `guard_changes` instead of erroring here, because
+        # every committed report predates this rule and is immutable — only the
+        # artifact a run can still edit is refused.
+        if len(cells) > 4:
+            artifact.effect_row_cells[ref] = len(cells)
         empty = [
             name
             for name, cell in zip(EFFECT_FIELDS, cells[1:4], strict=True)
@@ -2125,6 +2140,58 @@ def _discharge_errors(
     return errors
 
 
+def _one_card_discharge(
+    finding: str,
+    cited: tuple[str, ...],
+    cards: dict[str, Card],
+    planned: dict[str, list[str]],
+    outcomes: dict[str, set[str]],
+) -> list[str]:
+    """Admit a one-ref discharge for a finding a single card plans and cannot close.
+
+    The two-ref rule assumes the shape it was measured on: one card carried the
+    finding's substance and a second cannot converge. A finding planned by
+    **one** card whose DoD pinned a value later rounds legitimately moved has no
+    second card to name, and every decision word refuses it — `rejected` because
+    an active guide plans it, `landed` because a card planned it, `discharged`
+    because it wants two refs. Measured as `…-2115.md#OP-01`: `codex_grants: 2`
+    became 4 across rounds 2–5, so the card can never reach `verified` and only a
+    revert of committed work would make it.
+
+    Both preconditions are re-derived here from the graph and neither is read
+    from the row: the count of cards planning the finding, and the sole card's
+    own recorded outcome. `partial` is the one admissible state — it says the
+    card ran and converged as far as it can. `failed` and `blocked` are ordinary
+    open work, `not checked` is an abstention that settles nothing on its own
+    (the same reading `_silent_downgrades` takes of it, which is why a card
+    recorded `not checked` in one round and `partial` in a later one still
+    qualifies), and `verified` closes the finding without any decision row.
+    """
+    (card_ref,) = cited
+    if card_ref not in cards:
+        return [
+            f"{DISCHARGE_WORD} decision on {finding}: {DISCHARGE_FIELD} names "
+            f"{card_ref}, which no active guide defines"
+        ]
+    planning = sorted(planned.get(finding, ()))
+    if planning != [card_ref]:
+        named = ", ".join(planning) if planning else "no active guide"
+        return [
+            f"{DISCHARGE_WORD} decision on {finding}: one ref in {DISCHARGE_FIELD} "
+            "is admissible only where the graph shows a sole planning card; this "
+            f"finding is planned by {named}"
+        ]
+    recorded = outcomes.get(card_ref, set()) - {"not checked"}
+    if recorded != {"partial"}:
+        state = ", ".join(sorted(recorded)) if recorded else "not checked"
+        return [
+            f"{DISCHARGE_WORD} decision on {finding}: the sole planning card "
+            f"{card_ref} is {state}, not `partial`, so it is not a card that has "
+            "converged as far as it can; that is ordinary open work"
+        ]
+    return []
+
+
 def _strip_decisions(artifact: Artifact, refused: Iterable[str]) -> None:
     """Drop refused refs from `artifact.decisions` — the one mutation point.
 
@@ -2202,6 +2269,12 @@ def analyze(root: Path) -> Analysis:
         for card_ref, outcome in artifact.verifications.items()
         if outcome == "verified"
     }
+    # Every outcome each card carries anywhere, for `_one_card_discharge`. The
+    # union is unordered by design, so this is a set per card and not a latest.
+    outcomes: dict[str, set[str]] = defaultdict(set)
+    for artifact in active:
+        for card_ref, outcome in artifact.verifications.items():
+            outcomes[card_ref].add(outcome)
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -2267,7 +2340,11 @@ def analyze(root: Path) -> Analysis:
             )
             _strip_decisions(artifact, [finding_ref])
         for finding_ref, cited in artifact.discharges.items():
-            refusals = _discharge_errors(finding_ref, cited, cards, planned, verified)
+            refusals = (
+                _one_card_discharge(finding_ref, cited, cards, planned, outcomes)
+                if len(cited) == 1
+                else _discharge_errors(finding_ref, cited, cards, planned, verified)
+            )
             if not refusals:
                 continue
             errors.extend(f"{artifact.path}: {error}" for error in refusals)
@@ -2448,6 +2525,8 @@ def _git(
     - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
       `status --porcelain=v1 …`.
     - `_active_at_ref`: `show --end-of-options <base>:<path>`.
+    - `_effect_cell_count_errors`: `cat-file -e --end-of-options HEAD:<path>`,
+      once per changed artifact that recorded a malformed expected-effects row.
     - `analyze`: `rev-parse --verify --quiet --end-of-options <commit>^{commit}`,
       once per `landed` decision row, resolving the argument coordinate only.
     - `_nested_repositories`: `ls-files -z --stage -- docs/audits docs/impl-guides`.
@@ -3276,6 +3355,57 @@ def _silent_downgrades(
     return errors
 
 
+def _effect_cell_count_errors(
+    root: Path, changed: set[str], current: dict[str, Artifact], prefix: str
+) -> list[str]:
+    """Refuse an expected-effects row the reader does not split into four cells.
+
+    `_parse_effects` records the count and raises nothing, because the rule is
+    prospective: measured at this rule's own commit, 63 committed reports carried
+    such a row, every one of them immutable, so an unconditional refusal would
+    deadlock `check` with no legal repair.
+
+    The scope is therefore **absence from the HEAD commit**, not membership of
+    `changed`, and the difference is not cosmetic: `changed` is relative to the
+    caller's `--base`, so a base older than a committed report puts that report
+    back in scope and the guard refuses an artifact nobody may legally edit.
+    Measured on this repository — `check --base 1f99533^` refused
+    `…-0418-boundary-package.md#OP-07`, committed and immutable, over a six-cell
+    row, while `--base HEAD` passed. Presence at HEAD answers the only question
+    this rule has, "can the author still fix it?", and answers it the same way
+    for every base.
+
+    A bar inside a code span is still a column separator to CommonMark, so the
+    subject is the rendered cell count and never a character search: the
+    `…-1922.md#OP-05` row published `prior to)[^.]{0,80}(launch` as its value at
+    emission, and `outcome-review` then compared a later tree against a fragment
+    of the regex that was supposed to read it.
+    """
+    errors: list[str] = []
+    for path in sorted(changed):
+        artifact = current.get(path)
+        if artifact is None or not artifact.active or not artifact.effect_row_cells:
+            continue
+        committed = _git(
+            root, "cat-file", "-e", "--end-of-options", f"HEAD:{prefix}{path}"
+        )
+        if isinstance(committed, str):
+            # A git that never answered is an error, never a "not committed":
+            # reading silence as absence would refuse an immutable artifact.
+            errors.append(f"{path}: {committed}")
+            continue
+        if committed.returncode == 0:
+            continue
+        errors.extend(
+            f"{path}: ## Expected effects: {ref} row splits into {count} cells, "
+            "not four; a literal bar inside a cell separates columns, so the "
+            "published value at emission is a fragment nobody can re-read — "
+            "write the alternation without a bar"
+            for ref, count in sorted(artifact.effect_row_cells.items())
+        )
+    return errors
+
+
 def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     """Refuse a base comparison that reached fewer artifacts than it discovered.
 
@@ -3613,6 +3743,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     errors.extend(_namespace_error(set(current), raw_changed, visited, prefix))
     errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
+    errors.extend(_effect_cell_count_errors(root, changed, current, prefix))
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")
         errors.extend(show_errors)

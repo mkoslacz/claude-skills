@@ -210,11 +210,15 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 - `discharged` is that rule's one exception and is narrower than it: the finding's planned work
   already landed, and one remaining card cannot legally reach `verified` — a DoD naming text inside
   a committed, immutable report, say. It carries its evidence in a mandatory sixth cell,
-  `Convergence evidence`, naming exactly two exact card refs: the `verified` card that carried the
+  `Convergence evidence`, naming two exact card refs: the `verified` card that carried the
   finding's substance and the card that cannot converge. The checker re-derives every structural
   half — both cards plan this finding, exactly one is `verified`, and every other card planning it
   is `verified` too, so a card that could still converge and merely awaits re-verification is
-  ordinary open work and refused. A finding no guide plans takes `rejected`; that path already
+  ordinary open work and refused. One ref is admissible in the **sole planning card** case alone:
+  the graph itself shows the finding is planned by exactly one card and that card's own outcome is
+  `partial`, both re-derived rather than read from the row; a second planning card, or a sole card
+  that is `failed`, `blocked` or only ever `not checked`, keeps the two-ref rule and refuses the
+  row. A finding no guide plans takes `rejected`; that path already
   closes it. *Why* the named card cannot converge is the reason cell, and no checker reads it.
 - `landed` closes a finding no card planned and no contrary decision: the work went in as a direct commit and the defect is measured gone. Tail cells: `Delivery commit`, exactly one commit the checker resolves in this repository; `Read how`, command or named observation for the observable; `Value at decision`, result. `rejected` closes not-done work; `landed` closes done work, so it carries a reading a third party re-runs and `outcome-review` re-reads. The checker resolves the commit and never runs the command: a report is data. It is no exception to the planned-work rule above; `discharged` remains the only one. A reviewer who judges `landed` produces all three tail cells in the same pass, via `git log -S'<exact string>'` content search for a symbol the fix introduced or removed; it proves the commit differentially by `Read how` at `<commit>^` and `<commit>` with different values, reports `NOT-FOUND` if none, never a plausible wrong SHA. SHAs written into artifacts are read from Git, never typed: bare `git rev-parse --verify <40-hex>` exits 0 and echoes any well-formed 40-hex string, so a fabricated SHA is shape-valid; use peeled `^{commit}` resolution (`git cat-file -e <sha>^{commit}`).
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
@@ -306,7 +310,9 @@ carries a worked findings row and its matching effects row.
   stale-but-identical value — a false pass indistinguishable from a real one; **one spelling of a
   call**, where the behaviour and not the spelling is the subject; a **whole-graph count** such as
   `open findings: N / M`, which moves with other work; and a literal `|` in any cell, which
-  splits the row the reader sees — write `&#124;`.
+  splits the row the reader sees — write `&#124;`. An alternation inside a `Read how` is written
+  without a bar at all — a character class, a tuple, an `any(...)` — and never as `\|`, which
+  reaches Python as a literal bar and makes the regex match that character instead of alternating.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
   emission` `no such test exists`. Consuming one is bounded by `Re-measuring an aged ref`.
