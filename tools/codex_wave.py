@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Launch every delegated Codex agent in one guide wave before awaiting any.
+"""Launch every delegated Codex agent in one guide wave, then close that wave.
 
-The launcher owns only ephemeral launch material and detached worktrees.  It
-does not commit, capture returned bytes, or collect a round.  The orchestrator
-does those after it has re-measured every returned claim.
+The bare-flag invocation launches: it owns only ephemeral launch material and
+detached worktrees, and re-measuring what an agent returned stays the
+orchestrator's own work.  The ``close`` subcommand runs the closing half in one
+ordered, fail-on-first-failure pass — producing commit, tree equality,
+cherry-pick, and then, as a second ``close --integration`` invocation, the
+integration capture, collection, wave gate and tier honouring.  It commits only
+the producing commits it was given a message for and their cherry-picks, and it
+keeps no state store: every invocation re-derives its facts from Git, the guide
+and the launcher's own records.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from tools.launch_preconditions import (
     resolve_codex_pair,
     resolved_codex_path,
 )
+from tools.protected_runtime_record import ADAPTERS
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 TOOLKIT_ROOT = Path(__file__).resolve().parents[1]
@@ -192,6 +199,12 @@ def _validate_source(root: Path, base: str) -> None:
         raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
 
 
+def _agent_label(index: int) -> str:
+    """The one worktree/record naming convention both halves of a wave share."""
+
+    return f"agent-{index}"
+
+
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8") as stream:
@@ -278,7 +291,7 @@ def prepare_wave(
     for index, (agent, pair) in enumerate(
         zip(wave_agents, resolved, strict=True), start=1
     ):
-        label = f"agent-{index}"
+        label = _agent_label(index)
         worktree = worktrees / label
         _cut_worktree(root, worktree, base)
         context = records / f"{label}-launch-context.json"
@@ -561,6 +574,304 @@ def execute_wave(
     }
 
 
+# ----------------------------------------------------------------------
+# Closing one launched wave
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ClosedWriter:
+    """One writer's producing commit, proven to deliver exactly its captured bytes."""
+
+    agent: str
+    owner: str
+    worktree: Path
+    producing_commit: str
+    terminal_state: str
+    changed_paths: tuple[str, ...]
+
+
+def _require_wave_base(root: Path, base: str) -> None:
+    """Refuse a primary checkout that has moved off the wave base.
+
+    A commit that lands between cutting a writer's workspace and committing its
+    bytes gives the round a diff no writer produced, and the collection then
+    refuses with a message about the writer rather than about the intruder.  The
+    check is made once, before the first producing commit and every cherry-pick.
+    """
+
+    try:
+        _validate_source(root, base)
+    except CodexWaveError as error:
+        raise CodexWaveError(
+            f"CODEX_WAVE_CLOSE_BASE: {error}; nothing may land on the primary "
+            "checkout between cutting a writer's workspace and committing its bytes"
+        ) from error
+
+
+def _tree_change(root: Path, base: str, head: str) -> dict[str, str | None]:
+    """The base-to-head tree difference in a capture's own entry vocabulary."""
+
+    before = round_evidence.tree(root, base)
+    after = round_evidence.tree(root, head)
+    return {
+        path: after.get(path)
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+    }
+
+
+def _capture_writer(
+    agent: WaveAgent,
+    index: int,
+    *,
+    base: str,
+    records: Path,
+    worktrees: Path,
+    runtime: str,
+) -> tuple[Path, dict[str, Any]]:
+    """Capture one launched agent's worktree at the launcher's own coordinates."""
+
+    label = _agent_label(index)
+    worktree = (worktrees / label).resolve()
+    snapshot = round_evidence.capture(
+        worktree,
+        base,
+        agent=agent.plan.name,
+        runtime=runtime,
+        record=records / f"{label}-native.jsonl",
+    )
+    return worktree, snapshot
+
+
+def _run_tool(
+    module: str, arguments: Sequence[str], *, stdin: bytes | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """Run one shipped gate as its own command, so its exit status is the result."""
+
+    return subprocess.run(
+        [
+            str(Path(sys.executable).resolve()),
+            str(TOOLKIT_ROOT / "tools" / module),
+            *arguments,
+        ],
+        input=stdin,
+        capture_output=True,
+        check=False,
+    )
+
+
+def close_wave(
+    *,
+    root: Path,
+    guide: Path,
+    wave: int,
+    base: str,
+    records: Path,
+    worktrees: Path,
+    message_files: Sequence[Path],
+    runtime: str = "codex",
+) -> dict[str, Any]:
+    """Commit each writer's captured bytes in its own worktree, then cherry-pick.
+
+    In order, refusing on the first failure: the primary checkout is still at the
+    wave base, each agent's worktree is captured, its producing commit is made
+    there from those bytes, that commit's tree difference is proven equal to the
+    capture, and only then is every producing commit cherry-picked onto the
+    primary in plan order.  A worktree already carrying its commit — a re-run, or
+    a writer that committed for itself — is accepted when its tree equals the
+    captured bytes, and a writer that produced nothing is neither committed nor
+    picked.
+    """
+
+    root, guide = root.resolve(), guide.resolve()
+    agents = read_wave_agents(guide.read_text(encoding="utf-8"), wave)
+    if len(message_files) != len(agents):
+        raise CodexWaveError(
+            "CODEX_WAVE_CLOSE_MESSAGES: pass one --message-file per agent in plan order"
+        )
+    _require_wave_base(root, base)
+    writers: list[ClosedWriter] = []
+    for index, (agent, message) in enumerate(
+        zip(agents, message_files, strict=True), start=1
+    ):
+        worktree, snapshot = _capture_writer(
+            agent,
+            index,
+            base=base,
+            records=records,
+            worktrees=worktrees,
+            runtime=runtime,
+        )
+        entries = snapshot["produced_entries"]
+        if entries and not snapshot["committed"]:
+            _git(worktree, "add", "--all", "--")
+            _git(worktree, "commit", "--quiet", "--file", str(message.resolve()))
+        if _git(worktree, "status", "--porcelain"):
+            raise CodexWaveError(
+                f"CODEX_WAVE_CLOSE_DIRTY: {agent.plan.name} left {worktree} unclean"
+            )
+        producing = _git(worktree, "rev-parse", "HEAD")
+        if _tree_change(worktree, base, producing) != entries:
+            raise CodexWaveError(
+                f"CODEX_WAVE_CLOSE_TREE: {agent.plan.name}'s commit {producing} does "
+                "not deliver exactly the bytes captured from its worktree"
+            )
+        writers.append(
+            ClosedWriter(
+                agent=agent.plan.name,
+                owner=snapshot["owner"],
+                worktree=worktree,
+                producing_commit=producing,
+                terminal_state=snapshot["terminal_state"],
+                changed_paths=tuple(sorted(entries)),
+            )
+        )
+    for writer in writers:
+        if writer.producing_commit != base:
+            _git(root, "cherry-pick", writer.producing_commit)
+    return {
+        "schema": "codex-wave-close-v1",
+        "guide": str(guide),
+        "wave": wave,
+        "base": base,
+        "head": _git(root, "rev-parse", "HEAD"),
+        "writers": [
+            {
+                "agent": writer.agent,
+                "owner": writer.owner,
+                "worktree": str(writer.worktree),
+                "producing_commit": writer.producing_commit,
+                "terminal_state": writer.terminal_state,
+                "changed_paths": list(writer.changed_paths),
+            }
+            for writer in writers
+        ],
+    }
+
+
+def close_integration(
+    *,
+    root: Path,
+    guide: Path,
+    wave: int,
+    base: str,
+    records: Path,
+    worktrees: Path,
+    integration_base: str,
+    integration_owner: str = "orchestrator:integration",
+    runtime: str = "codex",
+) -> dict[str, Any]:
+    """Capture the integrator, collect the round, then run both wave gates.
+
+    The second invocation, after the orchestrator's own integration commit.  It
+    re-captures every writer worktree — refreshed and clean, which is what the
+    collection reads — captures the integrator against the last writer commit,
+    collects N+1 captures, and runs the worker-terminal gate and the tier
+    comparison as their own commands, each refusing the round on a non-zero exit.
+    The gate's JSON inputs live in a per-invocation temporary directory: nothing
+    this tool writes outlives the invocation unless the caller names ``--output``.
+    """
+
+    root, guide = root.resolve(), guide.resolve()
+    text = guide.read_text(encoding="utf-8")
+    agents = read_wave_agents(text, wave)
+    if _git(root, "status", "--porcelain"):
+        raise CodexWaveError("CODEX_WAVE_DIRTY: primary checkout is not clean")
+    head = _git(root, "rev-parse", "HEAD")
+    for label, commit in (("base", base), ("integration base", integration_base)):
+        if FULL_SHA.fullmatch(commit) is None:
+            raise CodexWaveError(
+                f"CODEX_WAVE_CLOSE_SHA: {label} must be a full lowercase SHA"
+            )
+        _git(root, "merge-base", "--is-ancestor", commit, head)
+    snapshots = [
+        _capture_writer(
+            agent,
+            index,
+            base=base,
+            records=records,
+            worktrees=worktrees,
+            runtime=runtime,
+        )[1]
+        for index, agent in enumerate(agents, start=1)
+    ]
+    snapshots.append(
+        round_evidence.capture(
+            root, integration_base, integration_owner=integration_owner
+        )
+    )
+    collected = round_evidence.generate_round(root, text, wave, snapshots, head)
+    inventory = round_evidence.git(
+        root, "diff", "--name-status", "--no-renames", "-z", base, head, "--"
+    )
+    with tempfile.TemporaryDirectory(prefix=f"codex-wave-close-{wave}-") as directory:
+        manifest = Path(directory) / "manifest.json"
+        terminal = Path(directory) / "terminal-records.json"
+        manifest.write_text(json.dumps(collected["manifest"]), encoding="utf-8")
+        terminal.write_text(json.dumps(collected["terminal_records"]), encoding="utf-8")
+        gate = _run_tool(
+            "worker_terminal_record.py",
+            (
+                "--manifest",
+                str(manifest),
+                "--terminal-records",
+                str(terminal),
+                "--changed-inventory",
+                "-",
+                "--expected-base",
+                base,
+                "--workspace-mode",
+                "isolated",
+                "--root",
+                str(root),
+            ),
+            stdin=inventory,
+        )
+    if gate.returncode:
+        raise CodexWaveError(
+            f"CODEX_WAVE_WAVE_GATE: exit {gate.returncode}: "
+            f"{gate.stderr.decode(errors='replace').strip()}"
+        )
+    honouring = _run_tool(
+        "tier_honouring.py",
+        (
+            "report",
+            "--guide",
+            str(guide),
+            "--records",
+            str(records),
+            "--wave",
+            str(wave),
+        ),
+    )
+    if honouring.returncode:
+        raise CodexWaveError(
+            f"CODEX_WAVE_TIER: exit {honouring.returncode}: "
+            f"{(honouring.stderr or honouring.stdout).decode(errors='replace').strip()}"
+        )
+    return {
+        "schema": "codex-wave-close-integration-v1",
+        "guide": str(guide),
+        "wave": wave,
+        "base": base,
+        "head": head,
+        "integration_base": integration_base,
+        "wave_gate_exit": gate.returncode,
+        "tier_honouring_exit": honouring.returncode,
+        "tier_honouring": honouring.stdout.decode(errors="replace"),
+        "receipts": [
+            {
+                "owner": receipt["owner"],
+                "final_head": receipt["final_head"],
+                "terminal_state": receipt["terminal_state"],
+            }
+            for receipt in collected["receipts"]
+        ],
+        "collected": collected,
+    }
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--guide", type=Path, required=True)
@@ -586,8 +897,111 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _close_parser() -> argparse.ArgumentParser:
+    """The subcommand parser for closing a wave.
+
+    ``close`` is dispatched on its own leading token rather than by turning the
+    launch route into a subcommand too: `start-impl/SKILL.md` publishes the
+    bare-flag launch invocation and a contract test pins those exact bytes, so
+    the launcher's own command line cannot gain a subcommand word.
+    """
+
+    parser = argparse.ArgumentParser(prog=Path(__file__).name)
+    commands = parser.add_subparsers(dest="command", required=True)
+    close = commands.add_parser(
+        "close",
+        help="close one launched wave; repeat with --integration after the I commit",
+    )
+    close.add_argument("--guide", type=Path, required=True)
+    close.add_argument("--wave", type=int, required=True)
+    close.add_argument("--base", required=True, help="the wave base commit")
+    close.add_argument("--root", type=Path, default=Path.cwd())
+    close.add_argument(
+        "--records", type=Path, required=True, help="the launcher's records directory"
+    )
+    close.add_argument(
+        "--worktrees",
+        type=Path,
+        required=True,
+        help="the launcher's worktrees directory",
+    )
+    close.add_argument(
+        "--message-file",
+        type=Path,
+        action="append",
+        default=[],
+        help="repeat once per plan-order agent; the producing commit's message",
+    )
+    close.add_argument("--runtime", choices=tuple(ADAPTERS), default="codex")
+    close.add_argument(
+        "--integration",
+        action="store_true",
+        help="the second invocation, after the orchestrator's own integration commit",
+    )
+    close.add_argument(
+        "--integration-base", help="the HEAD recorded before the integrator's writes"
+    )
+    close.add_argument("--integration-owner", default="orchestrator:integration")
+    close.add_argument("--output", type=Path)
+    return parser
+
+
+def _close_main(argv: Sequence[str]) -> int:
+    parser = _close_parser()
+    args = parser.parse_args(list(argv))
+    if args.integration:
+        if args.integration_base is None:
+            parser.error("close --integration needs --integration-base")
+        if args.message_file:
+            parser.error("close --integration makes no producing commit")
+    elif not args.message_file:
+        parser.error("close needs one --message-file per agent in plan order")
+    guide = args.guide if args.guide.is_absolute() else args.root / args.guide
+    try:
+        result = (
+            close_integration(
+                root=args.root,
+                guide=guide,
+                wave=args.wave,
+                base=args.base,
+                records=args.records,
+                worktrees=args.worktrees,
+                integration_base=args.integration_base,
+                integration_owner=args.integration_owner,
+                runtime=args.runtime,
+            )
+            if args.integration
+            else close_wave(
+                root=args.root,
+                guide=guide,
+                wave=args.wave,
+                base=args.base,
+                records=args.records,
+                worktrees=args.worktrees,
+                message_files=args.message_file,
+                runtime=args.runtime,
+            )
+        )
+        if args.output is not None:
+            _write_json(args.output, result)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.TimeoutExpired,
+    ) as error:
+        print(f"codex wave close blocked: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(list(argv) if argv is not None else sys.argv[1:])
+    command_argv = list(sys.argv[1:] if argv is None else argv)
+    if command_argv[:1] == ["close"]:
+        return _close_main(command_argv)
+    args = _parser().parse_args(command_argv)
     if args.records is None or args.worktrees is None:
         session = Path(tempfile.mkdtemp(prefix=f"codex-wave-{args.wave}-"))
         records = args.records if args.records is not None else session / "records"

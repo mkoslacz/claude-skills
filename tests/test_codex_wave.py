@@ -14,7 +14,8 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Mapping
-from contextlib import redirect_stdout, suppress
+from contextlib import redirect_stderr, redirect_stdout, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -646,6 +647,351 @@ class CodexWaveTests(unittest.TestCase):
         )
         declaration = json.loads(Path(result["declaration"]).read_text())
         self.assertEqual(len(declaration["agents"]), 2)
+
+
+def rollout(path: Path, owner: str, model: str, effort: str) -> Path:
+    """One Codex rollout the shipped adapter reads: identity, pair, terminal event.
+
+    Its instant is taken when the file is written, which is after the launcher
+    declared the resolution: the tier gate refuses a declaration that is not
+    earlier than the launch it describes, so a frozen literal here would make
+    every fixture round fail for the wrong reason.
+    """
+
+    path.write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (
+                {
+                    "type": "session_meta",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "payload": {"id": owner, "model": model, "effort": effort},
+                },
+                {"type": "event_msg", "payload": {"type": "task_complete"}},
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class CloseFixture:
+    """A prepared two-writer wave whose agents have returned uncommitted output."""
+
+    def __init__(self, case: unittest.TestCase) -> None:
+        self.case = case
+        self.wave = WaveFixture(case)
+        self.prepared = subject.prepare_wave(
+            root=self.wave.root,
+            guide=self.wave.guide,
+            wave=1,
+            base=self.wave.base,
+            catalogue=seven_model_catalogue(),
+            records=self.wave.records,
+            worktrees=self.wave.worktrees,
+            prompt_files=self.wave.prompts[:2],
+        )
+        self.messages: list[Path] = []
+        for index, (agent, filename) in enumerate(
+            zip(self.prepared.agents, ("a.py", "b.py"), strict=True), start=1
+        ):
+            (agent.worktree / filename).write_text(
+                f"# {filename}\n# {agent.wave_agent.plan.name} returned this\n",
+                encoding="utf-8",
+            )
+            rollout(agent.record, f"worker:agent-{index}", agent.model, agent.effort)
+            message = self.wave.directory / f"agent-{index}-message.txt"
+            message.write_text(
+                f"feat: {agent.wave_agent.plan.cards[0]} fixture output\n",
+                encoding="utf-8",
+            )
+            self.messages.append(message)
+
+    @property
+    def root(self) -> Path:
+        return self.wave.root
+
+    @property
+    def base(self) -> str:
+        return self.wave.base
+
+    def arguments(self, *extra: str) -> list[str]:
+        return [
+            "close",
+            "--guide",
+            str(self.wave.guide),
+            "--wave",
+            "1",
+            "--base",
+            self.wave.base,
+            "--root",
+            str(self.wave.root),
+            "--records",
+            str(self.wave.records),
+            "--worktrees",
+            str(self.wave.worktrees),
+            *extra,
+        ]
+
+    def run(self, *extra: str) -> dict[str, Any]:
+        """Drive the shipped CLI, so the published invocation is what is measured."""
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = subject.main(self.arguments(*extra))
+        self.case.assertEqual(code, 0, err.getvalue())
+        return dict(json.loads(out.getvalue()))
+
+    def producing_commits(self, *extra: str) -> dict[str, Any]:
+        messages = [
+            argument
+            for message in self.messages
+            for argument in ("--message-file", str(message))
+        ]
+        return self.run(*messages, *extra)
+
+
+class CodexWaveCloseTests(unittest.TestCase):
+    """IMPL-8: the closing half of a wave is this tool, not a rewritten script."""
+
+    def test_a_two_writer_wave_closes_through_the_tool_end_to_end(self) -> None:
+        fixture = CloseFixture(self)
+        first = fixture.producing_commits()
+
+        self.assertEqual(
+            [row["agent"] for row in first["writers"]], ["Agent 1", "Agent 2"]
+        )
+        self.assertEqual(
+            [row["changed_paths"] for row in first["writers"]], [["a.py"], ["b.py"]]
+        )
+        for row, agent in zip(first["writers"], fixture.prepared.agents, strict=True):
+            with self.subTest(agent=row["agent"]):
+                self.assertEqual(
+                    row["producing_commit"], git(agent.worktree, "rev-parse", "HEAD")
+                )
+                self.assertNotEqual(row["producing_commit"], fixture.base)
+                self.assertEqual(git(agent.worktree, "status", "--porcelain"), "")
+        self.assertEqual(
+            git(fixture.root, "rev-list", "--count", f"{fixture.base}..HEAD"), "2"
+        )
+        self.assertEqual(first["head"], git(fixture.root, "rev-parse", "HEAD"))
+        self.assertNotIn(
+            first["head"],
+            [row["producing_commit"] for row in first["writers"]],
+            "a cherry-pick is a new commit, never the writer's own",
+        )
+
+        integration_base = first["head"]
+        (fixture.root / "report.md").write_text("# round record\n", encoding="utf-8")
+        git(fixture.root, "add", "report.md")
+        git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
+
+        retained = fixture.wave.directory / "wave-1-collected.json"
+        second = fixture.run(
+            "--integration",
+            "--integration-base",
+            integration_base,
+            "--output",
+            str(retained),
+        )
+        self.assertEqual(json.loads(retained.read_text(encoding="utf-8")), second)
+        self.assertEqual(second["wave_gate_exit"], 0)
+        self.assertEqual(second["tier_honouring_exit"], 0)
+        self.assertEqual(
+            {row["owner"]: row["terminal_state"] for row in second["receipts"]},
+            {
+                "worker:agent-1": "complete",
+                "worker:agent-2": "complete",
+                "orchestrator:integration": "complete",
+            },
+        )
+        for row in second["receipts"]:
+            with self.subTest(owner=row["owner"]):
+                self.assertIsNotNone(subject.FULL_SHA.fullmatch(row["final_head"]))
+        workers = second["collected"]["manifest"]["workers"]
+        self.assertEqual(
+            [worker.get("role") for worker in workers],
+            [None, None, "integration"],
+            "exactly one integration capture joins the two writers",
+        )
+        self.assertEqual(
+            sorted(path for worker in workers for path in worker["owned_paths"]),
+            ["a.py", "b.py", "report.md"],
+        )
+
+    def test_a_primary_checkout_past_the_wave_base_refuses_before_any_cherry_pick(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        (fixture.root / "stage.md").write_text("stage row\n", encoding="utf-8")
+        git(fixture.root, "add", "stage.md")
+        git(fixture.root, "commit", "--quiet", "-m", "chore: stage row")
+        moved = git(fixture.root, "rev-parse", "HEAD")
+
+        with self.assertRaises(subject.CodexWaveError) as raised:
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages,
+            )
+        self.assertIn("CODEX_WAVE_CLOSE_BASE", str(raised.exception))
+        self.assertIn(
+            "nothing may land on the primary checkout between cutting a writer's "
+            "workspace and committing its bytes",
+            str(raised.exception),
+        )
+        self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), moved)
+        for agent in fixture.prepared.agents:
+            with self.subTest(worktree=agent.worktree.name):
+                self.assertEqual(git(agent.worktree, "rev-parse", "HEAD"), fixture.base)
+
+    def test_an_already_committed_worktree_is_accepted_when_its_tree_matches(
+        self,
+    ) -> None:
+        first = CloseFixture(self)
+        writer = first.prepared.agents[0]
+        git(writer.worktree, "add", "--all", "--")
+        git(writer.worktree, "commit", "--quiet", "-m", "the writer committed itself")
+        committed = git(writer.worktree, "rev-parse", "HEAD")
+
+        result = first.producing_commits()
+
+        self.assertEqual(result["writers"][0]["producing_commit"], committed)
+        self.assertEqual(
+            git(first.root, "rev-list", "--count", f"{first.base}..HEAD"), "2"
+        )
+
+    def test_a_commit_that_does_not_deliver_the_captured_bytes_refuses(self) -> None:
+        fixture = CloseFixture(self)
+        measured = round_evidence.capture
+
+        def drifted(root: Path, base: str, **keywords: Any) -> dict[str, Any]:
+            snapshot = measured(root, base, **keywords)
+            snapshot["produced_entries"] = {
+                **snapshot["produced_entries"],
+                "never-written.py": None,
+            }
+            return snapshot
+
+        with (
+            patch.object(round_evidence, "capture", drifted),
+            self.assertRaises(subject.CodexWaveError) as raised,
+        ):
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages,
+            )
+        self.assertIn("CODEX_WAVE_CLOSE_TREE", str(raised.exception))
+        self.assertIn("Agent 1", str(raised.exception))
+        self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), fixture.base)
+
+    def test_the_integration_invocation_refuses_an_unusable_integration_base(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        fixture.producing_commits()
+        for label, base, expected in (
+            ("outside the history", "0" * 40, "CODEX_WAVE_GIT"),
+            ("not a full SHA", "deadbee", "CODEX_WAVE_CLOSE_SHA"),
+        ):
+            with self.subTest(base=label):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = subject.main(
+                        fixture.arguments("--integration", "--integration-base", base)
+                    )
+                self.assertEqual(code, 1, out.getvalue())
+                self.assertIn("codex wave close blocked", err.getvalue())
+                self.assertIn(expected, err.getvalue())
+
+    def test_the_integration_pass_refuses_a_dirty_primary_and_a_tier_mismatch(
+        self,
+    ) -> None:
+        fixture = CloseFixture(self)
+        first = fixture.producing_commits()
+        stray = fixture.root / "unstaged.md"
+        stray.write_text("an uncommitted orchestrator edit\n", encoding="utf-8")
+        with self.assertRaises(subject.CodexWaveError) as dirty:
+            subject.close_integration(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                integration_base=first["head"],
+            )
+        self.assertIn("CODEX_WAVE_DIRTY", str(dirty.exception))
+        stray.unlink()
+
+        # A launch that ignored its own plan: the wave gate still passes, and the tier
+        # comparison is what stops the round — the second of the two gates, in order.
+        borrowed = fixture.prepared.agents[1]
+        rollout(
+            fixture.prepared.agents[0].record,
+            "worker:agent-1",
+            borrowed.model,
+            borrowed.effort,
+        )
+        (fixture.root / "report.md").write_text("# round record\n", encoding="utf-8")
+        git(fixture.root, "add", "report.md")
+        git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
+        with self.assertRaises(subject.CodexWaveError) as mismatch:
+            subject.close_integration(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                integration_base=first["head"],
+            )
+        self.assertIn("CODEX_WAVE_TIER", str(mismatch.exception))
+
+    def test_the_message_files_must_match_the_wave_s_agents_one_for_one(self) -> None:
+        fixture = CloseFixture(self)
+        with self.assertRaises(subject.CodexWaveError) as raised:
+            subject.close_wave(
+                root=fixture.root,
+                guide=fixture.wave.guide,
+                wave=1,
+                base=fixture.base,
+                records=fixture.wave.records,
+                worktrees=fixture.wave.worktrees,
+                message_files=fixture.messages[:1],
+            )
+        self.assertIn("CODEX_WAVE_CLOSE_MESSAGES", str(raised.exception))
+        self.assertEqual(git(fixture.root, "rev-parse", "HEAD"), fixture.base)
+
+    def test_each_invocation_refuses_the_other_invocation_s_arguments(self) -> None:
+        fixture = CloseFixture(self)
+        for label, extra in (
+            ("no message file", ()),
+            (
+                "a producing message on the integration pass",
+                ("--integration", "--integration-base", fixture.base)
+                + ("--message-file", str(fixture.messages[0])),
+            ),
+            ("no integration base", ("--integration",)),
+        ):
+            with self.subTest(invocation=label):
+                err = io.StringIO()
+                with (
+                    redirect_stderr(err),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    subject.main(fixture.arguments(*extra))
+                self.assertEqual(raised.exception.code, 2, err.getvalue())
 
 
 if __name__ == "__main__":

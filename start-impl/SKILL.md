@@ -266,13 +266,16 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
 5. Wait for ALL agents in the wave to complete.
 6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
    integration (`references/runtime-execution.md`).
-   Generate ownership and terminal inputs with `tools/round_evidence.py capture` and `collect`
-   using the commands in `references/runtime-execution.md` → `### Generated round inputs`.
-   Capture each native return before moving its output. For a delegated writer, commit the
-   re-measured output, close its workspace, then collect: `final_head` resolves from the captured
-   bytes to the produced commit. Include an integration writer for the orchestrator's report,
-   stage-table and preserved-report commits. Regenerate the complete collection after those commits,
-   before protected admission; retain the pre-launch declaration unchanged.
+   Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide <guide> --wave
+   <N> --base <wave base> --records <records dir> --worktrees <worktrees dir> --message-file <one
+   per plan-order agent>`: it captures each launched worktree, commits that writer's captured bytes
+   there, proves the commit's tree difference equals the capture, then cherry-picks each onto the
+   primary checkout — whose HEAD it requires to equal the wave base first. After your own
+   integration commit re-run it as `close --integration --integration-base <HEAD before those
+   writes>`: it re-captures every writer, captures the integrator, collects the N+1 (`capture` and
+   `collect` are in `### Generated round inputs`), then runs both gates below as their own commands,
+   refusing on the first non-zero exit and printing each receipt's owner, head and state. It commits
+   nothing else and keeps no state store.
    Here `re-measured output` means the returned byte set after its claims were checked, not a repaired
    set: commit delegated bytes verbatim first as the writer's own commit. A defect found by that
    re-measurement is repaired only in a second integration-writer commit together with the round
@@ -305,14 +308,11 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
    <exact guide> --records <records dir>`; record its own exit status. A mismatch or `half-pair` outcome **stops the
    wave**, naming the agent, tier, and the coordinates actually present.
    No commit may land between the last writer's terminal event and admission if its changes lack
-   terminal writer provenance (`references/runtime-execution.md`, protected admission). Retain
-   each worker's base and receipt across cherry-pick; verify the integrated tree against the union
-   of their exact paths and produced objects. Report/stage-table commits need their own terminal
-   evidence writer receipts too. Before committing, check pending protected verification and this
-   provenance barrier; freeze the checkout once measurement starts. For delegated uncommitted work,
-   the orchestrator first measures and commits the owned output, then collects its receipt against
-   that commit and retains the native executor's terminal identity. Do not claim clean closeout
-   for uncommitted output. Embed these receipts in the direct admission's writer rows.
+   terminal writer provenance (`references/runtime-execution.md`, protected admission).
+   Report/stage-table commits need their own terminal evidence writer receipts too. Before
+   committing, check pending protected verification and this provenance barrier; freeze the
+   checkout once measurement starts. Do not claim clean closeout for uncommitted output. Embed
+   these receipts in the direct admission's writer rows.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
