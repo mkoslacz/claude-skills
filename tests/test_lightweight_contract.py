@@ -5381,5 +5381,107 @@ class ResultCommitTemplateLineTests(unittest.TestCase):
         )
 
 
+# OP-03 (round-12 package): the brief's host-facts bullet named "mandated-gate wall
+# clocks" by category; nothing put a number beside a module. Round 10's Agent 2 ran
+# `tests.test_report_content_contract` (624 s on this host) in the foreground, hit the
+# harness bound at 24 minutes and was restarted from the brief (`F-33`).
+BRIEF_MODULE_WALL_CLOCK_CLAUSE = (
+    "with the brief naming each module the card's DoD runs at its measured seconds "
+    "from the last whole-tree runner output — the number, not the category — and the "
+    "background-then-block-once rule for any module above the foreground bound"
+)
+
+
+def brief_module_wall_clock_defects(text: str) -> list[str]:
+    """The one exact clause naming measured module seconds, not just a category."""
+
+    if BRIEF_MODULE_WALL_CLOCK_CLAUSE not in text:
+        return ["start-impl/SKILL.md carries no verbatim module-wall-clock clause"]
+    return []
+
+
+class BriefModuleWallClockTests(unittest.TestCase):
+    """OP-03: the brief names measured module seconds, not just a wall-clock category.
+
+    Soft wraps are collapsed first, exactly as `gate_repetition_defects` does: the
+    clause sits inside an already-wrapped bullet, and a Markdown soft wrap is one
+    line to a reader.
+    """
+
+    def shipped(self) -> str:
+        return " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_clause_is_present_verbatim_and_once(self) -> None:
+        shipped = self.shipped()
+        self.assertEqual(brief_module_wall_clock_defects(shipped), [])
+        self.assertEqual(shipped.count(BRIEF_MODULE_WALL_CLOCK_CLAUSE), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_clause_reddens(self) -> None:
+        mutated = self.shipped().replace(BRIEF_MODULE_WALL_CLOCK_CLAUSE, "", 1)
+        self.assertEqual(
+            brief_module_wall_clock_defects(mutated),
+            ["start-impl/SKILL.md carries no verbatim module-wall-clock clause"],
+        )
+
+
+# OP-04 (round-12 package): the harness restarted round 10's Agent 2 in the same
+# worktree after the foreground bound killed its first attempt, and the second
+# attempt began from the brief alone and re-did edits already on disk (`F-33`). The
+# worker protocol said nothing about an attempt that is not the first.
+RESTARTED_AGENT_SENTENCE = (
+    "A restarted agent — one whose worktree already carries uncommitted edits or a "
+    "partial worker report — reads its worktree first (`git status --short`, the "
+    "report file), continues from that state, and records the restart in its own "
+    "report's deviations."
+)
+
+
+def restarted_agent_defects(text: str) -> list[str]:
+    """The one exact sentence a restarted agent must find in the protocol."""
+
+    if RESTARTED_AGENT_SENTENCE not in text:
+        return [
+            "references/worker-execution-protocol.md carries no verbatim "
+            "restarted-agent sentence"
+        ]
+    return []
+
+
+class RestartedAgentReadsItsWorktreeTests(unittest.TestCase):
+    """OP-04: a restarted agent reads its worktree before it works.
+
+    Soft wraps are collapsed first: the sentence sits inside an already-wrapped
+    paragraph, and a Markdown soft wrap is one line to a reader.
+    """
+
+    def shipped(self) -> str:
+        return " ".join(
+            (ROOT / "references" / "worker-execution-protocol.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_sentence_is_present_verbatim_and_once(self) -> None:
+        shipped = self.shipped()
+        self.assertEqual(restarted_agent_defects(shipped), [])
+        self.assertEqual(shipped.count(RESTARTED_AGENT_SENTENCE), 1)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_removing_the_sentence_reddens(self) -> None:
+        mutated = self.shipped().replace(RESTARTED_AGENT_SENTENCE, "", 1)
+        self.assertEqual(
+            restarted_agent_defects(mutated),
+            [
+                "references/worker-execution-protocol.md carries no verbatim "
+                "restarted-agent sentence"
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

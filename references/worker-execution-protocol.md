@@ -164,7 +164,10 @@ until each is verified. "Add validation" becomes "write tests for the invalid in
 pass"; "fix the bug" becomes "write a test that reproduces it, then make it pass"; "refactor X"
 becomes "tests pass before and after". For a multi-step card, state a brief plan in which every step
 carries its own verify check. Strong criteria are what let you loop without clarification; weak ones
-("make it work") are what force the ambiguity deviation above.
+("make it work") are what force the ambiguity deviation above. A restarted agent — one whose
+worktree already carries uncommitted edits or a partial worker report — reads its worktree first
+(`git status --short`, the report file), continues from that state, and records the restart in its
+own report's deviations.
 
 **Profile from the distribution, not from the whole-run time.** Where step 2 below tells you to
 profile the slowest tests, read the per-test durations your runner already emits: the mean and

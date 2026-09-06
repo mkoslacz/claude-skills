@@ -247,7 +247,7 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
  - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
  - Card merges from step 7 of "Before you start"
  - Path to CLAUDE.md for project conventions
- - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
+ - Host facts: toolchain resolution on `PATH`, mandated-gate wall clocks, and explicit bounds above the harness default, with the brief naming each module the card's DoD runs at its measured seconds from the last whole-tree runner output — the number, not the category — and the background-then-block-once rule for any module above the foreground bound; a bound-kill is not a gate failure. Background a command that would exceed the foreground bound, then **block once** — an `until` loop on a completion marker, or a single wait on the job — never by re-reading the log, because each poll is a full model turn and a 4-second cadence spends the agent's budget, not the machine's. Never a detached process (`nohup`, `setsid`): it survives a stop, unconsumed
  - For delegated execution, carry `references/runtime-execution.md` → `## Delegated execution`'s
    process-inspection denial and measured module instances. Assign targeted tests; the delegated
    runtime does not run the whole-tree command or take its verdict. The orchestrator runs it on
@@ -268,7 +268,9 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
    integration (`references/runtime-execution.md`).
    Close the wave, and close it again after your own integration commit: both `codex_wave.py close`
    invocations, their order, and the `retained-clean` rule live in
-   `references/runtime-execution.md` → `### Generated round inputs`.
+   `references/runtime-execution.md` → `### Generated round inputs`. The orchestrator's own close of
+   the round — integrate, report, stage-row, observe, replay — runs through `tools/round_close.py`,
+   one subcommand per step, each reading its own subprocess exit status before the next.
    Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
    chained, and its exit status is this wave's own result:
 

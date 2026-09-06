@@ -309,6 +309,10 @@ An execution-plan agent line's files cell for a card that creates a minute-stamp
 that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
 — the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.
 
+An agent line's `files:` field is the union of its cards' `- Files:` and `- New files:` entries, a
+trailing-slash directory admitted as a prefix; a line naming fewer paths than that union is a plan
+defect.
+
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
 launch call. Compose in this order:
@@ -418,7 +422,7 @@ that goal-doc says so.
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 **Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
-**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}
+**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}, optionally followed by `modules: name seconds, …` naming, for every module this card's DoD runs, that module's measured seconds from the same whole-tree runner output. A module the runner never timed is named `unmeasured`, never a guessed figure.
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.

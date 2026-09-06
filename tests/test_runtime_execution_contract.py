@@ -1939,6 +1939,124 @@ def guide_wave_dependency_reading(guide: str) -> GuideDependencyReading:
     return GuideDependencyReading(occurrences, tuple(edges), asymmetric, defects)
 
 
+# `OP-02` (round-12 package): an agent line's `files:` cell is written by hand and can
+# omit a path one of its own cards names, so a correct writer is refused at integration
+# as `changed outside guide ownership` (`F-34`, round-10's Agent 9 line against
+# `IMPL-12`'s Scope). Only exact backtick-quoted paths (or the literal `none`) are read
+# on either side — a free-form prose `files:` cell, or a free-form prose card `- Files:`
+# line, is a different, pre-existing convention this reader does not touch, the same way
+# every other relation in this module fails closed only where it can be derived.
+AGENT_FILES_FIELD = re.compile(
+    r"files:\s*(.*?)(?:\s+—\s*(?:complexity|reasoning|requires|starting profile|"
+    r"dependencies):|$)",
+    re.IGNORECASE,
+)
+CARD_FILES_LINE = re.compile(r"(?m)^- Files:(.*)$")
+CARD_NEW_FILES_LINE = re.compile(r"(?m)^- New files:(.*)$")
+
+
+def _backtick_paths(segment: str) -> list[str]:
+    """Every exact backtick-quoted path in one field's raw text, in order."""
+    return re.findall(r"`([^`]+)`", segment)
+
+
+def _is_none_field(segment: str) -> bool:
+    return segment.strip().strip("`").strip().casefold() == "none"
+
+
+def _path_covered(path: str, declared: Collection[str]) -> bool:
+    """A path is covered by an exact match or a trailing-slash directory prefix.
+
+    The relation reads both ways: an agent line naming a directory covers every file
+    under it, and a card whose own `- Files:` names a directory is covered by an agent
+    line naming that same directory or any file inside it.
+    """
+    if path in declared:
+        return True
+    for entry in declared:
+        if entry.endswith("/") and path.startswith(entry):
+            return True
+        if path.endswith("/") and entry.startswith(path):
+            return True
+    return False
+
+
+def agent_line_omits_card_path(guide: str) -> list[str]:
+    """Cards whose declared files are not covered by their own agent line.
+
+    A line naming zero backtick paths and not the literal `none` is unparseable prose,
+    not this reader's subject, and is skipped rather than flagged.
+    """
+    blocks = dict(implementation_card_blocks(guide))
+    defects: list[str] = []
+    for entries in agent_entries_by_wave(guide).values():
+        for entry in entries:
+            files_field = AGENT_FILES_FIELD.search(entry)
+            if files_field is None:
+                continue
+            raw = files_field.group(1)
+            if _is_none_field(raw):
+                declared: set[str] = set()
+            else:
+                found = _backtick_paths(raw)
+                if not found:
+                    continue
+                declared = set(found)
+
+            card_list = AGENT_CARD_LIST.search(entry)
+            if card_list is None:
+                continue
+            for identifier in card_list.group(1).replace(" ", "").split(","):
+                block = blocks.get(identifier)
+                if block is None:
+                    continue
+                card_paths: list[str] = []
+                for field in (CARD_FILES_LINE, CARD_NEW_FILES_LINE):
+                    match = field.search(block)
+                    if match is not None and not _is_none_field(match.group(1)):
+                        card_paths.extend(_backtick_paths(match.group(1)))
+                defects.extend(
+                    f"card {identifier} names `{path}`, but its agent line omits it"
+                    for path in card_paths
+                    if not _path_covered(path, declared)
+                )
+    return defects
+
+
+# `OP-03` (round-12 package): a card's `**Test baseline:**` line may carry an optional
+# `modules: name seconds, …` tail naming, for every module the card's DoD runs, that
+# module's measured seconds from the same whole-tree runner output (or `unmeasured` for
+# one the runner never timed). A guide without the tail is unaffected; a tail present
+# but malformed — seconds with no module name beside them — is refused by name.
+CARD_TEST_BASELINE_FIELD = re.compile(r"^\*\*Test baseline:\*\*\s*(.*)$", re.MULTILINE)
+MODULES_TAIL = re.compile(r"modules:\s*(.*)$")
+MODULE_TAIL_ENTRY = re.compile(r"^[\w./-]+\s+(?:\d+(?:\.\d+)?\s*s?|unmeasured)$")
+
+
+def guide_plan_baseline_module_tail_defects(guide: str) -> list[str]:
+    """A card's optional `modules:` tail names seconds beside a module, never bare."""
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        field = CARD_TEST_BASELINE_FIELD.search(block)
+        if field is None:
+            continue
+        tail = MODULES_TAIL.search(field.group(1))
+        if tail is None:
+            continue
+        entries = [entry.strip() for entry in re.split(r"[,;]", tail.group(1))]
+        entries = [entry for entry in entries if entry]
+        if not entries:
+            defects.append(f"card {identifier} names an empty modules: tail")
+            continue
+        defects.extend(
+            f"card {identifier} modules: tail entry {entry!r} names no module beside "
+            "its seconds"
+            for entry in entries
+            if not MODULE_TAIL_ENTRY.match(entry)
+        )
+    return defects
+
+
 def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Fail closed: JSON's last-key-wins behavior is not valid fixture metadata."""
     result: dict[str, Any] = {}
@@ -9188,6 +9306,163 @@ class WaveAxisRelationTests(unittest.TestCase):
             "- Blocks: IMPL-9", "- Blocks: nothing", 1
         )
         self.assertEqual(guide_wave_dependency_reading(cardless).defects, ())
+
+
+# `OP-02` (round-12 package) fixture: one agent line per case. Agent 1's card is fully
+# named; Agent 2's line omits one of its card's two files; Agent 3's line names a file
+# inside the directory its card declares (the trailing-slash prefix relation reads both
+# ways); Agent 4's line is free-form prose and is not this reader's subject; Agent 5's
+# line is the literal `none` while its card names a real file.
+SYNTHETIC_COVERAGE_GUIDE = """## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: covered** — IMPL-1 — files: `a/one.py` — complexity: S — reasoning: standard
+- **Agent 2 — Workstream B: omitted** — IMPL-2 — files: `b/two.py` — complexity: S — reasoning: standard
+- **Agent 3 — Workstream C: directory** — IMPL-3 — files: `docs/reports/summary.md` — complexity: S — reasoning: standard
+- **Agent 4 — Workstream D: prose** — IMPL-4 — files: the shared conversion helpers — complexity: S — reasoning: standard
+- **Agent 5 — Workstream E: none** — IMPL-5 — files: none — complexity: S — reasoning: standard
+
+### IMPL-1: Covered card
+
+**Wave:** 1
+
+#### Scope
+- Files: `a/one.py`
+- New files: none
+
+### IMPL-2: Omitted card
+
+**Wave:** 1
+
+#### Scope
+- Files: `b/two.py`, `b/three.py`
+- New files: none
+
+### IMPL-3: Directory card
+
+**Wave:** 1
+
+#### Scope
+- Files: `docs/reports/`
+- New files: none
+
+### IMPL-4: Prose card
+
+**Wave:** 1
+
+#### Scope
+- Files: `some/real/path.py`
+- New files: none
+
+### IMPL-5: None-declared card
+
+**Wave:** 1
+
+#### Scope
+- Files: `c/five.py`
+- New files: none
+"""
+
+
+class AgentLineCardPathCoverageTests(unittest.TestCase):
+    """OP-02 (round-12 package): an agent line's files are its cards' own union."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_round_10_guide_agent_line_covers_every_card_file_except_one(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260906-1336-round-10-boundary-"
+            "package-impl-guide-20260906-1410.md"
+        )
+        defects = agent_line_omits_card_path(
+            (ROOT / record).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            defects,
+            [
+                "card IMPL-12 names "
+                "`docs/cycle-state/worker-reports/README-round10-iv09-1301.md`, "
+                "but its agent line omits it"
+            ],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_this_guides_own_agent_lines_cover_every_card_file(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260906-1952-round-12-package-"
+            "impl-guide-20260906-2147.md"
+        )
+        defects = agent_line_omits_card_path(
+            (ROOT / record).read_text(encoding="utf-8")
+        )
+        self.assertEqual(defects, [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_directory_prefix_and_prose_are_handled_while_none_still_omits(
+        self,
+    ) -> None:
+        """Agent 2 omits one path, Agent 3's directory prefix reads both ways,
+        Agent 4's prose line is not this reader's subject, and Agent 5's literal
+        `none` covers nothing its card names."""
+        defects = agent_line_omits_card_path(SYNTHETIC_COVERAGE_GUIDE)
+        self.assertEqual(
+            defects,
+            [
+                "card IMPL-2 names `b/three.py`, but its agent line omits it",
+                "card IMPL-5 names `c/five.py`, but its agent line omits it",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_agent_line_of_none_omits_every_real_card_file(self) -> None:
+        guide = SYNTHETIC_COVERAGE_GUIDE.replace(
+            "- **Agent 1 — Workstream A: covered** — IMPL-1 — files: `a/one.py` — "
+            "complexity: S — reasoning: standard",
+            "- **Agent 1 — Workstream A: covered** — IMPL-1 — files: none — "
+            "complexity: S — reasoning: standard",
+            1,
+        )
+        defects = agent_line_omits_card_path(guide)
+        self.assertIn(
+            "card IMPL-1 names `a/one.py`, but its agent line omits it", defects
+        )
+
+
+class ModulesTailAdmissionTests(unittest.TestCase):
+    """OP-03 (round-12 package): the optional `modules:` tail is admitted or refused."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_well_formed_tail_is_clean(self) -> None:
+        guide = (
+            "### IMPL-1: Title\n\n"
+            "**Test baseline:** `Ran 10 tests`, `cmd`, measured at `abc`, "
+            "modules: tests.test_a 297 s, tests.test_b unmeasured\n"
+        )
+        self.assertEqual(guide_plan_baseline_module_tail_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_guide_without_the_tail_is_unaffected(self) -> None:
+        guide = (
+            "### IMPL-1: Title\n\n"
+            "**Test baseline:** `Ran 10 tests`, `cmd`, measured at `abc`\n"
+        )
+        self.assertEqual(guide_plan_baseline_module_tail_defects(guide), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_seconds_with_no_module_beside_them_is_refused_by_name(self) -> None:
+        guide = (
+            "### IMPL-1: Title\n\n"
+            "**Test baseline:** `Ran 10 tests`, `cmd`, measured at `abc`, "
+            "modules: 297, 293\n"
+        )
+        defects = guide_plan_baseline_module_tail_defects(guide)
+        self.assertIn(
+            "card IMPL-1 modules: tail entry '297' names no module beside its seconds",
+            defects,
+        )
+        self.assertIn(
+            "card IMPL-1 modules: tail entry '293' names no module beside its seconds",
+            defects,
+        )
 
 
 class ManagedProbeWorkspaceContractTests(unittest.TestCase):
