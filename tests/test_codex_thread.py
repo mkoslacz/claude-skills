@@ -215,22 +215,26 @@ class CodexThreadTests(unittest.TestCase):
         # The client resolves CODEX_HOME, and macOS resolves /var/folders/... to
         # /private/var/folders/..., so the length that matters is the RESOLVED socket
         # path's, and the limit is sun_path (104 bytes). The default temp root is tried
-        # first; /tmp second, except under the managed probe's contained temp root,
-        # which forbids it; a root that fits nowhere skips by name rather than binding a
-        # path the kernel refuses (IV-02 of the round-4 verification).
+        # first; a short directory under the user's home is the fallback. A root that
+        # fits nowhere skips by name rather than binding a path the kernel refuses
+        # (IV-02 of the round-4 verification).
         suffix = "app-server-control/app-server-control.sock"
-        contained = os.environ.get("TMPDIR", "").endswith(".scratch-child-tmp")
-        roots = [None] + ([] if contained else ["/tmp"])
         directory = None
-        for root in roots:
-            candidate = tempfile.TemporaryDirectory(prefix="ct-", dir=root)
-            if len(os.fsencode(Path(candidate.name).resolve() / suffix)) < 104:
+        measured_length = None
+        for root in (None, Path.home()):
+            try:
+                candidate = tempfile.TemporaryDirectory(prefix="ct-", dir=root)
+            except OSError:
+                continue
+            measured_length = len(os.fsencode(Path(candidate.name).resolve() / suffix))
+            if measured_length < 104:
                 directory = candidate
                 break
             candidate.cleanup()
         if directory is None:
             self.skipTest(
-                "AF_UNIX socket path exceeds 103 bytes under every admissible temp root"
+                "sun_path limit is 104 bytes; resolved socket path measured "
+                f"{measured_length} bytes and no writable short fallback fits"
             )
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name).resolve()
