@@ -28,6 +28,15 @@ SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
 SPECIFICATION_PATH = (
     ROOT / "docs" / "specs" / "continuous-mode-and-tier-honouring-20260904-0811.md"
 )
+# The live stage-table record `references/continuous-mode.md:42` fixes the fields of:
+# `docs/audits/pragmatic-review-report-v2.md#CR-05` priced its fifth `Note` column at
+# 93% of the table's cell bytes for zero read-back, and its card is what this class guards.
+STAGE_TABLE_PATH = (
+    ROOT
+    / "docs"
+    / "cycle-state"
+    / "review-cycle-delivery-20260904-2130-stages-20260904-2130.md"
+)
 
 REQUIREMENT_HEADING = re.compile(r"^### R(\d{1,2}) — (.+)$")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -36,6 +45,30 @@ SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 STAGE_CHAIN = ("`impl`", "`impl-verify`", "`outcome-review`")
 SPECIFICATION_ITEM = re.compile(r"^(\d{1,2})\.\s+\*\*", re.MULTILINE)
 BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+
+# A status cell holds nothing but the owed-state and, once done, the one exact report
+# path `docs/audits/pragmatic-review-report-v2.md#CR-05` asked for — never the narrative
+# the finding priced. `PIPE` builds the delimiter without a literal bar in this module's
+# own source, matching the finding's own reading.
+PIPE = chr(124)
+STATUS_CELL_SHAPE = re.compile(r"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`)$")
+
+
+def parse_pipe_table(text: str) -> tuple[list[str], list[list[str]]]:
+    """Split a Markdown pipe table into its header and data-row cells.
+
+    Mirrors `docs/audits/pragmatic-review-report-v2.md#CR-05`'s own reading exactly: only
+    lines starting with `"| "` count, which is what excludes the `|---|` alignment row
+    without a second pass.
+    """
+    lines = [line for line in text.splitlines() if line.startswith(PIPE + " ")]
+    rows = [
+        [cell.strip() for cell in line.strip().strip(PIPE).split(" " + PIPE + " ")]
+        for line in lines
+    ]
+    header, body = rows[0], rows[1:]
+    return header, body
+
 
 # Per requirement, wording that has to survive for the clause to still say what it was
 # asked to say. Never the whole sentence — the prose stays free to change — and never a
@@ -868,6 +901,63 @@ class SkillPointerTests(unittest.TestCase):
         self.assertNotEqual(
             hashlib.sha256(delivery_section(mutated).encode("utf-8")).hexdigest(),
             DELIVERY_SECTION_DIGEST,
+        )
+
+
+class StageTableRecordShapeTests(unittest.TestCase):
+    """`docs/audits/pragmatic-review-report-v2.md#CR-05`'s repair, guarded going forward.
+
+    The record's own contract (`references/continuous-mode.md:42`) fixes four fields —
+    the guide, and which of `impl`, `impl-verify` and `outcome-review` it still owes — and
+    a fifth `Note` column carrying prose the loop never reads is a defect of the row, not
+    a feature of it. This class reads the live artifact once and mutates a copy twice, so
+    a `Note` column or a narrative status cell reappearing is caught by name rather than
+    by a shrinking byte count someone could rationalize away.
+    """
+
+    def setUp(self) -> None:
+        self.text = STAGE_TABLE_PATH.read_text(encoding="utf-8")
+        self.header, self.rows = parse_pipe_table(self.text)
+
+    def test_the_note_column_is_gone(self) -> None:
+        self.assertEqual(len(self.header), 4, self.header)
+        self.assertEqual(self.header[-1], "outcome-review", self.header)
+        for row in self.rows:
+            self.assertEqual(len(row), 4, row)
+
+    def test_every_status_cell_is_bounded_to_owed_state_or_report_path(self) -> None:
+        for row in self.rows:
+            for column, cell in zip(self.header[1:], row[1:], strict=True):
+                self.assertRegex(
+                    cell,
+                    STATUS_CELL_SHAPE,
+                    f"{column!r} cell for {row[0]!r} carries narrative "
+                    "beyond the owed-state and its exact report path: "
+                    f"{cell!r}",
+                )
+
+    def test_a_reintroduced_note_column_is_caught_by_name(self) -> None:
+        mutated = self.text.replace(
+            "| Lifecycle (guide) | impl | impl-verify | outcome-review |",
+            "| Lifecycle (guide) | impl | impl-verify | outcome-review | Note |",
+            1,
+        )
+        header, _rows = parse_pipe_table(mutated)
+        self.assertNotEqual(len(header), 4)
+        self.assertEqual(header[-1], "Note")
+
+    def test_a_narrative_bloated_status_cell_is_caught_by_name(self) -> None:
+        mutated = self.text.replace("**owed**", "owed — pending the next wave", 1)
+        self.assertNotEqual(mutated, self.text)
+        _header, rows = parse_pipe_table(mutated)
+        offending = [
+            (row[0], column, cell)
+            for row in rows
+            for column, cell in zip(_header[1:], row[1:], strict=True)
+            if not STATUS_CELL_SHAPE.match(cell)
+        ]
+        self.assertTrue(
+            offending, "the mutation should have produced a non-conforming cell"
         )
 
 

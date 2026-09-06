@@ -32,6 +32,12 @@ lifecycle artifact and the immutability guard forbids rewriting one.
 The directory exists for live run state, separate from the immutable lifecycle evidence under
 `docs/impl-guides/`. The eleven existing ledgers in `docs/impl-guides/` are committed artifacts of
 finished runs and remain unmoved; `docs/cycle-state/` applies to continuous runs from here on.
+A reading that globs `docs/impl-guides/` for a decision-register or failure-register instance reads
+zero by this same split, never because either record is missing:
+`docs/audits/operator-findings-20260904-1925-loop-state-lives-outside-the-repository.md#OP-01`'s own
+check predates this directory existing, so it looks where the split moved the two off of. The live
+copies are the `-decisions-` and `-failures-` files named in the table below, under
+`docs/cycle-state/`; neither record type is ever promoted into `docs/impl-guides/`.
 
 The records this mode requires, at minimum:
 
