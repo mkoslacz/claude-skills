@@ -9,7 +9,7 @@
   "families": {
     "review": {
       "ceiling_bytes": 214000,
-      "measured_max_bytes": 163414,
+      "measured_max_bytes": 167017,
       "measured_max_skill": "redo-code-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 79000,
@@ -133,22 +133,22 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 124000,
         "previous_measured_max_bytes": 115828,
-        "current_measured_max_bytes": 163414,
-        "delta_bytes": 47586,
+        "current_measured_max_bytes": 167017,
+        "delta_bytes": 51189,
         "trim_action": "none",
         "component_deltas": {
           "redo-code-review/SKILL.md": 19,
           "references/memory-schema.md": 1247,
           "references/review-areas.md": 226,
-          "references/review-lifecycle.md": 12084,
-          "references/runtime-execution.md": 34010
+          "references/review-lifecycle.md": 12988,
+          "references/runtime-execution.md": 36709
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 163,414 B (+47,586 B); components: redo-code-review/SKILL.md +19 B; references/memory-schema.md +1,247 B; references/review-areas.md +226 B; references/review-lifecycle.md +12,084 B; references/runtime-execution.md +34,010 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: review 115,828 -> 167,017 B (+51,189 B); components: redo-code-review/SKILL.md +19 B; references/memory-schema.md +1,247 B; references/review-areas.md +226 B; references/review-lifecycle.md +12,988 B; references/runtime-execution.md +36,709 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "delivery": {
       "ceiling_bytes": 255000,
-      "measured_max_bytes": 197277,
+      "measured_max_bytes": 199583,
       "measured_max_skill": "start-impl",
       "latest_remeasurement_rationale": "IMPL-29 (operator-experience round, 27 installed skills): **BREACH, and the ceiling moves.** The delivery maximum is 95,966 -> 100,252 B, +4,286 B, and it changes hands: impl-guide (100,252 B) overtakes review-cycle (99,976 B). Component arithmetic, measured against the round's base commit 9a7cef1: references/review-lifecycle.md +2,540 B (IMPL-08's finding-class glossary and IMPL-25's aged-finding re-measurement step), references/memory-schema.md +1,502 B (IMPL-20's bounded vault read on the shared memory path), references/runtime-execution.md +302 B (IMPL-02's no-history dispatch and IMPL-18's wave field), references/operator-intake-research.md +10 B (IMPL-06's pointer to the one source-report owner), impl-guide/SKILL.md -18 B (its own text got slightly shorter), and the delivery maximum changing hands from review-cycle to impl-guide -50 B, because impl-guide sat 50 B below review-cycle at the base measurement. 96,000 -> 111,000 B by the headroom_rule (100,252 x 1.10 = 110,277.2, rounded up to the next 1,000), leaving 10,748 B. `on_failure` ranks trimming ahead of re-flooring and the ranking was applied, not skipped: every byte of the +4,286 is the capability its own card exists to add, on four shared reference files this card does not own and three of which sit on four families' mandatory paths, so there is no explanatory prose here to cut \u2014 this is the IMPL-9 case (the text is the rule), not the 670 B paragraph case. The family's three new members are nowhere near the maximum: operator-brief 45,566 B, progress-status 34,756 B, guide-me 12,306 B. Retained delivery history, each transition carried in full so neither rationale borrows the other's arithmetic: LCR-11 is 93,709 -> 94,758 B, +1,049 B = references/runtime-execution.md +983 B plus impl-verify/SKILL.md +66 B; the post-LCR runtime/resume record is 94,758 -> 95,258 B, +500 B = post-LCR runtime/resume remediation +500 B; the CR-33/CR-16 record is 95,258 -> 95,966 B, +708 B = final autonomous-cycle contract consolidation +633 B, references/review-lifecycle.md +82 B, CR-16 conditional citations of references/severity-mapping.md +154 B, offset by review-cycle/SKILL.md's own non-normative-prose trim -161 B. IMPL-06 (falsifiable card contract): 100,252 -> 100,627 B, +375 B, entirely references/review-lifecycle.md +375 B \u2014 the batched-mutation disjointness rule and its isolated-re-run resolution. The file is on four families' mandatory paths, so all four move by exactly that figure while design moves by 0, which is the standing evidence that design-prototype never reads it. No ceiling moved; every family kept positive headroom, so this is a re-measurement rather than a re-floor. IMPL-01/IMPL-02/IMPL-03 (falsifiable card contract, wave 2): 100,627 -> 102,358 B, +1,731 B, and the delivery maximum changes hands a second time \u2014 impl-verify/SKILL.md +2,422 B for the falsifiability sampling and the read-from-a-file rule, and the delivery maximum changing hands from impl-guide to impl-verify -691 B, the gap impl-verify sat below the old maximum at the wave's base, which a maximum-to-maximum delta has to carry or the two recorded figures would not differ by the component sum. impl-guide's own +779 B and start-impl's +2,000 B do not appear: neither is the maximum any more, which is the same shape the IMPL-29 record took when review-cycle stopped being it. No ceiling moved; headroom 8,642 B. Cycle A integration (IMPL-01..IMPL-19, 29 installed skills): review 71,578 -> 74,513 B (+2,935 B), delivery 102,358 -> 108,283 B (+5,925 B), experience 120,993 -> 123,928 B (+2,935 B), design 51,221 -> 51,416 B (+195 B), memory 72,053 -> 74,988 B (+2,935 B). Delivery remains impl-verify; component arithmetic: references/review-lifecycle.md +2,740 B, references/runtime-execution.md +2,478 B, impl-verify/SKILL.md +512 B, references/untrusted-content.md +195 B. No ceiling moved; delivery headroom is 2,717 B and memory retains 12 B. Review Cycle economics B6 changes the maximum from impl-verify to impl-guide: 108,283 -> 115,952 B, +7,669 B = impl-guide/SKILL.md +1,049 B, references/review-lifecycle.md +1,398 B, references/runtime-execution.md +6,170 B, and the delivery maximum changing hands from impl-verify to impl-guide -948 B. Trim-first moved whole-block detail into conditional references/protected-delivery-evidence.md and reduced impl-verify/SKILL.md to 32,989 B; it stays off the mandatory path. The remaining growth is protected admission and lifecycle evidence each invocation reads. BREACH: 115,952 x 1.10 = 127,547.2, rounded up to 128,000 B, leaving 12,048 B. B0 V3 shadow envelope: 115,952 -> 122,184 B, +6,232 B = references/review-lifecycle.md +786 B plus references/runtime-execution.md +5,446 B. The existing 128,000 B ceiling stays because 122,184 B does not breach it; the 1.10 then next-1,000-B rule re-floors only after a breach. B1/B2 candidate-route, compact-transport, and grouping integration: 122,184 -> 123,375 B, +1,191 B = references/review-lifecycle.md +945 B plus impl-guide/SKILL.md +246 B. The existing 128,000 B ceiling stays; 4,625 B headroom remains. IMPL-03 (green-control documentation): 122,168 -> 122,274 B, +106 B, entirely impl-verify/SKILL.md's one-sentence statement of the `\u2014` form for a declared green control, kept terse because that file sits 9 B under the 33,000 B payload target; start-impl/SKILL.md states the same rule at greater length (+241 B) and at 113,485 B is not the maximum. The 137,000 B ceiling stays, leaving 14,726 B. merged-review-v5 chapter 2 (IMPL-8, IMPL-9, IMPL-10, IMPL-11, IMPL-12, IMPL-13, IMPL-80, IMPL-82, IMPL-83, IMPL-85), re-measured once on the chapter's final tree at wave 4 rather than per card: **BREACH, and the ceiling moves**, and the delivery maximum changes hands a third time - impl-verify -> start-impl. Continuing the v4-contracts receipt's 127,591 B: 127,591 -> 139,103 B, +11,512 B = start-impl/SKILL.md +3,168 B (chapter 1 +2,607 B; chapter 2 IMPL-82 +561 B), references/gate-depth.md newly mandatory +2,988 B (chapter 1), references/review-lifecycle.md +4,690 B, references/runtime-execution.md +4,530 B, references/worker-execution-protocol.md +909 B (chapter 1), and the delivery maximum changing hands from impl-verify to start-impl -4,773 B, the gap start-impl sat below impl-verify at the v4-contracts base, which a maximum-to-maximum delta has to carry or the two recorded figures would not differ by the component sum. impl-guide's own chapter-2 +6 B (IMPL-83) and session-learnings/SKILL.md's +1,644 B (IMPL-12) do not appear: neither is the maximum, the same shape the IMPL-29 record took when review-cycle stopped being it. BREACH of the 137,000 B ceiling by 2,103 B. Re-floored by the headroom_rule: 139,103 x 1.10 = 153,013.3, rounded up to 154,000 B, leaving 14,897 B. Deliberately the standing 1.10 multiplier and no more: chapter 2 grew this family by 7,568 B of mandatory path, so 14,897 B survives one more chapter of that size and re-floors in the one after. Chapters 3 to 5 hold 64 cards and roughly 30 of them grow a mandatory-path file, so a ceiling chosen to outlast all three would be a gate that never fires again in this cycle.  ||  Chapter 3 of merged-review-v5 (IMPL-14, IMPL-15, IMPL-16, IMPL-17, IMPL-18, IMPL-84), re-measured once on the chapter's final tree as the serial integrator step IMPL-17's own card mandates ('one serial integrator step after the wave'), not per card and not by any card: 139,103 -> 149,209 B, +10,106 B, and the maximum does NOT change hands - start-impl keeps it. Component arithmetic against the chapter's base commit eb4ff2a, each file measured with git show rather than attributed by subtraction: references/runtime-execution.md +6,660 B (IMPL-14 +3,278, IMPL-15 +1,260, IMPL-17 +1,449, IMPL-84 +673), start-impl/SKILL.md +1,052 B (IMPL-18), references/worker-execution-protocol.md +2,394 B (IMPL-18). The sum is exact: 6,660 + 1,052 + 2,394 = 10,106. references/baseline-allowlist.md's +323 B (IMPL-16) is measured and deliberately absent - it is not on this family's mandatory invocation path. NO BREACH and the ceiling does not move: 149,209 B against 154,000 B leaves 4,791 B. The headroom_rule is not applied to a family that fits; a ceiling only re-floors on a measured breach. Recorded as a warning rather than an action: 4,791 B will not survive chapter 4, which holds 52 cards of which roughly 20 grow a file on this path, so the next breach is expected inside that chapter and will re-floor then.  ||  merged-review-v5 chapter 4, waves 1-2 (IMPL-19, IMPL-24, IMPL-26, IMPL-28, IMPL-29, IMPL-40, IMPL-48, IMPL-49, IMPL-57, IMPL-58, IMPL-60, IMPL-61), re-measured by the integrator after wave 2 rather than per card: 149,209 -> 154,143 B, +4,934 B, maximum unchanged (start-impl). Components measured with git show against the chapter base bd3c13d: references/memory-schema.md +1,247 B (IMPL-48), references/review-lifecycle.md +1,397 B (IMPL-57 +718 B, IMPL-28 +679 B), references/runtime-execution.md +2,293 B (IMPL-24, IMPL-26), and start-impl/SKILL.md -3 B (IMPL-57 compressed it while adding a pointer). Sum exact. **BREACH of the 154,000 B ceiling by 143 B** - the narrowest breach recorded here, and the reason the re-record is per wave-group rather than per chapter for chapter 4. Re-floored by the headroom_rule: 154,143 x 1.10 = 169,557.3, rounded up to 170,000 B, leaving 15,857 B. Chapter 4 consumed 4,934 B in two of its ten waves, so 15,857 B is sized to carry the remaining eight and re-floor in chapter 5 if it does not.  ||  Chapter 4 wave 3, integrator re-record. 154,143 -> 155,793 B, +1,650 B, maximum unchanged (start-impl). references/review-lifecycle.md +1,705 B and start-impl/SKILL.md -55 B, the net of IMPL-21's compression and this round's revert of its documented flag. Sum exact. NO BREACH: 14,207 B remains against the 170,000 B ceiling re-floored one wave earlier, which is the ceiling doing its job rather than a formality.  ||  Chapter 4 waves 4-6, integrator re-record. 155,793 -> 159,930 B, +4,137 B, maximum unchanged (start-impl). references/review-lifecycle.md +1,058 B (IMPL-27, IMPL-76) and references/runtime-execution.md +2,450 B (IMPL-27, IMPL-76), plus start-impl/SKILL.md +629 B (IMPL-55's reported-artifact obligation; IMPL-56's +194 B is absent because it was reverted for the payload budget). Sum exact. NO BREACH: 10,070 B against 170,000 B.  ||  Chapter 4 waves 7-10 plus the post-raise restore wave, integrator re-record. 159,930 -> 162,332 B, +2,402 B, maximum unchanged (start-impl). Components measured with git show against 8306a85, the previous re-record: start-impl/SKILL.md +678 B and references/worker-execution-protocol.md +1,724 B. Sum exact. Only this family moved \u2014 waves 7-10 and the restore wave touched no file on any other family's mandatory path, which is why review, experience, memory and design are byte-identical here. NO BREACH: 7,668 B against the 170,000 B ceiling. The acknowledgement is re-stated rather than left at its old figure because the reason changed as well as the number: TARGET_BYTES was raised 33,000 -> 37,000 this round (operator-findings-20260903-0825-payload-target-saturated.md#OP-01, landed), so start-impl/SKILL.md is no longer held near 33,000 B by the payload gate and this family's growth is now bounded only by this ceiling.  ||  2026-09-03 OPERATOR RAISE, no breach: 170,000 -> 255,000 B. Raised deliberately while the family still FIT, which the headroom_rule alone would never authorise \u2014 the operator decided that adding capability outranks holding this budget. The number is still derived rather than chosen: live maximum 162,332 B plus three times this cycle's own measured growth of 30,797 B on this family's mandatory path, rounded up to the next 1,000. Three cycles, because one cycle of headroom is what the family had before it started blocking work. Headroom moves 92,668 B (36.3%), which is at or above headroom_rule_fraction, so the headroom_acknowledgement IMPL-52 required is REMOVED \u2014 the guard fails a stale acknowledgement on a family that has recovered headroom, so leaving it would be a defect, not a harmless leftover. What this costs: the 10% rule was sized to stop a structural rewrite (+3.0 to +15.4 kB) and force a deliberate re-measure. At this ceiling that signal fires later, so a structural rewrite of this family will now land silently.  ||  Chapter 5 close-out, integrator re-record. 162,332 -> 163,109 B, +777 B, maximum unchanged (start-impl). The whole delta is references/worker-execution-protocol.md (IMPL-68's distribution paragraph and IMPL-69's reproducibility citation, both placed OUTSIDE the byte-pinned Step 4 span rather than inside it). Sum exact. NO BREACH: 91,891 B free (36.0%).  ||  Integrator correction, same wave: OPERATOR-EVIDENCE added 929 B to start-impl/SKILL.md in the SAME wave in which OPERATOR-BASELINE recorded the flow-speed receipt's component arithmetic against live bytes. The receipt was correct when written and stale when its sibling landed beside it \u2014 the recorded-measurement-versus-byte-changing-sibling collision this round has now hit three times (IMPL-13's chapter-2 ordering, IMPL-52's fixture half, and here). 163,109 -> 164,038 B, and start-impl/SKILL.md's component moves 5,467 -> 6,396 so the arithmetic still sums exactly. No ceiling moved; 90,962 B free.",
       "post_lcr_runtime_resume_remeasurement": {
@@ -345,26 +345,26 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 137000,
         "previous_measured_max_bytes": 127591,
-        "current_measured_max_bytes": 197277,
-        "delta_bytes": 69686,
+        "current_measured_max_bytes": 199583,
+        "delta_bytes": 71992,
         "trim_action": "none",
         "previous_measured_max_skill": "impl-verify",
         "current_measured_max_skill": "start-impl",
         "component_deltas": {
-          "start-impl/SKILL.md": 15685,
+          "start-impl/SKILL.md": 14368,
           "references/gate-depth.md": 2988,
           "references/memory-schema.md": 1247,
-          "references/review-lifecycle.md": 12084,
-          "references/runtime-execution.md": 34010,
-          "references/worker-execution-protocol.md": 8443,
+          "references/review-lifecycle.md": 12988,
+          "references/runtime-execution.md": 36709,
+          "references/worker-execution-protocol.md": 8463,
           "the delivery maximum changing hands from impl-verify to start-impl": -4771
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: delivery 127,591 -> 197,277 B (+69,686 B); components: start-impl/SKILL.md +15,685 B; references/gate-depth.md +2,988 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +12,084 B; references/runtime-execution.md +34,010 B; references/worker-execution-protocol.md +8,443 B; the delivery maximum changing hands from impl-verify to start-impl -4,771 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: delivery 127,591 -> 199,583 B (+71,992 B); components: start-impl/SKILL.md +14,368 B; references/gate-depth.md +2,988 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +12,988 B; references/runtime-execution.md +36,709 B; references/worker-execution-protocol.md +8,463 B; the delivery maximum changing hands from impl-verify to start-impl -4,771 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "experience": {
       "ceiling_bytes": 154000,
-      "measured_max_bytes": 136940,
+      "measured_max_bytes": 137844,
       "measured_max_skill": "conversion-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 130000,
@@ -467,14 +467,14 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 144000,
         "previous_measured_max_bytes": 124856,
-        "current_measured_max_bytes": 136940,
-        "delta_bytes": 12084,
+        "current_measured_max_bytes": 137844,
+        "delta_bytes": 12988,
         "trim_action": "none",
         "component_deltas": {
-          "references/review-lifecycle.md": 12084
+          "references/review-lifecycle.md": 12988
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: experience 124,856 -> 136,940 B (+12,084 B); components: references/review-lifecycle.md +12,084 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: experience 124,856 -> 137,844 B (+12,988 B); components: references/review-lifecycle.md +12,988 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     },
     "design": {
       "ceiling_bytes": 57000,
@@ -579,7 +579,7 @@
     },
     "memory": {
       "ceiling_bytes": 123000,
-      "measured_max_bytes": 92581,
+      "measured_max_bytes": 93485,
       "measured_max_skill": "vault-review",
       "b6_remeasurement": {
         "previous_ceiling_bytes": 75000,
@@ -686,16 +686,16 @@
       "flow_speed_remeasurement": {
         "previous_ceiling_bytes": 85000,
         "previous_measured_max_bytes": 76195,
-        "current_measured_max_bytes": 92581,
-        "delta_bytes": 16386,
+        "current_measured_max_bytes": 93485,
+        "delta_bytes": 17290,
         "trim_action": "none",
         "component_deltas": {
           "vault-review/SKILL.md": 3055,
           "references/memory-schema.md": 1247,
-          "references/review-lifecycle.md": 12084
+          "references/review-lifecycle.md": 12988
         }
       },
-      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: memory 76,195 -> 92,581 B (+16,386 B); components: vault-review/SKILL.md +3,055 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +12,084 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
+      "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: memory 76,195 -> 93,485 B (+17,290 B); components: vault-review/SKILL.md +3,055 B; references/memory-schema.md +1,247 B; references/review-lifecycle.md +12,988 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured."
     }
   },
   "headroom_rule_fraction": 0.1,
@@ -707,8 +707,8 @@
       "outcome-review"
     ],
     "chain_length": 4,
-    "mandatory_path_bytes": 701995,
-    "distinct_bytes": 340329,
+    "mandatory_path_bytes": 715110,
+    "distinct_bytes": 342635,
     "no_ceiling_applies": "No ceiling applies to this figure. It is a recorded intent, not a bound: a round whose reading exceeds it fails nothing, and no test may turn it into a ceiling. The per-invocation ceilings in `families` are the only bounds this fixture carries. It is here because `what_is_measured` used to rest the per-invocation scope on the claim that nobody invokes three skills at once, which `review-cycle`'s `### delivery` chain contradicts for this family: four mandated invocations, forced into four separate sessions, so the shared files really are re-read."
   }
 }
