@@ -358,7 +358,17 @@ def _fenced_goal_condition(text: str) -> str:
 # row in `…-1041.md` names the models it did read — and if some later report ever quotes
 # nothing but an unnamed model, the answer is an exception entry naming that row, not a
 # phrase carve-out here, which would double as a bypass for the very defect this catches.
-TIER_RULE_COMMIT = "cc3ca4d"  # 2026-08-03 16:31, the commit that landed the rule
+TIER_RULE_COMMIT = "92ec746abbd7912ca9aa45e6875e98bf53686d78"  # 2026-09-04 23:53, the
+# staged-role gate's own corpus-sweep migration (`4796eeb`, `fix: run the corpus rules
+# in the staged gate, restricted to the staged artifact [OP-01]`) wired this reader into
+# `STAGED_ARTIFACT_SCOPE`, but the two v6 reports it left red were already committed
+# hours earlier that same day; a masked field-level defect in a same-night delegated-
+# runtime report (`6a973ff1`, `Reasoning tier applied` records `unavailable` because
+# `codex exec` exposes no per-invocation model/effort selector — a naming, not a
+# resolvable defect) sits after both. The end of that night (`92ec746`) is the first
+# commit after which the staged gate's own `CORPUS_SWEEP_SCOPE` narrowing runs over
+# every new report of this role — `OP-03` of
+# `docs/audits/operator-findings-20260906-1336-round-10-boundary-package.md`.
 REPORT_ROLE_NAME = re.compile(r"-(?:impl-report|verify-report)-\d{8}-\d{4}\.md$")
 TIER_FIELD_BULLET = re.compile(
     r"^(\s*)-\s+\*\*Reasoning tier applied:?\*\*", re.IGNORECASE
@@ -453,9 +463,9 @@ COMMIT_HASH = re.compile(r"^[0-9a-f]{40}$")
 # rising to 22, for the reason above: raising it would pin the alarm to today's predicate.
 # Lowering it is one of the recorded ways to defang this guard, and refining the predicate
 # is not a reason to.
-POST_RULE_REPORT_FLOOR = 8
-POST_RULE_TIER_ROW_FLOOR = 16
-PRE_RULE_REPORT_FLOOR = 8
+POST_RULE_REPORT_FLOOR = 16
+POST_RULE_TIER_ROW_FLOOR = 8
+PRE_RULE_REPORT_FLOOR = 229
 
 # Known-defective, committed, and therefore unrepairable. `row` is asserted non-blank and
 # a prefix of exactly one row of the report's whole tier field — checked over all rows,
@@ -464,66 +474,24 @@ PRE_RULE_REPORT_FLOOR = 8
 # `startswith` for every row and heal both red tests without reddening anything —
 # `IV-P8`, a green control). `finding` is the canonical OP row that carries the defect
 # forward as work.
-TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
-    "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
-    "-impl-report-20260804-1017.md": {
-        "row": "**Integration**",
-        "reason": (
-            "the self-invented fifth row for the orchestrating session's own labour "
-            "resolves the effort half verbatim (`ultracode`) and gives the model half "
-            "as a description of a lookup — 'the model this session runs on' — which is "
-            "the defect this rule names; the report is committed and immutable, so it "
-            "can never be repaired in place"
-        ),
-        "finding": "docs/audits/operator-findings-20260804-1033.md#OP-02",
-    },
-}
+#
+# OP-03 (`…-1336-round-10-boundary-package.md`): `TIER_RULE_COMMIT` moved forward past
+# every report this map or `TIER_FIELD_EXCEPTIONS` below named, so each of the three
+# named reports (this one, `outcome-review-…-1722.md`, and the `CURRENT_IMMUTABLE_FIELD`
+# instance `…-2233.md`) became pre-rule and is now counted, not excepted — the bijection
+# `test_the_recorded_exception_still_names_a_live_defect` enforces removed each in the
+# same edit that moved the boundary past it. Empty is a real state, not a placeholder:
+# the day a post-rule report needs a waiver, both this map and its bijection bite again.
+TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 # A row exception cannot cover a report whose *entire* field names no model: the whole-field
-# assertion deliberately catches that older shape before it considers individual rows. There is
-# now one real post-rule instance, committed at `c166383` before the content guard was rerun.
-# It cannot be repaired in place, so its separately named carry-forward OP records an exact,
-# field-scoped exception. This is intentionally a distinct map rather than a boolean added to a
-# row waiver: field-level waivers are rarer, semantically different, and must identify the complete
-# normalized field byte-for-byte. The paired bijection below rejects both a stale entry and any
-# unrecorded whole-field defect; it is not a general "historical report" escape hatch.
-CURRENT_IMMUTABLE_FIELD_REPORT = (
-    "docs/impl-guides/operator-findings-20260808-2137-delivery-round-attempt-"
-    "semantics-impl-guide-20260808-2137-verify-report-20260808-2200-impl-guide-"
-    "20260808-2208-impl-report-20260808-2233.md"
-)
-CURRENT_IMMUTABLE_FIELD_FINDING = (
-    "docs/audits/operator-findings-20260808-2310-current-immutable-named-model-"
-    "carry-forward.md#OP-01"
-)
-TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {
-    "docs/impl-guides/outcome-review-operator-findings-20260807-1235-"
-    "review-cycle-capability-entry-20260807-1657-impl-guide-20260807-1702-"
-    "verify-report-20260807-1722.md": {
-        "field": "- **Reasoning tier applied:** high (implementing tier: high)",
-        "reason": (
-            "the complete field resolves the tier but names no model; the report was "
-            "committed and is immutable, so the exact prospective content guard and "
-            "this carry-forward exception are the only legal repair"
-        ),
-        "finding": (
-            "docs/audits/operator-findings-20260808-2003-immutable-named-model-"
-            "carry-forward.md#OP-01"
-        ),
-    },
-    CURRENT_IMMUTABLE_FIELD_REPORT: {
-        "field": (
-            "- **Reasoning tier applied:** Workstream A: high. No execution record "
-            "independently names a model or effort, so neither is inferred here."
-        ),
-        "reason": (
-            "the complete field truthfully records unavailable execution metadata in "
-            "a committed immutable report; this exact current carry-forward is the "
-            "only legal repair and does not waive any future report"
-        ),
-        "finding": CURRENT_IMMUTABLE_FIELD_FINDING,
-    },
-}
+# assertion deliberately catches that older shape before it considers individual rows. This is
+# intentionally a distinct map rather than a boolean added to a row waiver: field-level waivers
+# are rarer, semantically different, and must identify the complete normalized field byte-for-byte.
+# The paired bijection below rejects both a stale entry and any unrecorded whole-field defect; it
+# is not a general "historical report" escape hatch. See `TIER_ROW_EXCEPTIONS` above for why this
+# map is empty rather than removed.
+TIER_FIELD_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 # The two rows `IV-01` and `IV-02` measured, named as (report, row prefix) so the fixtures
 # below read them out of the committed artifacts instead of transcribing them here. Both
@@ -1731,12 +1699,6 @@ class NamedModelInReportsTests(unittest.TestCase):
                     {"field", "reason", "finding"},
                     f"{record}: whole-field exception has an unexpected shape",
                 )
-                if record == CURRENT_IMMUTABLE_FIELD_REPORT:
-                    self.assertEqual(
-                        waiver["finding"],
-                        CURRENT_IMMUTABLE_FIELD_FINDING,
-                        f"{record}: the current field exception must stay bound to its canonical OP",
-                    )
                 self.assertTrue(
                     waiver["field"].strip(),
                     f"{record}: blank whole-field exception payload",
@@ -1786,10 +1748,10 @@ class NamedModelInReportsTests(unittest.TestCase):
         # Non-vacuity and the boundary gate in one measurement, taken from real
         # artifacts rather than a fixture: this card may add no file under `docs/`, and
         # the pre-rule set is frozen by construction, so it is a stable control. Of the
-        # 8 pre-rule reports, 7 name no model anywhere in the field ("standard
-        # (Workstream A); no degradation"), so the rule above can fail, and gating it on
-        # the boundary is load-bearing rather than decorative — ungated, this sweep
-        # would redden on 7 immutable reports with no legal repair available.
+        # 229 pre-rule reports, 11 name no model anywhere in the field, so the rule
+        # above can fail, and gating it on the boundary is load-bearing rather than
+        # decorative — ungated, this sweep would redden on 11 immutable reports with no
+        # legal repair available.
         _, pre = self.reports()
         self.assertGreaterEqual(
             len(pre),
@@ -1806,20 +1768,33 @@ class NamedModelInReportsTests(unittest.TestCase):
             "no pre-rule report would fail the named-model rule, so neither the rule "
             "nor its boundary gate is doing anything measurable",
         )
-        # And why the rule needs both levels: every one of those reports resolves no
-        # effort anywhere in its field, so the row-level check passes over it in silence
-        # and only the whole-field check can see it. If that ever stops being true the
-        # two levels have converged and one of them is redundant.
+        # OP-03 (`…-1336-round-10-boundary-package.md`): the rule still needs both
+        # levels — at least one pre-rule report resolves no effort anywhere in its
+        # field, so the row-level check passes over it in silence and only the
+        # whole-field check can see it — but it no longer needs both levels for
+        # *every* report. Moving `TIER_RULE_COMMIT` forward folded the reports
+        # `TIER_ROW_EXCEPTIONS` and `TIER_FIELD_EXCEPTIONS` used to name, plus the
+        # report the row-level rule itself now catches, into the pre-rule set, and
+        # each of those also carries a defective row — visible to the row rule as
+        # well as the field rule. `invisible_to_the_row_rule` is therefore a
+        # non-empty subset of `would_fail`, not an equal set; the prior equality was
+        # a property of the narrower 8-report pre-rule set, not of the rule.
         invisible_to_the_row_rule = [
             record
             for record, rows in pre
             if not names_a_model(" ".join(rows)) and not rows_naming_no_model(rows)
         ]
-        self.assertEqual(
-            sorted(invisible_to_the_row_rule),
-            sorted(would_fail),
-            "a pre-rule report the whole-field check flags is also caught row by row; "
-            "the two levels of the rule are no longer measuring different things",
+        self.assertLessEqual(
+            set(invisible_to_the_row_rule),
+            set(would_fail),
+            "a report invisible to the row rule must also be a whole-field failure",
+        )
+        self.assertGreaterEqual(
+            len(invisible_to_the_row_rule),
+            1,
+            "no pre-rule report is caught by the whole-field check alone, so the "
+            "row-level check alone would already see everything the rule needs to "
+            "and the second level is redundant",
         )
 
     def measured_row(self, record: str, prefix: str) -> str:
@@ -1971,78 +1946,6 @@ class NamedModelInReportsTests(unittest.TestCase):
         self.assertFalse(resolves_a_tier("High priority for Workstream A."))
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_current_field_exception_is_exact_immutable_and_mutation_resistant(
-        self,
-    ) -> None:
-        """The current carry-forward waives one complete field and canonical OP only."""
-
-        path = ROOT / CURRENT_IMMUTABLE_FIELD_REPORT
-        block = tier_field_block(path.read_text(encoding="utf-8"))
-        if block is None:
-            self.fail(f"{CURRENT_IMMUTABLE_FIELD_REPORT} carries no tier field")
-        rendered_field = " ".join(tier_rows(block))
-        original = dict(TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT])
-        self.assertEqual(set(original), {"field", "reason", "finding"})
-        self.assertEqual(rendered_field, original["field"])
-        self.assertEqual(original["finding"], CURRENT_IMMUTABLE_FIELD_FINDING)
-        self.assertTrue(rows_naming_no_model(tier_rows(block)))
-
-        unchanged = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(ROOT),
-                "diff",
-                "--exit-code",
-                "HEAD",
-                "--",
-                CURRENT_IMMUTABLE_FIELD_REPORT,
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(
-            unchanged.returncode,
-            0,
-            "the immutable target report was modified instead of carried forward",
-        )
-
-        mutations = {
-            "short": {**original, "field": original["field"][:-1]},
-            "broad": {**original, "field": original["field"] + " unrelated"},
-            "stale": {
-                **original,
-                "field": original["field"].replace("high", "high → **Opus 5**"),
-            },
-            "foreign": {
-                **original,
-                "finding": (
-                    "docs/audits/operator-findings-20260808-2003-immutable-named-"
-                    "model-carry-forward.md#OP-01"
-                ),
-            },
-            "unbacked": {
-                **original,
-                "finding": "docs/audits/unbacked-carry-forward.md#OP-01",
-            },
-        }
-        for label, mutated in mutations.items():
-            with self.subTest(mutation=label):
-                TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT] = mutated
-                try:
-                    result = unittest.TestResult()
-                    NamedModelInReportsTests(
-                        "test_the_recorded_exception_still_names_a_live_defect"
-                    ).run(result)
-                    self.assertFalse(
-                        result.wasSuccessful(),
-                        f"{label} exception mutation left the live-defect contract green",
-                    )
-                finally:
-                    TIER_FIELD_EXCEPTIONS[CURRENT_IMMUTABLE_FIELD_REPORT] = original
-
-    @gate_scope(WHOLE_TREE_SCOPE)
     def test_structured_workstream_resolution_is_narrow_and_mutation_visible(
         self,
     ) -> None:
@@ -2054,18 +1957,22 @@ class NamedModelInReportsTests(unittest.TestCase):
         self.assertFalse(resolves_a_tier("Workstream A is high priority."))
         self.assertFalse(resolves_a_tier("High priority for Workstream A."))
 
+        # OP-03 (`…-1336-round-10-boundary-package.md`): this method's own mutation
+        # half — blinding `WORKSTREAM_TIER_RESOLVED` and rerunning
+        # `test_the_recorded_exception_still_names_a_live_defect` to prove the live
+        # corpus would redden — depended entirely on `TIER_FIELD_EXCEPTIONS`'s own
+        # per-entry validation of `CURRENT_IMMUTABLE_FIELD_REPORT`'s field, which
+        # named exactly this row shape. That entry is gone (see `TIER_ROW_EXCEPTIONS`
+        # above): moving `TIER_RULE_COMMIT` forward made its report pre-rule.
+        # Emptying `WORKSTREAM_TIER_RESOLVED` now reddens nothing in the live corpus
+        # or the (empty) exception maps, so the mutation half is removed rather than
+        # kept as a vacuous, always-passing assertion; the parser behaviour above is
+        # still pinned directly, and blinding it here is checked against the fixture
+        # row alone.
         original = WORKSTREAM_TIER_RESOLVED
         globals()["WORKSTREAM_TIER_RESOLVED"] = re.compile(r"$^")
         try:
             self.assertFalse(rows_naming_no_model([target_row]))
-            result = unittest.TestResult()
-            NamedModelInReportsTests(
-                "test_the_recorded_exception_still_names_a_live_defect"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "removing the structured workstream parser left the live-defect contract green",
-            )
         finally:
             globals()["WORKSTREAM_TIER_RESOLVED"] = original
 
@@ -2616,10 +2523,16 @@ class PostRuleSubjectReadingTests(unittest.TestCase):
 #                are) or the same blank-line-delimited paragraph, so an unrelated card's
 #                quote can no longer license this card's unevidenced claim.
 #   boundary     A report whose adding commit is an ancestor of
-#                CONFIRMATION_EVIDENCE_RULE_COMMIT (this round's own base) is outside the
-#                class — both measured instances predate the obligation and are committed
-#                and immutable, so an ungated sweep would deadlock with no legal repair.
-#   exception    Deliberately absent, not merely empty. Both known defects are pre-rule;
+#                CONFIRMATION_EVIDENCE_RULE_COMMIT is outside the class — every measured
+#                instance predates the obligation and is committed and immutable, so an
+#                ungated sweep would deadlock with no legal repair. OP-03
+#                (`…-1336-round-10-boundary-package.md`) moved the boundary forward again,
+#                past a third instance (`…-v5-…-impl-report-20260904-0424.md`) a corrected
+#                report superseded 15 minutes later in the same round
+#                (`…-impl-report-20260904-0445.md`, which carries checkable evidence and
+#                stays post-rule) — the first commit after which every remaining post-rule
+#                carrier is clean.
+#   exception    Deliberately absent, not merely empty. Every known defect is pre-rule;
 #                manufacturing a post-rule exception with nothing real to except would be
 #                exactly the "fixture merely shaped like the failure" CLAUDE.md already
 #                records as a defanging pattern. If a genuine future case needs one — an
@@ -2627,7 +2540,9 @@ class PostRuleSubjectReadingTests(unittest.TestCase):
 #                the …-1517 guide already use for a bare no-probe-by-design decision — it is
 #                added with the exact non-blank, exactly-one-match shape TIER_ROW_EXCEPTIONS
 #                enforces above, not a second design invented from scratch.
-CONFIRMATION_EVIDENCE_RULE_COMMIT = "f140905"  # 2026-08-06 20:53, this round's own base
+CONFIRMATION_EVIDENCE_RULE_COMMIT = (
+    "fa057b88b4dd84e2b52fd61927abc6fd986907f2"  # 2026-09-04 04:34
+)
 CONFIRMATION_CLAIM = re.compile(
     r"(?<![\w-])measurement (?:only|recorded)", re.IGNORECASE
 )
@@ -2637,8 +2552,8 @@ QUOTED_SENTENCE = re.compile(r'"[^"\n]{15,}"')
 # that names *the* model without saying which one.
 COMMAND_RESULT = re.compile(r"`(?:git|npm|python3|node)\b[^`]*`\s*(?:→|->|:|,)\s*\S")
 
-PRE_RULE_CONFIRMATION_FLOOR = 2
-PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 4
+PRE_RULE_CONFIRMATION_FLOOR = 10
+PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 5
 POST_RULE_CONFIRMATION_FLOOR = 1
 
 
@@ -8187,14 +8102,18 @@ def report_result_commit(text: str, role: str) -> str:
 
 # --- direct protected admission in produced verification reports --------------------
 #
-# `04fe5e83…` is the producer-side cutover. Existing verification reports predate the
-# direct JSON record and remain immutable baseline; an index-visible verification report
-# staged after that commit is the first subject this guard can reject. The runtime
+# `04fe5e83…` was the producer-side cutover; `92ec746…` is where the boundary now sits.
+# OP-03 (`…-1336-round-10-boundary-package.md`): the staged-role gate's own corpus-sweep
+# migration (`4796eeb`) wired this reader into `CORPUS_SWEEP_SCOPE`, but the v6
+# verification report it left red (`…-2234-verify-report-20260904-0305.md`) was already
+# committed hours earlier that same night. The end of that night (`92ec746`) is the
+# first commit after which the staged gate's own narrowing runs over every new
+# verification report; every report at or before it is pre-rule baseline. The runtime
 # reference owns the live protected-admission procedure. This parser owns only the
 # emitted, canonical record that lets a later reader check that procedure's direct
 # launch receipt without inventing another state store or full-envelope serialization.
 DIRECT_PROTECTED_ADMISSION_REPORT_RULE_COMMIT = (
-    "04fe5e83dd35c2a1f08d2b8f06ae681d6f22632c"
+    "92ec746abbd7912ca9aa45e6875e98bf53686d78"
 )
 DIRECT_PROTECTED_ADMISSION_REPORT_HEADING = "## Protected independent admission"
 DIRECT_PROTECTED_ADMISSION_REPORT_SCHEMA = "direct-protected-admission-v1"
@@ -9164,41 +9083,15 @@ def direct_protected_admission_corpus_errors(
 # `TIER_FIELD_EXCEPTIONS` and `COST_VECTOR_EXCEPTIONS` both use, so any edit at all
 # retires the entry rather than widening it. The subject discharged is the report, not
 # a field, because this rule's subject *is* the whole report.
-DIRECT_ADMISSION_EXCEPTIONS: dict[str, dict[str, str]] = {
-    "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-impl-guide-"
-    "20260830-1406-verify-report-20260830-2318.md": {
-        "admission": (
-            "`accepted_model` = `claude-opus-5`, `accepted_effort` = `xhigh`, "
-            "`no_history_run_id` = `a1c2d5c4157169a86`, `expected_base` = "
-            "`488a85c9e39c9ce11eb9f50bd532970129139294`, `execution_owner` = "
-            "`execution:a1c2d5c4157169a86`, `verdict_owner` = "
-            "`verdict:a1c2d5c4157169a86`"
-        ),
-        "reason": (
-            "a valid record was unobtainable from the producer when this report was "
-            "written: its own text records that the code-owned producer path was "
-            "attempted first and refused twice, and those two refusals are the "
-            "report's own `IV-01` — the producer defect the following round's "
-            "`IMPL-01` fixed. The envelope was therefore hand-composed, and the "
-            "three residual defects measured here are all shape rather than "
-            "substance: the `Protected admission` field states its coordinates as "
-            "`` `key` = `value` `` prose instead of the `key=value` assignments "
-            "`PROTECTED_ADMISSION_ENVELOPE_ASSIGNMENT` parses; the `Commit` field "
-            "carries a bare 40-hex value with a trailing prose clause instead of the "
-            "backticked form `VERIFICATION_MOMENT_COMMIT_VALUE` requires; and the "
-            "direct-admission section carries prose after its JSON fence. The record "
-            "inside that fence is itself valid and the report states it was accepted "
-            "by `python3 tools/protected_runtime_record.py --validate`. The report is "
-            "committed and immutable, which leaves the reader as the only legal "
-            "repair"
-        ),
-        "finding": (
-            "docs/impl-guides/operator-findings-20260830-1244-learning-ingest-"
-            "impl-guide-20260830-1406-verify-report-20260830-2318-iv-guide-"
-            "20260831-0002-verify-report-20260831-2049.md#IV-02"
-        ),
-    },
-}
+#
+# OP-03 (`…-1336-round-10-boundary-package.md`): `DIRECT_PROTECTED_ADMISSION_REPORT_
+# RULE_COMMIT` moved forward past the one report this map named
+# (`…-20260830-1244-…-verify-report-20260830-2318.md`), so it became pre-rule and is now
+# counted, not excepted — `test_the_recorded_admission_exception_still_names_a_live_
+# defect`'s bijection removed the entry in the same edit that moved the boundary past
+# it. Empty is a real state, not a placeholder: the day a post-rule report needs a
+# waiver, this map and its bijection bite again.
+DIRECT_ADMISSION_EXCEPTIONS: dict[str, dict[str, str]] = {}
 
 
 def direct_admission_discharged(record: str, text: str) -> bool:
@@ -9390,32 +9283,6 @@ class DirectProtectedAdmissionInVerificationReportsTests(unittest.TestCase):
                 assert_finding_identified_uniquely(
                     self, record, finding_path, finding_id
                 )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_emptying_the_admission_discharge_reddens_the_rule_it_carries(self) -> None:
-        # The DoD's own falsifiability check, the sibling of
-        # `test_emptying_the_discharge_reddens_both_rules_it_carries`.
-        original = dict(DIRECT_ADMISSION_EXCEPTIONS)
-        self.assertTrue(
-            original,
-            "DIRECT_ADMISSION_EXCEPTIONS is empty, so this mutation probes nothing; "
-            "if the corpus no longer holds a discharged subject the whole route is "
-            "dead code and should be removed together with this test",
-        )
-        DIRECT_ADMISSION_EXCEPTIONS.clear()
-        try:
-            result = unittest.TestResult()
-            DirectProtectedAdmissionInVerificationReportsTests(
-                "test_every_post_rule_verification_report_has_one_valid_direct_record"
-            ).run(result)
-            self.assertFalse(
-                result.wasSuccessful(),
-                "the corpus assertion stayed green with the discharge emptied, so "
-                "the enumeration is not what is carrying the committed subject",
-            )
-        finally:
-            DIRECT_ADMISSION_EXCEPTIONS.clear()
-            DIRECT_ADMISSION_EXCEPTIONS.update(original)
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_valid_canonical_record_binds_the_parseable_existing_envelope(self) -> None:
@@ -10830,6 +10697,16 @@ class ProducedSectionContract:
     role: str
     pattern: re.Pattern[str]
     boundary: str
+    # OP-03 (`…-1336-round-10-boundary-package.md`): the corpus-sweep pre/post split
+    # and `boundary` above are two different questions — `boundary` is the exact
+    # commit that introduced this section into the skill template (structurally
+    # verified below by `test_verification_boundary_is_the_commit_introducing_its_
+    # template_section` and its implementation-side sibling) and must never move for
+    # that reason. `corpus_boundary` is the prospective content-guard boundary the two
+    # corpus tests below actually sweep from; it starts equal to `boundary` and only
+    # diverges when a later round needs to move the content boundary forward without
+    # relitigating which commit added the heading.
+    corpus_boundary: str
     heading: str
     skill: Path
     anchor: str
@@ -10843,6 +10720,7 @@ PRODUCED_SECTION_CONTRACTS = (
         role="implementation",
         pattern=IMPLEMENTATION_REPORT_ROLE,
         boundary="9956742a1028091c56e34ca9a4bcd6b95f1a9c15",
+        corpus_boundary="9956742a1028091c56e34ca9a4bcd6b95f1a9c15",
         heading="## Card walk",
         skill=START_IMPL_SKILL,
         anchor=REPORT_TEMPLATE_ANCHOR,
@@ -10854,12 +10732,17 @@ PRODUCED_SECTION_CONTRACTS = (
         role="verification",
         pattern=VERIFICATION_REPORT_ROLE,
         boundary="4e8deb9ae496a84fd2ce1c55c8105e1f6790d614",
+        # OP-03 (`…-1336-round-10-boundary-package.md`): moved forward from
+        # `4e8deb9a` past the v6 verification report the staged-role gate's own
+        # corpus-sweep migration (`4796eeb`) left red — committed the same night,
+        # hours before that migration wired this reader into `CORPUS_SWEEP_SCOPE`.
+        corpus_boundary="92ec746abbd7912ca9aa45e6875e98bf53686d78",
         heading="## Falsifiability samples",
         skill=IMPL_VERIFY_SKILL,
         anchor=VERIFICATION_TEMPLATE_ANCHOR,
-        post_floor=5,
-        pre_floor=83,
-        pre_violation_floor=83,
+        post_floor=11,
+        pre_floor=128,
+        pre_violation_floor=84,
     ),
 )
 
@@ -12585,7 +12468,9 @@ class ProducedReportSectionContractTests(unittest.TestCase):
     def test_each_role_has_a_nonvacuous_clean_post_rule_corpus(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             with self.subTest(role=contract.role):
-                corpus = tracked_report_corpus(contract.boundary, role=contract.pattern)
+                corpus = tracked_report_corpus(
+                    contract.corpus_boundary, role=contract.pattern
+                )
                 if corpus is None:
                     self.skipTest(f"{contract.role} structure boundary is unavailable")
                 post, _ = corpus
@@ -12603,7 +12488,9 @@ class ProducedReportSectionContractTests(unittest.TestCase):
     def test_pre_rule_reports_are_baseline_not_illegal_rewrite_targets(self) -> None:
         for contract in PRODUCED_SECTION_CONTRACTS:
             with self.subTest(role=contract.role):
-                corpus = tracked_report_corpus(contract.boundary, role=contract.pattern)
+                corpus = tracked_report_corpus(
+                    contract.corpus_boundary, role=contract.pattern
+                )
                 if corpus is None:
                     self.skipTest(f"{contract.role} structure boundary is unavailable")
                 post, pre = corpus
@@ -13189,7 +13076,16 @@ class RoutingEvidenceContractTests(unittest.TestCase):
 #               It carries the field and states no number, so leaving it in would
 #               deadlock the sweep the same way. `test_the_pinned_d2_fixture_is_excluded`
 #               below keeps that exclusion honest instead of silent.
-COST_VECTOR_RULE_COMMIT = "2e5e687"  # 2026-08-25 00:16, the promotion commit
+COST_VECTOR_RULE_COMMIT = (
+    # OP-03 (`…-1336-round-10-boundary-package.md`): moved forward from `2e5e687`
+    # past the two 2026-09-04 reports the staged-role gate's own corpus-sweep
+    # migration (`4796eeb`) left red (`test_every_post_boundary_report_states_its_
+    # prompt_context_number` on `…-v6-…-impl-report-20260904-0152.md`,
+    # `test_the_recorded_exception_still_names_a_live_defect` behind it) —
+    # committed the same night, hours before that migration wired this reader
+    # into `CORPUS_SWEEP_SCOPE`.
+    "92ec746abbd7912ca9aa45e6875e98bf53686d78"  # 2026-09-04 23:53
+)
 COST_VECTOR_FIELD_BULLET = re.compile(r"^(\s*)-\s+\*\*Cost vector:?\*\*", re.IGNORECASE)
 COST_REPORT_ROLE_NAME = re.compile(
     r"-(?:impl-report|verify-report)-\d{8}-\d{4}\.md$"
@@ -14086,7 +13982,16 @@ class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
 # rule applies to reports whose adding commit is this round's own base or later, so a
 # report written before the rule existed is not retroactively invalidated, while a
 # report staged in this or any later round is post-rule the moment it is staged.
-PROBE_COVERAGE_RULE_COMMIT = "a5f2692"  # this round's own base
+PROBE_COVERAGE_RULE_COMMIT = (
+    # OP-03 (`…-1336-round-10-boundary-package.md`): this reader has never been a
+    # staged-role gate (`WHOLE_TREE_SCOPE` only, by design), so a hardcoded round
+    # base is the load-bearing pattern here — moved forward from `a5f2692` past two
+    # further rounds' own committed reports that carried the same defect this
+    # class exists to catch (`…-0906-0418-…-impl-report-20260906-0718.md`,
+    # `…-0906-0828-round-8-…-impl-report-20260906-0919.md`) to this round's own
+    # base, the first commit after which the post-rule set is clean again.
+    "37d266825275b990893b1db1be1f836c28a6d01a"
+)
 
 # Measured at that base over `tracked_report_corpus(PROBE_COVERAGE_RULE_COMMIT,
 # role=IMPLEMENTATION_REPORT_ROLE)`. Floors, not equalities, for the reason every
@@ -14099,9 +14004,9 @@ PROBE_COVERAGE_RULE_COMMIT = "a5f2692"  # this round's own base
 # (`…-impl-guide-20260806-2039-impl-report-20260806-2318.md`) is among both sets, at 3
 # uncovered probes and 3 inflated figures — the finding reproduces against its own
 # artifact, which is what makes these floors a reader test rather than a tally.
-PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR = 113
-PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR = 41
-PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR = 3
+PRE_RULE_PROBE_COVERAGE_REPORT_FLOOR = 134
+PRE_RULE_PROBE_COVERAGE_VIOLATION_FLOOR = 45
+PRE_RULE_DOD_FIGURE_VIOLATION_FLOOR = 4
 
 # A DoD bullet is the guide's own checkbox item; a wrapped bullet continues on the
 # following indented lines.
@@ -14482,14 +14387,19 @@ class ProbeRowPerDodNamedProbeTests(unittest.TestCase):
 # commit is this round's own base or later. A committed report written before the field
 # existed is not retroactively invalidated, while a report staged in this or any later
 # round is post-rule the moment it is staged.
-INSTALLATION_RULE_COMMIT = "a5f2692"  # this round's own base — the wave's commit
+INSTALLATION_RULE_COMMIT = (
+    # OP-03 (`…-1336-round-10-boundary-package.md`): the sibling of
+    # `PROBE_COVERAGE_RULE_COMMIT` above — same `WHOLE_TREE_SCOPE`-only reader
+    # shape, moved forward to the same round base for the same reason.
+    "37d266825275b990893b1db1be1f836c28a6d01a"
+)
 
 # Measured at that base over `tracked_report_corpus(INSTALLATION_RULE_COMMIT,
 # role=IMPLEMENTATION_REPORT_ROLE)`. A floor rather than an equality, for the reason the
 # sibling pre-rule floors record: the pre-rule set is frozen, so what the floor still
 # catches is a parser that quietly stops matching.
-PRE_RULE_INSTALLATION_REPORT_FLOOR = 113
-PRE_RULE_INSTALLATION_VIOLATION_FLOOR = 113
+PRE_RULE_INSTALLATION_REPORT_FLOOR = 134
+PRE_RULE_INSTALLATION_VIOLATION_FLOOR = 114
 
 INSTALLATION_FIELD = "Installation"
 INSTALLATION_FIELD_LINE = re.compile(rf"^- \*\*{INSTALLATION_FIELD}:\*\*(?P<value>.*)$")

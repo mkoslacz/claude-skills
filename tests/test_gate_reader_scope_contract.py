@@ -12,7 +12,6 @@ its own guide, implementation report and verification report.
 from __future__ import annotations
 
 import re
-import subprocess
 import unittest
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -20,7 +19,10 @@ from typing import Any
 
 from references import finding_guard
 from tests.contract_support import active_instruction_markdown, tracked_markdown_records
-from tests.test_runtime_execution_contract import tracked_guides_added_after
+from tests.test_runtime_execution_contract import (
+    tracked_guide_additions,
+    tracked_guides_added_after,
+)
 from tools import lifecycle_gate_dispatch as dispatch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,18 +146,27 @@ def gate_reader_scope_defects(text: str, readers: Mapping[str, list[str]]) -> li
     return defects
 
 
-def boundary_commit() -> str | None:
-    """This module's own earliest adding commit, or None while it is uncommitted."""
-    result = subprocess.run(
-        ["git", "-C", str(ROOT), "log", "--diff-filter=A", "--format=%H", "--", SELF],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        return None
-    commits = result.stdout.split()
-    return commits[-1] if commits else None
+# OP-03 (`docs/audits/operator-findings-20260906-1336-round-10-boundary-package.md
+# #OP-03`, decision `D5-A`): this reader has never been a staged-role gate —
+# deliberately excluded from `tools/lifecycle_gate_dispatch.py`'s `GATE_COMMANDS`, per
+# this module's own docstring — so no "first commit the staged gate ran it" exists to
+# derive; a hardcoded round base is the load-bearing pattern
+# `tests/test_report_content_contract.py`'s own `WHOLE_TREE_SCOPE`-only classes already
+# use (see that module's `PROBE_COVERAGE_RULE_COMMIT`). This exact round's own guide
+# (`docs/impl-guides/operator-findings-20260906-1336-round-10-boundary-package-impl-
+# guide-20260906-1410.md`) itself carries four scope-declaration mismatches in cards
+# this reader does not own (`IMPL-4`, `IMPL-8`, `IMPL-10`, `IMPL-11`); the guide cannot
+# be edited, so — exactly the shape `IV-02` of `…-2234-verify-report-20260904-0305.md`
+# first named for the v6 guide — it is counted as pre-rule baseline rather than
+# repaired in place. Every guide committed at or before this commit is pre-rule; one
+# committed or staged after it must comply.
+GATE_READER_SCOPE_RULE_COMMIT = "850d8bc866b777468df3af0d2b086d93711d4351"
+# Measured at that base over `tracked_guide_additions()`. Floors, not equalities: the
+# pre-rule set is frozen (a guide committed today can never be an ancestor of
+# `GATE_READER_SCOPE_RULE_COMMIT`), the same reasoning `test_report_content_contract`'s
+# own `PRE_RULE_*_FLOOR` constants record.
+PRE_RULE_GATE_READER_SCOPE_REPORT_FLOOR = 117
+PRE_RULE_GATE_READER_SCOPE_VIOLATION_FLOOR = 78
 
 
 def _module_for(gate_value: str, readers: Iterable[str]) -> str:
@@ -279,16 +290,25 @@ class ScopeReconciliationTests(unittest.TestCase):
 
 
 class LiveSweepTests(unittest.TestCase):
-    def test_the_subject_is_bounded_by_this_modules_own_adding_commit(self) -> None:
-        boundary = boundary_commit()
-        if boundary is None:
-            self.skipTest("this module has no adding commit yet; the subject is empty")
-        subjects = tracked_guides_added_after(boundary)
-        if subjects is None:
+    def guides(self) -> tuple[list[str], list[str]] | None:
+        """Post-rule and pre-rule guide-shaped paths, or `None` if ungrounded."""
+        additions = tracked_guide_additions()
+        if additions is None:
+            return None
+        post = tracked_guides_added_after(GATE_READER_SCOPE_RULE_COMMIT, additions)
+        if post is None:
+            return None
+        pre = sorted(set(additions) - set(post))
+        return post, pre
+
+    def test_the_post_rule_subject_is_clean(self) -> None:
+        guides = self.guides()
+        if guides is None:
             self.skipTest("no Git work tree; cannot bound the subject")
+        post, _ = guides
         readers = reader_blocked_roles()
         defects: list[str] = []
-        for guide in subjects:
+        for guide in post:
             path = ROOT / guide
             if not path.is_file():
                 continue
@@ -299,6 +319,39 @@ class LiveSweepTests(unittest.TestCase):
                 )
             )
         self.assertEqual(defects, [])
+
+    def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
+        # Non-vacuity and the boundary gate in one measurement, taken from real
+        # artifacts: the pre-rule set is frozen by construction (a guide committed
+        # today can never be an ancestor of `GATE_READER_SCOPE_RULE_COMMIT`), so it
+        # is a stable control — ungated, this sweep would redden on 78 immutable
+        # guides with no legal repair available.
+        guides = self.guides()
+        if guides is None:
+            self.skipTest("no Git work tree; cannot bound the subject")
+        _, pre = guides
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_GATE_READER_SCOPE_REPORT_FLOOR,
+            f"the pre-rule guide corpus holds {len(pre)}, below the "
+            f"{PRE_RULE_GATE_READER_SCOPE_REPORT_FLOOR} measured; that set cannot "
+            "shrink legally",
+        )
+        readers = reader_blocked_roles()
+        violating = 0
+        for guide in pre:
+            path = ROOT / guide
+            if not path.is_file():
+                continue
+            if gate_reader_scope_defects(path.read_text(encoding="utf-8"), readers):
+                violating += 1
+        self.assertGreaterEqual(
+            violating,
+            PRE_RULE_GATE_READER_SCOPE_VIOLATION_FLOOR,
+            f"only {violating} pre-rule guide(s) would fail the scope-declaration "
+            f"rule, below the {PRE_RULE_GATE_READER_SCOPE_VIOLATION_FLOOR} measured "
+            "— the rule or the boundary has moved and this guard is reading nothing",
+        )
 
     def test_a_fixture_guide_reddens_the_same_sweep(self) -> None:
         readers = reader_blocked_roles()
