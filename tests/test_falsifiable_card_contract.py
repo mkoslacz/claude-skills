@@ -3825,15 +3825,16 @@ class DoDBulletScopeTests(unittest.TestCase):
     def test_every_card_of_this_rounds_own_guide_is_readable(self) -> None:
         # A floor on the extractor, not on the guides: `card_blocks` must still find
         # cards and `card_reading_command` must still find their readings, or the
-        # reader above would be admitting everything by finding nothing.
-        guide = next(
-            path
-            for path in sorted(
-                (ROOT / "docs" / "impl-guides").glob(
-                    "operator-findings-20260906-0418-boundary-package-impl-guide-*.md"
-                )
-            )
-            if "verify-report" not in path.name
+        # reader above would be admitting everything by finding nothing. `F-30`
+        # measured the prior selector here — a name-prefix glob excluding only
+        # `verify-report` — reading this same round's own implementation report as
+        # the guide, because `-` sorts before `.` and the report's name extends the
+        # guide's own prefix. The exact path cannot make that mistake.
+        guide = (
+            ROOT
+            / "docs"
+            / "impl-guides"
+            / "operator-findings-20260906-0418-boundary-package-impl-guide-20260906-0421.md"
         )
         blocks = card_blocks(guide.read_text(encoding="utf-8"))
         self.assertGreater(len(blocks), 1)
@@ -3855,6 +3856,204 @@ class DoDBulletScopeTests(unittest.TestCase):
             "the rule states the prohibition without the consequence that makes it "
             "a rule rather than a preference",
         )
+
+
+# OP-05 (`docs/audits/operator-findings-20260906-0828-round-8-boundary-package.md`):
+# the repaired call above was one instance, not the whole class. `F-30` measured a
+# selector that globs a name prefix under a lifecycle directory and calls the single
+# result "the guide", filtered by a name check that excludes only one of the two
+# report suffixes a same-round report can carry — so the excluded-looking filter
+# still lets a report sort ahead of the guide it names. This sweep names every test
+# module carrying that same shape.
+_LIFECYCLE_GLOB_METHODS = frozenset({"glob", "rglob"})
+_LIFECYCLE_PATH_MARKERS = ("impl-guides", "docs/audits")
+_REPORT_SUFFIX_MARKERS = ("impl-report", "verify-report")
+_GLOB_WILDCARD_CHARS = frozenset("*?[")
+
+
+def _glob_string_constant(node: ast.expr | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _glob_reaches_a_lifecycle_path(call: ast.Call) -> bool:
+    assert isinstance(call.func, ast.Attribute)
+    receiver = ast.unparse(call.func.value)
+    pattern = _glob_string_constant(call.args[0]) if call.args else None
+    haystack = receiver + (pattern or "")
+    return any(marker in haystack for marker in _LIFECYCLE_PATH_MARKERS)
+
+
+def _glob_pattern_has_a_wildcard(call: ast.Call) -> bool:
+    pattern = _glob_string_constant(call.args[0]) if call.args else None
+    if pattern is None:
+        # A dynamic pattern cannot be proven exact, so it is treated as if it
+        # wildcarded: the one form this reader can verify as "an exact path" is a
+        # literal name, spelled out.
+        return True
+    return any(character in pattern for character in _GLOB_WILDCARD_CHARS)
+
+
+def _ast_parent_map(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    return parents
+
+
+def _enclosing_statement(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
+    current = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, ast.stmt):
+            return current
+    return current
+
+
+def lifecycle_glob_selector_offenders(sources: list[tuple[str, str]]) -> list[str]:
+    """`file:line` for every selector call `OP-05`'s bug shape reproduces.
+
+    *sources* is `(label, text)` pairs, read as text and parsed — never imported,
+    so this never executes what it inspects. A `.glob(`/`.rglob(` call whose
+    receiver or pattern reaches `docs/impl-guides` or `docs/audits` is a candidate;
+    a pattern with no wildcard character (`*`, `?`, `[`) is an exact path and is
+    always admitted, whatever else the call does. Past that, the call's own
+    enclosing statement is read for string constants naming `impl-report` and
+    `verify-report`: naming neither is a corpus sweep reading every match, not a
+    single-guide selector, and is admitted exactly as it was before this reader
+    existed; naming both is `F-30`'s own repair; naming exactly one is the round-7
+    defect itself.
+    """
+
+    offenders: list[str] = []
+    for label, text in sources:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        parents = _ast_parent_map(tree)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _LIFECYCLE_GLOB_METHODS
+            ):
+                continue
+            if not _glob_reaches_a_lifecycle_path(node):
+                continue
+            if not _glob_pattern_has_a_wildcard(node):
+                continue
+            statement = _enclosing_statement(node, parents)
+            constants: list[str] = []
+            for descendant in ast.walk(statement):
+                value = _glob_string_constant(descendant)
+                if value is not None:
+                    constants.append(value)
+            named = {
+                marker
+                for marker in _REPORT_SUFFIX_MARKERS
+                if any(marker in value for value in constants)
+            }
+            if not named or len(named) == len(_REPORT_SUFFIX_MARKERS):
+                continue
+            offenders.append(
+                f"{label}:{node.lineno}: `.{node.func.attr}(` reaches a lifecycle "
+                f"directory and excludes only {sorted(named)[0]!r} by name, not "
+                "both report suffixes — a same-round report can still be the "
+                "selected result"
+            )
+    return offenders
+
+
+@gate_scope(WHOLE_TREE_SCOPE)
+class LifecycleGlobSelectorSweepTests(unittest.TestCase):
+    """IMPL-5 / OP-05 — no test selector reads a lifecycle report as a guide.
+
+    `DoDBulletScopeTests.test_every_card_of_this_rounds_own_guide_is_readable`
+    above is the repaired instance; `ROUND_SEVEN_GLOB` is a fixture copy of what it
+    read before the repair (`bc38681`, this guide's own measurement commit) — a
+    selector that globs a name prefix and excludes only `verify-report`, so `-`
+    sorting before `.` let the round's own implementation report sort ahead of the
+    guide it named (`F-30`). The corpus check below is the same reader run over the
+    live tree, re-measuring that no *other* test module carries the same shape.
+    """
+
+    # A fixture reproducing exactly the shape `F-30` measured, parsed and never
+    # executed: the trailing `*` matches straight through an `-impl-report-…`
+    # continuation, and the `if` clause names only one of the two report suffixes.
+    # The prefix is deliberately not round 7's own literal filename — that exact
+    # substring is what `IMPL-5`'s own repair, above, must stop being true of this
+    # file's text, and a fixture spelling it out again would undo the repair it
+    # verifies.
+    ROUND_SEVEN_GLOB = (
+        "guide = next(\n"
+        "    path\n"
+        "    for path in sorted(\n"
+        '        (ROOT / "docs" / "impl-guides").glob(\n'
+        '            "some-earlier-round-impl-guide-*.md"\n'
+        "        )\n"
+        "    )\n"
+        '    if "verify-report" not in path.name\n'
+        ")\n"
+    )
+
+    def test_the_lifecycle_selector_glob_sweep_names_the_round_seven_fixture(
+        self,
+    ) -> None:
+        offenders = lifecycle_glob_selector_offenders(
+            [("fixtures/round-seven-guide-selector.py", self.ROUND_SEVEN_GLOB)]
+        )
+        self.assertEqual(len(offenders), 1, offenders)
+        self.assertIn("fixtures/round-seven-guide-selector.py:4:", offenders[0])
+        self.assertIn("verify-report", offenders[0])
+
+    def test_excluding_both_suffixes_is_admitted(self) -> None:
+        repaired = self.ROUND_SEVEN_GLOB.replace(
+            '"verify-report" not in path.name',
+            '"verify-report" not in path.name and "impl-report" not in path.name',
+        )
+        self.assertNotEqual(repaired, self.ROUND_SEVEN_GLOB)
+        self.assertEqual(lifecycle_glob_selector_offenders([("f.py", repaired)]), [])
+
+    def test_an_exact_path_is_admitted_even_with_no_filter_at_all(self) -> None:
+        exact = (
+            'guide = next((ROOT / "docs" / "impl-guides").glob(\n'
+            '    "operator-findings-20260906-0418-boundary-package-impl-guide-20260906-0421.md"\n'
+            "))\n"
+        )
+        self.assertEqual(lifecycle_glob_selector_offenders([("f.py", exact)]), [])
+
+    def test_a_glob_naming_neither_suffix_is_a_corpus_sweep_not_a_selector(
+        self,
+    ) -> None:
+        # The live shape `test_goal_loop_contract.py` and `test_skill_behaviour.py`
+        # both carry today: every match is read, none of them singled out as "the
+        # guide" by a name filter, so nothing here is the bug this sweep exists to
+        # catch.
+        corpus_sweep = (
+            'for path in sorted((ROOT / "docs" / "impl-guides").glob("*.md")):\n'
+            "    read(path)\n"
+        )
+        self.assertEqual(
+            lifecycle_glob_selector_offenders([("f.py", corpus_sweep)]), []
+        )
+
+    def test_a_module_with_a_syntax_error_is_skipped_not_raised(self) -> None:
+        self.assertEqual(
+            lifecycle_glob_selector_offenders([("f.py", "def broken(:\n")]), []
+        )
+
+    def test_no_tracked_test_module_offends(self) -> None:
+        records = tracked_records("tests/test_*.py")
+        if records is None:
+            self.skipTest("no Git work tree: the tracked test corpus cannot be derived")
+        self.assertGreater(len(records), 0)
+        sources = [
+            (record, (ROOT / record).read_text(encoding="utf-8")) for record in records
+        ]
+        self.assertEqual(lifecycle_glob_selector_offenders(sources), [])
 
 
 if __name__ == "__main__":  # pragma: no cover
