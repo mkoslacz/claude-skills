@@ -77,3 +77,15 @@ condition and the floor, so the loop continues with **bound 50** as a backstop, 
 `docs/impl-guides/review-cycle-delivery-20260904-2130.md` is immutable and still reads 5; the decision
 register's `D-12` row is the authority, and every later `begin_implementation_attempt` rehydration passes
 `bound = 50` citing it. Rows below this note are read against that bound.
+
+## Second-pass verifications of rounds 1–3 — not delivery rounds, read by the loop
+
+`2026-09-06 00:40`, `02:00`, `02:35`: the three guides whose first verifications were `pre-admission-blocked-v1`
+were verified again by fresh no-history verifiers, admitted on writer evidence derived from each round's own
+artifacts (a Workflow agent's commit and transcript; two producing commits made in the retained `r2`/`r3`
+worktrees from the delegated writers' bytes, with their rollouts), never from prose. Refs that left the open set:
+`…-2115#OP-02`, `…-2255#OP-02`, `…-1040#OP-01`, `#OP-02`, `#OP-03` — five. Refs that entered: `…-0040.md#IV-01`
+(one-card closure gap), `…-0200.md#IV-01` (DoD pins a repository-global count), `…-0200.md#IV-02` (the audit gate,
+a fourth identity for advisory 1158506). Still open on non-converging cards: `…-2115#OP-01`, `…-2255#OP-01` — cited
+by the boundary guide's `IMPL-1` and `IMPL-5`. These passes consume no delivery round; `O(6)` after round 6's
+verification reads their effect together with the repair's.
