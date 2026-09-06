@@ -43,7 +43,8 @@
   },
   "overrides": {
     "@opentelemetry/core": "2.8.0",
+    "qs": "^6.16.0",
     "uuid": "^11.1.1"
   },
-  "//overrides": "@opentelemetry/core 2.8.0 closes advisory 1120821 in firebase-tools' Pub/Sub-only transitive path; uuid closes advisory 1119441 in firebase-admin's Google transitive path. Remove either override once npm ls shows its upstream resolves the safe version unaided."
+  "//overrides": "@opentelemetry/core 2.8.0 closes advisory 1120821 in firebase-tools' Pub/Sub-only transitive path; uuid closes advisory 1119441 in firebase-admin's Google transitive path; qs ^6.16.0 closes advisories 1158506 and 1158507 under express@4 and body-parser@1, whose own ~6.15.1 ranges cap the fix out of reach and whose latest 4.x/1.x releases still carry it. Remove either override once npm ls shows its upstream resolves the safe version unaided."
 }
