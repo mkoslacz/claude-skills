@@ -11,6 +11,7 @@ its own guide, implementation report and verification report.
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from collections.abc import Iterable, Mapping
@@ -160,6 +161,13 @@ def gate_reader_scope_defects(text: str, readers: Mapping[str, list[str]]) -> li
 # first named for the v6 guide — it is counted as pre-rule baseline rather than
 # repaired in place. Every guide committed at or before this commit is pre-rule; one
 # committed or staged after it must comply.
+#
+# Round 11 note: this comment used to cite `tests/test_report_content_contract.py`'s
+# `PROBE_COVERAGE_RULE_COMMIT` as a sibling `WHOLE_TREE_SCOPE`-only class. That citation
+# is retired — `IV-02` measured the misdeclaration and `MisdeclaredCorpusSweepTests`
+# below now refuses it. The hardcoded-round-base pattern stands here on its own reason:
+# this module is not in `GATE_COMMANDS` at all, so no staged gate runs it whatever its
+# tests declare.
 GATE_READER_SCOPE_RULE_COMMIT = "850d8bc866b777468df3af0d2b086d93711d4351"
 # Measured at that base over `tracked_guide_additions()`. Floors, not equalities: the
 # pre-rule set is frozen (a guide committed today can never be an ancestor of
@@ -357,6 +365,232 @@ class LiveSweepTests(unittest.TestCase):
         readers = reader_blocked_roles()
         module = _module_for("markdown-runtime-reader", readers)
         self.assertEqual(len(gate_reader_scope_defects(_card(module), readers)), 1)
+
+
+# --- IV-02: a sweep over live tracked paths may not be declared `whole-tree` ----------
+#
+# `IV-02` (`docs/impl-guides/operator-findings-20260906-1336-round-10-boundary-package-
+# impl-guide-20260906-1410-verify-report-20260906-1707.md`) measured four classes in
+# `tests/test_report_content_contract.py` carrying a
+# `test_the_committed_corpus_is_scoped_at_the_rule_commit` whose subject is
+# `tracked_report_corpus(...)` — a set of live tracked paths, the textbook
+# `corpus-sweep` class — yet each declared `@gate_scope(WHOLE_TREE_SCOPE)`.
+# `SCOPE_GATES[WHOLE_TREE_SCOPE]` is `{whole-tree}`, so the staged gate never ran them
+# over the artifact being staged. The measured cost was `IV-01`: round 10's own
+# implementation report passed its staged gate and then reddened the whole tree
+# permanently, on a committed and therefore unrepairable artifact.
+#
+# The reader below is the class-level guard. Its subject is every `tests/test_*.py`,
+# read by AST — never executed and never imported, so a module that is red or slow is
+# still read. Membership is derived from two properties of a test's own body, both of
+# which must hold:
+#
+#   corpus helper    the body directly calls one of `CORPUS_SUBJECT_HELPERS` — the
+#                    derivations whose value is a set of live tracked repository paths.
+#   rule predicate   the body directly calls a `*_errors` / `*_defects` function — this
+#                    repository's naming convention for "apply the rule to a subject".
+#
+# Both together are what "the subject is a tracked-path set" means operationally: a test
+# that derives the corpus *and* runs the rule over it can speak about one staged
+# artifact, so the staged gate must run it. Either alone is deliberately not enough, and
+# that is what keeps the reader from over-reaching onto its neighbours. A test that
+# derives the corpus to assert a property of the *reader* — `SettledSubjectGateTests`'
+# blinded-parser controls, `ProbeResultsTableInImplementationReportsTests`'
+# boundary-minimality check — runs no rule predicate and stays legitimately
+# `whole-tree`. Measured over the tree this rule landed in: exactly the four `IV-02`
+# named matched before the repair, and nothing else in 59 modules.
+#
+# Only a *direct* call in the test's own body counts. A derivation reached through a
+# helper method (`self.reports()`, `self.guides()`) is invisible here on purpose: the
+# declaration is a statement about that test, and inferring across call boundaries is
+# the substring-heuristic failure `tests/gate_scope.py` records in `gate_scope`'s own
+# docstring.
+CORPUS_SUBJECT_HELPERS = frozenset(
+    {
+        "tracked_report_corpus",
+        "tracked_guide_additions",
+        "tracked_guide_texts",
+        "tracked_markdown_records",
+    }
+)
+RULE_PREDICATE_SUFFIXES = ("_errors", "_defects")
+WHOLE_TREE_DECLARATION = "WHOLE_TREE_SCOPE"
+
+
+def _declared_scope_names(
+    node: ast.ClassDef | ast.FunctionDef,
+) -> tuple[str, ...] | None:
+    """The `gate_scope(...)` argument names on one node, or `None` if it declares none.
+
+    The decorator's arguments are read as written — a bare name, a dotted attribute or
+    a string literal — because this reader parses source and never imports it.
+    """
+    for decorator in node.decorator_list:
+        if not isinstance(decorator, ast.Call):
+            continue
+        func = decorator.func
+        name = getattr(func, "id", None) or getattr(func, "attr", None)
+        if name != "gate_scope":
+            continue
+        declared: list[str] = []
+        for argument in decorator.args:
+            if isinstance(argument, ast.Name):
+                declared.append(argument.id)
+            elif isinstance(argument, ast.Attribute):
+                declared.append(argument.attr)
+            elif isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                declared.append(argument.value)
+        return tuple(declared)
+    return None
+
+
+def _called_names(node: ast.AST) -> set[str]:
+    """Every plain function name called directly inside `node`."""
+    called: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call):
+            name = getattr(child.func, "id", None)
+            if isinstance(name, str):
+                called.add(name)
+    return called
+
+
+def misdeclared_corpus_sweeps(source: str, *, module: str) -> list[str]:
+    """One defect per test declared `whole-tree` whose subject is a tracked-path set.
+
+    `module` names the file in the defect text so a failure is actionable without
+    re-deriving where it came from.
+    """
+    defects: list[str] = []
+    tree = ast.parse(source)
+    for klass in ast.walk(tree):
+        if not isinstance(klass, ast.ClassDef):
+            continue
+        class_scope = _declared_scope_names(klass)
+        for member in klass.body:
+            if not isinstance(member, ast.FunctionDef):
+                continue
+            if not member.name.startswith("test"):
+                continue
+            declared = _declared_scope_names(member)
+            if declared is None:
+                declared = class_scope
+            if declared is None or WHOLE_TREE_DECLARATION not in declared:
+                continue
+            called = _called_names(member)
+            corpus = sorted(called & CORPUS_SUBJECT_HELPERS)
+            predicates = sorted(
+                name for name in called if name.endswith(RULE_PREDICATE_SUFFIXES)
+            )
+            if not corpus or not predicates:
+                continue
+            defects.append(
+                f"{module}::{klass.name}::{member.name} declares "
+                f"{WHOLE_TREE_DECLARATION} but its subject is a set of live tracked "
+                f"paths ({', '.join(corpus)}) that it runs a rule over "
+                f"({', '.join(predicates)}); the staged gate therefore never applies "
+                "it to the artifact being staged — declare CORPUS_SWEEP_SCOPE"
+            )
+    return defects
+
+
+class MisdeclaredCorpusSweepTests(unittest.TestCase):
+    """A tracked-path subject belongs to `corpus-sweep`, never to `whole-tree`."""
+
+    FIXTURE = (
+        "@gate_scope(WHOLE_TREE_SCOPE)\n"
+        "class InheritedTests(unittest.TestCase):\n"
+        "    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self):\n"
+        "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+        "        assert not [t for _r, t in post if installation_field_errors(t)]\n"
+        "\n\n"
+        "class DeclaredPerMethodTests(unittest.TestCase):\n"
+        "    @gate_scope(WHOLE_TREE_SCOPE)\n"
+        "    def test_the_committed_corpus_is_scoped_at_the_rule_commit(self):\n"
+        "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+        "        guides = tracked_guide_texts()\n"
+        "        assert not [t for _r, t in post if probe_coverage_errors(t)]\n"
+        "        assert not [t for _r, t in post if dod_figure_errors(t)]\n"
+        "\n"
+        "    @gate_scope(WHOLE_TREE_SCOPE)\n"
+        "    def test_a_second_misdeclared_sweep(self):\n"
+        "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+        "        assert not [t for _r, t in post if whole_tree_reading_errors(t)]\n"
+        "\n"
+        "    @gate_scope(WHOLE_TREE_SCOPE)\n"
+        "    def test_a_fourth_misdeclared_sweep(self):\n"
+        "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+        "        assert not [t for _r, t in post if reported_artifact_errors(t)]\n"
+    )
+
+    def test_a_fixture_module_carrying_the_base_declarations_is_flagged(self) -> None:
+        # The fixture reproduces the four declarations `IV-02` measured at the base:
+        # one inherited from its class, three declared on the method.
+        defects = misdeclared_corpus_sweeps(
+            self.FIXTURE, module="tests/test_fixture.py"
+        )
+        self.assertEqual(len(defects), 4, defects)
+        for defect in defects:
+            self.assertIn("tests/test_fixture.py", defect)
+            self.assertIn("CORPUS_SWEEP_SCOPE", defect)
+            self.assertIn("tracked_report_corpus", defect)
+        self.assertIn("InheritedTests", defects[0])
+        self.assertIn("probe_coverage_errors", defects[1])
+
+    def test_the_correct_declaration_and_the_two_halves_alone_are_clean(self) -> None:
+        # Three negative controls, each removing exactly one of the three conditions.
+        corrected = self.FIXTURE.replace("WHOLE_TREE_SCOPE", "CORPUS_SWEEP_SCOPE")
+        self.assertEqual(
+            misdeclared_corpus_sweeps(corrected, module="tests/test_fixture.py"), []
+        )
+        reader_only = (
+            "class ReaderTests(unittest.TestCase):\n"
+            "    @gate_scope(WHOLE_TREE_SCOPE)\n"
+            "    def test_the_boundary_cannot_drift(self):\n"
+            "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+            "        assert len(pre) >= FLOOR\n"
+        )
+        self.assertEqual(
+            misdeclared_corpus_sweeps(reader_only, module="tests/test_fixture.py"), []
+        )
+        fixture_subject = (
+            "class FixtureTests(unittest.TestCase):\n"
+            "    @gate_scope(WHOLE_TREE_SCOPE)\n"
+            "    def test_a_synthetic_report_fails(self):\n"
+            "        assert installation_field_errors(self.report())\n"
+        )
+        self.assertEqual(
+            misdeclared_corpus_sweeps(fixture_subject, module="tests/test_fixture.py"),
+            [],
+        )
+
+    def test_a_method_declaration_overrides_its_class(self) -> None:
+        source = (
+            "@gate_scope(WHOLE_TREE_SCOPE)\n"
+            "class Mixed(unittest.TestCase):\n"
+            "    @gate_scope(CORPUS_SWEEP_SCOPE)\n"
+            "    def test_declared_correctly(self):\n"
+            "        post, pre = tracked_report_corpus(RULE_COMMIT)\n"
+            "        assert not [t for _r, t in post if installation_field_errors(t)]\n"
+        )
+        self.assertEqual(
+            misdeclared_corpus_sweeps(source, module="tests/test_fixture.py"), []
+        )
+
+    def test_the_live_tree_declares_no_whole_tree_sweep_over_tracked_paths(
+        self,
+    ) -> None:
+        modules = sorted((ROOT / "tests").glob("test_*.py"))
+        self.assertGreater(len(modules), 20, "the sweep found suspiciously few modules")
+        defects: list[str] = []
+        for module in modules:
+            defects.extend(
+                misdeclared_corpus_sweeps(
+                    module.read_text(encoding="utf-8"),
+                    module=module.relative_to(ROOT).as_posix(),
+                )
+            )
+        self.assertEqual(defects, [])
 
 
 class ContractTextTests(unittest.TestCase):
