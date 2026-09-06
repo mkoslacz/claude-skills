@@ -1663,6 +1663,17 @@ class RetiredRouteFlagTests(unittest.TestCase):
 # carrier bytes that make the recipe self-scoped, and the class fails by name if that text
 # is edited away. `ILLUSTRATIVE_CELL` is gone: a `Read how` cell is re-run by a third party
 # against a target, so an unresolved one teaches the very defect OP-13 is about.
+#
+# IMPL-26 (`…-1818-…-0527.md#IV-03`): the six rows this repair left as `OPEN_WORK` named no
+# owner and no revisit condition a reader could act on beyond "some future card" — the
+# residue table was the only thing keeping the gap visible, and `IV-03` named that
+# unclosable. None of the six carriers is inside any card's declared file set this round
+# either, and this card's own scope is this file alone, so the repair the finding's first
+# option asks for (a card owning the carriers) cannot land here. This is the finding's
+# second option instead: the decision that they stay unresolved is now recorded, not
+# implied. `DEFERRED_BY_DECISION` replaces `OPEN_WORK` on all six rows — `OPEN_WORK` itself
+# is kept defined (unused) because the guide's own reading imports it by name and a deleted
+# name would fail that reading instead of measuring it.
 OPEN_WORK = (
     "open work no card of `merged-review-v5-impl-guide-20260901-1818.md` claims; "
     "revisit when a card prefixes the recipe with `<resolved-toolkit>/` — the sweep "
@@ -1673,17 +1684,30 @@ MUST_NOT_RESOLVE = (
     "itself, so a `<resolved-toolkit>/` prefix would be wrong; revisit when the cited "
     "evidence below leaves the carrier, which makes the row open work"
 )
+DEFERRED_BY_DECISION = (
+    "IMPL-26 decision, not open work: no card in any committed guide declares this "
+    "carrier in its file set, and IMPL-26's own scope is `tests/test_lifecycle_gate_dispatch.py` "
+    "alone, so this row stays a target-relative recipe on purpose; revisit when a future "
+    "card's declared file set includes this carrier for any reason and prefixes the recipe "
+    "as part of that card's own change"
+)
 UNRESOLVED_TOOLKIT_RECIPE_RESIDUE: dict[tuple[str, str], str] = {
-    ("ingest-learnings/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
-    ("ingest-learnings/SKILL.md", "references/learning_report_guard.py"): OPEN_WORK,
-    ("operator-brief/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
-    ("progress-status/SKILL.md", "references/finding_guard.py"): OPEN_WORK,
+    ("ingest-learnings/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
+    (
+        "ingest-learnings/SKILL.md",
+        "references/learning_report_guard.py",
+    ): DEFERRED_BY_DECISION,
+    ("operator-brief/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
+    ("progress-status/SKILL.md", "references/finding_guard.py"): DEFERRED_BY_DECISION,
     ("references/baseline-allowlist.md", "tools/probe_runner.py"): MUST_NOT_RESOLVE,
-    ("references/review-areas.md", "tools/skill_payload_budget.py"): OPEN_WORK,
+    (
+        "references/review-areas.md",
+        "tools/skill_payload_budget.py",
+    ): DEFERRED_BY_DECISION,
     (
         "references/review-lifecycle.md",
         "tools/skill_payload_budget.py",
-    ): OPEN_WORK,
+    ): DEFERRED_BY_DECISION,
     (
         "references/worker-execution-protocol.md",
         "tools/concurrent_test_run.py",
@@ -1938,7 +1962,9 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
             with self.subTest(carrier=carrier, module=module):
                 self.assertIn(carrier, self.carriers)
                 self.assertIn(module, self.executables)
-                self.assertIn(revisit, (MUST_NOT_RESOLVE, OPEN_WORK))
+                self.assertIn(
+                    revisit, (MUST_NOT_RESOLVE, OPEN_WORK, DEFERRED_BY_DECISION)
+                )
                 text = (ROOT / carrier).read_text(encoding="utf-8")
                 self.assertIn(
                     module,
@@ -1967,6 +1993,46 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
                     f"{carrier} no longer scopes {module} to this repository — the "
                     f"row is open work, not a must-not-resolve exemption",
                 )
+
+    def test_impl_26_recorded_a_decision_instead_of_leaving_open_work(self) -> None:
+        # IV-03 (`merged-review-v5-impl-guide-20260901-1818-verify-report-20260904-0527.md`):
+        # the six rows this named as still-unresolved and unowned carried `OPEN_WORK`,
+        # which reads as an unclaimed backlog item rather than a decision anyone made.
+        # IMPL-26 records the decision structurally: no residue row uses `OPEN_WORK` any
+        # more, and exactly the six named carriers hold `DEFERRED_BY_DECISION` instead.
+        still_open_work = {
+            row
+            for row, revisit in UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.items()
+            if revisit == OPEN_WORK
+        }
+        self.assertEqual(still_open_work, set())
+
+        deferred = {
+            row
+            for row, revisit in UNRESOLVED_TOOLKIT_RECIPE_RESIDUE.items()
+            if revisit == DEFERRED_BY_DECISION
+        }
+        self.assertEqual(
+            deferred,
+            {
+                ("ingest-learnings/SKILL.md", "references/finding_guard.py"),
+                (
+                    "ingest-learnings/SKILL.md",
+                    "references/learning_report_guard.py",
+                ),
+                ("operator-brief/SKILL.md", "references/finding_guard.py"),
+                ("progress-status/SKILL.md", "references/finding_guard.py"),
+                ("references/review-areas.md", "tools/skill_payload_budget.py"),
+                (
+                    "references/review-lifecycle.md",
+                    "tools/skill_payload_budget.py",
+                ),
+            },
+        )
+        # `OPEN_WORK` stays defined and importable: the guide's own IV-03/IMPL-26 reading
+        # imports it by name, and a deleted name would fail that reading instead of
+        # measuring it (`from ... import ... OPEN_WORK`).
+        self.assertIsInstance(OPEN_WORK, str)
 
 
 # IMPL-8 (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md#OP-01`):
