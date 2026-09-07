@@ -543,9 +543,11 @@ class ReclaimWorktreesTests(GitFixture):
         git(self.root, "worktree", "add", "--detach", str(path), commit or self.base)
         return path.resolve()
 
-    def reclaim(self) -> dict[str, Any]:
+    def reclaim(self, integration_head: str | None = None) -> dict[str, Any]:
         return subject.reclaim_worktrees(
-            root=self.root, worktrees=self.worktrees, integration_head=self.base
+            root=self.root,
+            worktrees=self.worktrees,
+            integration_head=integration_head or self.base,
         )
 
     def test_a_clean_integrated_worktree_is_removed_with_its_bytes(self) -> None:
@@ -590,6 +592,21 @@ class ReclaimWorktreesTests(GitFixture):
         self.assertEqual(0, result["reclaimed_count"])
         self.assertEqual(1, len(result["kept"]))
         self.assertIn("is not in", result["kept"][0]["reason"])
+
+    def test_a_cherry_picked_writer_is_removed_by_patch_equivalence(self) -> None:
+        path = self.cut(self.worktrees / "wf_cherry_picked")
+        (path / "src" / "a.py").write_text("# produced\n", encoding="utf-8")
+        git(path, "add", "--all", "--")
+        git(path, "commit", "--quiet", "--message", "feat: integrated elsewhere")
+        writer = git(path, "rev-parse", "HEAD")
+        git(self.root, "cherry-pick", writer)
+        integration_head = git(self.root, "rev-parse", "HEAD")
+
+        result = self.reclaim(integration_head)
+
+        self.assertEqual(1, result["reclaimed_count"])
+        self.assertEqual([str(path)], [row["worktree"] for row in result["removed"]])
+        self.assertFalse(path.exists())
 
     def test_a_worktree_outside_the_declared_root_is_never_touched(self) -> None:
         path = self.cut(self.outside / "wf_foreign")

@@ -101,6 +101,22 @@ def _is_ancestor(root: Path, commit: str, upstream: str) -> bool:
     return result.returncode == 0
 
 
+def _is_patch_equivalent(root: Path, commit: str, upstream: str) -> bool:
+    """True when the worktree's tree matches a tree reachable from *upstream*.
+
+    ``git cherry`` recognizes a writer commit whose diff is contained in the
+    integrated history under a different commit identity, such as a
+    cherry-pick.  An empty result is not proof; ancestry handles that case.
+    """
+
+    lines = [
+        line
+        for line in _git(root, "cherry", upstream, commit).splitlines()
+        if line.strip()
+    ]
+    return bool(lines) and all(line.startswith("-") for line in lines)
+
+
 def _worktree_entries(root: Path) -> list[dict[str, str]]:
     """Parse ``git worktree list --porcelain`` into one dict per worktree."""
 
@@ -438,9 +454,10 @@ def reclaim_worktrees(
     A worktree is removed only where all four proofs hold: it lives **inside the
     declared harness worktree root**, so a worktree this run did not create is
     never touched; its own `git status --porcelain` is empty; its HEAD is an
-    ancestor of the integration commit, so its bytes are already integrated; and
-    `git worktree list --porcelain` carries no `locked` line for it.  Every
-    worktree kept is reported with the exact reason it was kept.
+    ancestor of the integration commit, or its diff is contained in the
+    integrated history under a different commit identity; and `git worktree
+    list --porcelain` carries no `locked` line for it.  Every worktree kept is
+    reported with the exact reason it was kept.
     """
 
     root = root.resolve()
@@ -466,7 +483,10 @@ def reclaim_worktrees(
             kept.append({"worktree": identity, "reason": "worktree is dirty"})
             continue
         commit = entry.get("HEAD", "")
-        if not commit or not _is_ancestor(root, commit, integration_head):
+        if not commit or not (
+            _is_ancestor(root, commit, integration_head)
+            or _is_patch_equivalent(root, commit, integration_head)
+        ):
             kept.append(
                 {
                     "worktree": identity,
