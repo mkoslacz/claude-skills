@@ -254,11 +254,24 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertEqual(formatted, current)
 
     def test_floor_violation_names_both_figures(self):
-        self.grow("conversion-review/SKILL.md", 7_022)
-        result = self.assert_refused(
-            contains="experience: ceiling 154,000 B is below the 155,000 B floor"
+        # Derived, not tuned: a hard-coded growth constant is a snapshot of the
+        # family's maximum on the day it was written, so every round that grows a
+        # mandatory-path reference re-tunes it.  `test_ceiling_breach_refuses_without_writing`
+        # already derives its own growth from `self.live.maxima`; this does the same.
+        # One byte past what the ceiling can floor is the smallest violation that
+        # names both figures: ceiling / 1.10 rounded down, plus one.
+        ceiling = self.budget["families"]["experience"]["ceiling_bytes"]
+        target = ceiling * 10 // 11 + 1
+        self.grow(
+            "conversion-review/SKILL.md", target - self.live.maxima["experience"][0]
         )
-        self.assertIn("140,001", "\n".join(result["defects"]))
+        floor = -(-(target * 11 // 10) // 1_000) * 1_000
+        result = self.assert_refused(
+            contains=(
+                f"experience: ceiling {ceiling:,} B is below the {floor:,} B floor"
+            )
+        )
+        self.assertIn(f"{target:,}", "\n".join(result["defects"]))
 
     def test_newly_owed_acknowledgement_refuses(self):
         # Below 10% of the ceiling, while still above the separate 1.10 floor.
