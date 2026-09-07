@@ -254,11 +254,11 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assertEqual(formatted, current)
 
     def test_floor_violation_names_both_figures(self):
-        self.grow("design-prototype/SKILL.md", 403)
+        self.grow("conversion-review/SKILL.md", 7_022)
         result = self.assert_refused(
-            contains="design: ceiling 57,000 B is below the 58,000 B floor"
+            contains="experience: ceiling 154,000 B is below the 155,000 B floor"
         )
-        self.assertIn("51,819", "\n".join(result["defects"]))
+        self.assertIn("140,001", "\n".join(result["defects"]))
 
     def test_newly_owed_acknowledgement_refuses(self):
         # Below 10% of the ceiling, while still above the separate 1.10 floor.
@@ -337,9 +337,21 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.assert_refused(contains="context ledger publishes no figures for `review`")
 
     def test_existing_acknowledgement_is_not_silently_rewritten(self):
-        self.grow("design-prototype/SKILL.md", 1)
+        # No family currently sits below the headroom_rule_fraction, so first grow the
+        # maximum skill until its family does, then record a matching acknowledgement —
+        # mirroring the fixed state `design` used to carry before it left the fixture —
+        # before the one extra byte that makes the recorded figure stale.
+        self.grow("redo-code-review/SKILL.md", 29_890)
+        self.edit_budget(
+            lambda budget: budget["families"]["review"].__setitem__(
+                "headroom_acknowledgement",
+                "20,000 B — test-only acknowledgement pinned to this family's "
+                "live headroom.",
+            )
+        )
+        self.grow("redo-code-review/SKILL.md", 1)
         self.assert_refused(
-            contains="design's headroom_acknowledgement leads with 5,584 B"
+            contains="review's headroom_acknowledgement leads with 20,000 B"
         )
 
     def test_missing_or_duplicate_literal_anchor_refuses(self):

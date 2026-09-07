@@ -70,16 +70,6 @@
       "gaps": {},
       "routing_gaps": {}
     },
-    "design": {
-      "skills": [
-        "design-prototype"
-      ],
-      "evidence_skills": [],
-      "gaps": {
-        "design-prototype": "Covered here for routing and context cost only. It emits a prototype, not a lifecycle artifact, and its output behaviour already has 69 Node tests in design-prototype/tools; repeating them in Python would add cost without adding evidence."
-      },
-      "routing_gaps": {}
-    },
     "memory": {
       "skills": [
         "brain-memory",

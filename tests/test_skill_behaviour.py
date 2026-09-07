@@ -1,9 +1,12 @@
 """Behavioural evaluation tier for the installed skills.
 
 The contract tests prove parser mechanics and literal wiring. This module measures six
-*objective* properties of what the skills would actually do when invoked, across the five
+*objective* properties of what the skills would actually do when invoked, across the four
 skill families named in `docs/audits/latest-changes-review-20260802-2226.md#LCR-03`:
-review, delivery, experience (UX/product/legal/conversion), design, and memory.
+review, delivery, experience (UX/product/legal/conversion), and memory. (LCR-03 named a
+fifth, design, holding the sole design-prototype skill; it left both fixtures when that
+skill left the repository (E-05), and the remaining four keep their own ceilings and
+history unchanged.)
 
 1. **Routing** — does the right skill claim a task brief, and do siblings stay out of it?
 2. **Required evidence** — does the context a skill reads carry the lifecycle evidence the
@@ -32,10 +35,6 @@ routing separation between descriptions, presence of the evidence the guard enfo
 per-invocation byte cost, and mechanical retention of finding identity across roles. A
 green run means the skills are wired to produce checkable artifacts, not that the content
 of those artifacts is any good. Overstating that would be worse than having no tier.
-
-Design family: `design-prototype` is covered here for routing and context cost only. Its
-output behaviour is covered by its own Node suite; duplicating it here would add cost
-without adding evidence. The gap is declared in `families.json`, not skipped silently.
 
 The routing matcher (deterministic, documented, no model)
 --------------------------------------------------------
@@ -326,7 +325,6 @@ B0_CONTEXT_REMEASUREMENT_KEYS = {
     "review": "b0_shadow_envelope_remeasurement",
     "delivery": "latest_remeasurement",
     "experience": "b0_shadow_envelope_remeasurement",
-    "design": "b0_shadow_envelope_remeasurement",
     "memory": "b0_shadow_envelope_remeasurement",
 }
 
@@ -371,13 +369,6 @@ B0_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "delta_bytes": 786,
         "component_deltas": {"references/review-lifecycle.md": 786},
     },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "component_deltas": {},
-    },
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_531,
@@ -414,13 +405,6 @@ B2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "current_measured_max_bytes": 127_057,
         "delta_bytes": 945,
         "component_deltas": {"references/review-lifecycle.md": 945},
-    },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "component_deltas": {},
     },
     "memory": {
         "previous_ceiling_bytes": 85_000,
@@ -479,14 +463,6 @@ B5_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "delta_bytes": 2_989,
         "trim_action": "none",
         "component_deltas": {"references/review-lifecycle.md": 2_989},
-    },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
     },
     "memory": {
         "previous_ceiling_bytes": 85_000,
@@ -553,14 +529,6 @@ CUTOVER_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "trim_action": "content moved to a new conditional reference; retired text deleted",
         "component_deltas": {"references/review-lifecycle.md": -5_825},
     },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 81_418,
@@ -616,14 +584,6 @@ GREEN_CONTROL_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "trim_action": "none",
         "component_deltas": {},
     },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 75_523,
@@ -671,14 +631,6 @@ PIECE1_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "previous_ceiling_bytes": 130_000,
         "previous_measured_max_bytes": 124_221,
         "current_measured_max_bytes": 124_221,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
         "delta_bytes": 0,
         "trim_action": "none",
         "component_deltas": {},
@@ -737,14 +689,6 @@ CONTINUATION_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "trim_action": "none",
         "component_deltas": {"references/review-lifecycle.md": 635},
     },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 75_523,
@@ -793,14 +737,6 @@ IV_ROUND2_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "trim_action": "none",
         "component_deltas": {},
     },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
     "memory": {
         "previous_ceiling_bytes": 85_000,
         "previous_measured_max_bytes": 76_195,
@@ -844,14 +780,6 @@ V4_CONTRACTS_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "previous_ceiling_bytes": 130_000,
         "previous_measured_max_bytes": 124_856,
         "current_measured_max_bytes": 124_856,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
-    },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
         "delta_bytes": 0,
         "trim_action": "none",
         "component_deltas": {},
@@ -925,14 +853,6 @@ FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY: dict[str, dict[str, Any]] = {
         "delta_bytes": 8_123,
         "trim_action": "none",
         "component_deltas": {"references/review-lifecycle.md": 8_123},
-    },
-    "design": {
-        "previous_ceiling_bytes": 57_000,
-        "previous_measured_max_bytes": 51_416,
-        "current_measured_max_bytes": 51_416,
-        "delta_bytes": 0,
-        "trim_action": "none",
-        "component_deltas": {},
     },
     "memory": {
         "previous_ceiling_bytes": 85_000,
@@ -2044,8 +1964,13 @@ class RoutingTests(unittest.TestCase):
         )
 
     def test_ascii_polish_brief_keeps_its_explicit_language_identity(self) -> None:
-        """LCR-10: lack of diacritics is not evidence that a Polish brief is English."""
-        brief = "dobra sciagnij komentarze przejrzyj i zrob z tego petle goal"
+        """LCR-10: lack of diacritics is not evidence that a Polish brief is English.
+
+        The original pairing (an ascii-stripped design-prototype brief beside its
+        diacritics-carrying twin) left with the `design` family (E-05); this ascii-only
+        Polish brief is the corpus's other surviving example of the same property.
+        """
+        brief = "Na jakim etapie jest plan i ile kart jest zrobione"
         matching = [case for case in self.fixture["briefs"] if case["brief"] == brief]
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0]["language"], "pl")
@@ -2997,7 +2922,7 @@ class ContextCostTests(unittest.TestCase):
         self,
     ) -> None:
         moved = copy.deepcopy(self.budget)
-        moved["families"]["design"]["ceiling_bytes"] += 1_000
+        moved["families"]["review"]["ceiling_bytes"] += 1_000
         defects = fixture_provenance_defects(moved)
         self.assertTrue(any("moved ceiling" in defect for defect in defects), defects)
 
@@ -3760,7 +3685,7 @@ class ContextCostTests(unittest.TestCase):
         bounds, so growth could never redden it — and because the derivation was an
         equality, it forbade *lowering* a ceiling too. A ceiling is now an ordinary
         pinned constant: no receipt check reads it, in either direction."""
-        for family in ("review", "design"):
+        for family in ("review", "memory"):
             for delta in (1_000, -1_000):
                 with self.subTest(family=family, ceiling_delta=delta):
                     mutated = copy.deepcopy(self.budget)

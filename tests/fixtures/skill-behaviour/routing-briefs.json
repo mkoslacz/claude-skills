@@ -7,15 +7,15 @@
   "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
   "known_limit_rule": "CR-38: a brief may carry `paraphrase: true` — deliberately built to avoid the expected owner's own description vocabulary rather than echo it, so the suite tests robustness to real phrasing, not just description separability. When such a paraphrase is honestly measured to lose the ranking outright, it carries `known_limit` instead of a clean win: the actual winner, the expected owner's own score and its ratio to the winner, and a non-empty reason. This is never resolved by rewording the brief, lowering claim_threshold, or adding a global tolerance — `test_known_limit_briefs_stay_accurately_measured` re-measures every one on each run, so an improvement or a further regression cannot drift silently under an unreviewed label. `measured_winner` doubles as that brief's sole allowance for the false-positive sweep. See `routing_escalation_trigger` in families.json for when this stops being tolerable. IMPL-29 admits the second shape, measured rather than assumed: a NON-paraphrase brief whose expected owner loses the ranking outright to document-frequency compression alone — a new skill's description legitimately reusing a token that was carrying the owner, with no description of the owner or the winner edited (verified by diffing every `description:` against the round's base commit). Such a brief carries the same `known_limit` record, for the same reason: its wording is the contract it measures, so rewording it would destroy the case, and a declared second owner would claim an ambiguity the brief does not have. It is re-measured on every run like any other, and its repair is a description-level decision on the skill files, not a fixture edit. Two were recorded under IMPL-29 (`explicit-plan-only-en` and `direct-change-en`, both losing review-cycle -> impl-guide after `cycle` went from document frequency 1 to 3) and both were promoted out again by IMPL-58, which took the description-level repair their own reasons named; none of this second shape is recorded today. That exit is the shape's intended one: a non-paraphrase known limit is a standing repair order on a skill's `description:`, not a permanent tolerance, and it is discharged by editing the description and deleting the block — never by rewording the brief or moving claim_threshold.",
   "measured": {
-    "briefs": 69,
-    "single_owner_briefs": 67,
-    "polish_briefs": 27,
+    "briefs": 62,
+    "single_owner_briefs": 60,
+    "polish_briefs": 23,
     "language_counts": {
-      "en": 42,
-      "pl": 27
+      "en": 39,
+      "pl": 23
     },
-    "paraphrase_briefs": 7,
-    "known_limits": 5,
+    "paraphrase_briefs": 6,
+    "known_limits": 4,
     "omissions": 0,
     "false_claims": 0,
     "strongest_competitor_ratio": 0.482,
@@ -33,134 +33,160 @@
       "family": "review",
       "brief": "Do a full code review of the whole project and save the audit report",
       "language": "en",
-      "expected": ["extended-code-review"]
+      "expected": [
+        "extended-code-review"
+      ]
     },
     {
       "family": "review",
       "brief": "Quick check of the changes I just wrote, only the current diff",
       "language": "en",
-      "expected": ["latest-changes-review"]
+      "expected": [
+        "latest-changes-review"
+      ]
     },
     {
       "family": "review",
       "brief": "Re-audit the codebase and compare it with the previous audit iteration",
       "language": "en",
-      "expected": ["redo-code-review"]
+      "expected": [
+        "redo-code-review"
+      ]
     },
     {
       "family": "review",
       "brief": "Powtórz przegląd kodu i porównaj wyniki z poprzednim audytem",
       "language": "pl",
-      "expected": ["redo-code-review"],
+      "expected": [
+        "redo-code-review"
+      ],
       "note": "Polish re-review brief: routes on the bilingual triggers the CR-12 round added to the six description gaps."
     },
     {
       "family": "delivery",
       "brief": "Turn this review report into an implementation plan with parallel agent workstreams",
       "language": "en",
-      "expected": ["impl-guide"]
+      "expected": [
+        "impl-guide"
+      ]
     },
     {
       "family": "delivery",
       "brief": "Pick up the plan and start coding the cards it lists",
       "language": "en",
-      "expected": ["start-impl"]
+      "expected": [
+        "start-impl"
+      ]
     },
     {
       "family": "delivery",
       "brief": "Check whether every card in the guide was implemented according to its DoD",
       "language": "en",
-      "expected": ["impl-verify"]
+      "expected": [
+        "impl-verify"
+      ]
     },
     {
       "family": "delivery",
       "brief": "Zweryfikuj czy wszystko z przewodnika zostało wdrożone zgodnie z DoD",
       "language": "pl",
-      "expected": ["impl-verify"],
+      "expected": [
+        "impl-verify"
+      ],
       "note": "Polish verification brief; 'czy' is shared with brain-memory's lookup triggers, so the margin here is real evidence, not a synthetic layup."
     },
     {
       "family": "experience",
       "brief": "Audit the running app for accessibility, usability and responsive behaviour",
       "language": "en",
-      "expected": ["ux-review"]
+      "expected": [
+        "ux-review"
+      ]
     },
     {
       "family": "experience",
       "brief": "Where does the checkout funnel leak purchases and what does it cost us",
       "language": "en",
-      "expected": ["conversion-review"]
+      "expected": [
+        "conversion-review"
+      ]
     },
     {
       "family": "experience",
       "brief": "Which features are missing and what should we build next, sorted by impact",
       "language": "en",
-      "expected": ["product-review"]
+      "expected": [
+        "product-review"
+      ]
     },
     {
       "family": "experience",
       "brief": "Czego brakuje w produkcie i jakie funkcje warto dodać",
       "language": "pl",
-      "expected": ["product-review"],
+      "expected": [
+        "product-review"
+      ],
       "note": "Polish product-gap brief."
     },
     {
       "family": "experience",
       "brief": "Check our GDPR and consumer-law exposure in every market before launch",
       "language": "en",
-      "expected": ["legal-review"]
-    },
-    {
-      "family": "design",
-      "brief": "Build a clickable prototype of the redesigned booking screens and export it to Figma",
-      "language": "en",
-      "expected": ["design-prototype"]
-    },
-    {
-      "family": "design",
-      "brief": "Zrób klikalny prototyp nowych ekranów i wyeksportuj go do Figmy",
-      "language": "pl",
-      "expected": ["design-prototype"],
-      "note": "Polish prototype brief: design-prototype's description carried bilingual triggers before this round; the brief pins that they keep working."
+      "expected": [
+        "legal-review"
+      ]
     },
     {
       "family": "memory",
       "brief": "Zapisz sesję do pamięci i zapamiętaj tę preferencję",
       "language": "pl",
-      "expected": ["brain-memory"],
+      "expected": [
+        "brain-memory"
+      ],
       "note": "Polish brief: the matcher tokenizes Unicode word runs, so a non-English task must route on the same evidence as an English one. 'zapisz' and 'sesję' are now shared with session-wrap-up's Polish triggers; brain-memory still wins on 'pamięci' and 'zapamiętaj'."
     },
     {
       "family": "memory",
       "brief": "We are done for today, wrap up the session and update CLAUDE.md for the next one",
       "language": "en",
-      "expected": ["session-wrap-up"]
+      "expected": [
+        "session-wrap-up"
+      ]
     },
     {
       "family": "memory",
       "brief": "Podsumuj sesję, zaktualizuj CLAUDE.md i zamknij na dziś",
       "language": "pl",
-      "expected": ["session-wrap-up"],
+      "expected": [
+        "session-wrap-up"
+      ],
       "note": "Polish wrap-up brief."
     },
     {
       "family": "memory",
       "brief": "Audit the quality of the notes the bot wrote into my Obsidian vault",
       "language": "en",
-      "expected": ["vault-review"]
+      "expected": [
+        "vault-review"
+      ]
     },
     {
       "family": "memory",
       "brief": "Save what we decided in this session",
       "language": "en",
-      "expected": ["brain-memory", "session-wrap-up"],
+      "expected": [
+        "brain-memory",
+        "session-wrap-up"
+      ],
       "note": "The one genuinely ambiguous brief in the set, kept deliberately: both skills persist what a session decided, and the toolkit routes it by which store the user means. Encoded as an allowed owner set for this brief instead of weakening the assertion for all of them."
     },
     {
       "family": "review",
       "brief": "Look over this software from top to bottom for security holes, performance problems, and messy error handling, then note everything wrong in a document.",
       "language": "en",
-      "expected": ["extended-code-review"],
+      "expected": [
+        "extended-code-review"
+      ],
       "paraphrase": true,
       "note": "CR-38 paraphrase: avoids extended-code-review's own description tokens and exact trigger phrases (audit, code, review, project, whole, entire, full, quality, extended, saved, skill, separated, 'full audit', 'project audit') and keeps only the ordinary domain words a real user would say (security, performance, error handling — which happen to also be the plain-English names of three of the skill's own 24 areas, not lifted from its trigger list). Measured: extended-code-review still wins clearly (score 3.571); the next-closest is vault-review at 0.323 of that — comfortably under the 0.5 claim threshold."
     },
@@ -168,7 +194,9 @@
       "family": "delivery",
       "brief": "I have a bunch of problems to fix, put together a clear roadmap of attack so a few people each own a piece and start right away.",
       "language": "en",
-      "expected": ["impl-guide"],
+      "expected": [
+        "impl-guide"
+      ],
       "paraphrase": true,
       "known_limit": {
         "measured_winner": "handover",
@@ -186,7 +214,9 @@
       "family": "experience",
       "brief": "Is this actually usable and accessible for people with disabilities, and does it hold up responsively on a phone?",
       "language": "en",
-      "expected": ["ux-review"],
+      "expected": [
+        "ux-review"
+      ],
       "paraphrase": true,
       "known_limit": {
         "measured_winner": "toolkit-help",
@@ -205,18 +235,12 @@
       }
     },
     {
-      "family": "design",
-      "brief": "Build a few tappable screens for the new onboarding flow, then export the file so our designer finishes it by hand.",
-      "language": "en",
-      "expected": ["design-prototype"],
-      "paraphrase": true,
-      "note": "CR-38 paraphrase: avoids design-prototype's most literal trigger words (clickable, prototype, figma, mockup, mobile, desktop, brand, stylesheet, token, panel, booking) in favor of plainer synonyms (tappable, screens, flow, export, file) plus a clause the description itself never makes — handing the export to a human designer to finish by hand. Measured: design-prototype still wins clearly (score 3.360); the next-closest is kickstart at 0.345 of that."
-    },
-    {
       "family": "memory",
       "brief": "Review the quality of what our note-taking assistant has been recording in my personal knowledge folder, and figure out the root cause of its mistakes.",
       "language": "en",
-      "expected": ["vault-review"],
+      "expected": [
+        "vault-review"
+      ],
       "paraphrase": true,
       "note": "CR-38 paraphrase: avoids vault-review's exact vocabulary (vault, notes, audit, obsidian, bot, agent, artifacts, intelligence, workspace, directory) in favor of a generic 'note-taking assistant' and 'personal knowledge folder', while still naming 'quality' and 'root cause' — the two concepts genuinely central to the task and not sensibly replaceable without becoming content-free (an all-avoidance draft of this brief scored exactly 0 for every skill on the routing corpus). Measured: vault-review still wins clearly (score 4.715); the next-closest is brain-memory at 0.385 of that — the two memory-family skills are the nearest neighbors, as expected."
     },
@@ -224,7 +248,9 @@
       "family": "delivery",
       "brief": "We marked this finding as verified and closed a while back — did the fix that shipped actually achieve what the finding wanted, or does the same problem still show up when you check now?",
       "language": "en",
-      "expected": ["outcome-review"],
+      "expected": [
+        "outcome-review"
+      ],
       "allowances": {
         "guide-me": "Scores 1.7650 (ratio 0.590) almost entirely on `marked` (weight 1.000, from guide-me's card-marked-as-needing-a-decision trigger) and `you` (0.500), plus connectives. This brief says the finding was marked verified in the past and asks whether its effect moved; it presents no pending operator decision, so outcome-review remains the sole owner."
       },
@@ -234,14 +260,18 @@
       "family": "delivery",
       "brief": "Czy poprawka, którą uznaliśmy za zweryfikowaną — faktycznie coś zmieniła, czy problem nadal wraca?",
       "language": "pl",
-      "expected": ["outcome-review"],
+      "expected": [
+        "outcome-review"
+      ],
       "note": "IMPL-6: Polish brief for outcome-review, optional coverage — delivery already satisfies the per-family Polish requirement via impl-verify's brief. Measured: outcome-review wins outright (score 2.3333); no other skill reaches even 0.15 of that."
     },
     {
       "family": "delivery",
       "brief": "Somebody signed off on this a month ago. Go look at the actual system right now and tell me plainly whether the original problem is gone, judged by whatever we said back then would count as proof — don't just tell me the plan sounded good.",
       "language": "en",
-      "expected": ["outcome-review"],
+      "expected": [
+        "outcome-review"
+      ],
       "paraphrase": true,
       "known_limit": {
         "measured_winner": "design-prototype",
@@ -262,7 +292,9 @@
       "family": "delivery",
       "brief": "Plan-only: emit the review cycle as a bounded pipeline the goal loop can drive, but do not implement it",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "explicit-plan-only-en",
       "execution_mode": "plan-only",
       "request_kind": "action",
@@ -275,14 +307,18 @@
       "family": "delivery",
       "brief": "Odpal cały cykl przeglądu i poprowadź pętlę aż do wyczerpania otwartych ustaleń, z limitem rund",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "note": "IMPL-2: Polish brief for review-cycle, optional coverage — delivery already satisfies the per-family Polish requirement via impl-verify's brief. Measured: review-cycle wins outright (score 5.5); the next-closest is redo-code-review at 0.091 of that, on `przeglądu` alone."
     },
     {
       "family": "delivery",
       "brief": "Change checkout to add a retry action and a failure reason, then use Review Cycle to implement and verify those changes",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "direct-change-en",
       "reference_supplied": false,
       "allowances": {
@@ -296,7 +332,9 @@
       "family": "delivery",
       "brief": "Zmień checkout tak, aby miał ponowienie płatności i powód błędu, a potem poprowadź pętlę Review Cycle przez implementację i weryfikację",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "direct-change-pl",
       "reference_supplied": false,
       "note": "IMPL-03 Polish direct-change contract: the same target-plus-outcomes route must win without a prior review or reference evidence."
@@ -305,7 +343,9 @@
       "family": "delivery",
       "brief": "Użyj Review Cycle w tym repo: dodaj ponowienie nieudanej płatności, pokaż użytkownikowi powód błędu i dodaj test regresji; sam doprowadź całą pętlę do outcome review",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "execute-default-pl",
       "execution_mode": "run",
       "request_kind": "action",
@@ -321,7 +361,9 @@
       "family": "delivery",
       "brief": "Zaplanuj dorobienie w tym repo ponowienia płatności i testu regresji poprzez Review Cycle",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "planning-default-run-pl",
       "execution_mode": "run",
       "request_kind": "action",
@@ -332,7 +374,10 @@
       "family": "delivery",
       "brief": "Does Review Cycle require a separate prompt before it runs the implementation loop?",
       "language": "en",
-      "expected": ["review-cycle", "toolkit-help"],
+      "expected": [
+        "review-cycle",
+        "toolkit-help"
+      ],
       "contract": "meta-question-no-delivery",
       "execution_mode": "no-delivery",
       "request_kind": "meta-question",
@@ -347,7 +392,9 @@
       "family": "delivery",
       "brief": "Czy odpalisz cały Review Cycle w tym repo i doprowadzisz retry płatności oraz test regresji do outcome review?",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "interrogative-action-run-pl",
       "execution_mode": "run",
       "request_kind": "action",
@@ -361,7 +408,9 @@
       "family": "delivery",
       "brief": "Nie implementuj: tylko zaplanuj przez Review Cycle retry płatności i test regresji w tym repo",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "explicit-plan-only-pl",
       "execution_mode": "plan-only",
       "request_kind": "action",
@@ -371,7 +420,9 @@
       "family": "delivery",
       "brief": "Run the bounded Review Cycle delivery from docs/impl-guides/checkout-impl-guide.md until the outcome terminator",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "delivery-guide-default-run",
       "execution_mode": "run",
       "request_kind": "action",
@@ -382,7 +433,9 @@
       "family": "delivery",
       "brief": "Review Cycle delivery artifact docs/impl-guides/checkout-verify-report-20260815-2200.md: orchestrate the bounded loop through outcome to a terminator",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "delivery-verification-default-run",
       "execution_mode": "run",
       "request_kind": "action",
@@ -396,7 +449,9 @@
       "family": "delivery",
       "brief": "Use the bounded Review Cycle plan-only from docs/impl-guides/checkout-impl-guide.md; build its package and stop before implementation",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "delivery-guide-explicit-plan-only",
       "execution_mode": "plan-only",
       "request_kind": "action",
@@ -412,7 +467,9 @@
       "family": "delivery",
       "brief": "Przygotuj impl guide z rozmowy, rozbij ustalenia na tasks i workstreams:\n- ponowienie płatności\n- sprawdzalny powód błędu",
       "language": "pl",
-      "expected": ["impl-guide"],
+      "expected": [
+        "impl-guide"
+      ],
       "contract": "researched-intake-pl",
       "reference_supplied": false,
       "execution_preview": true,
@@ -423,7 +480,9 @@
       "family": "delivery",
       "brief": "Every stage of this gets pushed along by hand and half of them never finish. Keep it going unattended, giving up on a condition we agree beforehand rather than churning away.",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "paraphrase": true,
       "known_limit": {
         "measured_winner": "pragmatic-review",
@@ -438,71 +497,30 @@
       }
     },
     {
-      "family": "design",
-      "brief": "download the prototype comments, review them and turn it into a goal loop",
-      "language": "en",
-      "expected": ["design-prototype"],
-      "known_limit": {
-        "measured_winner": "impl-guide",
-        "measured_winner_score": 2.589,
-        "measured_expected_score": 1.629,
-        "measured_expected_ratio": 0.640,
-        "impl_03_remeasurement": "Current measurement after Review Cycle became the bounded executor: impl-guide remains the winner at 2.9588; design-prototype is 1.688, or 0.570 of the winner. The historical reason below records the original IMPL-5 measurement.",
-        "reason": "IMPL-5: OP-05's own EN brief (`docs/audits/operator-findings-20260806-1400.md#OP-05`), registered verbatim rather than reworded to pass. impl-guide wins outright on 'turn' (unique to its own description, freq=1) plus 'into'/'loop' (freq=2, shared with review-cycle) and 'goal' (freq=3, shared with review-cycle and outcome-review) — the goal-loop clause is impl-guide's own vocabulary, not accidental overlap. design-prototype's own overlap ('comments', unique to it; 'prototype', freq=2) reaches only 0.687 of the winner's score. No description edit is attempted: CLAUDE.md records a description edit moving unrelated skills' ratios through document-frequency compression alone, and OP-05's own notes say this measurement is synthetic — it does not satisfy `families.json`'s `routing_escalation_trigger` condition (2), which needs an actually-observed misroute, not a predicted one — so this stays a recorded, standing limit rather than a golden-set justification.",
-        "impl_29_remeasurement": "IMPL-29, after the seven descriptions this round installed (`toolkit-help`, `operator-brief`, `guide-me`, `handover`, `pragmatic-review`, `progress-status`, `memory-curate`): impl-guide remains the winner and both scores fall with the shared tokens' document frequency (impl-guide 2.9588 -> 2.6788 as `into` goes 2 -> 3 and `goal` 3 -> 4; design-prototype 1.6880 -> 1.6389), so the recorded ratio rises 0.570 -> 0.612 without design-prototype gaining anything. The finding, the winner and the refusal to reword are unchanged."
-      },
-      "allowances": {
-        "outcome-review": "Scores 1.3889 (ratio 0.518) via `them` plus shared goal/review tokens; this accidental overlap has no relation to prototype-comment ownership. Measured at 0.514 before this round."
-      },
-      "note": "IMPL-5: the half of `OP-05` the previous round's `IMPL-7` explicitly excluded and `…-2007.md#EFF-01` measured as unmoved — re-measured here at the same four-decimal figures. Registered as the finding's own literal wording per its edge case: never reword this brief to force a pass, and never lower `claim_threshold`."
-    },
-    {
-      "family": "design",
-      "brief": "dobra sciagnij komentarze przejrzyj i zrob z tego petle goal",
-      "language": "pl",
-      "expected": ["design-prototype"],
-      "allowances": {
-        "learn-project": "Ties design-prototype exactly at 1.0/1.0 via the single connective token 'tego' (from its own Polish trigger 'naucz się tego repo') — a coin flip against a skill from another domain, not topical overlap. `rank_skills`'s alphabetical tie-break happens to place design-prototype first in the ranking; that ordering is not treated as a decisive win here, and the tie is disclosed rather than left to read as a pass."
-      },
-      "note": "IMPL-5: OP-05's PL-no-diacritics brief, the coin-flip case the finding opened with. design-prototype's own overlap is the single unique token 'komentarze' (freq=1). A tie is not a pass — recorded honestly as a tie via the allowance above, not resolved by a description edit or a lowered threshold."
-    },
-    {
-      "family": "design",
-      "brief": "dobra ściągnij komentarze przejrzyj i zrób z tego pętlę goal",
-      "language": "pl",
-      "expected": ["design-prototype"],
-      "allowances": {
-        "review-cycle": "Scores 0.667 of the winner via 'pętlę' (its own Polish trigger 'poprowadź pętlę', freq=1 — real topical overlap on the word 'loop') plus the shared 'goal' token (freq=3). Genuine overlap, not accidental, and still below design-prototype's own score (2.0, via 'komentarze' and 'zrób', both freq=1 and both design-prototype's own Polish triggers).",
-        "learn-project": "Scores exactly 0.5 of the winner via the single connective token 'tego' (from 'naucz się tego repo') — accidental, unrelated to topic."
-      },
-      "note": "IMPL-5: OP-05's PL-with-diacritics brief. design-prototype wins outright once diacritics restore its own tokens ('ściągnij', 'komentarze', 'zrób') to full weight, but two other skills still clear the claim threshold and are disclosed above rather than silently passing."
-    },
-    {
-      "family": "design",
-      "brief": "ściągnij komentarze z prototypu",
-      "language": "pl",
-      "expected": ["design-prototype"],
-      "note": "IMPL-5: OP-05's bare Polish ask — the clean case in the finding. design-prototype is the sole claimant, at 2.0 via 'komentarze' and 'prototypu' (both freq=1, both from its own 'komentarze do prototypu' trigger). Registered for completeness alongside its three harder siblings above."
-    },
-    {
       "family": "review",
       "brief": "Merge reviews: combine two existing audit reports into one consolidated presentation-only projection for impl-guide.",
       "language": "en",
-      "expected": ["merge-reviews"],
+      "expected": [
+        "merge-reviews"
+      ],
       "note": "CR-32/IMPL-11: merge-reviews and open-threads were full review-family members that never won any brief, so their descriptions could collapse to nonsense with the suite green. Wins outright at 6.16 against impl-guide's 1.41 (ratio 0.229), via merge-reviews' own 'merge', 'reviews', 'combine', 'audit', 'reports', 'projection', 'impl-guide' tokens."
     },
     {
       "family": "review",
       "brief": "Collect every still-open review finding across these repositories into one dated snapshot.",
       "language": "en",
-      "expected": ["open-threads"],
+      "expected": [
+        "open-threads"
+      ],
       "note": "CR-32/IMPL-11: open-threads' own trigger vocabulary. Wins outright at 6.31 against merge-reviews' 0.89 (ratio 0.141), via 'still-open', 'review', 'finding', 'repositories', 'dated', 'snapshot'."
     },
     {
       "family": "delivery",
       "brief": "Run the review cycle on what we were just working on and drive it until nothing is open",
       "language": "en",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "mid-flight-continuation-no-path",
       "execution_mode": "run",
       "request_kind": "action",
@@ -513,7 +531,9 @@
       "family": "delivery",
       "brief": "Odpal cykl przeglądu na tym, czym się właśnie zajmowaliśmy, bez podawania ścieżki",
       "language": "pl",
-      "expected": ["review-cycle"],
+      "expected": [
+        "review-cycle"
+      ],
       "contract": "mid-flight-continuation-no-path-pl",
       "execution_mode": "run",
       "request_kind": "action",
@@ -524,105 +544,135 @@
       "family": "delivery",
       "brief": "Draft the specification first and let me review and argue with it before anything becomes immutable",
       "language": "en",
-      "expected": ["operator-brief"],
+      "expected": [
+        "operator-brief"
+      ],
       "note": "OP-05/IMPL-05: operator-brief wins at 5.7223; the strongest competitor is handover at 0.117."
     },
     {
       "family": "delivery",
       "brief": "Napisz specyfikację i omówmy ją przed planowaniem",
       "language": "pl",
-      "expected": ["operator-brief"],
+      "expected": [
+        "operator-brief"
+      ],
       "note": "Polish specification-authoring brief: operator-brief wins at 5.0000 and every other skill scores 0."
     },
     {
       "family": "delivery",
       "brief": "What do you need from me, walk me through the decisions and what each option costs",
       "language": "en",
-      "expected": ["guide-me"],
+      "expected": [
+        "guide-me"
+      ],
       "note": "OP-11/IMPL-11: guide-me wins at 5.0901; the strongest competitor is brain-memory at 0.214."
     },
     {
       "family": "delivery",
       "brief": "Poprowadź mnie, co muszę zdecydować i czego ode mnie potrzebujesz",
       "language": "pl",
-      "expected": ["guide-me"],
+      "expected": [
+        "guide-me"
+      ],
       "note": "Polish operator-side walkthrough brief: guide-me wins at 6.0000; the strongest competitors are product-review and review-cycle at 0.083."
     },
     {
       "family": "delivery",
       "brief": "How many cards are done out of the total and which wave are we in",
       "language": "en",
-      "expected": ["progress-status"],
+      "expected": [
+        "progress-status"
+      ],
       "note": "OP-17/IMPL-17: progress-status wins at 3.3985; brain-memory and toolkit-help tie as strongest competitors at 0.313."
     },
     {
       "family": "delivery",
       "brief": "Na jakim etapie jest plan i ile kart jest zrobione",
       "language": "pl",
-      "expected": ["progress-status"],
+      "expected": [
+        "progress-status"
+      ],
       "note": "Polish progress brief: progress-status wins at 5.7000; the strongest competitor is impl-verify at 0.123."
     },
     {
       "family": "delivery",
       "brief": "Add this new scope to the cycle that is already running, or queue it for the next round",
       "language": "en",
-      "expected": ["add-to-cycle"],
+      "expected": [
+        "add-to-cycle"
+      ],
       "note": "IMPL-4 mid-cycle scope brief, English: add-to-cycle wins at 3.8629; the strongest competitor is handover at 1.0296, ratio 0.267, well under the 0.5 threshold. The two carry `queue`/`park` vocabulary in common and nothing else."
     },
     {
       "family": "delivery",
-      "brief": "Dodaj zakres do trwaj\u0105cego cyklu, czy mog\u0119 teraz dorzuci\u0107 kart\u0119",
+      "brief": "Dodaj zakres do trwającego cyklu, czy mogę teraz dorzucić kartę",
       "language": "pl",
-      "expected": ["add-to-cycle"],
+      "expected": [
+        "add-to-cycle"
+      ],
       "note": "IMPL-4 mid-cycle scope brief, Polish: add-to-cycle wins at 5.7000; the strongest competitor is design-prototype at 0.5000, ratio 0.088. No allowance is needed on either brief."
     },
     {
       "family": "review",
       "brief": "Does this machinery deserve to exist and what can we delete",
       "language": "en",
-      "expected": ["pragmatic-review"],
+      "expected": [
+        "pragmatic-review"
+      ],
       "note": "OP-15/IMPL-15: pragmatic-review wins at 4.5586; the strongest competitor is toolkit-help at 0.232."
     },
     {
       "family": "review",
       "brief": "Przegląd pragmatyczny, co możemy usunąć i czy nie przerośliśmy projektu",
       "language": "pl",
-      "expected": ["pragmatic-review"],
+      "expected": [
+        "pragmatic-review"
+      ],
       "note": "Polish subtractive-review brief: pragmatic-review wins at 5.2083; the strongest competitor is conversion-review at 0.096."
     },
     {
       "family": "review",
       "brief": "Audit the test suite itself — is the pyramid upside down and why is it flaky",
       "language": "en",
-      "expected": ["tests-review"],
+      "expected": [
+        "tests-review"
+      ],
       "note": "IMPL-66 English registration brief: tests-review wins at 5.0368; the strongest competitor is guide-me at 0.115."
     },
     {
       "family": "review",
       "brief": "Zrób przegląd testów, testy są wolne i sypią losowo",
       "language": "pl",
-      "expected": ["tests-review"],
+      "expected": [
+        "tests-review"
+      ],
       "note": "IMPL-66 Polish registration brief: tests-review wins at 5.1111; the strongest competitor is design-prototype at 0.196, on the shared Polish token `zrob`."
     },
     {
       "family": "memory",
       "brief": "Park the unfinished work on a WIP branch and print a prompt for the next session",
       "language": "en",
-      "expected": ["handover"],
+      "expected": [
+        "handover"
+      ],
       "note": "OP-13/IMPL-13: handover wins at 5.2999; the strongest competitor is session-wrap-up at 0.151, which is the boundary this skill shares by design."
     },
     {
       "family": "memory",
       "brief": "Przekaż pracę, odłóż niedokończone na branch i przygotuj prompt",
       "language": "pl",
-      "expected": ["handover"],
+      "expected": [
+        "handover"
+      ],
       "note": "Polish handover brief: handover wins at 5.5000; the strongest competitor is learn-project at 0.182."
     },
     {
       "family": "memory",
       "brief": "Give me a handover prompt for a future Review Cycle",
       "language": "en",
-      "expected": ["handover"],
+      "expected": [
+        "handover"
+      ],
       "contract": "future-cycle-handover-en",
       "note": "IMPL-07 exact promoted-source collision brief: a future Review Cycle handover remains handover, not lifecycle admission. Measured winner: handover at 2.3452; no secondary owner claims at the unchanged threshold."
     },
@@ -630,7 +680,9 @@
       "family": "memory",
       "brief": "Przygotuj prompt do przekazania pracy dla przyszłego Review Cycle.",
       "language": "pl",
-      "expected": ["handover"],
+      "expected": [
+        "handover"
+      ],
       "contract": "future-cycle-handover-pl",
       "note": "IMPL-07 Polish collision brief: the future-cycle request remains handover. Measured winner: handover at 5.7976; no secondary owner claims at the unchanged threshold."
     },
@@ -638,21 +690,27 @@
       "family": "memory",
       "brief": "Curate the AI folder, index the session notes and consolidate the duplicates",
       "language": "en",
-      "expected": ["memory-curate"],
+      "expected": [
+        "memory-curate"
+      ],
       "note": "OP-21/IMPL-21: memory-curate wins at 4.6223; the strongest competitor is brain-memory at 0.171, the skill that reports curation is due and never runs it."
     },
     {
       "family": "memory",
       "brief": "Uporządkuj pamięć, zindeksuj sesje i skonsoliduj notatki",
       "language": "pl",
-      "expected": ["memory-curate"],
+      "expected": [
+        "memory-curate"
+      ],
       "note": "Polish curation brief: memory-curate wins at 6.0000 and every other skill scores 0."
     },
     {
       "family": "delivery",
       "brief": "Ingest learnings and promote eligible retrospectives to toolkit findings",
       "language": "en",
-      "expected": ["ingest-learnings"],
+      "expected": [
+        "ingest-learnings"
+      ],
       "note": "IMPL-19 direct intake brief: the family member that derives Markdown decisions and alone promotes learning entries into ordinary source findings must win."
     }
   ],
