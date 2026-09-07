@@ -5515,6 +5515,207 @@ class OptimizationObserverTests(unittest.TestCase):
         )
 
 
+#: Run in a *fresh* interpreter, because that is the only place the pool route is
+#: reachable from this suite: `load_guard` registers the guard under a name no
+#: spawned child can import, so an in-process pool would refuse itself (which is
+#: its own test below). `-c` also keeps `spawn` from re-importing a `__main__`,
+#: so the program never needs its own guard. It runs the same corpus twice —
+#: once with the shipped threshold, once with the threshold raised out of reach
+#: — and reports whether the pool was actually constructed and whether the two
+#: routes agree on the artifacts, the errors and the observer's parser count.
+PARSE_ROUTE_DIFFERENTIAL = """
+import json, sys
+sys.path.insert(0, {root!r})
+import references.finding_guard as FG
+from pathlib import Path
+
+root = Path({corpus!r})
+constructed = []
+original = FG.ProcessPoolExecutor
+
+
+def recording(*args, **kwargs):
+    constructed.append(True)
+    return original(*args, **kwargs)
+
+
+FG.ProcessPoolExecutor = recording
+pool_observer = FG._MarkdownReadObserver()
+FG._MARKDOWN_READ_OBSERVER = pool_observer
+pooled = FG.analyze(root)
+FG.ProcessPoolExecutor = original
+FG._PARALLEL_PARSE_MINIMUM = 10 ** 9
+serial_observer = FG._MarkdownReadObserver()
+FG._MARKDOWN_READ_OBSERVER = serial_observer
+serial = FG.analyze(root)
+print(json.dumps({{
+    "pool_constructed": bool(constructed),
+    "artifacts_equal": pooled.artifacts == serial.artifacts,
+    "errors_equal": pooled.errors == serial.errors,
+    "parser_calls_equal": (
+        pool_observer.canonical_parser_calls
+        == serial_observer.canonical_parser_calls
+    ),
+    "parser_calls": pool_observer.canonical_parser_calls,
+    "artifacts": len(pooled.artifacts),
+    "findings": sorted(
+        f"{{a.path}}#{{f}}" for a in pooled.artifacts for f in a.findings
+    )[:2],
+}}))
+"""
+
+
+@test_level(E2E_LEVEL)
+class CorpusParseFanOutTests(unittest.TestCase):
+    """`analyze` parses across processes and answers exactly as it did serially.
+
+    `OP-04` (`…-20260907-1910-round-15-package.md`) asked for the ~13 s
+    whole-corpus parse attacked without touching the rule that makes it whole.
+    The fan-out is therefore only ever a **cost** route: these tests pin that
+    both routes return the same parse, that anything which stops the pool
+    returns the serial one rather than a smaller answer, and that the two ways
+    a pool can be wrong here — a child opening its own pool, and a module name
+    a child cannot import — are refused before a process is spawned.
+    """
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_pool_route_and_the_serial_route_return_the_same_parse(self) -> None:
+        # The corpus this writes is the shipped threshold, so an implausible
+        # threshold is refused *before* a file is created rather than measured.
+        # Measured while writing this: raising the constant to 10**9 as a
+        # falsification turned this test into 518,066 files and 2.0 GB of
+        # temporary directory before it was killed.
+        threshold = GUARD._PARALLEL_PARSE_MINIMUM
+        self.assertLessEqual(
+            threshold,
+            512,
+            "the fan-out threshold is the corpus this test writes; a value this "
+            "large says the constant moved, not that the route is broken",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index in range(threshold + 4):
+                (root / "docs" / "audits").mkdir(parents=True, exist_ok=True)
+                (root / "docs" / "audits" / f"review-{index:03d}.md").write_text(
+                    SOURCE, encoding="utf-8"
+                )
+            program = PARSE_ROUTE_DIFFERENTIAL.format(root=str(ROOT), corpus=str(root))
+            completed = subprocess.run(
+                [sys.executable, "-c", program],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stderr, "", "the fan-out wrote to stderr")
+        measured = json.loads(completed.stdout)
+        self.assertTrue(
+            measured["pool_constructed"],
+            "the pool route was never taken, so this compares the serial route "
+            "with itself",
+        )
+        self.assertTrue(measured["artifacts_equal"], measured)
+        self.assertTrue(measured["errors_equal"], measured)
+        self.assertTrue(
+            measured["parser_calls_equal"],
+            "the observer counts reads the pool performed on this process's "
+            f"behalf, so both routes must report the same number: {measured}",
+        )
+        self.assertGreater(measured["parser_calls"], 0, measured)
+        self.assertEqual(measured["artifacts"], threshold + 4)
+        self.assertEqual(
+            measured["findings"],
+            ["docs/audits/review-000.md#CR-01", "docs/audits/review-000.md#CR-02"],
+            "the fan-out returned something other than what the corpus says",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_pool_that_cannot_start_falls_back_to_the_whole_serial_parse(
+        self,
+    ) -> None:
+        def refuse(*_args: object, **_kwargs: object) -> object:
+            raise OSError("no process could be started")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/second.md", SOURCE)
+            discovered, _errors = GUARD._discover(root)
+            with (
+                patch.object(GUARD, "_PARALLEL_PARSE_MINIMUM", 1),
+                patch.object(GUARD, "_child_can_import_this_module", return_value=True),
+                patch.object(GUARD, "ProcessPoolExecutor", refuse),
+            ):
+                parsed = GUARD._parse_corpus(root, discovered)
+
+        self.assertEqual(
+            [item.artifact.path for item in parsed],
+            ["docs/audits/review.md", "docs/audits/second.md"],
+            "a refused pool must still parse the whole corpus, in order",
+        )
+        self.assertEqual([item.errors for item in parsed], [(), ()])
+        self.assertEqual(
+            [sorted(item.artifact.findings) for item in parsed],
+            [["CR-01", "CR-02"], ["CR-01", "CR-02"]],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_pool_child_never_opens_a_pool_of_its_own(self) -> None:
+        """The bound on the fan-out an unguarded caller would otherwise multiply.
+
+        Measured while building this: a probe script that called `analyze` at
+        module level with no `if __name__ == "__main__":` guard was still
+        multiplying spawned processes at 120 s and had to be killed, because
+        `spawn` re-imports `__main__` in every child. `parent_process()` is what
+        makes a child parse serially instead of opening its own pool.
+        """
+
+        def forbidden(*_args: object, **_kwargs: object) -> object:
+            raise AssertionError("a child opened a pool")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            discovered, _errors = GUARD._discover(root)
+            with (
+                patch.object(GUARD, "_PARALLEL_PARSE_MINIMUM", 1),
+                patch.object(GUARD, "_child_can_import_this_module", return_value=True),
+                patch.object(GUARD, "ProcessPoolExecutor", forbidden),
+                patch.object(
+                    GUARD.multiprocessing, "parent_process", return_value=object()
+                ),
+            ):
+                parsed = GUARD._parse_corpus(root, discovered)
+
+        self.assertEqual(
+            [item.artifact.path for item in parsed], ["docs/audits/review.md"]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_fan_out_refuses_a_module_name_a_child_cannot_import(self) -> None:
+        """Resolved without `sys.modules`, which is where the alias is registered.
+
+        This suite's own guard is `load_guard("finding_guard")` — a file loader
+        registering the module under a name that resolves nowhere on `sys.path`.
+        Before this check, that name reached a pool and every child died with
+        `ModuleNotFoundError`: 30.1 s and twelve tracebacks to reach an answer
+        the serial route produces on its own.
+        """
+        self.assertEqual(GUARD.__name__, "finding_guard")
+        self.assertFalse(GUARD._child_can_import_this_module())
+
+        importable = importlib.import_module("references.finding_guard")
+        self.assertEqual(importable.__file__, GUARD.__file__)
+        self.assertTrue(importable._child_can_import_this_module())
+
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
 @test_level(E2E_LEVEL)
 class StagedArtifactRoleGatePlanTests(unittest.TestCase):
     """The role gate reads one staged index snapshot and never command text."""

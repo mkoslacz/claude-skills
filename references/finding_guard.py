@@ -6,7 +6,10 @@ from __future__ import annotations
 import argparse
 import bisect
 import contextvars
+import importlib
+import importlib.machinery
 import json
+import multiprocessing
 import os
 import re
 import stat
@@ -14,6 +17,8 @@ import subprocess
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -1922,6 +1927,150 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
     return sorted(paths), sorted(errors)
 
 
+class _ParsedArtifact(NamedTuple):
+    """Everything parsing one artifact produced, and nothing else.
+
+    `parse_artifact` reports two of its three products through a caller-owned
+    list it appends to, and the third — the observer's parser count — through a
+    module global. Neither channel crosses a process boundary, so a fan-out has
+    to carry all three back as values. Every field is picklable on purpose.
+    """
+
+    artifact: Artifact
+    errors: tuple[str, ...]
+    canonical_parser_calls: int
+
+
+def _parse_one(argument: tuple[str, str]) -> _ParsedArtifact:
+    """Parse one artifact in isolation, in this process or in a pool child.
+
+    It takes the two paths as strings and returns a tuple of plain values so
+    the same function is the serial route *and* the pool's task; a route that
+    parsed differently in a child would make the fan-out a second reader of the
+    corpus, which is exactly what this module refuses everywhere else.
+
+    The observer is rebound to a fresh instance for the duration and its count
+    returned, rather than incremented in place: in a child the module global is
+    a different object than the parent's, so counting in place would silently
+    lose every read the pool performed. `_parse_corpus` adds the counts back,
+    which is what keeps the observer's number identical on both routes.
+    """
+
+    global _MARKDOWN_READ_OBSERVER
+
+    root_text, path_text = argument
+    observer = _MarkdownReadObserver()
+    previous_observer = _MARKDOWN_READ_OBSERVER
+    _MARKDOWN_READ_OBSERVER = observer
+    errors: list[str] = []
+    try:
+        artifact = parse_artifact(Path(root_text), Path(path_text), errors)
+    finally:
+        _MARKDOWN_READ_OBSERVER = previous_observer
+    return _ParsedArtifact(artifact, tuple(errors), observer.canonical_parser_calls)
+
+
+# Below this many artifacts the pool costs more than it saves: on this host a
+# spawned child pays its own interpreter start and `markdown_it` import before
+# it parses anything, while the corpus this guard actually reads is ~950 files
+# whose block tokenisation dominates everything else. The number is a cost
+# route, never a selection: both routes parse *every* discovered artifact, and
+# the serial one below is what runs for a small root — which is most of this
+# suite's own temporary corpora.
+_PARALLEL_PARSE_MINIMUM = 64
+
+
+def _child_can_import_this_module() -> bool:
+    """Whether a spawned child can resolve `_parse_one` by name.
+
+    `spawn` pickles a task as its module name plus qualname and imports that
+    module in the child. Three cases reach here: this file run as a script,
+    where `spawn` re-imports it by path and the name is never looked up; an
+    ordinary `references.finding_guard` import, which a child resolves from the
+    `sys.path` it inherits; and a file loader that registers this module under
+    a name of its own — `tests/support.py`'s `load_guard` does exactly that,
+    once per suite — which no fresh interpreter can find.
+
+    Measured before this existed, on the third case over the live corpus: the
+    pool started, every child died with `ModuleNotFoundError` and printed its
+    traceback, and the run took 30.1 s to reach the answer the serial route
+    produces in 20.0 s. The resolution below deliberately does **not** consult
+    `sys.modules`, because the aliased module is registered there and would
+    answer for the child.
+    """
+
+    if __name__ == "__main__":
+        return True
+    parent_name, _, child_name = __name__.rpartition(".")
+    try:
+        search = (
+            importlib.import_module(parent_name).__path__ if parent_name else sys.path
+        )
+        spec = importlib.machinery.PathFinder.find_spec(child_name, search)
+    except (ImportError, AttributeError, ValueError):
+        return False
+    return bool(
+        spec and spec.origin and Path(spec.origin).resolve() == Path(__file__).resolve()
+    )
+
+
+def _parse_corpus(root: Path, discovered: Sequence[Path]) -> list[_ParsedArtifact]:
+    """Parse the whole corpus, across processes where that pays for itself.
+
+    The artifacts are independent of one another — nothing a parse reads comes
+    from another artifact — so the only things a fan-out has to preserve are
+    result order and output. `ProcessPoolExecutor.map` yields in argument
+    order, so the derivation downstream sees the same list it always saw, and
+    `_parse_one` is the identical function on both routes.
+
+    A pool that cannot start, or one whose children die, falls back to the
+    serial route rather than failing the run: the whole-corpus parse is not
+    negotiable, and a host that cannot spawn is not a reason to check less. An
+    exception *raised by a parse* is not caught here, because it would not have
+    been caught serially either.
+
+    **A child never opens a pool of its own.** `spawn` — the default start
+    method on this macOS host — re-imports the caller's `__main__` in every
+    child, so a caller that runs `analyze` at module level with no
+    `if __name__ == "__main__":` guard would have each child re-run it and open
+    its own pool, and so on. Measured while building this: an unguarded probe
+    script was still multiplying processes at 120 s and had to be killed, while
+    the same derivation through `python3 -c` (no `__file__`, so nothing is
+    re-imported) took 5.8 s. `parent_process()` bounds that to one serial parse
+    per child instead of an exponential fan-out; the guard is not a fix for an
+    unguarded caller, which Python's own documented rule already forbids.
+    """
+
+    arguments = [(str(root), str(path)) for path in discovered]
+    workers = min(os.cpu_count() or 1, len(arguments))
+    parsed: list[_ParsedArtifact] | None = None
+    if (
+        len(arguments) >= _PARALLEL_PARSE_MINIMUM
+        and workers > 1
+        and multiprocessing.parent_process() is None
+        and _child_can_import_this_module()
+    ):
+        try:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                parsed = list(
+                    pool.map(
+                        _parse_one,
+                        arguments,
+                        chunksize=max(1, len(arguments) // (workers * 4)),
+                    )
+                )
+        except (OSError, RuntimeError, BrokenProcessPool):
+            parsed = None
+    if parsed is None:
+        parsed = [_parse_one(argument) for argument in arguments]
+    observer = _MARKDOWN_READ_OBSERVER
+    if observer is not None:
+        observer.canonical_parser_calls += sum(
+            item.canonical_parser_calls for item in parsed
+        )
+    return parsed
+
+
 def _card_ids_by_source(artifact: Artifact) -> dict[str, list[str]]:
     """Every card ID whose own `**Source:**` line names a given finding ref.
 
@@ -2270,14 +2419,17 @@ def analyze(root: Path) -> Analysis:
     It parses the **whole corpus**: every artifact `_discover` enumerates, with
     no retained-out side. A path-part retention boundary was tried here and
     removed — see `_discover` — so there is no subset of the committed corpus
-    this derivation silently drops.
+    this derivation silently drops. `_parse_corpus` spreads that parse across
+    processes on a large root, which changes what it *costs* and nothing else:
+    the same artifacts, in the same order, through the same `_parse_one`.
 
     Returns the artifacts as parsed-and-adjusted, plus every error found. It
     writes nothing to disk and no state anywhere else.
     """
     discovered, discover_errors = _discover(root)
-    parse_errors: list[str] = []
-    artifacts = [parse_artifact(root, path, parse_errors) for path in discovered]
+    parsed = _parse_corpus(root, discovered)
+    artifacts = [item.artifact for item in parsed]
+    parse_errors = [error for item in parsed for error in item.errors]
     active = [artifact for artifact in artifacts if artifact.active]
     errors = (
         list(discover_errors)
