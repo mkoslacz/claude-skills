@@ -971,7 +971,9 @@ STEP_TABLE_HEADING = "## Which tool performs each step of a round"
 OPERATOR_ACTS_HEADING = "## What stays with the operator, and why"
 STEP_TABLE_HEADER = ["Step of a round", "Performed by"]
 TOOLS_DIRECTORY = ROOT / "tools"
-TOOL_REFERENCE = re.compile(r"`(tools|references)/([a-z0-9_]+\.py)")
+TOOL_REFERENCE = re.compile(
+    r"`(?:<resolved-toolkit>/)?(tools|references)/([a-z0-9_]+\.py)"
+)
 OPERATOR_ACT_CELL = re.compile(r"^operator act — (.+)$")
 UNOWNED_CELL = re.compile(r"^unowned — `(docs/[^`#]+\.md)#([A-Z]{2,4}-\d{1,3})`$")
 OPERATOR_ACT_BULLET = re.compile(r"^- \*\*(.+?)\*\* — (.+)$")
@@ -1134,7 +1136,7 @@ class StepOwnershipTests(unittest.TestCase):
 
     def test_a_tool_whose_step_is_removed_is_named(self) -> None:
         _header, rows = step_ownership_table(self.skill)
-        row = next(row for row in rows if "`tools/probe_runner.py`" in row[1])
+        row = next(row for row in rows if "probe_runner.py`" in row[1])
         line = f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}\n"
         mutated = self.skill.replace(line, "", 1)
         self.assertNotEqual(mutated, self.skill)
@@ -1144,8 +1146,13 @@ class StepOwnershipTests(unittest.TestCase):
         )
 
     def test_a_step_naming_a_module_that_does_not_exist_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        cell = next(row[1] for row in rows if "probe_runner.py`" in row[1])
+        live = cell[
+            cell.index("`") : cell.index("probe_runner.py`") + len("probe_runner.py`")
+        ]
         mutated = self.skill.replace(
-            "`tools/probe_runner.py`", "`tools/probe_runner_v2.py`", 1
+            live, live.replace("probe_runner.py", "probe_runner_v2.py"), 1
         )
         self.assertNotEqual(mutated, self.skill)
         defects = step_ownership_defects(mutated)
@@ -1156,7 +1163,7 @@ class StepOwnershipTests(unittest.TestCase):
 
     def test_a_performer_cell_that_is_prose_is_named(self) -> None:
         _header, rows = step_ownership_table(self.skill)
-        row = next(row for row in rows if "`tools/durable_projection.py`" in row[1])
+        row = next(row for row in rows if "durable_projection.py`" in row[1])
         mutated = self.skill.replace(
             f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}",
             f"{PIPE} {row[0]} {PIPE} whoever is running the round {PIPE}",

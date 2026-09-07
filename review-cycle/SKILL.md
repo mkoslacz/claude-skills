@@ -379,27 +379,27 @@ without one is a defect its reader names.
 | Step of a round | Performed by |
 |---|---|
 | read the open set and the parked branches | `references/finding_guard.py open` |
-| plan the opening code review, `full` only | `tools/review_route_plan.py` |
-| resolve the two launch preconditions before a wave | `tools/launch_preconditions.py` |
-| declare the round's writers, cards and wave | `tools/round_evidence.py declare` |
-| build and revalidate a worker brief's committed-bytes packet | `tools/context_packet.py` |
-| render one brief per plan agent and open the wave | `tools/wave_driver.py prepare` |
-| launch one wave's delegated agents, or one pinned turn | `tools/codex_wave.py` and `tools/codex_thread.py` |
-| check the tier launched against the tier the plan assigned | `tools/tier_honouring.py` |
-| normalize one terminal receipt per worker | `tools/worker_terminal_record.py` |
-| close the wave and record its own gate exit status | `tools/wave_driver.py close` and `tools/codex_wave.py close` |
-| run the suite at the declared depth | `tools/concurrent_test_run.py`, depth read by `tools/gate_depth.py` |
-| run the staged-role gate over the round's own report | `tools/lifecycle_gate_dispatch.py` |
-| measure a card's revert probe | `tools/probe_runner.py` |
-| count the git processes a module spawns, where a card's reading needs it | `tools/git_spawn_census.py` |
-| capture the integration head and collect the admitted writer rows | `tools/round_evidence.py capture`, `collect` and `admitted-state` |
-| mint and validate the protected-admission record | `tools/protected_runtime_record.py` |
-| integrate the round and render its implementation report | `tools/round_close.py integrate` and `report` |
-| write the stage-table row and the `O(n)` observation | `tools/round_close.py stage-row` and `observe` |
-| retain the round's records and replay them on resume | `tools/round_close.py retain` and `replay` |
-| render the eight-field compact projection | `tools/durable_projection.py` |
-| re-record the context measurements at integration | `tools/context_budget_rerecord.py` |
-| check the invocation-size budget after a `SKILL.md` edit | `tools/skill_payload_budget.py` |
+| plan the opening code review, `full` only | `<resolved-toolkit>/tools/review_route_plan.py` |
+| resolve the two launch preconditions before a wave | `<resolved-toolkit>/tools/launch_preconditions.py` |
+| declare the round's writers, cards and wave | `<resolved-toolkit>/tools/round_evidence.py declare` |
+| build and revalidate a worker brief's committed-bytes packet | `<resolved-toolkit>/tools/context_packet.py` |
+| render one brief per plan agent and open the wave | `<resolved-toolkit>/tools/wave_driver.py prepare` |
+| launch one wave's delegated agents, or one pinned turn | `<resolved-toolkit>/tools/codex_wave.py` and `<resolved-toolkit>/tools/codex_thread.py` |
+| check the tier launched against the tier the plan assigned | `<resolved-toolkit>/tools/tier_honouring.py` |
+| normalize one terminal receipt per worker | `<resolved-toolkit>/tools/worker_terminal_record.py` |
+| close the wave and record its own gate exit status | `<resolved-toolkit>/tools/wave_driver.py close` and `<resolved-toolkit>/tools/codex_wave.py close` |
+| run the suite at the declared depth | `<resolved-toolkit>/tools/concurrent_test_run.py`, depth read by `<resolved-toolkit>/tools/gate_depth.py` |
+| run the staged-role gate over the round's own report | `<resolved-toolkit>/tools/lifecycle_gate_dispatch.py` |
+| measure a card's revert probe | `<resolved-toolkit>/tools/probe_runner.py` |
+| count the git processes a module spawns, where a card's reading needs it | `<resolved-toolkit>/tools/git_spawn_census.py` |
+| capture the integration head and collect the admitted writer rows | `<resolved-toolkit>/tools/round_evidence.py capture`, `collect` and `admitted-state` |
+| mint and validate the protected-admission record | `<resolved-toolkit>/tools/protected_runtime_record.py` |
+| integrate the round and render its implementation report | `<resolved-toolkit>/tools/round_close.py integrate` and `report` |
+| write the stage-table row and the `O(n)` observation | `<resolved-toolkit>/tools/round_close.py stage-row` and `observe` |
+| retain the round's records and replay them on resume | `<resolved-toolkit>/tools/round_close.py retain` and `replay` |
+| render the eight-field compact projection | `<resolved-toolkit>/tools/durable_projection.py` |
+| re-record the context measurements at integration | `<resolved-toolkit>/tools/context_budget_rerecord.py` |
+| check the invocation-size budget after a `SKILL.md` edit | `<resolved-toolkit>/tools/skill_payload_budget.py` |
 | confirm a proposed decision row | operator act — only an operator-confirmed row closes a finding |
 | bump `version.txt` and `CHANGELOG.md` | operator act — the release sits outside every card's scope |
 | answer a fired operator gate | operator act — the loop stops and asks; it never decides |
