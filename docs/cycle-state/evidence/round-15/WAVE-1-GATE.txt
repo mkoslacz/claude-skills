@@ -1,0 +1,1 @@
+wave 1: 0 — tools/worker_terminal_record.py over generated inputs (round_evidence.py collect; 4 writer captures from the daemon rollouts + one integration capture base 6a4c887), base 1e5cf07, head 1f0d5fa00775078f0256ea7cf2b16aa54cbabafe.
