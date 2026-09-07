@@ -3840,30 +3840,6 @@ class DefaultOptimizationAdmissionTests(_GroupedProbeFixture, unittest.TestCase)
         self.assertFalse(hasattr(probe_runner, "select_grouping_route"))
 
 
-NODE_SUITE = (
-    ROOT
-    / "design-prototype"
-    / "tools"
-    / "test"
-    / "quality"
-    / "executable-quality.test.js"
-)
-NODE_BUDGET_FILE = ROOT / "design-prototype" / "tools" / "quality" / "run-node-tests.js"
-
-# The identity `IV-03`'s own spec should have named. It is asserted to still be
-# declared before it is used, so a rename fails here saying so rather than
-# silently turning every assertion below into a test of nothing.
-REAL_NODE_IDENTITY = (
-    "the outer Node test bound fails by name and escalates to a process-group SIGKILL"
-)
-
-# The identity that spec actually named. It was never declared anywhere in this
-# repository, in either language — which is why closing `IV-03`'s reading was
-# impossible without weakening the very refusal `IV-03` asked to keep.
-ROUND_THREE_PREDICTED_IDENTITY = (
-    "the outer bound stops a run that outlives its budget and names the budget"
-)
-
 # `test(` at a statement start, counted without reading a title, so the title
 # reader is measured against something that does not share its parsing.
 NODE_DECLARATION_LINE = re.compile(
@@ -3875,43 +3851,47 @@ class NodeTestInventoryTests(unittest.TestCase):
     """`IV-03`: a probe spec may name a `node:test` identity.
 
     Before this arm the inventory enumerated Python `test_*` methods only, so
-    every one of this repository's Node titles was refused
-    `predicted-test-unknown` and no Node assertion could carry a falsifiability
-    sample at all.
+    a repository's Node titles were refused `predicted-test-unknown` and no
+    Node assertion could carry a falsifiability sample at all.
+
+    `design-prototype` — this repository's only Node source — moved to its
+    own repository on 2026-09-07
+    (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`).
+    Measured here: `git ls-files | grep -E '\\.(js|mjs|cjs)$'` and a whole-tree
+    walk pruning `.git`/`node_modules` both return zero matches, so
+    `probe_runner.node_test_inventory(ROOT)` is correctly empty rather than
+    broken — this repository is no longer a live subject for the Node arm.
+    The arm itself stays untouched and generic for whichever target
+    repository the toolkit next points at; the tests below measure it against
+    a synthetic corpus instead of asserting `ROOT` carries one it does not.
     """
 
-    def test_a_real_node_identity_is_enumerable_and_a_fabricated_one_is_not(
-        self,
-    ) -> None:
-        """The card's whole point, and the refusal it must not cost."""
-        self.assertIn(
-            REAL_NODE_IDENTITY,
-            NODE_SUITE.read_text(encoding="utf-8"),
-            "the anchor identity is no longer declared; update REAL_NODE_IDENTITY",
-        )
-        inventory = probe_runner.test_inventory(ROOT)
-
-        self.assertIn(REAL_NODE_IDENTITY, inventory)
-        self.assertNotIn(ROUND_THREE_PREDICTED_IDENTITY, inventory)
-        self.assertTrue(probe_runner._resolves(REAL_NODE_IDENTITY, inventory))
-        self.assertFalse(
-            probe_runner._resolves(ROUND_THREE_PREDICTED_IDENTITY, inventory)
-        )
-
     def test_the_node_arm_is_what_admits_a_node_identity(self) -> None:
-        """The mutation control: drop the Node arm and the assertion above dies.
+        """The mutation control: only the Node arm may enumerate a Node title.
 
         Stated structurally rather than by editing the module, so it keeps
         holding after this round: the Python inventory alone must not contain
-        the identity, and the union must.
+        the identity, and the union must. A synthetic corpus stands in for a
+        real one — see the class docstring for why this repository has none.
         """
-        self.assertNotIn(REAL_NODE_IDENTITY, probe_runner.python_test_inventory(ROOT))
-        self.assertIn(REAL_NODE_IDENTITY, probe_runner.node_test_inventory(ROOT))
-        self.assertEqual(
-            probe_runner.test_inventory(ROOT),
-            probe_runner.python_test_inventory(ROOT)
-            | probe_runner.node_test_inventory(ROOT),
-        )
+        identity = "a synthetic identity only the node arm can enumerate"
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_python.py").write_text(
+                "def test_declared(self):\n    pass\n", encoding="utf-8"
+            )
+            (root / "suite.test.js").write_text(
+                f"test('{identity}', () => {{}});\n", encoding="utf-8"
+            )
+
+            self.assertNotIn(identity, probe_runner.python_test_inventory(root))
+            self.assertIn(identity, probe_runner.node_test_inventory(root))
+            self.assertEqual(
+                probe_runner.test_inventory(root),
+                probe_runner.python_test_inventory(root)
+                | probe_runner.node_test_inventory(root),
+            )
 
     def test_the_python_inventory_is_byte_identical_to_the_pre_node_algorithm(
         self,
@@ -3935,39 +3915,66 @@ class NodeTestInventoryTests(unittest.TestCase):
 
         Also cross-checks the count against a regular expression that finds
         declarations without reading their titles, so a title reader that
-        silently dropped half the file could not pass.
+        silently dropped half the file could not pass. A synthetic corpus
+        stands in for a real one — see the class docstring for why this
+        repository has none.
         """
-        files = probe_runner.node_test_files(ROOT)
-        self.assertTrue(files)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "suite").mkdir()
+            (root / "suite" / "a.test.js").write_text(
+                "test('a plain declaration', () => {});\n"
+                "it.skip('a skipped declaration', () => {});\n",
+                encoding="utf-8",
+            )
+            (root / "suite" / "b.test.js").write_text(
+                "test(`an interpolated ${name} title`, () => {});\n"
+                "await test('a multi-line awaited declaration', () => {});\n",
+                encoding="utf-8",
+            )
 
-        declarations = 0
-        titles = 0
-        for path in files:
-            text = path.read_text(encoding="utf-8")
-            found = probe_runner._node_test_names(text)
-            for name in found:
-                self.assertIn(name, text, f"{path} does not contain {name!r}")
-            declarations += len(NODE_DECLARATION_LINE.findall(text))
-            titles += len(found)
+            files = probe_runner.node_test_files(root)
+            self.assertTrue(files)
 
-        # Every declaration yields a title except the one whose title is an
-        # interpolated template literal, which cannot be read without running
-        # the suite.
-        self.assertEqual(declarations - titles, 1, (declarations, titles))
+            declarations = 0
+            titles = 0
+            for path in files:
+                text = path.read_text(encoding="utf-8")
+                found = probe_runner._node_test_names(text)
+                for name in found:
+                    self.assertIn(name, text, f"{path} does not contain {name!r}")
+                declarations += len(NODE_DECLARATION_LINE.findall(text))
+                titles += len(found)
+
+            # Every declaration yields a title except the one whose title is an
+            # interpolated template literal, which cannot be read without
+            # running the suite.
+            self.assertEqual(declarations - titles, 1, (declarations, titles))
 
     def test_a_node_title_carrying_a_dot_resolves_whole_rather_than_truncated(
         self,
     ) -> None:
-        """`method_name` alone would refuse a real test whose title has a `.`."""
-        inventory = probe_runner.test_inventory(ROOT)
-        dotted = sorted(
-            name for name in probe_runner.node_test_inventory(ROOT) if "." in name
-        )
+        """`method_name` alone would refuse a real test whose title has a `.`.
 
-        self.assertTrue(dotted, "no dotted title left to measure the regression on")
-        for name in dotted:
-            self.assertTrue(probe_runner._resolves(name, inventory))
-            self.assertNotIn(probe_runner.method_name(name), inventory)
+        A synthetic corpus stands in for a real one — see the class docstring
+        for why this repository has none.
+        """
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "suite.test.js").write_text(
+                "test('v3.2.1 rolls back on a bad probe', () => {});\n",
+                encoding="utf-8",
+            )
+
+            inventory = probe_runner.test_inventory(root)
+            dotted = sorted(
+                name for name in probe_runner.node_test_inventory(root) if "." in name
+            )
+
+            self.assertTrue(dotted, "no dotted title left to measure the regression on")
+            for name in dotted:
+                self.assertTrue(probe_runner._resolves(name, inventory))
+                self.assertNotIn(probe_runner.method_name(name), inventory)
 
     def test_a_dotted_python_identity_still_resolves_through_method_name(self) -> None:
         """The comparison `_resolves` adds must not displace the one it had."""
@@ -4172,39 +4179,44 @@ class NodeTestInventoryTests(unittest.TestCase):
     ) -> None:
         """The acceptance case, and the exact reason it cannot be the DoD's.
 
-        `IV-03`'s reading names a predicted test that this repository has never
+        `IV-03`'s reading names a predicted test that a repository has never
         declared in either language, so the Node arm admits its target, its
         payload and its command and still refuses its prediction — correctly.
         The same spec with an identity the suite really declares is admitted,
-        which is the gap the card set out to close.
+        which is the gap the card set out to close. A synthetic corpus stands
+        in for a real one — see the class docstring for why this repository
+        has none.
         """
-        budget = re.search(
-            r"^const NODE_TEST_BUDGET_MS = .+;$",
-            NODE_BUDGET_FILE.read_text(encoding="utf-8"),
-            re.MULTILINE,
+        invented_identity = (
+            "the outer bound stops a run that outlives its budget and names it"
         )
-        assert budget is not None
-        payload_old = budget.group(0)
+        real_identity = "a title the synthetic suite really declares"
 
-        def probe(identity: str) -> probe_runner.Probe:
-            return probe_runner.Probe(
-                probe_id="PROBE-NODE",
-                target_path="design-prototype/tools/quality/run-node-tests.js",
-                payload_old=payload_old,
-                payload_new="const NODE_TEST_BUDGET_MS = 3_000;",
-                command=(
-                    "node --test design-prototype/tools/test/quality/"
-                    "executable-quality.test.js"
-                ),
-                predicted=(identity,),
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "suite.test.js").write_text(
+                f"test('{real_identity}', () => {{}});\n", encoding="utf-8"
+            )
+            (root / "budget.js").write_text(
+                "const NODE_TEST_BUDGET_MS = 1_000;\n", encoding="utf-8"
             )
 
-        refused = probe_runner.validate(probe(ROUND_THREE_PREDICTED_IDENTITY), ROOT)
-        self.assertEqual(len(refused), 1, refused)
-        self.assertIn("predicted-test-unknown", refused[0])
-        self.assertIn(ROUND_THREE_PREDICTED_IDENTITY, refused[0])
+            def probe(identity: str) -> probe_runner.Probe:
+                return probe_runner.Probe(
+                    probe_id="PROBE-NODE",
+                    target_path="budget.js",
+                    payload_old="const NODE_TEST_BUDGET_MS = 1_000;",
+                    payload_new="const NODE_TEST_BUDGET_MS = 3_000;",
+                    command="node --test suite.test.js",
+                    predicted=(identity,),
+                )
 
-        self.assertEqual(probe_runner.validate(probe(REAL_NODE_IDENTITY), ROOT), [])
+            refused = probe_runner.validate(probe(invented_identity), root)
+            self.assertEqual(len(refused), 1, refused)
+            self.assertIn("predicted-test-unknown", refused[0])
+            self.assertIn(invented_identity, refused[0])
+
+            self.assertEqual(probe_runner.validate(probe(real_identity), root), [])
 
 
 class IncompletePredictionReasonTests(unittest.TestCase):
