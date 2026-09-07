@@ -266,6 +266,26 @@ when an operator gate fires; what continuous mode changes is which gates fire, w
 Every deferral is printed in the ledger and written to the decision register in the same round it is
 taken. None passes silently, and a deferral with no register entry is a defect of the round.
 
+## What stays with the operator, and why
+
+`review-cycle/SKILL.md` `## Which tool performs each step of a round` splits a round into steps a
+named tool performs and steps the operator performs. The acts below are the second kind and stay
+that way; each reason is recorded here so "no tool owns it" is never read as "a tool should".
+
+- **confirm a proposed decision row** — only an operator-confirmed row closes a finding, so a tool
+  writing one would close work nobody decided to close.
+- **bump `version.txt` and `CHANGELOG.md`** — the release sits outside every card's scope, so no
+  card can need it to proceed, and a loop that releases its own work removes the last read a human
+  still owes it.
+- **answer a fired operator gate** — the gate exists because the question is a product, scope or
+  lifecycle decision, and a default supplied by the asking party is not an answer.
+- **push a branch or publish anything** — publication is irreversible for whoever sees it, and
+  nothing in the loop's evidence tells it that a reader is ready.
+
+In this mode the gates carrying these questions defer into the decision register instead of ending
+the run (`## Operator gates in continuous mode`). Deferring a question is not answering it, and no
+deferral turns an operator act into a tool's.
+
 ## Reading this mode's own state
 
 - The open set is `python3 "<skill-dir>/references/finding_guard.py" open --root .`, recorded as

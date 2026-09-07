@@ -367,6 +367,52 @@ legitimate guide, not just a wasteful one.
    write the accumulated full ledger exactly once before the protected owner mints its frozen v1
    attestation.
 
+## Which tool performs each step of a round
+
+Every step a round takes is a **named tool invocation** or a **documented operator act**; a step
+that is neither is session scratch, and this table is where that shows rather than where it hides.
+A `Performed by` cell reading `unowned — {finding ref}` names the finding that will take the step,
+so the boundary between tool and human is stated here instead of being left wherever the last
+session happened to leave it. The table is open: a step added later takes a row, and a tool shipped
+without one is a defect its reader names.
+
+| Step of a round | Performed by |
+|---|---|
+| read the open set and the parked branches | `references/finding_guard.py open` |
+| plan the opening code review, `full` only | `tools/review_route_plan.py` |
+| resolve the two launch preconditions before a wave | `tools/launch_preconditions.py` |
+| declare the round's writers, cards and wave | `tools/round_evidence.py declare` |
+| build and revalidate a worker brief's committed-bytes packet | `tools/context_packet.py` |
+| render one brief per plan agent and open the wave | `tools/wave_driver.py prepare` |
+| launch one wave's delegated agents, or one pinned turn | `tools/codex_wave.py` and `tools/codex_thread.py` |
+| check the tier launched against the tier the plan assigned | `tools/tier_honouring.py` |
+| normalize one terminal receipt per worker | `tools/worker_terminal_record.py` |
+| close the wave and record its own gate exit status | `tools/wave_driver.py close` and `tools/codex_wave.py close` |
+| run the suite at the declared depth | `tools/concurrent_test_run.py`, depth read by `tools/gate_depth.py` |
+| run the staged-role gate over the round's own report | `tools/lifecycle_gate_dispatch.py` |
+| measure a card's revert probe | `tools/probe_runner.py` |
+| count the git processes a module spawns, where a card's reading needs it | `tools/git_spawn_census.py` |
+| capture the integration head and collect the admitted writer rows | `tools/round_evidence.py capture`, `collect` and `admitted-state` |
+| mint and validate the protected-admission record | `tools/protected_runtime_record.py` |
+| integrate the round and render its implementation report | `tools/round_close.py integrate` and `report` |
+| write the stage-table row and the `O(n)` observation | `tools/round_close.py stage-row` and `observe` |
+| retain the round's records and replay them on resume | `tools/round_close.py retain` and `replay` |
+| render the eight-field compact projection | `tools/durable_projection.py` |
+| re-record the context measurements at integration | `tools/context_budget_rerecord.py` |
+| check the invocation-size budget after a `SKILL.md` edit | `tools/skill_payload_budget.py` |
+| confirm a proposed decision row | operator act — only an operator-confirmed row closes a finding |
+| bump `version.txt` and `CHANGELOG.md` | operator act — the release sits outside every card's scope |
+| answer a fired operator gate | operator act — the loop stops and asks; it never decides |
+| push a branch or publish anything | operator act — publication is the operator's to time |
+| pack a guide's cards into agents and waves | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
+| render the guide's own Markdown from its source report | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
+| author finding, card and report prose a tool then renders | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
+| write each writer's commit message for the integrating tool | unowned — `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01` |
+
+The four operator acts stay operator acts. When a run is continuous,
+`references/continuous-mode.md` `## What stays with the operator, and why` records why each is kept
+and only defers its question into the decision register; a deferral is never an answer.
+
 ## Cycle plan format
 
 ```markdown

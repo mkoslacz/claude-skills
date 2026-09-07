@@ -961,5 +961,273 @@ class StageTableRecordShapeTests(unittest.TestCase):
         )
 
 
+# `docs/audits/operator-findings-20260907-1910-round-15-package.md#OP-01`: the source
+# finding's own reading counts how many of the shipped tools `review-cycle/SKILL.md`
+# mentions, which a list of nineteen filenames in a comment would satisfy while no step
+# was owned by anything. These constants read the step table as a table instead: every
+# performer cell is a named tool that exists, an operator act carrying its reason, or a
+# step explicitly still unowned and naming the finding that will take it.
+STEP_TABLE_HEADING = "## Which tool performs each step of a round"
+OPERATOR_ACTS_HEADING = "## What stays with the operator, and why"
+STEP_TABLE_HEADER = ["Step of a round", "Performed by"]
+TOOLS_DIRECTORY = ROOT / "tools"
+TOOL_REFERENCE = re.compile(r"`(tools|references)/([a-z0-9_]+\.py)")
+OPERATOR_ACT_CELL = re.compile(r"^operator act — (.+)$")
+UNOWNED_CELL = re.compile(r"^unowned — `(docs/[^`#]+\.md)#([A-Z]{2,4}-\d{1,3})`$")
+OPERATOR_ACT_BULLET = re.compile(r"^- \*\*(.+?)\*\* — (.+)$")
+# A reason is prose, not a word: both figures are below the shortest reason the live
+# artifacts carry, so shortening any of them to a label reddens rather than passing.
+MINIMUM_ACT_REASON_WORDS = 6
+MINIMUM_REFERENCE_REASON_WORDS = 12
+
+
+def shipped_tool_names() -> set[str]:
+    """Every tool module the toolkit ships, by the name the finding's reading globs."""
+    return {
+        path.name for path in TOOLS_DIRECTORY.glob("*.py") if path.name != "__init__.py"
+    }
+
+
+def step_ownership_table(text: str) -> tuple[list[str], list[list[str]]]:
+    body = section_body(text, STEP_TABLE_HEADING)
+    if not body.strip():
+        return [], []
+    return parse_pipe_table(body)
+
+
+def bullet_reasons(body: str) -> dict[str, str]:
+    """`- **key** — reason` bullets, with hard-wrapped continuation lines rejoined."""
+    entries: dict[str, str] = {}
+    key: str | None = None
+    parts: list[str] = []
+    for line in body.splitlines():
+        match = OPERATOR_ACT_BULLET.match(line)
+        if match is not None:
+            if key is not None:
+                entries[key] = " ".join(parts)
+            key, parts = match.group(1), [match.group(2)]
+            continue
+        if key is None:
+            continue
+        if line.startswith("  ") and line.strip():
+            parts.append(line.strip())
+            continue
+        entries[key] = " ".join(parts)
+        key, parts = None, []
+    if key is not None:
+        entries[key] = " ".join(parts)
+    return entries
+
+
+def step_ownership_defects(text: str) -> list[str]:
+    """One defect per step whose performer is not a tool, an act, or a named gap.
+
+    Every defect starts with the step it belongs to, so a row losing its performer names
+    that row rather than moving a count; the trailing sweep names a shipped tool no step
+    claims, which is the direction a new tool arrives from.
+    """
+    header, rows = step_ownership_table(text)
+    if not rows:
+        return [f"{STEP_TABLE_HEADING}: the step table is missing or empty"]
+    defects: list[str] = []
+    if header != STEP_TABLE_HEADER:
+        defects.append(f"header: {header!r} is not {STEP_TABLE_HEADER!r}")
+    claimed: set[str] = set()
+    for row in rows:
+        step = row[0]
+        if len(row) != 2:
+            defects.append(
+                f"{step!r}: the row does not carry exactly one performer cell"
+            )
+            continue
+        performer = row[1]
+        named = TOOL_REFERENCE.findall(performer)
+        if named:
+            missing = sorted(
+                f"{directory}/{name}"
+                for directory, name in named
+                if not (ROOT / directory / name).is_file()
+            )
+            if missing:
+                defects.append(
+                    f"{step!r}: names a module that does not exist: {missing}"
+                )
+            claimed |= {name for directory, name in named if directory == "tools"}
+            continue
+        act = OPERATOR_ACT_CELL.match(performer)
+        if act is not None:
+            if len(act.group(1).split()) < MINIMUM_ACT_REASON_WORDS:
+                defects.append(f"{step!r}: the operator act carries no reason")
+            continue
+        unowned = UNOWNED_CELL.match(performer)
+        if unowned is not None:
+            if not (ROOT / unowned.group(1)).is_file():
+                defects.append(
+                    f"{step!r}: the unowned step cites a report that does not exist"
+                )
+            continue
+        defects.append(
+            f"{step!r}: the performer is neither a named tool invocation, an operator "
+            "act with its reason, nor an unowned step naming its finding"
+        )
+    defects.extend(
+        f"tools/{tool}: no step of a round names it"
+        for tool in sorted(shipped_tool_names() - claimed)
+    )
+    return defects
+
+
+def operator_act_defects(skill_text: str, reference_text: str) -> list[str]:
+    """The acts the table keeps for the operator, against the reference's reasons.
+
+    A bijection in both directions: an act with no recorded reason, and a recorded reason
+    for an act the table no longer carries, are both named.
+    """
+    _header, rows = step_ownership_table(skill_text)
+    acts = [
+        row[0]
+        for row in rows
+        if len(row) == 2 and OPERATOR_ACT_CELL.match(row[1]) is not None
+    ]
+    body = section_body(reference_text, OPERATOR_ACTS_HEADING)
+    if not body.strip():
+        return [f"{OPERATOR_ACTS_HEADING}: the section is missing or empty"]
+    recorded = bullet_reasons(body)
+    defects: list[str] = []
+    for act in acts:
+        if act not in recorded:
+            defects.append(f"{act!r}: the reference records no reason for keeping it")
+        elif len(recorded[act].split()) < MINIMUM_REFERENCE_REASON_WORDS:
+            defects.append(f"{act!r}: the reference's reason is a label, not a reason")
+    defects.extend(
+        f"{act!r}: a reason for a step the table no longer carries"
+        for act in sorted(set(recorded) - set(acts))
+    )
+    return defects
+
+
+class StepOwnershipTests(unittest.TestCase):
+    """`OP-01`: every step of a round is a named tool or a documented operator act.
+
+    The finding's own reading is a membership test of nineteen filenames against the
+    skill's bytes, and it is satisfied by a sentence listing them. This class reads the
+    table those filenames sit in, so a tool that names no step, a step that names no
+    performer, and an operator act with no recorded reason each redden by name.
+    """
+
+    def setUp(self) -> None:
+        self.skill = read(SKILL_PATH)
+        self.reference = read(REFERENCE_PATH)
+
+    def test_every_step_names_a_tool_an_operator_act_or_its_open_finding(self) -> None:
+        self.assertEqual(step_ownership_defects(self.skill), [])
+
+    def test_every_shipped_tool_is_claimed_by_a_step(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        claimed = {
+            name
+            for row in rows
+            for directory, name in TOOL_REFERENCE.findall(row[1])
+            if directory == "tools"
+        }
+        self.assertEqual(claimed, shipped_tool_names())
+
+    def test_a_tool_whose_step_is_removed_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        row = next(row for row in rows if "`tools/probe_runner.py`" in row[1])
+        line = f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}\n"
+        mutated = self.skill.replace(line, "", 1)
+        self.assertNotEqual(mutated, self.skill)
+        self.assertIn(
+            "tools/probe_runner.py: no step of a round names it",
+            step_ownership_defects(mutated),
+        )
+
+    def test_a_step_naming_a_module_that_does_not_exist_is_named(self) -> None:
+        mutated = self.skill.replace(
+            "`tools/probe_runner.py`", "`tools/probe_runner_v2.py`", 1
+        )
+        self.assertNotEqual(mutated, self.skill)
+        defects = step_ownership_defects(mutated)
+        self.assertTrue(
+            any("tools/probe_runner_v2.py" in defect for defect in defects), defects
+        )
+        self.assertIn("tools/probe_runner.py: no step of a round names it", defects)
+
+    def test_a_performer_cell_that_is_prose_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        row = next(row for row in rows if "`tools/durable_projection.py`" in row[1])
+        mutated = self.skill.replace(
+            f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}",
+            f"{PIPE} {row[0]} {PIPE} whoever is running the round {PIPE}",
+            1,
+        )
+        self.assertNotEqual(mutated, self.skill)
+        self.assertIn(
+            f"{row[0]!r}: the performer is neither a named tool invocation, an operator "
+            "act with its reason, nor an unowned step naming its finding",
+            step_ownership_defects(mutated),
+        )
+
+    def test_an_operator_act_stripped_of_its_reason_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        row = next(row for row in rows if OPERATOR_ACT_CELL.match(row[1]) is not None)
+        mutated = self.skill.replace(
+            f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}",
+            f"{PIPE} {row[0]} {PIPE} operator act — always {PIPE}",
+            1,
+        )
+        self.assertNotEqual(mutated, self.skill)
+        self.assertIn(
+            f"{row[0]!r}: the operator act carries no reason",
+            step_ownership_defects(mutated),
+        )
+
+    def test_an_unowned_step_citing_no_live_report_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        row = next(row for row in rows if UNOWNED_CELL.match(row[1]) is not None)
+        replacement = (
+            f"{PIPE} {row[0]} {PIPE} unowned — "
+            f"`docs/audits/no-such-report.md#OP-01` {PIPE}"
+        )
+        mutated = self.skill.replace(
+            f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}", replacement, 1
+        )
+        self.assertNotEqual(mutated, self.skill)
+        self.assertIn(
+            f"{row[0]!r}: the unowned step cites a report that does not exist",
+            step_ownership_defects(mutated),
+        )
+
+    def test_every_operator_act_carries_its_reason_in_the_reference(self) -> None:
+        self.assertEqual(operator_act_defects(self.skill, self.reference), [])
+
+    def test_dropping_a_reason_from_the_reference_names_that_act(self) -> None:
+        body = section_body(self.reference, OPERATOR_ACTS_HEADING)
+        for act in bullet_reasons(body):
+            with self.subTest(act=act):
+                bullet = next(
+                    part
+                    for part in body.split("\n- ")
+                    if part.lstrip("- ").startswith(f"**{act}**")
+                )
+                mutated = self.reference.replace(f"\n- {bullet}", "", 1)
+                self.assertNotEqual(mutated, self.reference)
+                self.assertIn(
+                    f"{act!r}: the reference records no reason for keeping it",
+                    operator_act_defects(self.skill, mutated),
+                )
+
+    def test_a_reason_for_a_step_the_table_dropped_is_named(self) -> None:
+        _header, rows = step_ownership_table(self.skill)
+        row = next(row for row in rows if OPERATOR_ACT_CELL.match(row[1]) is not None)
+        mutated = self.skill.replace(f"{PIPE} {row[0]} {PIPE} {row[1]} {PIPE}\n", "", 1)
+        self.assertNotEqual(mutated, self.skill)
+        self.assertIn(
+            f"{row[0]!r}: a reason for a step the table no longer carries",
+            operator_act_defects(mutated, self.reference),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
