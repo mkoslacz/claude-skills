@@ -223,6 +223,17 @@ GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
     # measured subject grew, so the ceiling moves with the measurement and with this
     # reason beside it.
     "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 32,
+    # The round-13 guide, measured at its own commit: 10 of the identical defect, across
+    # ten cards whose `#### Scope` names a gate reader and whose header carries no
+    # `**Gate reader:**` field. This is the THIRD occurrence of one shape — v6 15,
+    # round 12 32, round 13 10 — and the cause is the same every time: the guide
+    # renderer emits `**Reasoning tier:**` and `**Test baseline:**` and has never
+    # emitted this field, so every guide it writes carries the defect in proportion to
+    # how many of its cards touch a gate reader. The guide is committed and immutable,
+    # so it has no legal repair; what is repairable is the renderer, and that is
+    # `F-56`, queued for round 14 because this round's own guide is already sealed.
+    # A ceiling, not an equality, for the same reason the entry above states.
+    "docs/impl-guides/operator-findings-20260907-1003-round-13-package-impl-guide-20260907-1127.md": 10,
 }
 
 
