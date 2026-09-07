@@ -895,7 +895,7 @@ class RoundEvidenceTests(unittest.TestCase):
         # diff: identical bytes refused under an agent's name and admitted under
         # `orchestrator:integration`.
         plan, snapshots, produced, _ = self.two_commit_fixture()
-        (self.root / "CLAUDE.md").write_text("integrator prose\n")
+        (self.root / "README.md").write_text("integrator prose\n")
         admitted = self.commit("integration writer carries an ungranted path")
         snapshots[1] = evidence.capture(
             self.root, produced, integration_owner="orchestrator:integration"
@@ -905,13 +905,13 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(
             str(raised.exception),
             "writer 'orchestrator:integration' changed outside guide ownership:"
-            " ['CLAUDE.md']",
+            " ['README.md']",
         )
         diagnosis = raised.exception.diagnosis
-        self.assertEqual(diagnosis["unadmitted_paths"], ["CLAUDE.md"])
+        self.assertEqual(diagnosis["unadmitted_paths"], ["README.md"])
         self.assertEqual(
             diagnosis["repairs"][0]["minimal_edit"],
-            "add `CLAUDE.md` to an agent line's files cell in the execution plan"
+            "add `README.md` to an agent line's files cell in the execution plan"
             " and to the `#### Scope` of the card whose instruction requires it",
         )
 
@@ -927,9 +927,29 @@ class RoundEvidenceTests(unittest.TestCase):
             result["receipts"][1]["actual_changed_paths"],
             ["code/a.py", "docs/audits/report.md"],
         )
+        # The boundary is the wave's plan, the lifecycle directories, and the
+        # context re-record's own outputs, derived from that tool's declaration
+        # rather than listed here — `start-impl` mandates the re-record before
+        # the verdict run, so a boundary refusing its three paths blocks every
+        # round. A declaration widens it further, and only explicitly.
         self.assertEqual(
             evidence.integration_boundary(evidence.plan_ownership(plan, 1)),
-            ["code/", "docs/audits/", "docs/cycle-state/", "docs/impl-guides/"],
+            sorted(
+                {"code/", "docs/audits/", "docs/cycle-state/", "docs/impl-guides/"}
+                | set(evidence.context_rerecord_targets())
+            ),
+        )
+        self.assertEqual(
+            evidence.integration_boundary(
+                evidence.plan_ownership(plan, 1), ["tests/test_codex_wave.py"]
+            )[-1],
+            "tests/test_skill_behaviour.py",
+        )
+        self.assertIn(
+            "tests/test_codex_wave.py",
+            evidence.integration_boundary(
+                evidence.plan_ownership(plan, 1), ["tests/test_codex_wave.py"]
+            ),
         )
 
     def test_rewriting_the_writer_capture_to_integrator_bytes_is_not_laundered(
