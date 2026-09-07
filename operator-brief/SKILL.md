@@ -131,6 +131,11 @@ Then run the lossless check (`python3 references/finding_guard.py check --root .
 commit the report. From that moment it is immutable: a changed decision is a new report, never an
 edit. The specification stays where it is as the readable record of how the report was reached.
 
+Commit `docs/specs` first and the report second — **two commits**, never one: the staged-role gate
+classifies a specification as a documentation path and refuses a plan that stages it beside a
+lifecycle report, and `add-to-cycle` refuses a whole plan while any untracked path remains, so an
+uncommitted specification blocks the report's own gate as well.
+
 ## Edge cases
 
 - **The operator wants no expansion.** The proposed section is empty and says so.

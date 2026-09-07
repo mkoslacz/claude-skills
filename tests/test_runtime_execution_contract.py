@@ -2029,6 +2029,100 @@ def agent_line_omits_card_path(guide: str) -> list[str]:
     return defects
 
 
+# `OP-12` (round-13 package): the plan section is sliced at a **line start** and the
+# **last** occurrence is taken. A card that quotes the heading sits earlier in the guide,
+# so an unanchored search — or an anchored first-occurrence one — returns that card's
+# body, and every agent line, wave and relation read out of it belongs to the wrong text.
+# `impl-guide/SKILL.md`'s `## EXECUTION PLAN` section states the rule; `rindex` over the
+# anchored marker is the whole of it.
+PLAN_SECTION_HEADING = "## Execution plan"
+
+
+def execution_plan_section(guide: str) -> str:
+    """The guide's plan section, anchored at a line start and taken **last**.
+
+    Empty when the guide carries no line-anchored plan heading at all, so a caller
+    that reads no agents is reading a guide without a plan rather than a card body
+    that happened to quote the heading.
+    """
+    body = "\n" + guide
+    marker = "\n" + PLAN_SECTION_HEADING
+    if marker not in body:
+        return ""
+    start = body.rindex(marker) + 1
+    section = body[start:]
+    end = section.find("\n## ", len(PLAN_SECTION_HEADING))
+    return section if end == -1 else section[:end]
+
+
+# `OP-09` (round-13 package): a card's `- New files:` is a path the card must create, and
+# an agent line built by filtering the card's files against what exists on disk drops
+# exactly that path. Measured: round 12's wave 3 was refused by `round_evidence.py
+# collect` because `IMPL-67`'s writer created `references/managed-probe-worktrees.md`, a
+# path its own `#### What to do` requires while its `#### Scope` and its agent line both
+# omitted it. The required path is therefore derived from the card's own instruction — a
+# repository-shaped path a creation verb introduces — and never from what happens to be
+# on disk when this reader runs, which is the filter that caused the defect.
+CREATION_TARGET = re.compile(
+    r"\b(?:into|create|creates|creating)\b(?:\s+(?:a|an|the|new|file)\b){0,3}\s+`([^`]+)`",
+    re.IGNORECASE,
+)
+REPOSITORY_PATH = re.compile(r"^[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+$")
+
+
+def card_subsection(block: str, title: str) -> str:
+    """One `#### {title}` subsection of a card block, or an empty string."""
+    match = re.search(
+        rf"^#### {re.escape(title)}\s*$(.*?)(?=^#### |\Z)",
+        block,
+        re.MULTILINE | re.DOTALL,
+    )
+    return match.group(1) if match is not None else ""
+
+
+def card_required_new_path_defects(guide: str) -> list[str]:
+    """Every path a card's own instruction requires it to create and does not declare.
+
+    One defect per missing side, named with the card and the path: absent from the
+    card's `#### Scope`, absent from its agent line, or both.
+    """
+    plan = execution_plan_section(guide)
+    declared_by_card: dict[str, set[str] | None] = {}
+    for entries in agent_entries_by_wave(plan).values():
+        for entry in entries:
+            files_field = AGENT_FILES_FIELD.search(entry)
+            card_list = AGENT_CARD_LIST.search(entry)
+            if files_field is None or card_list is None:
+                continue
+            raw = files_field.group(1)
+            if _is_none_field(raw):
+                declared: set[str] | None = set()
+            else:
+                found = _backtick_paths(raw)
+                declared = set(found) if found else None
+            for identifier in card_list.group(1).replace(" ", "").split(","):
+                declared_by_card[identifier] = declared
+
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        scope = set(_backtick_paths(card_subsection(block, "Scope")))
+        line = declared_by_card.get(identifier)
+        for path in CREATION_TARGET.findall(card_subsection(block, "What to do")):
+            if REPOSITORY_PATH.match(path) is None:
+                continue
+            if not _path_covered(path, scope):
+                defects.append(
+                    f"card {identifier} must create `{path}`, but its "
+                    "`#### Scope` omits it"
+                )
+            if line is not None and not _path_covered(path, line):
+                defects.append(
+                    f"card {identifier} must create `{path}`, but its agent line "
+                    "omits it"
+                )
+    return defects
+
+
 # `OP-03` (round-12 package): a card's `**Test baseline:**` line may carry an optional
 # `modules: name seconds, …` tail naming, for every module the card's DoD runs, that
 # module's measured seconds from the same whole-tree runner output (or `unmeasured` for
@@ -9707,6 +9801,193 @@ class AgentLineCardPathCoverageTests(unittest.TestCase):
         defects = agent_line_omits_card_path(guide)
         self.assertIn(
             "card IMPL-1 names `a/one.py`, but its agent line omits it", defects
+        )
+
+
+QUOTED_PLAN_HEADING_GUIDE = """### IMPL-1: A card that quotes the plan heading
+
+**Wave:** 1
+
+#### What to do
+
+Slice the guide at the heading it writes:
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 9 — Workstream Z: decoy** — IMPL-9 — files: `z/decoy.py` — complexity: S \
+— reasoning: economy
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: real** — IMPL-1 — files: `a/one.py` — complexity: S \
+— reasoning: standard
+
+## Handoff
+- Next: `none`
+"""
+
+
+REQUIRED_NEW_PATH_GUIDE = """### IMPL-1: Declared on both sides
+
+**Wave:** 1
+
+#### What to do
+
+Move the section verbatim into `tools/made.py`, cited by the three skills that reach it.
+
+#### Scope
+- Files: `tools/other.py`
+- New files: `tools/made.py`
+
+### IMPL-2: Declared on neither side
+
+**Wave:** 1
+
+#### What to do
+
+Move the section verbatim into `references/moved.md`, cited conditionally.
+
+#### Scope
+- Files: `tools/existing.py`
+- New files: none
+
+### IMPL-3: Names no path to create
+
+**Wave:** 1
+
+#### What to do
+
+Rewrite the sentence in `tools/third.py` so it states the rule.
+
+#### Scope
+- Files: `tools/third.py`
+- New files: none
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: declared** — IMPL-1 — files: `tools/other.py`, \
+`tools/made.py` — complexity: S — reasoning: standard
+- **Agent 2 — Workstream B: undeclared** — IMPL-2 — files: `tools/existing.py` \
+— complexity: S — reasoning: standard
+- **Agent 3 — Workstream C: no new path** — IMPL-3 — files: `tools/third.py` \
+— complexity: S — reasoning: standard
+"""
+
+
+class ExecutionPlanAnchoringTests(unittest.TestCase):
+    """OP-12 (round-13 package): the plan slice anchors, and takes the last one."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_card_quoting_the_heading_is_not_the_plan(self) -> None:
+        section = execution_plan_section(QUOTED_PLAN_HEADING_GUIDE)
+        self.assertIn("Agent 1 — Workstream A: real", section)
+        self.assertNotIn("decoy", section)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_fixture_discriminates_because_a_first_slice_reads_the_card(
+        self,
+    ) -> None:
+        """The negative case the rule exists for: the naive slice returns the card."""
+        first = QUOTED_PLAN_HEADING_GUIDE.index(PLAN_SECTION_HEADING)
+        last = QUOTED_PLAN_HEADING_GUIDE.rindex("\n" + PLAN_SECTION_HEADING) + 1
+        self.assertLess(first, last, "the fixture no longer quotes the heading twice")
+        self.assertIn("decoy", QUOTED_PLAN_HEADING_GUIDE[first:last])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_section_stops_at_the_next_top_level_heading(self) -> None:
+        self.assertNotIn(
+            "## Handoff", execution_plan_section(QUOTED_PLAN_HEADING_GUIDE)
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_guide_with_no_line_anchored_heading_yields_nothing(self) -> None:
+        self.assertEqual(
+            execution_plan_section("a sentence naming `## Execution plan` inline\n"), ""
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_this_guides_own_plan_slice_carries_its_waves(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
+            "impl-guide-20260907-1127.md"
+        )
+        section = execution_plan_section((ROOT / record).read_text(encoding="utf-8"))
+        self.assertIn("### Guide execution wave 1 (parallel)", section)
+        self.assertNotIn("#### Definition of Done", section)
+
+
+class RequiredNewPathTests(unittest.TestCase):
+    """OP-09 (round-13 package): a required new path is in the scope and the line."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_declared_new_path_is_clean_and_an_undeclared_one_names_both_sides(
+        self,
+    ) -> None:
+        self.assertEqual(
+            card_required_new_path_defects(REQUIRED_NEW_PATH_GUIDE),
+            [
+                "card IMPL-2 must create `references/moved.md`, but its "
+                "`#### Scope` omits it",
+                "card IMPL-2 must create `references/moved.md`, but its agent line "
+                "omits it",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_declaring_the_path_in_the_scope_alone_still_names_the_agent_line(
+        self,
+    ) -> None:
+        guide = REQUIRED_NEW_PATH_GUIDE.replace(
+            "- Files: `tools/existing.py`\n- New files: none",
+            "- Files: `tools/existing.py`\n- New files: `references/moved.md`",
+            1,
+        )
+        self.assertEqual(
+            card_required_new_path_defects(guide),
+            [
+                "card IMPL-2 must create `references/moved.md`, but its agent line "
+                "omits it"
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_card_naming_no_creation_target_is_not_this_readers_subject(self) -> None:
+        guide = REQUIRED_NEW_PATH_GUIDE.replace(
+            "Move the section verbatim into `references/moved.md`, cited conditionally.",
+            "Rewrite the sentence in `tools/existing.py` so it states the rule.",
+            1,
+        )
+        self.assertEqual(card_required_new_path_defects(guide), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_round_12_guide_carries_the_measured_defect(self) -> None:
+        """`IMPL-67`'s writer created a path its own scope and agent line omitted."""
+        record = (
+            "docs/impl-guides/operator-findings-20260906-1952-round-12-package-"
+            "impl-guide-20260906-2147.md"
+        )
+        self.assertEqual(
+            card_required_new_path_defects((ROOT / record).read_text(encoding="utf-8")),
+            [
+                "card IMPL-67 must create `references/managed-probe-worktrees.md`, "
+                "but its `#### Scope` omits it",
+                "card IMPL-67 must create `references/managed-probe-worktrees.md`, "
+                "but its agent line omits it",
+            ],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_this_guide_declares_every_path_its_cards_must_create(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
+            "impl-guide-20260907-1127.md"
+        )
+        self.assertEqual(
+            card_required_new_path_defects((ROOT / record).read_text(encoding="utf-8")),
+            [],
         )
 
 

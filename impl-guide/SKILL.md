@@ -319,6 +319,13 @@ An agent line's `files:` field is the union of its cards' `- Files:` and `- New 
 trailing-slash directory admitted as a prefix; a line naming fewer paths than that union is a plan
 defect.
 
+A card's `- New files:` list is derived from the card's own instruction, never from what is on disk,
+and it is unioned into that agent line **before any existence filter** — filtering a card's paths
+against the tree drops exactly the path the card exists to create, which is how one round's wave-3
+collection was refused for a file its own `#### What to do` required while its `#### Scope` and its
+agent line both omitted it. A required new path absent from either is a plan defect, named with the
+card and the path.
+
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
 launch call. Compose in this order:
@@ -481,6 +488,18 @@ did not are reported against this guide in `start-impl`'s `## Deviations from pl
 - Blocks: [IMPL-Y] OR nothing
 ```
 
+A `Value at emission` cell is the executed reading's own stdout, so the renderer **refuses** a cell
+whose command exited non-zero or printed nothing, names the card and quotes the exit status, and the
+reading is repaired before the guide ships: a cell reading `(exit 1, no stdout)`, or standing empty,
+leaves a verifier nothing to compare against and is a defect of the finding rather than of the
+implementation.
+
+Mint every finding reference through one helper instead of formatting one by hand wherever a
+renderer needs one. The form is `{report}#OP-{n:02d}` — two digits, always — and
+`mint_finding_reference` in `tests/test_falsifiable_card_contract.py` is that helper; its reader
+refuses a three-digit `#OP-` reference anywhere in the guide and audit corpus, so a report's tenth
+finding can never reach a committed artifact as a three-digit ref.
+
 A card's `#### Context` may not assert a measurement unless `#### Reading at guide time` carries
 the self-contained reading that produced it. A `Definition of Done` bullet may not assert one
 either when the tree, not the card's own work, makes it true: name the command that reads it and
@@ -504,6 +523,11 @@ regression.
 ---
 
 ## EXECUTION PLAN (at the end of the guide)
+
+Anything slicing this section anchors `## Execution plan` at a line start and takes the **last
+occurrence** — `rindex` over the anchored marker, never a bare search: a card that quotes the
+heading sits earlier in the guide, so an unanchored or first-occurrence slice returns that card's
+body as the plan and every agent line, wave and relation read out of it belongs to the wrong text.
 
 ```markdown
 ## Execution plan

@@ -5489,5 +5489,95 @@ class RestartedAgentReadsItsWorktreeTests(unittest.TestCase):
         )
 
 
+# OP-15 (round-13 package): nothing said a specification and its source report are two
+# different commits, and the natural reading of one promotion producing one commit is
+# wrong. Measured twice in one cycle: staging `docs/specs/…` beside the report and
+# running the staged-role dispatcher over both returns `{"disposition": "refused"}` with
+# `parse_shape: non-lifecycle repository path` — correct behaviour, after both gates had
+# already run. Ordering matters twice over, because `add-to-cycle` refuses a whole plan
+# while any untracked path remains, so the specification must be committed *first*.
+# No code changes: the dispatcher already behaves correctly, and this pins the two
+# sentences that say so.
+STAGED_ROLE_GATE_HEADING = "### Staged role gate"
+TWO_COMMIT_PHRASES = ("separate commit", "two commits", "its own commit")
+
+
+def specification_commit_route_defects(brief: str, lifecycle: str) -> list[str]:
+    """The two halves of the two-commit promotion route, each named when absent."""
+
+    defects: list[str] = []
+    collapsed = " ".join(brief.split())
+    if not any(
+        re.search(r"docs/specs[^.]{0,300}" + phrase, collapsed, re.IGNORECASE)
+        for phrase in TWO_COMMIT_PHRASES
+    ):
+        defects.append(
+            "operator-brief/SKILL.md does not state that the specification and its "
+            "source report are two commits"
+        )
+    if STAGED_ROLE_GATE_HEADING not in lifecycle:
+        defects.append(
+            "references/review-lifecycle.md carries no `### Staged role gate` section"
+        )
+        return defects
+    start = lifecycle.index(STAGED_ROLE_GATE_HEADING)
+    section = " ".join(lifecycle[start:].split("\n### ")[0].split())
+    if "documentation path" not in section.lower():
+        defects.append(
+            "the staged role gate does not name the documentation-path disposition"
+        )
+    if not re.search(r"(?i)docs/specs", section):
+        defects.append(
+            "the staged role gate names no specification path among the shapes it lists"
+        )
+    return defects
+
+
+class SpecificationTwoCommitRouteTests(unittest.TestCase):
+    """OP-15: a promotion is two commits, and the specification is committed first."""
+
+    def brief(self) -> str:
+        return (ROOT / "operator-brief" / "SKILL.md").read_text(encoding="utf-8")
+
+    def lifecycle(self) -> str:
+        return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_both_halves_are_present(self) -> None:
+        self.assertEqual(
+            specification_commit_route_defects(self.brief(), self.lifecycle()), []
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_brief_states_the_ordering_and_not_only_the_count(self) -> None:
+        collapsed = " ".join(self.brief().split())
+        self.assertRegex(collapsed, r"(?i)docs/specs`? first")
+        self.assertIn("add-to-cycle", collapsed)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_briefs_sentence_is_named(self) -> None:
+        without = self.brief().replace("two commits", "one commit")
+        self.assertIn(
+            "operator-brief/SKILL.md does not state that the specification and its "
+            "source report are two commits",
+            specification_commit_route_defects(without, self.lifecycle()),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_gates_disposition_is_named(self) -> None:
+        without = self.lifecycle().replace("documentation path", "unclassified path", 1)
+        self.assertIn(
+            "the staged role gate does not name the documentation-path disposition",
+            specification_commit_route_defects(self.brief(), without),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reference_without_the_section_is_refused_before_slicing(self) -> None:
+        self.assertIn(
+            "references/review-lifecycle.md carries no `### Staged role gate` section",
+            specification_commit_route_defects(self.brief(), "# nothing here\n"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

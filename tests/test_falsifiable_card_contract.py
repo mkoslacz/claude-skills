@@ -3780,11 +3780,33 @@ class SubjectReadingReadsTheFindingTests(unittest.TestCase):
         )
 
     def test_the_rule_states_the_mechanical_check(self) -> None:
+        """`IV-04` of the round-12 verification: the verdict is pinned too.
+
+        The shape used to end at `paths or symbols`, so replacing `is inadmissible`
+        with `is fine` inverted the rule and reddened nothing — the class stayed
+        `Ran 7 tests … OK`. The operative word is part of the pinned shape now, and
+        `test_inverting_the_verdict_reddens_the_pinned_shape` below is the control
+        that proves so.
+        """
         rule = self.rule(self.text)
         self.assertRegex(
             rule,
-            r"(?i)names none of the finding's own paths or symbols",
-            "the rule does not state the mechanical check a reader can run",
+            r"(?i)names none of the finding's own paths or symbols\s+is\s+inadmissible",
+            "the rule states the mechanical check but not its verdict",
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_inverting_the_verdict_reddens_the_pinned_shape(self) -> None:
+        """The control the descriptive-clause shape never had."""
+        inverted = self.text.replace(
+            "or symbols is inadmissible", "or symbols is fine", 1
+        )
+        self.assertNotEqual(inverted, self.text, "the pinned verdict phrase moved")
+        self.assertNotRegex(
+            self.rule(inverted),
+            r"(?i)names none of the finding's own paths or symbols\s+is\s+inadmissible",
+            "inverting the verdict left the pinned shape matching, so the rule can "
+            "still be reversed without any reader noticing",
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
@@ -5102,6 +5124,380 @@ class ControlKeyScopeTests(unittest.TestCase):
                 "IMPL-1:control_glob_present_today"
             ],
         )
+
+
+# --- OP-10 (round-13 package): a reading that did not execute is not a value ---------
+#
+# A `Value at emission` is the executed command's own stdout. A cell recording a
+# non-zero exit, or an explicit absence of output, records a **refusal**: the verifier
+# has nothing to compare against and re-derives the reading by hand a round later,
+# when the row is already immutable. `OP-10` names two committed cells — `IMPL-51` and
+# `IMPL-53` of the round-12 verification report, both `(exit 1, no stdout)` — and the
+# reader finds two more of the same class in that same immutable report, `(exit 0, no
+# stdout)`, because the rule is "exited non-zero **or** printed nothing". All four are
+# read as data and never edited. The rule itself lives in
+# `references/review-lifecycle.md` `## Expected effects` and `impl-guide/SKILL.md`, and
+# is prospective — no live sweep demands a committed artifact be clean of it, exactly as
+# the proxy-declaration rule beside it does not.
+#: `exit N` and `no stdout` must be the whole part — `exit 1 was recorded for the gate`
+#: is a value that mentions a status, not a status. `errored`/`command failed` carry a
+#: trailing explanation by construction, so they alone admit a tail.
+REFUSAL_TOKEN = re.compile(
+    r"(?i)^(?:exit(?:ed)?\s+(?:status\s+)?(?P<exit>\d+)\s*$"
+    r"|no\s+(?:stdout|output)\s*$"
+    r"|command\s+failed\b.*$"
+    r"|errored\b.*$)"
+)
+NO_OUTPUT_TOKEN = re.compile(
+    r"(?i)^(?:no\s+(?:stdout|output)|command\s+failed|errored)\b"
+)
+GUIDE_VALUE_LINE = re.compile(r"^Value at emission:\s*(.*)$", re.MULTILINE)
+REPORT_READING_LINE = re.compile(
+    r"^\*\*Reading \(guide cell[^)]*\):\*\*\s*(.*)$", re.MULTILINE
+)
+
+
+def non_executing_reading_defect(card: str, value: str) -> str | None:
+    """Refuse a recorded reading that says it did not run rather than what it read.
+
+    The cell is a refusal when it is empty, or when every one of its
+    comma-separated parts is a refusal token *and* at least one of them reports a
+    non-zero exit or an absence of output. A value that merely contains the word
+    `exit` — a printed dict, a count — is not this reader's subject, which is why
+    the parts are matched whole rather than searched.
+    """
+    stripped = value.strip().strip("`").strip()
+    if not stripped:
+        return f"card {card} records an empty `Value at emission`, so nothing executed"
+    body = stripped
+    if body.startswith("(") and body.endswith(")"):
+        body = body[1:-1].strip()
+    parts = [part.strip() for part in re.split(r"[,;]", body) if part.strip()]
+    matches = [REFUSAL_TOKEN.match(part) for part in parts]
+    if not parts or any(match is None for match in matches):
+        return None
+    statuses = [
+        match.group("exit")
+        for match in matches
+        if match is not None and match.group("exit") is not None
+    ]
+    non_zero = [status for status in statuses if status != "0"]
+    if not non_zero and not any(NO_OUTPUT_TOKEN.match(part) for part in parts):
+        return None
+    quoted = f" (exit {non_zero[0]})" if non_zero else ""
+    return (
+        f"card {card} records `{stripped}` as its `Value at emission`, which is a "
+        f"refusal and not a value{quoted}"
+    )
+
+
+def recorded_reading_defects(text: str) -> list[str]:
+    """Every card in *text* whose recorded reading is a refusal rather than a value.
+
+    Reads both shapes an artifact carries: a guide's own `Value at emission:` line,
+    and a verification report's re-run of that same guide cell.
+    """
+    defects: list[str] = []
+    for card, block in card_blocks(text):
+        for pattern in (GUIDE_VALUE_LINE, REPORT_READING_LINE):
+            for match in pattern.finditer(block):
+                defect = non_executing_reading_defect(card, match.group(1))
+                if defect is not None:
+                    defects.append(defect)
+    return defects
+
+
+class NonExecutingReadingTests(unittest.TestCase):
+    """OP-10 — a `Value at emission` that did not execute is refused by name."""
+
+    ROUND_12_VERIFICATION = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-1952-round-12-package-impl-guide-"
+        "20260906-2147-verify-report-20260907-0845.md"
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_round_12_cells_are_the_fixtures(self) -> None:
+        """The committed cells, read as data and never edited.
+
+        `OP-10` names the two that carry a non-zero exit. The reader finds two
+        more of the same class in the same immutable report — `(exit 0, no
+        stdout)` — because the rule is "exited non-zero **or** printed nothing",
+        and a reading that printed nothing leaves the verifier exactly as little
+        to compare against. All four are pinned, so narrowing the rule to the
+        exit half alone reddens here.
+        """
+        defects = recorded_reading_defects(
+            self.ROUND_12_VERIFICATION.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            defects,
+            [
+                "card IMPL-25 records `(exit 0, no stdout)` as its "
+                "`Value at emission`, which is a refusal and not a value",
+                "card IMPL-51 records `(exit 1, no stdout)` as its "
+                "`Value at emission`, which is a refusal and not a value (exit 1)",
+                "card IMPL-53 records `(exit 1, no stdout)` as its "
+                "`Value at emission`, which is a refusal and not a value (exit 1)",
+                "card IMPL-73 records `(exit 0, no stdout)` as its "
+                "`Value at emission`, which is a refusal and not a value",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_empty_cell_is_the_same_defect_with_nothing_written_in_it(self) -> None:
+        defect = non_executing_reading_defect("IMPL-1", "  ")
+        self.assertIsNotNone(defect)
+        self.assertIn("empty", str(defect))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_zero_exit_with_output_is_a_value(self) -> None:
+        self.assertIsNone(
+            non_executing_reading_defect(
+                "IMPL-1", "``{'harness_worktrees': 35, 'kilobytes': 2648160}``"
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_value_merely_containing_the_word_exit_is_not_a_refusal(self) -> None:
+        """The reader's own negative control: a printed value is not a status."""
+        for value in ("``{'exit': 1}``", "`exit 1 was recorded for the gate`", "`1`"):
+            with self.subTest(value=value):
+                self.assertIsNone(non_executing_reading_defect("IMPL-1", value))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_zero_exit_that_printed_nothing_is_still_a_refusal(self) -> None:
+        defect = non_executing_reading_defect("IMPL-1", "`(exit 0, no stdout)`")
+        self.assertIsNotNone(defect)
+        self.assertIn("no stdout", str(defect))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_guides_own_value_line_is_read_too(self) -> None:
+        guide = "\n".join(
+            [
+                "### IMPL-1: A card whose reading refused",
+                "",
+                READING_HEADING,
+                "",
+                '`python3 -c "print(1)"` — run from the repository root.',
+                "",
+                "Value at emission: `errored: unmatched quote`",
+                "",
+            ]
+        )
+        (defect,) = recorded_reading_defects(guide)
+        self.assertIn("IMPL-1", defect)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_rubric_states_the_rule_and_names_the_defect_owner(self) -> None:
+        text = LIFECYCLE.read_text(encoding="utf-8")
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(
+                section_outside_fences(text, "## Expected effects")
+            )
+            if "Value at emission" in bullet and "refusal" in bullet
+        ]
+        self.assertEqual(len(bullets), 1, "the rubric carries no single refusal bullet")
+        self.assertRegex(bullets[0], r"(?i)defect of the finding")
+
+
+# --- OP-11 (round-13 package): one helper mints every finding reference ---------------
+#
+# A finding reference used to be formatted by hand wherever a renderer needed one, and
+# the tenth finding of a report was minted `#OP-010` instead of `#OP-10` — caught during
+# the render, at the cost of a full guide re-render. The corpus count of three-digit
+# references is `0` and now stays `0` for a reason rather than by luck.
+FINDING_REFERENCE_FORM = "{report}#{prefix}-{number:02d}"
+#: A path-qualified reference whose finding number carries a leading zero and three
+#: digits. Only a `path.md#OP-0nn` resolves to anything, so a prose mention of the bad
+#: shape — which the two round-13 artifacts describing this defect necessarily carry —
+#: is not a reference and is not this reader's subject.
+THREE_DIGIT_REFERENCE = re.compile(r"[A-Za-z0-9_./-]+\.md#([A-Z]{2,4}-0\d\d)")
+
+
+def mint_finding_reference(report: str, number: int, prefix: str = "OP") -> str:
+    """The one finding-reference form: `{report}#OP-{n:02d}`, two digits always."""
+    if number < 1:
+        raise ValueError(f"a finding number is positive, not {number}")
+    return FINDING_REFERENCE_FORM.format(report=report, prefix=prefix, number=number)
+
+
+def three_digit_reference_defects(records: list[tuple[str, str]]) -> list[str]:
+    """Every path-qualified three-digit finding reference in a `(path, text)` corpus."""
+    defects: list[str] = []
+    for path, text in records:
+        defects.extend(
+            f"{path} carries the three-digit finding reference `#{reference}`"
+            for reference in dict.fromkeys(THREE_DIGIT_REFERENCE.findall(text))
+        )
+    return defects
+
+
+class FindingReferenceMintingTests(unittest.TestCase):
+    """OP-11 — the two-digit form is minted once, and the corpus stays clean."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_helper_pads_to_two_digits_and_never_to_three(self) -> None:
+        report = "docs/audits/operator-findings-20260907-1003-round-13-package.md"
+        self.assertEqual(mint_finding_reference(report, 9), f"{report}#OP-09")
+        self.assertEqual(mint_finding_reference(report, 10), f"{report}#OP-10")
+        self.assertEqual(mint_finding_reference(report, 110), f"{report}#OP-110")
+        self.assertEqual(mint_finding_reference(report, 4, "IV"), f"{report}#IV-04")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_finding_number_below_one_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            mint_finding_reference("docs/audits/report.md", 0)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_hand_formatted_shape_is_flagged_and_the_minted_one_is_not(
+        self,
+    ) -> None:
+        report = "docs/audits/report.md"
+        bad = f"**Source:** {report}#OP-010\n"
+        good = f"**Source:** {mint_finding_reference(report, 10)}\n"
+        self.assertEqual(
+            three_digit_reference_defects([("docs/impl-guides/g.md", bad)]),
+            [
+                "docs/impl-guides/g.md carries the three-digit finding reference "
+                "`#OP-010`"
+            ],
+        )
+        self.assertEqual(
+            three_digit_reference_defects([("docs/impl-guides/g.md", good)]), []
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_prose_mention_of_the_shape_is_not_a_reference(self) -> None:
+        """The two round-13 artifacts describing this defect quote the bad shape."""
+        prose = "the tenth finding was minted `#OP-010` instead of `#OP-10`\n"
+        self.assertEqual(
+            three_digit_reference_defects([("docs/audits/report.md", prose)]), []
+        )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_no_lifecycle_artifact_carries_a_three_digit_reference(self) -> None:
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked artifacts")
+        paths = [
+            record
+            for record in records
+            if record.startswith(("docs/audits/", "docs/impl-guides/"))
+        ]
+        if sweeping_the_whole_corpus():
+            self.assertGreater(len(paths), 100, "the sweep found suspiciously few")
+        else:
+            paths = [
+                record for record in paths if Path(record) in staged_subject_paths()
+            ]
+        self.assertEqual(
+            three_digit_reference_defects(
+                [
+                    (record, (ROOT / record).read_text(encoding="utf-8"))
+                    for record in paths
+                ]
+            ),
+            [],
+        )
+
+
+# --- OP-19 (round-13 package): a transcript's raw bytes are not an observable ---------
+#
+# The harness stores every tool result as a JSON string and escapes the quotes inside
+# it, so a `Read how` that greps `agent-*.jsonl` for a quoted JSON key counts the
+# transport's quoting rather than the mechanism. Measured over 940 transcripts for one
+# such cell: 0 carried the bare key it required, 223 carried it escaped, 263 carried the
+# schema name — and the gate it was supposed to be reading had by then run four times
+# for real. `IV-08` of `…-verify-report-20260904-0305.md` is the committed fixture; its
+# own cell and finding are not edited, and this rule reaches no committed row.
+TRANSCRIPT_PATH = re.compile(r"(?i)agent-[^\s'\"]*\.jsonl|\.claude/projects/")
+QUOTED_JSON_KEY = re.compile(r"""(?:\\?["'])[A-Za-z_][A-Za-z0-9_]*(?:\\?["'])""")
+
+
+def transcript_reading_defect(cell: str) -> str | None:
+    """Refuse a `Read how` that reaches its observable through transcript bytes.
+
+    The subject is the *transport*, not the word `jsonl`: the cell is refused only
+    when it reads a harness transcript path **and** matches a quoted JSON key inside
+    it, which is exactly the pair the escaping breaks.
+    """
+    command = read_how_command(cell)
+    if command is None:
+        return None
+    if TRANSCRIPT_PATH.search(command) is None:
+        return None
+    if QUOTED_JSON_KEY.search(command) is None:
+        return None
+    return (
+        "the reading reaches its observable through a harness transcript's raw "
+        "bytes, which the transport re-encodes: run the mechanism, or read the "
+        "artifact the mechanism writes"
+    )
+
+
+class TranscriptObservableTests(unittest.TestCase):
+    """OP-19 — a transcript grep measures the transport, never the mechanism."""
+
+    IV_08_CELL = (
+        "`python3 -c \"import pathlib;root=pathlib.Path('~/.claude/projects/x')"
+        ".expanduser();fs=list(root.rglob('agent-*.jsonl'));"
+        "print(sum(1 for f in fs if 'worker-terminal-receipt-v1' in f.read_text()"
+        ' and \'\\"schema\\"\' in f.read_text()))"`'
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_cited_cell_shape_is_flagged(self) -> None:
+        defect = transcript_reading_defect(self.IV_08_CELL)
+        self.assertIsNotNone(defect)
+        self.assertIn("transport", str(defect))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reading_that_runs_the_mechanism_is_not_flagged(self) -> None:
+        """The negative control: the same subject, read by running the gate."""
+        self.assertIsNone(
+            transcript_reading_defect(
+                "`python3 tools/worker_terminal_record.py --manifest m.json "
+                "--terminal-records r.json --changed-inventory - "
+                "--expected-base HEAD --workspace-mode isolated`"
+            )
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_transcript_path_without_a_quoted_key_is_not_this_readers_subject(
+        self,
+    ) -> None:
+        """Both halves must hold: this cell reads the transcripts and still passes.
+
+        Counting the files themselves is not a claim about their bytes, so the
+        transport's escaping cannot reach it. The pair is what makes the reader
+        narrow — a rule keyed on the path alone would refuse this cell too.
+        """
+        cell = (
+            '`python3 -c "import pathlib;'
+            "print(len(list(pathlib.Path(x).rglob('agent-*.jsonl'))))\"`"
+        )
+        command = read_how_command(cell)
+        self.assertIsNotNone(command)
+        self.assertIn("agent-*.jsonl", str(command))
+        self.assertIsNone(transcript_reading_defect(cell))
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_rubric_states_the_rule(self) -> None:
+        text = LIFECYCLE.read_text(encoding="utf-8")
+        bullets = [
+            normalized(bullet)
+            for bullet in joined_bullets(
+                section_outside_fences(text, "## Expected effects")
+            )
+            if re.search(r"(?i)transcript", bullet)
+        ]
+        self.assertEqual(len(bullets), 1, "the rubric carries no transcript bullet")
+        self.assertRegex(bullets[0], r"(?i)inadmissible")
+        self.assertRegex(bullets[0], r"(?i)run the mechanism")
 
 
 if __name__ == "__main__":  # pragma: no cover

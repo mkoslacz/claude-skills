@@ -889,6 +889,17 @@ For delegated closeout, the orchestrator commits the returned bytes verbatim, ta
 `retained-clean` capture, and then runs `git worktree remove <worker-checkout>`; the delegated runtime
 does not run the commit, tag, or removal steps itself.
 
+That per-writer removal is the only reclamation the boundary had, and the harness removes a worktree
+of its own accord only where the agent left it unchanged — which a producing writer never does — so
+the leak is exactly proportional to work done: measured on this host at the round-12 boundary, 32
+abandoned harness worktrees held 2.5 GB, every one of them clean and integrated rounds ago.
+`tools/wave_driver.py close` reclaims the finished wave's worktrees in its own `reclaim` step,
+**after** integration and never before, and only where it can prove each one is inside the declared
+harness worktree root — so it never removes a worktree it did not create — clean by that worktree's
+own `git status --porcelain`, carrying no `locked` line in `git worktree list --porcelain`, and with
+its HEAD an ancestor of the integration commit, so its bytes are already integrated. The step reports
+the count and the reclaimed bytes; every worktree it keeps is named with the exact reason it was kept.
+
 On finish, timeout, or crash recover in order: tag `git tag -l "impl-save/*"` (survives cleanup),
 a hash `git cat-file -t <hash>`, branch `git log <branch> --oneline`, then directory; otherwise
 declare loss/reimplement.

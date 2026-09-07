@@ -212,6 +212,8 @@ resolve to rather than restating them here.
 
 For each guide execution wave in the execution plan:
 
+Render the wave with `python3 <resolved-toolkit>/tools/wave_driver.py prepare <guide> <N> <SHA>`: it writes one brief per execution-plan agent from the committed guide, writes the launch input beside them, and prints that input's path. It **never launches** — that call belongs to the host harness. Close the wave with `python3 <resolved-toolkit>/tools/wave_driver.py close <N> <run-id> [--next M]`, which runs re-test, integrate, reclaim, context re-record, install, commit, collect, gate, honouring and prepare-next as one ordered pass, delegates each step to the tool that owns it, reads every exit status, and stops at the first failure naming the step. Its `reclaim` step returns the finished wave's own harness worktrees after integration, and only where each is inside the declared worktree root, clean, unlocked, and its HEAD an ancestor of the integration commit; a kept worktree is reported with its reason.
+
 Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> --base <SHA> --prompt-file <brief>…`: it launches delegated agents in parallel with one thread per agent, one worktree per agent, and one launch context each; collection takes N+1 captures (N agents plus the orchestrator).
 
 1. Identify the workstreams in that wave, and **state the guide execution wave's place in the whole

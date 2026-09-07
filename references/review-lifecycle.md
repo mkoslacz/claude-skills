@@ -286,6 +286,20 @@ carries a worked findings row and its matching effects row.
   by the time `outcome-review` reads the row the report is immutable, so the broken reader can never
   be repaired in place — carry the corrected reader forward on the finding that supersedes it.
   Executing it is the author's obligation, not the checker's, and it adds no cell.
+- A `Value at emission` whose command exited non-zero or printed nothing is a **refusal**, not a
+  value: the cell records what the reading returned, so `(exit 1, no stdout)` or an empty cell
+  leaves `outcome-review` nothing to compare against, and every later reader re-derives the
+  value by hand. It is a defect of the finding, never of the implementation, and the renderer
+  refuses such a cell — naming the card and quoting the exit status — so the reading is repaired
+  before the report is committed rather than a round later, when the row is immutable.
+- An observable that reaches its subject through a **harness transcript's raw bytes** is
+  inadmissible: the transport stores every tool result as a JSON string and escapes the quotes
+  inside it, so a `Read how` that greps `agent-*.jsonl` for a quoted JSON key measures the
+  transport's quoting rather than the mechanism, and returns the same zero whether the mechanism is
+  absent or shipped. Measured over 940 transcripts for one such cell: 0 carried the bare key it
+  required, 223 carried it escaped, 263 carried the schema name — and the gate it was supposed
+  to be reading had by then run four times for real, exit 0, with canonical receipts. The reading
+  must run the mechanism, or read the artifact the mechanism writes.
 - A `Read how` that reaches its observable through a **substring**, regex, first-occurrence or
   ordinal proxy **declares** in its own cell that it is one and carries a **negative control**: a
   named input the reading must not match, executed at emission with its result. Both ride in the
@@ -391,6 +405,13 @@ Markdown-reader safe superset, and report `safe-superset`; executable and mixed 
 integration/de-duplication behavior. `finding_guard.py`
 likewise has one reader and no `--reader-route`. A retired route flag is rejected by name rather
 than aliased to the surviving plan.
+
+A **documentation path** is the disposition a mixed plan refuses: anything under `docs/` that is not
+a lifecycle artifact, `docs/specs/` included. Staging a specification beside its own source report
+returns `{"disposition": "refused"}` naming `parse_shape: non-lifecycle repository path`, which is
+correct — the two carry different roles. A promotion is therefore two commits with the
+specification committed first, since `add-to-cycle` refuses a whole plan while any untracked path
+remains and an uncommitted specification would refuse the report's own gate too.
 
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
