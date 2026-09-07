@@ -8,6 +8,10 @@ receipt, cache, sidecar, or a second state store.
 ## Boundary and exact input
 
 The package is technical evidence generated from the canonical product contract.
+Packages now come from the split `design-prototype-skill` repository
+(`github.com/mkoslacz/design-prototype-skill`), never from this one; this file
+owns only the consumer/validation half of the route, which points outward to that
+repository's generated output rather than to any in-repository directory.
 It is **not** a lifecycle source, an effect source, a review report, or production
 code. Its `stableIds`, `packageDigest`, contract revision, and readiness status
 never mint `PKG-nn` (or any other) lifecycle identity. An outcome review measures
