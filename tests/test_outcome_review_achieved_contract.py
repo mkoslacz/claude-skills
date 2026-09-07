@@ -268,12 +268,16 @@ def extract_reading_block(skill: str) -> str:
 
 
 def run_reading_block(
-    source: str, guide_path: Path, commit_range: str
+    source: str, guide_path: Path, commit_range: str, *, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Execute the shipped Step 6 block itself, as a real subprocess.
 
     The tagless branch returns via `raise SystemExit(0)` before the block's own
     `subprocess.run(["git", "log", ...])` call, so no repository state is touched.
+    `cwd` is the git repository the block's own `git log`/`git diff-tree` calls run
+    against (the block resolves both from the process's working directory, exactly
+    as `Run it against the guide and the round's commit range, from the repository
+    root` instructs); omitted for the tagless fixture, which never reaches Git.
     """
     with tempfile.TemporaryDirectory() as directory:
         script = Path(directory) / "step_6.py"
@@ -283,6 +287,7 @@ def run_reading_block(
             capture_output=True,
             text=True,
             check=False,
+            cwd=str(cwd) if cwd is not None else None,
         )
 
 
@@ -331,6 +336,192 @@ class ShippedTaglessBranchExecutionTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "0 collisions")
         with self.assertRaises(AssertionError):
             assert_prints_the_tagless_literal(self, result)
+
+
+# --- OP-13: a card id counts only from a touched file or the subject line -----------
+#
+# `docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-13`. The shipped
+# block used to derive card ids from `git log --format=%B` (the full raw body), so a
+# producing commit whose *prose* merely named a sibling agent's card read as a packing
+# collision that never happened. The repair reads a card id off a commit only where the
+# commit's own subject line names it, or where the commit actually changed a file the
+# colliding pair jointly owns (the planner-level overlap a real packing mistake turns
+# on) — never from prose the commit's longer body happens to mention. These tests run
+# the real shipped block against small, real git histories; `round_completion_reading`
+# above is a reimplementation of the wave/pair arithmetic only and cannot see this
+# extraction rule at all, so it cannot exercise the fix.
+PACKING_FIXTURE_GUIDE = """# Fixture guide
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: a.txt** — IMPL-1 — files: `a.txt` — complexity: M — reasoning: standard
+- **Agent 2 — Workstream B: b.txt** — IMPL-2 — files: `b.txt` — complexity: M — reasoning: standard
+- **Agent 3 — Workstream C: shared.txt** — IMPL-3 — files: `shared.txt` — complexity: M — reasoning: standard
+- **Agent 4 — Workstream D: shared.txt too** — IMPL-4 — files: `shared.txt` — complexity: M — reasoning: standard
+"""
+
+
+class PackingCollisionRepo:
+    """A tiny real git history: disjoint cards, a jointly owned file, and a commit
+    whose subject alone names an unrelated pair."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Fixture")
+        for name in ("a.txt", "b.txt", "shared.txt", "c.txt"):
+            (self.root / name).write_text("before\n", encoding="utf-8")
+        self.base = self.commit("base")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, name: str, content: str) -> None:
+        (self.root / name).write_text(content, encoding="utf-8")
+
+
+class SubjectOrSharedFileCollisionTests(unittest.TestCase):
+    """The real shipped Step 6 block against real, small git histories."""
+
+    def source(self) -> str:
+        return extract_reading_block(SKILL.read_text(encoding="utf-8"))
+
+    def guide(self, directory: Path) -> Path:
+        guide = directory / "guide.md"
+        guide.write_text(PACKING_FIXTURE_GUIDE, encoding="utf-8")
+        return guide
+
+    def test_a_commit_whose_prose_names_a_disjoint_sibling_is_not_a_collision(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            repo.write("a.txt", "after\n")
+            repo.commit(
+                "feat: fix a [IMPL-1]\n\n"
+                "Prose mentions the sibling card IMPL-2 here, but this commit "
+                "touches only a.txt."
+            )
+            head = repo.git("rev-parse", "HEAD")
+            result = run_reading_block(
+                self.source(),
+                self.guide(Path(directory)),
+                f"{repo.base}..{head}",
+                cwd=repo.root,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "0 collisions")
+
+    def test_a_commit_touching_the_jointly_owned_file_is_a_collision_unnamed(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            repo.write("shared.txt", "after\n")
+            repo.commit("fix: reconcile shared.txt for IMPL-3 [IMPL-3]")
+            head = repo.git("rev-parse", "HEAD")
+            result = run_reading_block(
+                self.source(),
+                self.guide(Path(directory)),
+                f"{repo.base}..{head}",
+                cwd=repo.root,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "1 collisions")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("IMPL-3+IMPL-4", lines[1])
+
+    def test_a_subject_naming_both_cards_is_a_collision_off_their_own_files(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            repo.write("c.txt", "after\n")
+            repo.commit("fix: settle a tie-break [IMPL-1, IMPL-2]")
+            head = repo.git("rev-parse", "HEAD")
+            result = run_reading_block(
+                self.source(),
+                self.guide(Path(directory)),
+                f"{repo.base}..{head}",
+                cwd=repo.root,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(lines[0], "1 collisions")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("IMPL-1+IMPL-2", lines[1])
+
+    def test_the_full_scenario_names_exactly_the_two_real_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = PackingCollisionRepo(Path(directory) / "repo")
+            repo.write("a.txt", "after\n")
+            repo.commit(
+                "feat: fix a [IMPL-1]\n\n"
+                "Prose mentions the sibling card IMPL-2 here, but this commit "
+                "touches only a.txt."
+            )
+            repo.write("shared.txt", "after\n")
+            repo.commit("fix: reconcile shared.txt for IMPL-3 [IMPL-3]")
+            repo.write("c.txt", "after\n")
+            repo.commit("fix: settle a tie-break [IMPL-1, IMPL-2]")
+            head = repo.git("rev-parse", "HEAD")
+            result = run_reading_block(
+                self.source(),
+                self.guide(Path(directory)),
+                f"{repo.base}..{head}",
+                cwd=repo.root,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[0], "2 collisions")
+
+    def test_the_reading_no_longer_scans_the_full_commit_body(self) -> None:
+        """Pin the extraction rule itself: the shipped block reads the commit
+        *subject* (`%s`) and the real changed-path set (`git diff-tree`), and no
+        longer the full raw body (`%B`) a prose mention hid inside."""
+        source = self.source()
+        self.assertIn("%s", source)
+        self.assertIn("diff-tree", source)
+        self.assertNotIn("%B", source)
+
+
+class RoundTwelveOwnRangeRegressionTests(unittest.TestCase):
+    """The card's own guide-time reading (`IMPL-11`), re-run against the real,
+    already-committed round-12 guide and the round's own real commit range — the
+    exact evidence `OP-13` measured at `10 collisions`."""
+
+    ROUND_12_GUIDE = (
+        ROOT
+        / "docs"
+        / "impl-guides"
+        / "operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md"
+    )
+    ROUND_12_RANGE = (
+        "dbf9b7e3d2d9827f73be70e14e1d4e1afca3d0c1"
+        "..3bebd46f964f4d651b94c5829521a628c53f9838"
+    )
+
+    def test_the_round_12_range_now_reads_zero_collisions(self) -> None:
+        self.assertTrue(self.ROUND_12_GUIDE.is_file(), self.ROUND_12_GUIDE)
+        source = extract_reading_block(SKILL.read_text(encoding="utf-8"))
+        result = run_reading_block(
+            source, self.ROUND_12_GUIDE, self.ROUND_12_RANGE, cwd=ROOT
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "0 collisions")
 
 
 class OutcomeReviewAchievedContractTests(unittest.TestCase):
