@@ -194,7 +194,12 @@ Collection also emits `writers`, the exact receipt-backed projection consumed by
 A dirty repair's declaration, collection and tier-honouring report take `--cards
 IMPL-a,IMPL-b` beside the wave form, naming the exact card ids its admission used; `declare`,
 `collect` and `tier_honouring report` each refuse a call set that covers neither the whole wave
-nor that exact subset.
+nor that exact subset. A subset spanning more than one wave collects once per wave, each against
+that wave's own producing head — the cross-wave form; a card whose sibling's bytes close it
+without its own writer takes `collect`'s repeatable `--closed-by <card>=<sibling>` and needs no
+capture, `declare`, or launch record of its own. `admitted-state`'s own repeatable `--collected`
+then merges every wave's collection into one admission, validating their union against the
+checkout's actual HEAD; a non-empty integration capture belongs to exactly one of them.
 
 **Wave close.** Close the wave with `python3 <resolved-toolkit>/tools/codex_wave.py close --guide
 <guide> --wave <N> --base <wave base> --records <records dir> --worktrees <worktrees dir>

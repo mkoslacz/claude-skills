@@ -89,7 +89,9 @@ on
 `BLOCKED`, stop without attempting cards or emitting a lifecycle report; do not launch agents.
 `accept_implementation` is only the post-work attachment of the resulting report to that pending
 admission. Once admission clears, the repair's declaration is generated with `--cards` before the
-agent launches.
+agent launches. A repair card closed entirely by a sibling's bytes, with no writer of its own, is
+declared with `--closed-by <card>=<sibling>` and needs no launch record; note which sibling's
+closure covers it in the report.
 
 An open target `IV-nn` is not a same-guide repair. Record it in `O(n)`, issue its exact IV guide,
 and admit that replanned guide before agents run; no ordinary repair admission or implementation

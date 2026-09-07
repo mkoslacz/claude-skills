@@ -245,7 +245,10 @@ def read_calls(path: Path) -> list[Mapping[str, Any]]:
 
 
 def wave_card_subset(
-    agents: Sequence[tier.PlanAgent], cards: Sequence[str] | None, wave: int
+    agents: Sequence[tier.PlanAgent],
+    cards: Sequence[str] | None,
+    wave: int,
+    closed: Mapping[str, str] | None = None,
 ) -> list[tier.PlanAgent]:
     """The wave's agents that own any of *cards* — a dirty repair's launch set.
 
@@ -253,23 +256,61 @@ def wave_card_subset(
     admits it by card ids. Naming the same ids here selects exactly the agents
     those cards belong to; a card no agent of the wave owns is refused by name
     rather than silently ignored, and ``None`` keeps the whole-wave form.
+
+    *closed* names a card the repair closes without a writer of its own: a
+    sibling card, already owned by an agent selected here, whose captured
+    bytes close it. Its key is exempt from the wave-ownership check above —
+    it is declared, not owned — while its value must resolve inside this
+    wave exactly as any other requested card would.
     """
     if cards is None:
+        if closed:
+            raise RoundEvidenceError("closed-by requires an explicit card subset")
         return list(agents)
     wanted = {tier.normalise_card(card) for card in cards}
     if not wanted:
         raise RoundEvidenceError("card subset names no card")
+    closed_norm = {
+        tier.normalise_card(card): tier.normalise_card(sibling)
+        for card, sibling in (closed or {}).items()
+    }
+    stray = sorted(set(closed_norm) - wanted)
+    if stray:
+        raise RoundEvidenceError(f"closed-by names cards outside the subset: {stray}")
     owned = {tier.normalise_card(card) for agent in agents for card in agent.cards}
-    missing = sorted(wanted - owned)
+    direct = wanted - set(closed_norm)
+    missing = sorted(direct - owned)
     if missing:
         raise RoundEvidenceError(
             f"card subset names cards outside wave {wave}: {missing}"
         )
+    unresolved = sorted(set(closed_norm.values()) - owned)
+    if unresolved:
+        raise RoundEvidenceError(
+            f"closed-by sibling not owned in wave {wave}: {unresolved}"
+        )
+    reached = direct | set(closed_norm.values())
     return [
         agent
         for agent in agents
-        if wanted & {tier.normalise_card(card) for card in agent.cards}
+        if reached & {tier.normalise_card(card) for card in agent.cards}
     ]
+
+
+def parse_closed_by(values: Sequence[str]) -> dict[str, str]:
+    """Parse repeated ``CARD=SIBLING`` entries naming a card closed without a writer."""
+    closed: dict[str, str] = {}
+    for value in values:
+        if value.count("=") != 1:
+            raise RoundEvidenceError(f"malformed --closed-by entry: {value!r}")
+        raw_card, raw_sibling = value.split("=", 1)
+        card, sibling = raw_card.strip(), raw_sibling.strip()
+        if not card or not sibling:
+            raise RoundEvidenceError(f"malformed --closed-by entry: {value!r}")
+        if card in closed:
+            raise RoundEvidenceError(f"card closed by more than one sibling: {card!r}")
+        closed[card] = sibling
+    return closed
 
 
 def declare(
@@ -478,6 +519,7 @@ def generate_round(
     snapshots: Sequence[Mapping[str, Any]],
     admitted_head: str,
     cards: Sequence[str] | None = None,
+    closed: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     ownership = plan_ownership(guide, wave)
     agents = {
@@ -486,8 +528,16 @@ def generate_round(
             [agent for agent in tier.read_plan(guide) if agent.wave == wave],
             cards,
             wave,
+            closed,
         )
     }
+    closed_norm = {
+        tier.normalise_card(card): tier.normalise_card(sibling)
+        for card, sibling in (closed or {}).items()
+    }
+    closes_via: dict[str, list[str]] = {}
+    for closed_card, sibling in closed_norm.items():
+        closes_via.setdefault(sibling, []).append(closed_card)
     named = [snapshot.get("agent") for snapshot in snapshots if snapshot.get("agent")]
     if len(named) != len(set(named)) or set(named) != set(agents):
         raise RoundEvidenceError(
@@ -505,6 +555,11 @@ def generate_round(
         paths = sorted(entries)
         cards = list(agents[name].cards) if name else []
         if name:
+            cards = cards + [
+                closed_card
+                for own_card in cards
+                for closed_card in closes_via.get(tier.normalise_card(own_card), ())
+            ]
             outside = [
                 p
                 for p in paths
@@ -575,7 +630,7 @@ def generate_round(
     if errors:
         raise RoundEvidenceError("; ".join(errors))
     validate_writer_provenance(root, receipts, admitted_head=admitted_head)
-    return {
+    result = {
         "manifest": {"workers": manifests},
         "terminal_records": records,
         "receipts": receipts,
@@ -593,6 +648,9 @@ def generate_round(
             key=lambda row: row["owner"],
         ),
     }
+    if closed_norm:
+        result["closed"] = closed_norm
+    return result
 
 
 def collection_reaches(
@@ -616,8 +674,41 @@ def collection_reaches(
     return list(writers)
 
 
+def merge_collections(
+    collected: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Merge one or more independent ``collect`` outputs into one writer union.
+
+    A cross-wave repair collects once per wave subset, each against that
+    subset's own producing head; admission merges their disjoint writer sets
+    here before validating the union against the checkout's actual HEAD. A
+    single mapping — the ordinary one-collection round — is the trivial
+    one-member merge.
+    """
+    collections = [collected] if isinstance(collected, Mapping) else list(collected)
+    if not collections:
+        raise RoundEvidenceError("admission needs at least one collection")
+    writers: list[Any] = []
+    receipts: list[Any] = []
+    seen: set[str] = set()
+    for one in collections:
+        for writer in one["writers"]:
+            owner = writer["owner"]
+            if owner in seen:
+                raise RoundEvidenceError(
+                    f"writer {owner!r} is admitted by more than one collection"
+                )
+            seen.add(owner)
+            writers.append(writer)
+        receipts.extend(one["receipts"])
+    return {
+        "writers": sorted(writers, key=lambda row: row["owner"]),
+        "receipts": receipts,
+    }
+
+
 def admitted_probe(
-    root: Path, collected: Mapping[str, Any], head: str
+    root: Path, collected: Mapping[str, Any] | Sequence[Mapping[str, Any]], head: str
 ) -> dict[str, Any]:
     """Answer the collection half of admission with no verifier record at all.
 
@@ -641,22 +732,27 @@ def admitted_probe(
         "expected_base": head,
         "execution_owner": "probe",
         "verdict_owner": "probe",
-        "writers": collection_reaches(root, collected, head),
+        "writers": collection_reaches(root, merge_collections(collected), head),
     }
 
 
 def admitted_state(
     root: Path,
-    collected: Mapping[str, Any],
+    collected: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     runtime: str,
     native: Path,
     execution_owner: str,
     verdict_owner: str,
 ) -> dict[str, Any]:
-    """Project the collection and verifier's own native record into admission."""
+    """Project the collection(s) and verifier's own native record into admission.
+
+    *collected* is one collection, the ordinary case, or more than one — a
+    cross-wave repair's own per-wave collections, merged here into the one
+    writer union a round produces at most once.
+    """
     launch = ADAPTERS[runtime].read_verifier(native)
     head = git(root, "rev-parse", "HEAD").decode().strip()
-    writers = collection_reaches(root, collected, head)
+    writers = collection_reaches(root, merge_collections(collected), head)
     return {
         "canonical_cwd": str(root.resolve()),
         "expected_base": head,
@@ -697,9 +793,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     collection.add_argument(
         "--cards", help="comma-separated card ids: collect only their agents (a repair)"
     )
+    collection.add_argument(
+        "--closed-by",
+        action="append",
+        default=[],
+        metavar="CARD=SIBLING",
+        help=(
+            "declare CARD closed by SIBLING's already-captured bytes, with no "
+            "writer or launch record of its own (repeatable)"
+        ),
+    )
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
-    admission.add_argument("--collected", type=Path, required=True)
+    admission.add_argument(
+        "--collected",
+        type=Path,
+        action="append",
+        required=True,
+        help="repeatable: a cross-wave repair merges more than one collection",
+    )
     admission.add_argument("--probe", action="store_true")
     admission.add_argument("--head")
     admission.add_argument("--runtime", choices=tuple(ADAPTERS))
@@ -752,18 +864,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 [json.loads(path.read_text()) for path in args.capture],
                 args.admitted_head,
                 cards,
+                parse_closed_by(args.closed_by),
             )
         elif args.probe:
-            result = admitted_probe(
-                args.root, json.loads(args.collected.read_text()), args.head
-            )
+            collected = [json.loads(path.read_text()) for path in args.collected]
+            result = admitted_probe(args.root, collected, args.head)
             if args.output is not None:
                 with args.output.open("x", encoding="utf-8") as stream:
                     stream.write(canonical_json(result))
         else:
+            collected = [json.loads(path.read_text()) for path in args.collected]
             result = admitted_state(
                 args.root,
-                json.loads(args.collected.read_text()),
+                collected,
                 args.runtime,
                 args.native,
                 args.execution_owner,

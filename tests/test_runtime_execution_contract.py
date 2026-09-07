@@ -95,7 +95,13 @@ from tests.contract_support import (
     tracked_markdown_records,
     tracked_records,
 )
-from tools import probe_runner, protected_runtime_record, worker_terminal_record
+from tools import (
+    probe_runner,
+    protected_runtime_record,
+    round_evidence,
+    worker_terminal_record,
+)
+from tools import tier_honouring as tier_read
 
 # The one line that installs the shared selection. With no selector bound the standard
 # suite is returned untouched, so `tools/concurrent_test_run.py` keeps running all of it.
@@ -4623,6 +4629,293 @@ class RepairCardSubsetDeclarationTests(unittest.TestCase):
         )
 
 
+def sibling_closed_repair_defects(body: str) -> list[str]:
+    """IMPL-13 (OP-18): the cross-wave repair form and its sibling-closed card.
+
+    `admitted_state` pinned exactly one `--collected` while `generate_round` selected
+    agents by wave before the `--cards` filter, so a repair spanning waves — like the
+    round-12 repair's own `IMPL-60`/`IMPL-62`, closed by a sibling agent's bytes with
+    no writer of their own — could be implemented and gated green and never verified:
+    the fresh verifier returned `PRE-ADMISSION BLOCKED` for want of `admitted_writer_rows`.
+    """
+
+    flat = " ".join(body.split())
+    required = (
+        "A subset spanning more than one wave collects once per wave, each "
+        "against that wave's own producing head — the cross-wave form",
+        "a card whose sibling's bytes close it without its own writer takes "
+        "`collect`'s repeatable `--closed-by <card>=<sibling>` and needs no "
+        "capture, `declare`, or launch record of its own",
+        "`admitted-state`'s own repeatable `--collected` then merges every "
+        "wave's collection into one admission, validating their union against "
+        "the checkout's actual HEAD; a non-empty integration capture belongs "
+        "to exactly one of them.",
+    )
+    return [
+        f"sibling-closed repair sentence omits: {fragment}"
+        for fragment in required
+        if fragment not in flat
+    ]
+
+
+class SiblingClosedRepairDeclarationTests(unittest.TestCase):
+    """IMPL-13: the cross-wave `collect`/`--closed-by`/`admitted-state` repair shape."""
+
+    def reference(self) -> str:
+        return RUNTIME_REFERENCE.read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_generated_round_inputs_names_the_cross_wave_and_closed_by_forms(
+        self,
+    ) -> None:
+        body = generated_round_inputs_body(self.reference())
+        self.assertTrue(body, "### Generated round inputs section not found")
+        self.assertEqual(sibling_closed_repair_defects(body), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_sibling_closed_sentences_reddens(self) -> None:
+        text = self.reference()
+        body = generated_round_inputs_body(text)
+        self.assertEqual(sibling_closed_repair_defects(body), [])
+        sentences = (
+            " A subset spanning more than one wave collects once per wave, each against\n"
+            "that wave's own producing head — the cross-wave form; a card whose sibling's "
+            "bytes close it\nwithout its own writer takes `collect`'s repeatable "
+            "`--closed-by <card>=<sibling>` and needs no\ncapture, `declare`, or launch "
+            "record of its own. `admitted-state`'s own repeatable `--collected`\nthen "
+            "merges every wave's collection into one admission, validating their union "
+            "against the\ncheckout's actual HEAD; a non-empty integration capture belongs "
+            "to exactly one of them."
+        )
+        self.assertIn(sentences, text, "mutation subject not found verbatim")
+        mutated = text.replace(sentences, "", 1)
+        mutated_body = generated_round_inputs_body(mutated)
+        self.assertTrue(
+            sibling_closed_repair_defects(mutated_body),
+            "dropping the sibling-closed repair sentences left the contract green",
+        )
+        # The neighbouring repair-subset paragraph must survive this mutation intact,
+        # so this test is independent of `test_dropping_the_repair_subset_paragraph_reddens`.
+        self.assertEqual(repair_card_subset_defects(mutated_body), [])
+
+
+def sibling_closed_start_impl_defects(text: str) -> list[str]:
+    """IMPL-13: `start-impl/SKILL.md`'s own sentence for the sibling-closed card."""
+
+    flat = " ".join(text.split())
+    required = (
+        "A repair card closed entirely by a sibling's bytes, with no writer of its "
+        "own, is declared with `--closed-by <card>=<sibling>` and needs no launch "
+        "record; note which sibling's closure covers it in the report.",
+    )
+    return [
+        f"repair admission omits: {fragment}"
+        for fragment in required
+        if fragment not in flat
+    ]
+
+
+class SiblingClosedStartImplDeclarationTests(unittest.TestCase):
+    """IMPL-13: `start-impl/SKILL.md` names the sibling-closed repair card too."""
+
+    def reference(self) -> str:
+        return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_repair_admission_names_the_sibling_closed_card(self) -> None:
+        self.assertEqual(sibling_closed_start_impl_defects(self.reference()), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_dropping_the_sentence_reddens(self) -> None:
+        text = self.reference()
+        self.assertEqual(sibling_closed_start_impl_defects(text), [])
+        sentence = (
+            " A repair card closed entirely by a sibling's bytes, with no writer of "
+            "its own, is\ndeclared with `--closed-by <card>=<sibling>` and needs no "
+            "launch record; note which sibling's\nclosure covers it in the report."
+        )
+        self.assertIn(sentence, text, "mutation subject not found verbatim")
+        mutated = text.replace(sentence, "", 1)
+        self.assertTrue(
+            sibling_closed_start_impl_defects(mutated),
+            "dropping the sentence left start-impl green",
+        )
+
+
+class SiblingClosedCardMechanismTests(unittest.TestCase):
+    """IMPL-13: `wave_card_subset`/`generate_round`/`merge_collections` themselves.
+
+    Synthetic plan fixtures throughout — this class's subject is the reader
+    (`tools/round_evidence.py`), never the committed guide corpus, matching this
+    module's own `whole-tree` gate-scope class.
+    """
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name) / "repo"
+        self.root.mkdir()
+        round_evidence.git(self.root, "init", "-q")
+        round_evidence.git(self.root, "config", "user.email", "t@example.invalid")
+        round_evidence.git(self.root, "config", "user.name", "fixture")
+        (self.root / "base").write_text("base\n")
+        round_evidence.git(self.root, "add", "-A")
+        round_evidence.git(self.root, "commit", "-qm", "base")
+        self.base = round_evidence.git(self.root, "rev-parse", "HEAD").decode().strip()
+
+    def native(self, owner: str) -> Path:
+        path = Path(self.directory.name) / f"{owner.replace(':', '-')}.jsonl"
+        records = [
+            {
+                "type": "session_meta",
+                "timestamp": "2026-09-05T10:00:00Z",
+                "payload": {"session_id": owner},
+            },
+            {"type": "event_msg", "payload": {"type": "task_complete"}},
+        ]
+        path.write_text("\n".join(json.dumps(row) for row in records))
+        return path
+
+    @staticmethod
+    def plan() -> str:
+        # Wave 3's Agent 18 owns IMPL-60/IMPL-62 but is never launched here — the
+        # exact round-12 shape: closed entirely by wave 1's own writer.
+        return (
+            "**Start profile:** default\n\n## Execution plan\n\n"
+            "### Guide execution wave 1 (parallel)\n"
+            "- **Agent 4 — Workstream X: fixture** — IMPL-14, IMPL-15 — files: "
+            "`a.py` — complexity: M — reasoning: high\n"
+            "### Guide execution wave 3 (parallel; after wave 1)\n"
+            "- **Agent 18 — Workstream Z: fixture** — IMPL-60, IMPL-62 — files: "
+            "`c.py` — complexity: M — reasoning: high\n"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_wave_card_subset_admits_a_card_closed_by_an_owned_sibling(self) -> None:
+        agents = [a for a in tier_read.read_plan(self.plan()) if a.wave == 1]
+        selected = round_evidence.wave_card_subset(
+            agents,
+            ["IMPL-14", "IMPL-15", "IMPL-60", "IMPL-62"],
+            1,
+            {"IMPL-60": "IMPL-15", "IMPL-62": "IMPL-15"},
+        )
+        self.assertEqual([a.name for a in selected], ["Agent 4"])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_wave_card_subset_refuses_an_unowned_sibling_or_a_bare_closed_by(
+        self,
+    ) -> None:
+        agents = [a for a in tier_read.read_plan(self.plan()) if a.wave == 1]
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "not owned"):
+            round_evidence.wave_card_subset(
+                agents, ["IMPL-14", "IMPL-60"], 1, {"IMPL-60": "IMPL-99"}
+            )
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "explicit card subset"
+        ):
+            round_evidence.wave_card_subset(agents, None, 1, {"IMPL-60": "IMPL-14"})
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_parse_closed_by_rejects_malformed_and_duplicate_entries(self) -> None:
+        self.assertEqual(
+            round_evidence.parse_closed_by(["IMPL-60=IMPL-15", " IMPL-62 = IMPL-15 "]),
+            {"IMPL-60": "IMPL-15", "IMPL-62": "IMPL-15"},
+        )
+        with self.assertRaisesRegex(round_evidence.RoundEvidenceError, "malformed"):
+            round_evidence.parse_closed_by(["IMPL-60"])
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "more than one sibling"
+        ):
+            round_evidence.parse_closed_by(["IMPL-60=IMPL-15", "IMPL-60=IMPL-14"])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_generate_round_folds_the_closed_card_into_its_sibling_writer(self) -> None:
+        worker = Path(self.directory.name) / "worker"
+        round_evidence.git(
+            self.root, "worktree", "add", "--detach", str(worker), self.base
+        )
+        (worker / "a.py").write_text("agent 4\n")
+        snapshot = round_evidence.capture(
+            worker,
+            self.base,
+            agent="Agent 4",
+            runtime="codex",
+            record=self.native("Agent-4"),
+        )
+        round_evidence.git(worker, "add", "-A")
+        round_evidence.git(worker, "commit", "-qm", "Agent 4 writes a.py")
+        produced = round_evidence.git(worker, "rev-parse", "HEAD").decode().strip()
+        round_evidence.git(self.root, "merge", "--ff-only", produced)
+
+        collection = round_evidence.generate_round(
+            self.root,
+            self.plan(),
+            1,
+            [snapshot],
+            produced,
+            ["IMPL-14", "IMPL-15", "IMPL-60", "IMPL-62"],
+            {"IMPL-60": "IMPL-15", "IMPL-62": "IMPL-15"},
+        )
+        self.assertEqual(
+            collection["closed"], {"IMPL-60": "IMPL-15", "IMPL-62": "IMPL-15"}
+        )
+        self.assertEqual(len(collection["manifest"]["workers"]), 1)
+        self.assertEqual(
+            sorted(collection["manifest"]["workers"][0]["cards"]),
+            ["IMPL-14", "IMPL-15", "IMPL-60", "IMPL-62"],
+        )
+        # No card of the closed pair required its own capture, declaration, or
+        # launch: Agent 18 (their real owner) never appears anywhere above.
+        self.assertNotIn("Agent 18", json.dumps(collection))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_merge_collections_unions_writers_and_refuses_a_duplicate_owner(
+        self,
+    ) -> None:
+        one = {
+            "writers": [
+                {
+                    "owner": "worker:A",
+                    "final_head": "a" * 40,
+                    "workspace_closeout": "clean",
+                    "joined_at": "2026-09-05T10:00:00Z",
+                    "terminal_receipt": {"owner": "worker:A"},
+                }
+            ],
+            "receipts": [{"owner": "worker:A"}],
+        }
+        two = {
+            "writers": [
+                {
+                    "owner": "worker:B",
+                    "final_head": "b" * 40,
+                    "workspace_closeout": "clean",
+                    "joined_at": "2026-09-05T10:05:00Z",
+                    "terminal_receipt": {"owner": "worker:B"},
+                }
+            ],
+            "receipts": [{"owner": "worker:B"}],
+        }
+        merged = round_evidence.merge_collections([one, two])
+        self.assertEqual(
+            [w["owner"] for w in merged["writers"]], ["worker:A", "worker:B"]
+        )
+        self.assertEqual(
+            {r["owner"] for r in merged["receipts"]}, {"worker:A", "worker:B"}
+        )
+        # A bare single mapping — the ordinary one-collection round — is the
+        # trivial one-member merge, unchanged.
+        self.assertEqual(round_evidence.merge_collections(one), one)
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "more than one collection"
+        ):
+            round_evidence.merge_collections([one, one])
+        with self.assertRaisesRegex(
+            round_evidence.RoundEvidenceError, "at least one collection"
+        ):
+            round_evidence.merge_collections([])
+
+
 class CycleEconomicsReceiptTests(unittest.TestCase):
     def reference(self) -> str:
         return RUNTIME_REFERENCE.read_text(encoding="utf-8")
@@ -7504,9 +7797,9 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         evaluate one expression rather than two copies that can drift the way IV-23's
         own recorded `Read how` drifted from what the guard actually anchors on: that
         recipe mutates the first lowercase `proceed` in
-        `references/runtime-execution.md` (offset 32543, line 461, inside `## Step 2`),
+        `references/runtime-execution.md` (offset 51736, line 696, inside `## Step 2`),
         not this recovery block's own `report the new HEAD, and **proceed** —`
-        sentence (line 604).
+        sentence (line 871).
         """
         sentences = re.split(r"(?<=\.)\s+", " ".join(recovery.split()))
         return [s for s in sentences if "merge --ff-only" in s]
@@ -7610,10 +7903,10 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         `docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-verify-report-20260903-2044.md#IV-23`
         recorded its `Read how` as a whole-file first-occurrence replace,
         `t.replace('proceed','**halt**',1)`, over `references/runtime-execution.md`.
-        The FIRST lowercase `proceed` in the shipped file sits at character offset 51198,
-        line 691, inside `## Step 2` — nowhere near the recovery block this finding is
+        The FIRST lowercase `proceed` in the shipped file sits at character offset 51736,
+        line 696, inside `## Step 2` — nowhere near the recovery block this finding is
         about, whose own `report the new HEAD, and **proceed** —` sentence is at line
-        866 (re-measured after IMPL-10's `### Generated round inputs` addition). Both line
+        871 (re-measured after IMPL-13's `### Generated round inputs` addition). Both line
         numbers are re-derived below from the shipped text itself
         (never hard-coded past the `assertEqual` that pins them), so a future edit to
         the document reddens this test instead of letting it silently compare the same
@@ -7649,7 +7942,7 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # Pin the two readings IV-07 recorded, so this test fails loudly (rather than
         # comparing the same occurrence to itself) the moment either one moves.
         self.assertEqual(
-            (51198, 691, [866]),
+            (51736, 696, [871]),
             (first_offset, first_line, recovery_lines),
             "IV-07's recorded offsets moved; this negative control's two "
             "constructed texts must be re-derived, not assumed",
