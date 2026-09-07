@@ -114,6 +114,10 @@ Allowed verification outcomes: `verified`, `partial`, `failed`, `not checked`, `
 `verified` closes the linked finding at the evidenced ref. A later review saying `not observed at
 this ref` does not close it.
 
+A record-only re-card closes its finding on the reading, not on new bytes: its own `#### Reading
+at guide time` re-run returning its target is the evidence, and the outcome is `verified` with no
+linked commit — the bytes already reached the tree in the blocked round this one re-cards.
+
 Closure is optimistic: outcomes union across reports, so one `verified` holds even when another
 disagrees. A verification that downgrades a card an earlier committed report marked `verified` to
 `failed`, `partial`, or `blocked` MUST emit an `IV-nn` finding whose row names the downgraded card

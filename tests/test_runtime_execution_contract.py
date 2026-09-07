@@ -9866,6 +9866,50 @@ SYNTHETIC_COVERAGE_GUIDE = """## Execution plan
 """
 
 
+BLOCKED_ROUND_RECARD_HEADING = (
+    "### Blocked-round re-carding route (only when the prior round's verification "
+    "was blocked)"
+)
+RECORD_ONLY_CLOSES_ON_READING_SENTENCE = (
+    "A record-only re-card closes its finding on the reading, not on new bytes:"
+)
+
+
+class BlockedRoundRecardingContractTests(unittest.TestCase):
+    """`impl-guide` documents the blocked-round re-carding route, and
+    `references/review-lifecycle.md` states that a record-only re-card closes its
+    finding on the reading, not on new bytes — this pins both (`OP-03` of round 15,
+    `IMPL-19`)."""
+
+    def planner(self) -> str:
+        return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+
+    def lifecycle(self) -> str:
+        return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_impl_guide_documents_the_blocked_round_re_carding_route(self) -> None:
+        planner = self.planner()
+        self.assertIn(BLOCKED_ROUND_RECARD_HEADING, planner)
+        self.assertRegex(planner, re.compile(r"blocked[^.]{0,200}re-card", re.S | re.I))
+        without_route = planner.replace(BLOCKED_ROUND_RECARD_HEADING, "", 1)
+        self.assertNotIn(BLOCKED_ROUND_RECARD_HEADING, without_route)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_lifecycle_states_a_record_only_re_card_closes_on_the_reading(
+        self,
+    ) -> None:
+        lifecycle = self.lifecycle()
+        self.assertIn(RECORD_ONLY_CLOSES_ON_READING_SENTENCE, lifecycle)
+        self.assertRegex(
+            lifecycle, re.compile(r"record-only[^.]{0,200}reading", re.S | re.I)
+        )
+        without_sentence = lifecycle.replace(
+            RECORD_ONLY_CLOSES_ON_READING_SENTENCE, "", 1
+        )
+        self.assertNotIn(RECORD_ONLY_CLOSES_ON_READING_SENTENCE, without_sentence)
+
+
 class AgentLineCardPathCoverageTests(unittest.TestCase):
     """OP-02 (round-12 package): an agent line's files are its cards' own union."""
 

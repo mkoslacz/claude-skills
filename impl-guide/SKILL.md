@@ -139,6 +139,17 @@ cards. A pass emits the ordinary OP report first; package-only continues with th
 package-plus-reviews continues with that OP report and every exact `--source` report. A stopped
 package gate creates no cards and does not fall back to planning only the optional reviews.
 
+### Blocked-round re-carding route (only when the prior round's verification was blocked)
+
+When a round delivered its work but the independent verification that follows it could not reach
+protected admission, the next guide re-cards that blocked round's own findings instead of
+re-researching them: each new card cites the blocked round's exact `OP-nn`/`IV-nn`/`EFF-nn` ref as
+`**Source:**`, marks its `#### Context` `**Record-only.**`, and derives `#### Scope` and its agent
+line from that finding's own repair shape or `Read how` cell — never the blocked round's abandoned
+agent line, which is what could not be admitted. The new round is admitted normally; a card whose
+reading already returns its target changes no byte, and one that does not is reported
+`blocked — not at target` for repair in a later round.
+
 ### Step 1: Parse the source report
 
 1. For `conversation` or a loose description in chat, **MUST** first read and complete
