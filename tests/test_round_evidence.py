@@ -1228,6 +1228,349 @@ class RoundEvidenceTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn(f"admitted head {admitted} is not the checkout's HEAD", stderr)
 
+    def carded_guide(self, *cards: tuple[str, str, str, str]) -> str:
+        """A guide carrying both halves an admission reads: agent lines and cards.
+
+        Each entry is `(agent, card, owned path, the card's own `#### Scope`
+        path)`. The two are separate on purpose: the whole defect this repair is
+        about is a card whose instruction requires a path its agent line does not
+        admit.
+        """
+        plan = guide(*[(agent, card, owned) for agent, card, owned, _ in cards])
+        bodies = "".join(
+            f"\n\n### {card}: fixture card\n\n#### Scope\n"
+            f"- Files: `{scope}`\n- New files: none\n- Dependencies: none\n"
+            for _, card, _, scope in cards
+        )
+        return plan + bodies
+
+    def ownership_refusal(self) -> evidence.OwnershipRefusal:
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = self.capture()
+        text = self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py"))
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(self.root, text, 1, [snapshot], head)
+        return raised.exception
+
+    def failure_register(self) -> Path:
+        register = Path(self.directory.name) / "run-failures-20260907-1712.md"
+        register.write_text(
+            "# Failure register — fixture\n\n"
+            "| # | Guard | Property it was meant to hold | "
+            "The reading that showed it silent | Observed against |\n"
+            "|---|---|---|---|---|\n"
+            "| F-01 | an earlier guard | an earlier property | an earlier reading | "
+            "an earlier commit |\n"
+        )
+        return register
+
+    def test_an_ownership_refusal_carries_the_repair_that_would_admit_the_bytes(
+        self,
+    ) -> None:
+        # OP-02 (round 15): the refusal was a one-line symptom that arrived after
+        # the guide was immutable and named no route onward. It still refuses; what
+        # it now carries is the writer, the unadmitted paths, the cards whose own
+        # instructions name them, and the one edit that would admit them.
+        error = self.ownership_refusal()
+        self.assertIn("outside guide ownership", str(error))
+        diagnosis = error.diagnosis
+        self.assertEqual(diagnosis["schema"], "collect-ownership-diagnosis-v1")
+        self.assertEqual(diagnosis["writer"], "worker:A")
+        self.assertEqual(diagnosis["agent"], "Agent 1")
+        self.assertEqual(diagnosis["unadmitted_paths"], ["b.py"])
+        self.assertEqual(
+            diagnosis["repairs"],
+            [
+                {
+                    "path": "b.py",
+                    "cards_naming_it": ["IMPL-1"],
+                    "minimal_edit": (
+                        "add `b.py` to Agent 1's files cell in the execution plan "
+                        "and to IMPL-1's `#### Scope`"
+                    ),
+                }
+            ],
+        )
+
+    def test_a_path_no_card_names_still_gets_an_edit_naming_the_agent_line(
+        self,
+    ) -> None:
+        # The writer produced a path neither the agent line nor any of its cards
+        # names. The repair is still exactly locatable — the agent line — and the
+        # `#### Scope` half names the obligation rather than inventing a card.
+        (self.root / "c.py").write_text("C")
+        head = self.commit("C")
+        snapshot = self.capture()
+        text = self.carded_guide(("Agent 1", "IMPL-1", "a.py", "a.py"))
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(self.root, text, 1, [snapshot], head)
+        repair = raised.exception.diagnosis["repairs"][0]
+        self.assertEqual(repair["cards_naming_it"], [])
+        self.assertEqual(
+            repair["minimal_edit"],
+            "add `c.py` to Agent 1's files cell in the execution plan and to "
+            "the `#### Scope` of the card whose instruction requires it",
+        )
+
+    def test_diagnose_emits_the_record_and_never_admits_the_refused_bytes(
+        self,
+    ) -> None:
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = Path(self.directory.name) / "capture.json"
+        snapshot.write_text(json.dumps(self.capture()))
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        command = [
+            "collect",
+            "--root",
+            str(self.root),
+            "--guide",
+            str(plan),
+            "--wave",
+            "1",
+            "--capture",
+            str(snapshot),
+            "--admitted-head",
+            head,
+        ]
+        for diagnose in (False, True):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                status = evidence.main(command + (["--diagnose"] if diagnose else []))
+            with self.subTest(diagnose=diagnose):
+                # The refusal is identical either way: diagnosing is not admitting.
+                self.assertEqual(status, 1)
+                self.assertIn("outside guide ownership", err.getvalue())
+                if not diagnose:
+                    self.assertEqual(out.getvalue(), "")
+                    continue
+                emitted = json.loads(out.getvalue())
+                self.assertEqual(emitted["unadmitted_paths"], ["b.py"])
+                self.assertIn("minimal_edit", emitted["repairs"][0])
+
+    def test_the_guide_time_dry_run_refuses_the_guide_before_a_writer_exists(
+        self,
+    ) -> None:
+        # (b): the cause is knowable while the guide is still editable. The dry run
+        # reads the plan alone — no captures, no writers, no repository at all.
+        refused = evidence.plan_admission(
+            self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")), 1
+        )
+        self.assertEqual(refused["schema"], "guide-plan-admission-v1")
+        self.assertEqual(refused["agents"], ["Agent 1"])
+        self.assertEqual(len(refused["refusals"]), 1)
+        self.assertEqual(refused["refusals"][0]["writer"], None)
+        self.assertEqual(refused["refusals"][0]["unadmitted_paths"], ["b.py"])
+        admitted = evidence.plan_admission(
+            self.carded_guide(("Agent 1", "IMPL-1", "a.py", "a.py")), 1
+        )
+        self.assertEqual(admitted["refusals"], [])
+
+    def test_the_dry_run_admits_a_directory_boundary_and_reads_new_files(self) -> None:
+        text = self.carded_guide(("Agent 1", "IMPL-1", "docs/audits/", "docs/audits/"))
+        text = text.replace(
+            "- New files: none", "- New files: `docs/audits/report-20260907-1712.md`"
+        )
+        self.assertEqual(evidence.plan_admission(text, 1)["refusals"], [])
+        self.assertEqual(
+            evidence.card_scope_paths(evidence.card_sections(text)["IMPL-1"]),
+            ["docs/audits/", "docs/audits/report-20260907-1712.md"],
+        )
+        # A card with no `#### Scope` requires nothing of its agent line.
+        self.assertEqual(evidence.card_scope_paths("no scope here"), [])
+
+    def test_the_dry_run_cli_exits_on_the_guide_rather_than_on_the_round(self) -> None:
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = evidence.main(
+                ["plan-admission", "--guide", str(plan), "--wave", "1"]
+            )
+        self.assertEqual(status, 1)
+        self.assertIn("does not admit every path its cards require", err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["refusals"][0]["agent"], "Agent 1")
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "a.py")))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            status = evidence.main(
+                ["plan-admission", "--guide", str(plan), "--wave", "1"]
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(out.getvalue())["refusals"], [])
+
+    def test_an_admission_refusal_appends_one_complete_failure_row(self) -> None:
+        # (c): the loop's own correction is recorded rather than remembered, by the
+        # same append a human writes into the run's failure register.
+        register = self.failure_register()
+        before = register.read_text()
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = Path(self.directory.name) / "capture.json"
+        snapshot.write_text(json.dumps(self.capture()))
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            status = evidence.main(
+                [
+                    "collect",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--capture",
+                    str(snapshot),
+                    "--admitted-head",
+                    head,
+                    "--failure-register",
+                    str(register),
+                    "--observed-against",
+                    f"commit {head}",
+                ]
+            )
+        self.assertEqual(status, 1)
+        text = register.read_text()
+        self.assertTrue(text.startswith(before), "the register is append-only")
+        appended = text[len(before) :].splitlines()
+        self.assertEqual(len(appended), 1)
+        cells = [cell.strip() for cell in appended[0].strip().strip("|").split("|")]
+        self.assertEqual(cells[0], "F-02")
+        self.assertIn("round_evidence.py", cells[1])
+        self.assertIn("an agent line admits", cells[2])
+        self.assertIn("add `b.py` to Agent 1's files cell", cells[3])
+        self.assertEqual(cells[4], f"commit {head}")
+
+    def test_the_dry_run_records_its_own_refusal_in_the_same_register(self) -> None:
+        register = self.failure_register()
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            status = evidence.main(
+                [
+                    "plan-admission",
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--failure-register",
+                    str(register),
+                    "--observed-against",
+                    "the guide, before any writer launched",
+                ]
+            )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            "| F-02 | tools/round_evidence.py, the guide-ownership check for Agent 1 |",
+            register.read_text(),
+        )
+
+    def test_a_failure_entry_that_cannot_name_all_its_fields_is_not_written(
+        self,
+    ) -> None:
+        register = self.failure_register()
+        before = register.read_text()
+        diagnosis = self.ownership_refusal().diagnosis
+        for entry, missing in (
+            ({**diagnosis, "reading": "  "}, "reading"),
+            (diagnosis, "observed against"),
+        ):
+            against = "" if missing == "observed against" else "a commit"
+            with (
+                self.subTest(missing=missing),
+                self.assertRaisesRegex(
+                    evidence.RoundEvidenceError, f"names no {missing}"
+                ),
+            ):
+                evidence.append_failure_row(register, entry, against)
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "carries a table delimiter"
+        ):
+            evidence.append_failure_row(
+                register, {**diagnosis, "guard": "a | b"}, "a commit"
+            )
+        empty = Path(self.directory.name) / "no-table.md"
+        empty.write_text("# Failure register — fixture\n")
+        with self.assertRaisesRegex(
+            evidence.RoundEvidenceError, "carries no failure-register table"
+        ):
+            evidence.append_failure_row(empty, diagnosis, "a commit")
+        self.assertEqual(register.read_text(), before)
+
+    def test_the_register_flag_needs_the_field_it_cannot_derive(self) -> None:
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        register = self.failure_register()
+        before = register.read_text()
+        with redirect_stderr(io.StringIO()) as captured, self.assertRaises(SystemExit):
+            evidence.main(
+                [
+                    "plan-admission",
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--failure-register",
+                    str(register),
+                ]
+            )
+        self.assertIn(
+            "--failure-register needs --observed-against", captured.getvalue()
+        )
+        self.assertEqual(register.read_text(), before)
+
+    def test_an_unwritable_failure_entry_never_masks_the_refusal_itself(self) -> None:
+        (self.root / "b.py").write_text("B")
+        head = self.commit("B")
+        snapshot = Path(self.directory.name) / "capture.json"
+        snapshot.write_text(json.dumps(self.capture()))
+        plan = Path(self.directory.name) / "guide.md"
+        plan.write_text(self.carded_guide(("Agent 1", "IMPL-1", "a.py", "b.py")))
+        missing = Path(self.directory.name) / "absent-failures.md"
+        with redirect_stderr(io.StringIO()) as captured, redirect_stdout(io.StringIO()):
+            status = evidence.main(
+                [
+                    "collect",
+                    "--root",
+                    str(self.root),
+                    "--guide",
+                    str(plan),
+                    "--wave",
+                    "1",
+                    "--capture",
+                    str(snapshot),
+                    "--admitted-head",
+                    head,
+                    "--failure-register",
+                    str(missing),
+                    "--observed-against",
+                    "a commit",
+                ]
+            )
+        self.assertEqual(status, 1)
+        stderr = captured.getvalue()
+        self.assertIn("outside guide ownership", stderr)
+        self.assertIn("failure entry not written", stderr)
+
+    def test_the_reference_states_all_three_arms_of_the_refusal_contract(self) -> None:
+        section = (ROOT / "references/runtime-execution.md").read_text()
+        heading = "## Admission refusal diagnosis"
+        self.assertIn(heading, section)
+        body = section[section.index(heading) :]
+        body = body[: body.find("\n## ", 1) if "\n## " in body[1:] else len(body)]
+        for phrase in (
+            "--diagnose",
+            "plan-admission",
+            "--failure-register",
+            "--observed-against",
+            "minimal edit",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
+
     def test_each_form_requires_only_its_own_arguments(self) -> None:
         collection = Path(self.directory.name) / "collected.json"
         collection.write_text("{}")

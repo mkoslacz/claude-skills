@@ -49,6 +49,20 @@ class RoundEvidenceError(ValueError):
     """The original facts do not establish one round's evidence."""
 
 
+class OwnershipRefusal(RoundEvidenceError):
+    """A writer produced bytes no agent line admits, carrying the repair for them.
+
+    The refusal itself is unchanged — admission is not weakened by knowing what
+    would fix it. What the subclass adds is the structured diagnosis a caller
+    asks for with ``--diagnose``: the writer, the unadmitted paths, the cards
+    whose own instructions name them, and the minimal edit that would admit them.
+    """
+
+    def __init__(self, message: str, diagnosis: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.diagnosis = diagnosis
+
+
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(root), *args], input=data, capture_output=True, check=False
@@ -100,6 +114,174 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
     if not result:
         raise RoundEvidenceError(f"guide has no agents in wave {wave}")
     return result
+
+
+DIAGNOSIS_SCHEMA = "collect-ownership-diagnosis-v1"
+PLAN_ADMISSION_SCHEMA = "guide-plan-admission-v1"
+CARD_HEADING = re.compile(r"^#{3,4} (IMPL-\d+)\b", re.M)
+SCOPE_SECTION = re.compile(r"^#### Scope$(.*?)(?=^#{1,4} |\Z)", re.M | re.S)
+SCOPE_FILES = re.compile(r"^- (?:New files|Files):(.*)$", re.M)
+FAILURE_ROW = re.compile(r"^\| F-(\d+) \|", re.M)
+FAILURE_CELLS = ("guard", "property", "reading")
+
+
+def outside_ownership(boundaries: Sequence[str], paths: Sequence[str]) -> list[str]:
+    """The paths no boundary admits — an exact path, or a `dir/` prefix."""
+    return [
+        path
+        for path in paths
+        if not any(
+            path == boundary or (boundary.endswith("/") and path.startswith(boundary))
+            for boundary in boundaries
+        )
+    ]
+
+
+def card_sections(guide: str) -> dict[str, str]:
+    """Each card's own body, keyed by its normalised id, in the guide's spelling."""
+    headings = list(CARD_HEADING.finditer(guide))
+    return {
+        tier.normalise_card(heading.group(1)): guide[
+            heading.end() : (
+                headings[index + 1].start() if index + 1 < len(headings) else len(guide)
+            )
+        ]
+        for index, heading in enumerate(headings)
+    }
+
+
+def card_scope_paths(body: str) -> list[str]:
+    """The exact paths one card's own `#### Scope` names under Files and New files."""
+    scope = SCOPE_SECTION.search(body)
+    if scope is None:
+        return []
+    paths: list[str] = []
+    for line in SCOPE_FILES.findall(scope.group(1)):
+        for path in re.findall(r"`([^`]+)`", line):
+            if path not in paths:
+                paths.append(path)
+    return paths
+
+
+def ownership_diagnosis(
+    guide: str,
+    wave: int,
+    owner: str | None,
+    agent: str,
+    outside: Sequence[str],
+) -> dict[str, Any]:
+    """Name the writer, the unadmitted paths, the cards naming them, and the repair.
+
+    A refusal that prints only the paths leaves its reader to find the edit, and
+    by then the guide is immutable. This record names the edit instead: the agent
+    line whose files cell would admit each path, and the `#### Scope` of every
+    card whose own instruction already names it. It widens nothing — the
+    collection still refuses — it only says what would admit those bytes.
+    """
+    bodies = card_sections(guide)
+    plan = {
+        agent_.name: agent_ for agent_ in tier.read_plan(guide) if agent_.wave == wave
+    }
+    carried = (
+        [tier.normalise_card(card) for card in plan[agent].cards]
+        if agent in plan
+        else []
+    )
+    repairs: list[dict[str, Any]] = []
+    edits: list[str] = []
+    for path in outside:
+        naming = [card for card in carried if path in bodies.get(card, "")]
+        scope = (
+            f"{', '.join(naming)}'s `#### Scope`"
+            if naming
+            else "the `#### Scope` of the card whose instruction requires it"
+        )
+        edits.append(
+            f"add `{path}` to {agent}'s files cell in the execution plan and to {scope}"
+        )
+        repairs.append(
+            {"path": path, "cards_naming_it": naming, "minimal_edit": edits[-1]}
+        )
+    reading = "; ".join(edits)
+    return {
+        "schema": DIAGNOSIS_SCHEMA,
+        "guard": f"tools/round_evidence.py, the guide-ownership check for {agent}",
+        "property": (
+            "that every delivered byte was produced by a writer an agent line admits"
+        ),
+        "reading": (
+            f"paths no agent line admits: {sorted(outside)}. "
+            f"The minimal edit that would admit them: {reading}"
+        ),
+        "wave": wave,
+        "writer": owner,
+        "agent": agent,
+        "unadmitted_paths": list(outside),
+        "repairs": repairs,
+    }
+
+
+def plan_admission(guide: str, wave: int) -> dict[str, Any]:
+    """Dry-run the wave's collection over the plan alone, with no writers at all.
+
+    The cause of an ownership refusal is knowable while the guide is still
+    editable: a card whose own `#### Scope` names a path its agent line does not
+    admit will refuse the round after the guide is immutable. Reading both sides
+    of the plan against each other refuses the **guide** instead, with the same
+    diagnosis a collection would have produced.
+    """
+    ownership = plan_ownership(guide, wave)
+    bodies = card_sections(guide)
+    refusals = []
+    for agent in (agent for agent in tier.read_plan(guide) if agent.wave == wave):
+        required: list[str] = []
+        for card in agent.cards:
+            for path in card_scope_paths(bodies.get(tier.normalise_card(card), "")):
+                if path not in required:
+                    required.append(path)
+        outside = outside_ownership(ownership.get(agent.name, []), required)
+        if outside:
+            refusals.append(ownership_diagnosis(guide, wave, None, agent.name, outside))
+    return {
+        "schema": PLAN_ADMISSION_SCHEMA,
+        "wave": wave,
+        "agents": sorted(ownership),
+        "refusals": refusals,
+    }
+
+
+def append_failure_row(
+    register: Path, diagnosis: Mapping[str, Any], observed_against: str
+) -> str:
+    """Append one complete failure-register row, by the route a human uses.
+
+    `references/continuous-mode.md` fixes both the register's fields — the guard,
+    the property it was meant to hold, the reading that showed it silent, and the
+    artifact or commit it was observed against — and its rules: append-only,
+    written at the moment of observation, complete or not written. A diagnosis
+    that cannot name all four writes nothing, because a half-entry reads as
+    evidence.
+    """
+    cells = [str(diagnosis.get(field, "")).strip() for field in FAILURE_CELLS]
+    cells.append(observed_against.strip())
+    empty = [
+        name
+        for name, cell in zip((*FAILURE_CELLS, "observed against"), cells, strict=True)
+        if not cell
+    ]
+    if empty:
+        raise RoundEvidenceError(f"failure entry names no {', '.join(empty)}")
+    if any("|" in cell for cell in cells):
+        raise RoundEvidenceError("failure entry cell carries a table delimiter")
+    text = register.read_text(encoding="utf-8")
+    if "| # | Guard |" not in text:
+        raise RoundEvidenceError(f"{register} carries no failure-register table")
+    numbers = [int(number) for number in FAILURE_ROW.findall(text)]
+    identifier = f"F-{max(numbers, default=0) + 1:02d}"
+    row = f"| {identifier} | " + " | ".join(cells) + " |\n"
+    with register.open("a", encoding="utf-8") as stream:
+        stream.write(row if text.endswith("\n") else "\n" + row)
+    return identifier
 
 
 # The canonical runtime identifier the Claude adapter reads from a transcript, e.g.
@@ -560,17 +742,11 @@ def generate_round(
                 for own_card in cards
                 for closed_card in closes_via.get(tier.normalise_card(own_card), ())
             ]
-            outside = [
-                p
-                for p in paths
-                if not any(
-                    p == boundary or (boundary.endswith("/") and p.startswith(boundary))
-                    for boundary in ownership[name]
-                )
-            ]
+            outside = outside_ownership(ownership[name], paths)
             if outside:
-                raise RoundEvidenceError(
-                    f"writer {owner!r} changed outside guide ownership: {outside}"
+                raise OwnershipRefusal(
+                    f"writer {owner!r} changed outside guide ownership: {outside}",
+                    ownership_diagnosis(guide, wave, owner, name, outside),
                 )
         elif not snapshot["committed"]:
             raise RoundEvidenceError("integration writer has uncommitted output")
@@ -803,6 +979,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             "writer or launch record of its own (repeatable)"
         ),
     )
+    collection.add_argument(
+        "--diagnose",
+        action="store_true",
+        help=(
+            "on an ownership refusal, emit the structured record naming the "
+            "writer, the unadmitted paths, the cards naming them and the minimal "
+            "edit that would admit them; the refusal itself is unchanged"
+        ),
+    )
+    dry_run = commands.add_parser("plan-admission")
+    dry_run.add_argument("--guide", type=Path, required=True)
+    dry_run.add_argument("--wave", type=int, required=True)
+    for command in (collection, dry_run):
+        command.add_argument(
+            "--failure-register",
+            type=Path,
+            help="append this refusal's diagnosis to the run's failure register",
+        )
+        command.add_argument(
+            "--observed-against",
+            help="the artifact or commit the refusal was observed against",
+        )
     admission = commands.add_parser("admitted-state")
     admission.add_argument("--root", type=Path, required=True)
     admission.add_argument(
@@ -842,6 +1040,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         missing = [name for name, value in required if value is None]
         if missing:
             admission.error(f"admitted-state needs {', '.join(missing)}")
+    register = getattr(args, "failure_register", None)
+    if register is not None and not getattr(args, "observed_against", None):
+        # Complete or not written: an entry that cannot name what it was observed
+        # against is not written at all.
+        parser.error("--failure-register needs --observed-against")
     try:
         if args.command == "declare":
             result = declare(
@@ -866,6 +1069,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cards,
                 parse_closed_by(args.closed_by),
             )
+        elif args.command == "plan-admission":
+            result = plan_admission(args.guide.read_text(), args.wave)
+            if result["refusals"]:
+                print(canonical_json(result), end="")
+                for refusal in result["refusals"]:
+                    if register is not None:
+                        append_failure_row(register, refusal, args.observed_against)
+                print(
+                    "round evidence blocked: the guide's own plan does not admit "
+                    "every path its cards require",
+                    file=sys.stderr,
+                )
+                return 1
         elif args.probe:
             collected = [json.loads(path.read_text()) for path in args.collected]
             result = admitted_probe(args.root, collected, args.head)
@@ -884,6 +1100,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             with args.output.open("x", encoding="utf-8") as stream:
                 stream.write(canonical_json(result))
+    except OwnershipRefusal as error:
+        # The refusal stands; what changes is that it leaves with a repair in it.
+        if getattr(args, "diagnose", False):
+            print(canonical_json(error.diagnosis), end="")
+        reason = str(error)
+        if register is not None:
+            try:
+                append_failure_row(register, error.diagnosis, args.observed_against)
+            except (OSError, ValueError) as unwritten:
+                reason = f"{reason}; failure entry not written: {unwritten}"
+        print(f"round evidence blocked: {reason}", file=sys.stderr)
+        return 1
     except (
         OSError,
         ValueError,

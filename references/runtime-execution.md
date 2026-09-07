@@ -1026,3 +1026,25 @@ a clean tree and finished. A stale base produces plausible work against the wron
 - a verification report additionally records the final implementing rung it read from the
   implementation report — tier, start profile, named model, and named effort — with `not stated`
   for each missing component; an unreadable rung is an abstention, not a failure.
+
+## Admission refusal diagnosis
+
+An admission refusal must leave with a repair in it. `collect` still refuses a writer whose bytes no
+agent line admits — the guarantee is unchanged — but `--diagnose` makes it emit a
+`collect-ownership-diagnosis-v1` record naming the writer, the unadmitted paths, the cards whose own
+instructions name them, and the minimal edit that would admit them: which agent line's files cell,
+and which card's `#### Scope`. This belongs with `### Generated round inputs` above; it is written
+here because that section sits before an anchor `tests/test_runtime_execution_contract.py` pins by
+character offset.
+
+Because the cause is knowable while the guide is still editable, run the dry run before the wave:
+`python3 <resolved-toolkit>/tools/round_evidence.py plan-admission --guide <guide> --wave <N>` reads
+the plan alone — no captures, no writers, no repository — and exits 1 with the same diagnosis when a
+card's `#### Scope` names a path its own agent line omits. It refuses the **guide**, while the guide
+can still be edited, rather than the round after it is immutable.
+
+Both forms take `--failure-register <register> --observed-against <artifact or commit>` and append
+the diagnosis as one row of the run's failure register, by the same append a human writes. The
+register's rules in `references/continuous-mode.md` hold: append-only, and complete or not written —
+an entry that cannot name all four of its fields is not written at all, and a refusal to write one
+never masks the admission refusal it was recording.
