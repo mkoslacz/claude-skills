@@ -66,9 +66,9 @@ Gate | Terminator |
 
 STAGES = """# Stage table — fixture
 
-| Lifecycle (guide) | impl | impl-verify | outcome-review | Note |
-|---|---|---|---|---|
-| `docs/impl-guides/older.md` | done | done | done | the previous round |
+| Lifecycle (guide) | impl | impl-verify | outcome-review |
+|---|---|---|---|
+| `docs/impl-guides/older.md` | done | done | done |
 
 ## A prose section the appended row must never reach
 """
@@ -480,7 +480,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
         self.stages = Path(scratch.name) / "stages.md"
         self.stages.write_text(STAGES, encoding="utf-8")
 
-    def append(self, guide: str, *, note: str = "this round") -> dict[str, Any]:
+    def append(self, guide: str) -> dict[str, Any]:
         return succeeds(
             self,
             "stage-row",
@@ -494,8 +494,6 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "**owed**",
             "--outcome-review",
             "**owed**",
-            "--note",
-            note,
         )
 
     def test_the_row_lands_in_the_table_and_a_second_pass_reports_it_done(self) -> None:
@@ -511,11 +509,49 @@ class RoundCloseStageRowTests(unittest.TestCase):
             text.index("docs/impl-guides/older.md"),
             "the row appends after the table's existing rows",
         )
-        second = self.append("docs/impl-guides/current.md", note="a second attempt")
+        row = next(
+            line
+            for line in text.splitlines()
+            if line.startswith("| `docs/impl-guides/current.md`")
+        )
+        self.assertEqual(4, len(row.strip().strip("|").split("|")))
+        second = self.append("docs/impl-guides/current.md")
         self.assertEqual("done", second["stages"]["state"])
-        self.assertNotIn("a second attempt", self.stages.read_text(encoding="utf-8"))
+        self.assertNotIn("this round", self.stages.read_text(encoding="utf-8"))
 
-    def test_a_raw_bar_in_a_cell_refuses_rather_than_breaking_the_table(self) -> None:
+    def test_the_register_header_controls_the_four_written_cells(self) -> None:
+        self.stages.write_text(
+            STAGES.replace(
+                "| Lifecycle (guide) | impl | impl-verify | outcome-review |",
+                "| Lifecycle (guide) | outcome-review | impl-verify | impl |",
+            ),
+            encoding="utf-8",
+        )
+        self.append("docs/impl-guides/reordered.md")
+        row = next(
+            line
+            for line in self.stages.read_text(encoding="utf-8").splitlines()
+            if line.startswith("| `docs/impl-guides/reordered.md`")
+        )
+        self.assertEqual(
+            [
+                "`docs/impl-guides/reordered.md`",
+                "**owed**",
+                "**owed**",
+                "done — `docs/impl-guides/example-impl-report.md`",
+            ],
+            [cell.strip() for cell in row.strip().strip("|").split("|")],
+        )
+
+    def test_a_header_column_without_a_stage_value_refuses_by_name(self) -> None:
+        self.stages.write_text(
+            STAGES.replace(
+                "| Lifecycle (guide) | impl | impl-verify | outcome-review |",
+                "| Lifecycle (guide) | impl | impl-verify | outcome-review | Note |",
+            ).replace("|---|---|---|---|", "|---|---|---|---|---|"),
+            encoding="utf-8",
+        )
+        before = self.stages.read_text(encoding="utf-8")
         error = refuses(
             self,
             "stage-row",
@@ -529,8 +565,25 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "**owed**",
             "--outcome-review",
             "**owed**",
-            "--note",
-            "initial | repair",
+        )
+        self.assertIn("unsupported column", error)
+        self.assertIn("Note", error)
+        self.assertEqual(before, self.stages.read_text(encoding="utf-8"))
+
+    def test_a_raw_bar_in_a_cell_refuses_rather_than_breaking_the_table(self) -> None:
+        error = refuses(
+            self,
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            "docs/impl-guides/current|broken.md",
+            "--impl",
+            "done — `docs/impl-guides/example-impl-report.md`",
+            "--impl-verify",
+            "**owed**",
+            "--outcome-review",
+            "**owed**",
         )
         self.assertIn("raw bar", error)
 
@@ -551,8 +604,6 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 "**owed**",
                 "--outcome-review",
                 "**owed**",
-                "--note",
-                "none",
             ),
         )
 
@@ -571,8 +622,6 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "**owed**",
             "--outcome-review",
             "**owed**",
-            "--note",
-            "this round",
         )
         self.assertIn("stage-row/impl", error)
         self.assertIn("not bounded", error)

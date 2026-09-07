@@ -42,6 +42,7 @@ FULL_SHA = re.compile(r"[0-9a-f]{40}\Z")
 OPEN_ROW = re.compile(r"^\|[^|]*\|[^|]*\|[^|]*\|\s*`([^`|]+)`\s*\|")
 LEDGER_HEADER = "| Iter |"
 STAGE_HEADER = "| Lifecycle (guide) |"
+STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
 #: The evidence retention admits the round's own small generated inputs and
 #: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
 #: and neither is a generated round input.
@@ -629,6 +630,14 @@ def _table_bounds(lines: Sequence[str], header: str, *, step: str) -> tuple[int,
     raise RoundCloseError(f"{step}: no table starting {header.strip()} in the register")
 
 
+def _table_columns(register: Path, header: str, *, step: str) -> tuple[str, ...]:
+    """Read the column names from the register's own table header."""
+
+    lines = register.read_text(encoding="utf-8").splitlines()
+    start, _ = _table_bounds(lines, header, step=step)
+    return tuple(cell.strip() for cell in lines[start].strip().strip("|").split("|"))
+
+
 def _row(cells: Sequence[str], *, step: str) -> str:
     for cell in cells:
         if "|" in cell:
@@ -799,7 +808,6 @@ def stage_row(
     implementation: str,
     verification: str,
     outcome: str,
-    note: str,
 ) -> dict[str, Any]:
     """Validate the row's own status cells, then append it or report it present."""
 
@@ -809,10 +817,24 @@ def stage_row(
         ("outcome-review", outcome),
     ):
         _require_stage_status(value, column=column)
+    values = (
+        f"`{guide}`",
+        implementation,
+        verification,
+        outcome,
+    )
+    by_column = dict(zip(STAGE_COLUMNS, values, strict=True))
+    columns = _table_columns(stages, STAGE_HEADER, step="stage-row")
+    try:
+        cells = tuple(by_column[column] for column in columns)
+    except KeyError as error:
+        raise RoundCloseError(
+            f"stage-row: the register's table has unsupported column {error.args[0]!r}"
+        ) from error
     written = append_row(
         stages,
         STAGE_HEADER,
-        (f"`{guide}`", implementation, verification, outcome, note),
+        cells,
         identity=0,
         step="stage-row",
     )
@@ -1014,7 +1036,6 @@ def _parser() -> argparse.ArgumentParser:
     stage.add_argument("--impl", required=True)
     stage.add_argument("--impl-verify", required=True)
     stage.add_argument("--outcome-review", required=True)
-    stage.add_argument("--note", required=True)
 
     observation = commands.add_parser("observe")
     observation.add_argument("--root", type=Path, default=Path.cwd())
@@ -1073,7 +1094,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 implementation=args.impl,
                 verification=args.impl_verify,
                 outcome=args.outcome_review,
-                note=args.note,
             )
         elif args.command == "observe":
             result = observe(
