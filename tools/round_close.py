@@ -23,10 +23,12 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,25 @@ EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
 REPORT_TEMPLATE_MARKER = "```markdown\n# Implementation Report"
 SUMMARY_BULLET = re.compile(r"^- \*\*(?P<label>[^*]+):\*\* ")
 CARD_HEADING = re.compile(r"^### (IMPL-\d+):", re.MULTILINE)
+#: One card's whole section, heading to the next card heading (or end of guide).
+CARD_BLOCK = re.compile(
+    r"^### (IMPL-\d+):.*?(?=\n### IMPL-\d+:|\Z)", re.MULTILINE | re.DOTALL
+)
+#: A card's `#### Scope` → `- Files:` value, verbatim.
+SCOPE_FILES_LINE = re.compile(r"^- Files:\s*(.+?)\s*$", re.MULTILINE)
+#: An evidence cell's own assertion about a card's Scope, e.g. ``Scope `Files: none```.
+SCOPE_EVIDENCE_CLAIM = re.compile(r"Scope `Files:\s*([^`]*)`")
+CARD_WALK_HEADING = "## Card walk"
+HANDOFF_HEADING = "## Handoff"
+#: The Handoff block's own `- Source:` line, captured raw so an extra
+#: comma-joined item (the measured mistake) is visible rather than swallowed.
+HANDOFF_SOURCE_LINE = re.compile(r"^- Source: (.+)$")
+#: The report's standalone `**Source:**` line — guide path plus previous-chain-head.
+STANDALONE_SOURCE_LINE = re.compile(r"^\*\*Source:\*\* (.+)$", re.MULTILINE)
+SOURCE_CELL_ITEM = re.compile(r"`([^`]*)`")
+#: A stage-table status cell's bounded shape (`references/continuous-mode.md:42`):
+#: `**owed**`, `**in flight**`, or one exact `done — \`path\``, never a narrative.
+STAGE_STATUS_SHAPE = re.compile(r"^(\*\*owed\*\*|\*\*in flight\*\*|done — `[^`]+`)$")
 
 
 class RoundCloseError(ValueError):
@@ -132,18 +153,28 @@ def _already_applied(root: Path, writer: str, head: str) -> bool:
 
 
 def _write_exclusive(path: Path, text: str, *, step: str) -> None:
-    """Write one generated artifact, refusing to overwrite a stale one.
+    """Write one generated artifact via a temporary sibling, never over a stale one.
 
-    A stale capture file left by an earlier attempt is one of the failures this
-    tool exists to stop, so the write is exclusive and its refusal names the path.
+    A stale file left by an earlier attempt is one of the failures this tool
+    exists to stop, so the content is written to a temporary path first and
+    only linked into `path` once complete; the link is exclusive (it fails
+    rather than replacing an existing file) and its refusal names the path.
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temp_path = Path(temp_name)
     try:
-        with path.open("x", encoding="utf-8") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
-    except FileExistsError as error:
-        raise RoundCloseError(f"{step}: {path} already exists") from error
+        try:
+            os.link(temp_path, path)
+        except FileExistsError as error:
+            raise RoundCloseError(f"{step}: {path} already exists") from error
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def integrate(
@@ -312,6 +343,26 @@ def guide_cards(guide: Path) -> frozenset[str]:
     return frozenset(CARD_HEADING.findall(guide.read_text(encoding="utf-8")))
 
 
+def guide_scope_files(guide_text: str) -> dict[str, str]:
+    """Each carded `IMPL-nn`'s own `#### Scope` → `- Files:` value, verbatim.
+
+    A report's evidence cell must never assert a `` Scope `Files: …` `` the
+    guide itself does not carry (IV-03): this is the guide's own value to check
+    that assertion against, read fresh rather than trusted from prose.
+    """
+
+    scopes: dict[str, str] = {}
+    for match in CARD_BLOCK.finditer(guide_text):
+        section = match.group(0)
+        start = section.find("#### Scope")
+        if start == -1:
+            continue
+        files = SCOPE_FILES_LINE.search(section[start:])
+        if files is not None:
+            scopes[match.group(1)] = files.group(1).strip()
+    return scopes
+
+
 def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     """Render one implementation report from the shipped template and the facts.
 
@@ -337,6 +388,7 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     if not isinstance(cards, list) or not cards:
         raise RoundCloseError("report/facts: `cards` must be a non-empty list")
     carried = guide_cards(guide)
+    scope_files = guide_scope_files(guide.read_text(encoding="utf-8"))
     rows: list[str] = []
     for entry in cards:
         card = str(entry["card"])
@@ -345,7 +397,20 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
             raise RoundCloseError(
                 f"report/cards: {card} names a card {guide} does not carry"
             )
-        rows.append(f"| `{card}` | {entry['outcome']} | {entry['evidence']} |")
+        evidence = str(entry["evidence"])
+        claim = SCOPE_EVIDENCE_CLAIM.search(evidence)
+        actual = scope_files.get(identity)
+        if claim is not None and actual is not None:
+            claimed = claim.group(1).strip()
+            claims_no_files = claimed.lower().startswith("none")
+            guide_names_files = not actual.lower().startswith("none")
+            if claims_no_files == guide_names_files:
+                raise RoundCloseError(
+                    f"report/cards: {card} evidence asserts Scope `Files: "
+                    f"{claimed}` but the guide's own `#### Scope` names `Files: "
+                    f"{actual}`"
+                )
+        rows.append(f"| `{card}` | {entry['outcome']} | {evidence} |")
     bodies = facts.get("sections")
     if not isinstance(bodies, dict):
         raise RoundCloseError("report/facts: `sections` must be an object of headings")
@@ -381,6 +446,113 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _section_body_lines(lines: Sequence[str], heading: str) -> list[str]:
+    """The lines of one `## heading` section, heading excluded, next `## ` excluded."""
+
+    try:
+        start = lines.index(heading) + 1
+    except ValueError:
+        return []
+    end = start
+    while end < len(lines) and not lines[end].startswith("## "):
+        end += 1
+    return list(lines[start:end])
+
+
+def _leading_table_header(lines: Sequence[str]) -> str | None:
+    """The section's first non-blank line, if it opens a Markdown table."""
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        return stripped if stripped.startswith("|") else None
+    return None
+
+
+def _handoff_source(lines: Sequence[str]) -> str | None:
+    """The Handoff block's `- Source:` value, verbatim and untrimmed of extras.
+
+    Captures the whole remainder of the line rather than one backtick pair, so
+    a comma-joined second item — the measured mistake — stays visible to the
+    equality check below instead of being silently unmatched.
+    """
+
+    for line in lines:
+        match = HANDOFF_SOURCE_LINE.match(line.strip())
+        if match is not None:
+            return match.group(1).strip()
+    return None
+
+
+def _guide_alone(source_cell: str) -> str | None:
+    match = SOURCE_CELL_ITEM.search(source_cell)
+    return match.group(1) if match is not None else None
+
+
+def validate_facts_shapes(template: str, rendered: str) -> None:
+    """Refuse two pinned-shape defects before anything is written to disk.
+
+    Both cost a full ~90s gate cycle to discover the slow way (`OP-20`, `E-20`,
+    measured five times in one hour): the `## Card walk` table header must
+    match the template's own header exactly (an ASCII ``to`` in place of ``→``
+    is the measured mistake), and the Handoff `- Source:` line must equal the
+    standalone `**Source:**`'s guide alone, never the whole comma-joined line.
+    """
+
+    template_lines = template.splitlines()
+    rendered_lines = rendered.splitlines()
+
+    wanted_header = _leading_table_header(
+        _section_body_lines(template_lines, CARD_WALK_HEADING)
+    )
+    got_header = _leading_table_header(
+        _section_body_lines(rendered_lines, CARD_WALK_HEADING)
+    )
+    if (
+        wanted_header is not None
+        and got_header is not None
+        and got_header != wanted_header
+    ):
+        raise RoundCloseError(
+            f"report/facts: `{CARD_WALK_HEADING}` header {got_header!r} must "
+            f"match the template's own {wanted_header!r}"
+        )
+
+    handoff_source = _handoff_source(
+        _section_body_lines(rendered_lines, HANDOFF_HEADING)
+    )
+    if handoff_source is not None:
+        standalone_match = STANDALONE_SOURCE_LINE.search(rendered)
+        standalone = standalone_match.group(1) if standalone_match is not None else None
+        guide_alone = _guide_alone(standalone) if standalone is not None else None
+        if guide_alone is not None:
+            wanted_source = f"`{guide_alone}`"
+            if handoff_source != wanted_source:
+                raise RoundCloseError(
+                    f"report/facts: Handoff `- Source:` {handoff_source} must "
+                    f"equal the standalone `**Source:**`'s guide alone "
+                    f"{wanted_source}, not the whole line `{standalone}`"
+                )
+
+
+def _restore_refused_write(root: Path, relative: str, output: Path) -> None:
+    """Leave the index and working tree exactly as `report` found them.
+
+    A gate that refuses after this tool staged its own output would otherwise
+    leave the index carrying a file the next attempt's exclusive write refuses
+    to overwrite — measured five times in one hour as `OP-20`/`E-20`. Restore
+    the index entry `report/stage` added and remove the file it wrote.
+    """
+
+    subprocess.run(
+        ["git", "-C", str(root), "restore", "--staged", "--", relative],
+        capture_output=True,
+        check=False,
+    )
+    output.unlink(missing_ok=True)
+
+
 def report(
     *,
     root: Path,
@@ -392,36 +564,50 @@ def report(
     capture_output: Path,
     skill: Path,
 ) -> dict[str, Any]:
-    """Render the report, stage it by exact path, then run its own staged gate."""
+    """Validate before writing, write and stage, then run the report's own gate.
+
+    A refused run — the local pre-validation below or the staged-role gate
+    itself — leaves the index and working tree exactly as it found them:
+    nothing is staged and no partial output survives to block the next
+    attempt's exclusive write (`OP-20`/`E-20`).
+    """
 
     root = root.resolve()
     _require_sha(capture_base, label="report --capture-base")
+    if not message_file.exists():
+        raise RoundCloseError(f"report/message-file: {message_file} does not exist")
     if not output.resolve().is_relative_to(root):
         raise RoundCloseError(f"report/write: {output} lies outside {root}")
     relative = output.resolve().relative_to(root).as_posix()
     facts = json.loads(facts_file.read_text(encoding="utf-8"))
-    rendered = render_report(report_template(skill), guide, facts)
+    template = report_template(skill)
+    rendered = render_report(template, guide, facts)
+    validate_facts_shapes(template, rendered)
     _write_exclusive(output, rendered, step="report/write")
     git(root, "report/stage", "add", "--", relative)
-    gate = run_step(
-        "report/gate",
-        [
-            _python(),
-            str(TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"),
-            "--root",
-            str(root),
-            "--path",
-            relative,
-            "--execute",
-            "--then-commit",
-            "--message-file",
-            str(message_file.resolve()),
-            "--capture-base",
-            capture_base,
-            "--capture-output",
-            str(capture_output),
-        ],
-    )
+    try:
+        gate = run_step(
+            "report/gate",
+            [
+                _python(),
+                str(TOOLKIT_ROOT / "tools" / "lifecycle_gate_dispatch.py"),
+                "--root",
+                str(root),
+                "--path",
+                relative,
+                "--execute",
+                "--then-commit",
+                "--message-file",
+                str(message_file.resolve()),
+                "--capture-base",
+                capture_base,
+                "--capture-output",
+                str(capture_output),
+            ],
+        )
+    except RoundCloseError:
+        _restore_refused_write(root, relative, output)
+        raise
     return {
         "schema": "round-close-report-v1",
         "guide": str(guide),
@@ -589,6 +775,23 @@ def observe(
     }
 
 
+def _require_stage_status(value: str, *, column: str) -> None:
+    """Refuse a status cell before it is ever written to the table.
+
+    The table's own reader (`references/continuous-mode.md:42`) bounds every
+    status cell to `**owed**`, `**in flight**`, or one exact `` done — `path` ``
+    — never a narrative. A close that skipped this reddened the tree behind a
+    green report (`IV-01`, measured as `2f40cdc`); checking it here means a
+    close can never write that regression again.
+    """
+
+    if STAGE_STATUS_SHAPE.match(value) is None:
+        raise RoundCloseError(
+            f"stage-row/{column}: {value!r} is not bounded to `**owed**`, "
+            "`**in flight**`, or `done — `path``"
+        )
+
+
 def stage_row(
     *,
     stages: Path,
@@ -598,8 +801,14 @@ def stage_row(
     outcome: str,
     note: str,
 ) -> dict[str, Any]:
-    """Append this round's stage-table row, or report the guide's row present."""
+    """Validate the row's own status cells, then append it or report it present."""
 
+    for column, value in (
+        ("impl", implementation),
+        ("impl-verify", verification),
+        ("outcome-review", outcome),
+    ):
+        _require_stage_status(value, column=column)
     written = append_row(
         stages,
         STAGE_HEADER,

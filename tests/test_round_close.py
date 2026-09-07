@@ -21,6 +21,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tools import round_close as subject
 
@@ -102,6 +103,29 @@ def refuses(case: unittest.TestCase, *argv: str) -> str:
     code, _, err = drive(*argv)
     case.assertEqual(1, code, err)
     return err
+
+
+#: The true `run_step`, captured before any test patches `subject.run_step` —
+#: a fake gate still needs the real one to run the `git` calls around it.
+ORIGINAL_RUN_STEP = subject.run_step
+
+
+def _patched_gate(result_lines: list[str] | None = None, *, refuse: bool = False):
+    """Fake only the `lifecycle_gate_dispatch.py` call; every other step is real.
+
+    The real gate is heavy, external machinery this module does not own;
+    faking it is how `report()`'s own ordering (validate, write, stage, gate,
+    roll back on refusal) is tested without running it.
+    """
+
+    def fake(step: str, argv: list[str], *, cwd: Path | None = None) -> str:
+        if any("lifecycle_gate_dispatch.py" in str(part) for part in argv):
+            if refuse:
+                raise subject.RoundCloseError("report/gate: exit 1: refused for test")
+            return "\n".join(result_lines or ["chore: report", "a" * 40])
+        return ORIGINAL_RUN_STEP(step, argv, cwd=cwd)
+
+    return patch.object(subject, "run_step", side_effect=fake)
 
 
 class GitFixture(unittest.TestCase):
@@ -465,7 +489,7 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--guide",
             guide,
             "--impl",
-            "done",
+            "done — `docs/impl-guides/example-impl-report.md`",
             "--impl-verify",
             "**owed**",
             "--outcome-review",
@@ -500,11 +524,11 @@ class RoundCloseStageRowTests(unittest.TestCase):
             "--guide",
             "docs/impl-guides/current.md",
             "--impl",
-            "done",
+            "done — `docs/impl-guides/example-impl-report.md`",
             "--impl-verify",
-            "owed",
+            "**owed**",
             "--outcome-review",
-            "owed",
+            "**owed**",
             "--note",
             "initial | repair",
         )
@@ -522,15 +546,49 @@ class RoundCloseStageRowTests(unittest.TestCase):
                 "--guide",
                 "docs/impl-guides/current.md",
                 "--impl",
-                "done",
+                "done — `docs/impl-guides/example-impl-report.md`",
                 "--impl-verify",
-                "owed",
+                "**owed**",
                 "--outcome-review",
-                "owed",
+                "**owed**",
                 "--note",
                 "none",
             ),
         )
+
+    def test_a_narrative_status_cell_refuses_before_anything_is_written(self) -> None:
+        before = self.stages.read_text(encoding="utf-8")
+        error = refuses(
+            self,
+            "stage-row",
+            "--stages",
+            str(self.stages),
+            "--guide",
+            "docs/impl-guides/current.md",
+            "--impl",
+            "the agent headed its rows differently but all three are fine",
+            "--impl-verify",
+            "**owed**",
+            "--outcome-review",
+            "**owed**",
+            "--note",
+            "this round",
+        )
+        self.assertIn("stage-row/impl", error)
+        self.assertIn("not bounded", error)
+        self.assertEqual(
+            before,
+            self.stages.read_text(encoding="utf-8"),
+            "a refused status cell must never reach the register file",
+        )
+
+    def test_a_bounded_done_cell_names_its_exact_report_path(self) -> None:
+        result = self.append("docs/impl-guides/current.md")
+        self.assertIn(
+            "done — `docs/impl-guides/example-impl-report.md`",
+            self.stages.read_text(encoding="utf-8"),
+        )
+        self.assertEqual("appended", result["stages"]["state"])
 
 
 class RoundCloseReportTests(unittest.TestCase):
@@ -542,7 +600,12 @@ class RoundCloseReportTests(unittest.TestCase):
         self.directory = Path(scratch.name)
         self.guide = self.directory / "guide.md"
         self.guide.write_text(
-            "### IMPL-1: first\n\ntext\n\n### IMPL-2: second\n\ntext\n",
+            "### IMPL-1: first\n\ntext\n\n#### Scope\n"
+            "- Files: `tools/round_close.py`\n- New files: none\n"
+            "- Dependencies: none\n\n#### Definition of Done\n- [ ] done\n\n"
+            "### IMPL-2: second\n\ntext\n\n#### Scope\n"
+            "- Files: none — a measurement-only card changes no bytes\n"
+            "- New files: none\n- Dependencies: none\n",
             encoding="utf-8",
         )
         self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
@@ -589,6 +652,242 @@ class RoundCloseReportTests(unittest.TestCase):
         with self.assertRaises(subject.RoundCloseError) as raised:
             subject.render_report(self.template, self.guide, facts)
         self.assertIn(dropped, str(raised.exception))
+
+    def test_evidence_asserting_no_files_when_the_guide_names_one_refuses(
+        self,
+    ) -> None:
+        # IV-03: the round-12 report claimed `IMPL-41` was measurement-only
+        # (`Scope `Files: none``) while its guide's own `#### Scope` named a
+        # real file — the report stated a fact its own guide contradicted.
+        facts = self.facts(["IMPL-1"])
+        facts["cards"][0]["evidence"] = (
+            "all three are measurement-only cards (Scope `Files: none`)"
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        message = str(raised.exception)
+        self.assertIn("IMPL-1", message)
+        self.assertIn("Files: none", message)
+        self.assertIn("tools/round_close.py", message)
+
+    def test_evidence_asserting_files_when_the_guide_names_none_refuses(
+        self,
+    ) -> None:
+        facts = self.facts(["IMPL-2"])
+        facts["cards"][0]["evidence"] = "implemented (Scope `Files: tools/x.py`)"
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        self.assertIn("IMPL-2", str(raised.exception))
+
+    def test_evidence_matching_the_guide_s_own_scope_is_accepted(self) -> None:
+        facts = self.facts(["IMPL-1", "IMPL-2"])
+        facts["cards"][0]["evidence"] = (
+            "implemented (Scope `Files: tools/round_close.py`)"
+        )
+        facts["cards"][1]["evidence"] = "measurement-only (Scope `Files: none`)"
+        rendered = subject.render_report(self.template, self.guide, facts)
+        self.assertIn("Scope `Files: tools/round_close.py`", rendered)
+
+    def test_evidence_naming_no_scope_claim_is_unchecked(self) -> None:
+        rendered = subject.render_report(
+            self.template, self.guide, self.facts(["IMPL-1"])
+        )
+        self.assertIn("a commit", rendered)
+
+
+class RoundCloseFactsShapeTests(unittest.TestCase):
+    """IMPL-4: the Card walk header and Handoff Source shapes are pinned.
+
+    OP-20/E-20: a wrong `## Card walk` header or a Handoff `- Source:` copying
+    the whole standalone `**Source:**` line each cost a full ~90s gate cycle to
+    discover; `validate_facts_shapes` catches both before anything is written.
+    """
+
+    def setUp(self) -> None:
+        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
+        self.good_card_walk = (
+            "| Point | Card | Test | Change applied (old → new) | "
+            "Applied result |\n"
+            "|-------|------|------|-----------------------------|"
+            "----------------|"
+        )
+
+    def rendered(self, *, card_walk_body: str, handoff_body: str) -> str:
+        lines = [
+            "# Implementation Report — fixture",
+            "",
+            "**Delivery round:** 1 of 50",
+            "**Source:** `docs/impl-guides/guide.md`, `none`",
+            "",
+            "## Summary",
+            "- **Total cards:** N | ok N | bad N | pending N",
+            "",
+            "## Card results",
+            "",
+            "| Card | Outcome | Evidence |",
+            "|------|---------|----------|",
+            "| `docs/impl-guides/guide.md#IMPL-1` | implemented | a commit |",
+            "",
+            "## Card walk",
+            "",
+            card_walk_body,
+            "",
+            "## Handoff",
+            "",
+            handoff_body,
+        ]
+        return "\n".join(lines) + "\n"
+
+    def test_a_matching_card_walk_header_and_handoff_source_pass(self) -> None:
+        rendered = self.rendered(
+            card_walk_body=self.good_card_walk,
+            handoff_body="- Source: `docs/impl-guides/guide.md`",
+        )
+        subject.validate_facts_shapes(self.template, rendered)  # must not raise
+
+    def test_an_ascii_to_in_the_card_walk_header_refuses(self) -> None:
+        bad_card_walk = self.good_card_walk.replace("old → new", "old to new")
+        rendered = self.rendered(
+            card_walk_body=bad_card_walk,
+            handoff_body="- Source: `docs/impl-guides/guide.md`",
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.validate_facts_shapes(self.template, rendered)
+        self.assertIn("Card walk", str(raised.exception))
+
+    def test_a_handoff_source_copying_the_whole_standalone_line_refuses(
+        self,
+    ) -> None:
+        rendered = self.rendered(
+            card_walk_body=self.good_card_walk,
+            handoff_body="- Source: `docs/impl-guides/guide.md`, `none`",
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.validate_facts_shapes(self.template, rendered)
+        self.assertIn("Handoff", str(raised.exception))
+
+    def test_a_placeholder_section_body_is_left_unchecked(self) -> None:
+        rendered = self.rendered(card_walk_body="none", handoff_body="none")
+        subject.validate_facts_shapes(self.template, rendered)  # must not raise
+
+
+class RoundCloseReportCommandTests(GitFixture):
+    """IMPL-4: `report` validates first and leaves no trace on a refused gate.
+
+    E-20 measured five times in one hour: a shape defect discovered only after
+    the ~90s gate, and a refused gate leaving a staged file the next attempt's
+    exclusive write would not overwrite. The real gate is faked (`_patched_gate`)
+    so the ordering itself — validate, write, stage, gate, roll back — is what
+    is under test, not the external dispatcher.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "docs" / "impl-guides").mkdir(parents=True)
+        self.guide = self.root / "docs" / "impl-guides" / "guide.md"
+        self.guide.write_text(
+            "### IMPL-1: first\n\ntext\n\n#### Scope\n"
+            "- Files: `a.py`\n- New files: none\n- Dependencies: none\n",
+            encoding="utf-8",
+        )
+        self.base = self.commit("guide")
+        self.template = subject.report_template(ROOT / "start-impl" / "SKILL.md")
+        self.labels, self.sections = subject.template_shape(self.template)
+        self.message = self.directory / "message.txt"
+        self.message.write_text("chore: report\n", encoding="utf-8")
+        self.output = self.root / "docs" / "impl-guides" / "guide-impl-report.md"
+        self.capture_output = self.directory / "capture.json"
+
+    def facts(self, **overrides: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "title": "fixture",
+            "delivery_round": "1 of 50",
+            "source": "`docs/impl-guides/guide.md`, `none`",
+            "summary": dict.fromkeys(self.labels, "recorded"),
+            "cards": [
+                {
+                    "card": "docs/impl-guides/guide.md#IMPL-1",
+                    "outcome": "implemented",
+                    "evidence": "a commit",
+                }
+            ],
+            "sections": dict.fromkeys(self.sections, "none"),
+        }
+        base.update(overrides)
+        return base
+
+    def write_facts(self, facts: dict[str, Any]) -> Path:
+        path = self.directory / "facts.json"
+        path.write_text(json.dumps(facts), encoding="utf-8")
+        return path
+
+    def call(self, facts_path: Path, *, message: Path | None = None) -> dict[str, Any]:
+        return subject.report(
+            root=self.root,
+            guide=self.guide,
+            facts_file=facts_path,
+            output=self.output,
+            message_file=self.message if message is None else message,
+            capture_base=self.base,
+            capture_output=self.capture_output,
+            skill=ROOT / "start-impl" / "SKILL.md",
+        )
+
+    def test_a_missing_message_file_refuses_before_anything_is_read(self) -> None:
+        missing = self.directory / "absent.txt"
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.call(self.write_facts(self.facts()), message=missing)
+        self.assertIn("report/message-file", str(raised.exception))
+        self.assertFalse(self.output.exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_bad_facts_shape_refuses_before_writing_anything(self) -> None:
+        facts = self.facts()
+        facts["sections"]["Card walk"] = (
+            "| Point | Card | Test | Change applied (old to new) | "
+            "Applied result |\n"
+            "|-------|------|------|-----------------------------|"
+            "----------------|"
+        )
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            self.call(self.write_facts(facts))
+        self.assertIn("Card walk", str(raised.exception))
+        self.assertFalse(self.output.exists())
+        self.assertEqual("", git(self.root, "status", "--porcelain"))
+
+    def test_a_refused_gate_leaves_the_index_exactly_as_it_found_it(self) -> None:
+        with _patched_gate(refuse=True), self.assertRaises(subject.RoundCloseError):
+            self.call(self.write_facts(self.facts()))
+        self.assertFalse(
+            self.output.exists(), "a refused gate must not leave the file behind"
+        )
+        self.assertEqual(
+            "",
+            git(self.root, "status", "--porcelain"),
+            "a refused gate must leave nothing staged",
+        )
+
+    def test_a_second_attempt_after_a_refusal_is_not_blocked_by_the_first(
+        self,
+    ) -> None:
+        with _patched_gate(refuse=True), self.assertRaises(subject.RoundCloseError):
+            self.call(self.write_facts(self.facts()))
+        with _patched_gate(result_lines=["chore: report", "a" * 40]):
+            result = self.call(self.write_facts(self.facts()))
+        self.assertTrue(self.output.exists())
+        self.assertEqual("a" * 40, result["committed_head"])
+
+    def test_a_successful_gate_writes_and_stages_the_report(self) -> None:
+        with _patched_gate(result_lines=["chore: report", "b" * 40]):
+            result = self.call(self.write_facts(self.facts()))
+        self.assertTrue(self.output.exists())
+        relative = str(self.output.relative_to(self.root))
+        self.assertIn(
+            relative,
+            git(self.root, "status", "--porcelain"),
+            "the successful write must be staged",
+        )
+        self.assertEqual("b" * 40, result["committed_head"])
 
 
 class RoundCloseRetainTests(unittest.TestCase):
