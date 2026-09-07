@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -1158,6 +1159,62 @@ def coverage_inventory_unmatched(inventory: set[str], patterns: set[str]) -> set
         for module in inventory
         if not any(fnmatch.fnmatch(module, pattern) for pattern in patterns)
     }
+
+
+class InstallScriptContractTests(unittest.TestCase):
+    """The installer removes retired links without claiming foreign ones."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_retired_skill_links_are_pruned_and_reported(self) -> None:
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo = base / "repo"
+            repo.mkdir()
+            references = repo / "references"
+            references.mkdir()
+            (references / "shared.md").write_text("shared\n", encoding="utf-8")
+
+            active = repo / "active-skill"
+            active.mkdir()
+            (active / "SKILL.md").write_text("# active\n", encoding="utf-8")
+            (active / "references").symlink_to(Path("..") / "references")
+
+            retired = repo / "retired-skill"
+            retired.mkdir()
+            (repo / "install.sh").symlink_to(ROOT / "install.sh")
+
+            home = base / "home"
+            skills_dir = home / ".claude" / "skills"
+            skills_dir.mkdir(parents=True)
+            (skills_dir / "retired-skill").symlink_to(retired)
+            (skills_dir / "removed-skill").symlink_to(base / "old" / "removed-skill")
+
+            foreign = base / "foreign" / "foreign-skill"
+            foreign.mkdir(parents=True)
+            (foreign / "SKILL.md").write_text("# foreign\n", encoding="utf-8")
+            foreign_link = skills_dir / "foreign-skill"
+            foreign_link.symlink_to(foreign)
+
+            environment = dict(os.environ)
+            environment.pop("SKIP_CLAUDE", None)
+            environment["SKIP_CODEX"] = "1"
+            environment["HOME"] = str(home)
+            result = subprocess.run(
+                ["bash", str(repo / "install.sh")],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=environment,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pruned", result.stdout)
+            self.assertFalse((skills_dir / "retired-skill").exists())
+            self.assertFalse((skills_dir / "retired-skill").is_symlink())
+            self.assertFalse((skills_dir / "removed-skill").exists())
+            self.assertFalse((skills_dir / "removed-skill").is_symlink())
+            self.assertEqual(foreign_link.resolve(), foreign.resolve())
+            self.assertEqual((skills_dir / "active-skill").resolve(), active.resolve())
 
 
 class LightweightContractTests(unittest.TestCase):

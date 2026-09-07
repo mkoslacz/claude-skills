@@ -56,6 +56,22 @@ for SKILLS_DIR in "${TARGETS[@]}"; do
   echo "→ $SKILLS_DIR"
   mkdir -p "$SKILLS_DIR"
 
+  pruned=0
+  agent_dir="$SKILLS_DIR"
+  for entry in "$agent_dir"/*; do  # scan AGENT_DIR for retired skill links
+    [ -L "$entry" ] || continue
+
+    retired_name="$(basename "$entry")"
+    [ -f "$REPO_DIR/$retired_name/SKILL.md" ] && continue
+
+    link_target="$(readlink "$entry")"
+    if [ ! -e "$entry" ] || [[ "$link_target" == "$REPO_DIR/"* ]]; then
+      echo "  prune: $retired_name (retired skill link — target '$link_target' is no longer tracked)"
+      rm "$entry"
+      pruned=$((pruned + 1))
+    fi
+  done
+
   installed=0
   for skill in "$REPO_DIR"/*/; do
     [ -f "$skill/SKILL.md" ] || continue
@@ -92,6 +108,7 @@ for SKILLS_DIR in "${TARGETS[@]}"; do
   done
 
   echo "  $installed skill(s) linked"
+  echo "  $pruned retired skill link(s) pruned"
   echo ""
   total=$((total + installed))
 done
