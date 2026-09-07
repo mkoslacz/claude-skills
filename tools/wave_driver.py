@@ -7,8 +7,13 @@ round 5, and six of one cycle's sixteen recorded failure rows lived in it
 tool is that boundary.
 
 ``prepare`` reads the committed guide, renders one brief per execution-plan agent
-of the named wave, writes the launch input beside them, and **prints its path**.
-It never launches: that call belongs to the host harness, the same boundary
+of the named wave, resolves each agent's canonical runtime pair from the plan's
+own tier and start profile, writes ``calls.json``, the tier resolution
+``tools/round_evidence.py declare`` produces from it, the harness launch script
+and the launch input beside them, and **prints the launch input's path**.  Those
+are every artifact a launch consumes, so no hand-written step supplies a model id
+(`docs/audits/operator-findings-20260907-2340-round-16-package.md#OP-06`).  It
+never launches: that call belongs to the host harness, the same boundary
 ``tools/codex_wave.py`` already respects.
 
 ``close`` runs the closing half as one ordered pass — re-test, integrate,
@@ -33,7 +38,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,12 +59,48 @@ PLAN_HEADING = "## Execution plan"
 CARD_BLOCK = re.compile(
     r"^### (IMPL-\d+):.*?(?=^### IMPL-\d+:|^## |\Z)", re.MULTILINE | re.DOTALL
 )
+CARD_HEADING = re.compile(r"^### (IMPL-\d+):(.*)$", re.MULTILINE)
 HAZARDS_HEADING = "### Hazards for the writers"
 AGENT_FILES_FIELD = re.compile(r"—\s*files:\s*(.*?)(?=\s*—\s*complexity\b|$)")
 AGENT_LABEL = re.compile(r"^- \*\*(.+?)\*\*")
 WORKSTREAM_NAME = re.compile(r"Workstream\s+([0-9A-Za-z]+)")
 BACKTICKED = re.compile(r"`([^`]+)`")
 LAUNCH_INPUT_NAME = "launch-input.json"
+CALLS_NAME = "calls.json"
+LAUNCH_SCRIPT_NAME = "launch.workflow.js"
+RECORDS_DIRNAME = "records"
+
+#: The harness refuses a launch script larger than this.  Measured on round-15
+#: wave 1: the hand-written script that inlined its four briefs — 233,217,
+#: 233,937, 235,072 and 236,533 B of brief — came to 957,849 B at base
+#: `1e5cf07` and was refused outright, with no partial launch and no diagnosis
+#: naming the cause.  Passing each brief **by path** is the repair that took the
+#: same wave to 2,926 B (failure rows `F-42` and `F-66` of
+#: `docs/cycle-state/review-cycle-delivery-20260904-2130-failures-20260904-2130.md`).
+LAUNCH_SCRIPT_LIMIT_BYTES = 524288
+
+#: What the launch records about itself, read back by
+#: `tools/round_evidence.py` — the runtime whose native record the adapter
+#: parses, and the tool that is handed the harness alias.
+LAUNCH_RUNTIME = "claude-code"
+LAUNCH_TOOL = "Workflow.agent"
+LAUNCH_ISOLATION = "worktree"
+
+#: The dated advisory calibration table in the runtime contract is the one place
+#: naming a vendor model, and this driver reads its Claude column rather than
+#: carrying a second matrix that would age separately;
+#: `tools/launch_preconditions.py::resolve_codex_pair` reads the same table's
+#: other column.  A third reader of this table extracts it instead of copying it.
+RUNTIME_CONTRACT_RELATIVE = Path("references") / "runtime-execution.md"
+ADVISORY_SECTION = re.compile(
+    r"^## Advisory calibration\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL
+)
+CLAUDE_COLUMN = "claude family"
+#: One arm of an advisory cell: a family, its version, and the effort it is read
+#: at.  An arm naming no effort (the `economy` row's Haiku, whose parameter list
+#: carries none) does not match, and the tier resolves to no pair at all.
+MODEL_AT_EFFORT = re.compile(r"^([A-Z][A-Za-z]*)\s+(\d[\d.]*)\s+at\s+`([a-z]+)`")
+LAUNCH_PROFILE_ARMS = {"default": 0, "promoted": 1}
 
 
 class WaveDriverError(ValueError):
@@ -252,6 +293,40 @@ def card_blocks(guide: str) -> dict[str, str]:
     return blocks
 
 
+def card_headings(guide: str) -> dict[str, str]:
+    """Each card's identifier and the heading text the guide gives it."""
+
+    return {
+        match.group(1): " ".join(match.group(2).split())
+        for match in CARD_HEADING.finditer(guide)
+    }
+
+
+def repeated_card_headings(
+    guide: str, cards: Sequence[str]
+) -> dict[str, tuple[str, ...]]:
+    """The headings *cards* share, each with the cards carrying it.
+
+    Round 15's guide renderer read a finding whose record-only re-card prefix had
+    already been prepended, so 32 re-cards rendered one identical heading and the
+    first render read 5 distinct headings for 36 cards.  The staged-role gate
+    passed it because no reader checks heading distinctness and it was caught by
+    eye (failure row `F-64`); this is that reader, placed where the headings are
+    copied into a worker's brief.
+    """
+
+    grouped: dict[str, list[str]] = {}
+    headings = card_headings(guide)
+    for card in cards:
+        if card in headings:
+            grouped.setdefault(headings[card], []).append(card)
+    return {
+        heading: tuple(sharing)
+        for heading, sharing in grouped.items()
+        if len(sharing) > 1
+    }
+
+
 def hazards_section(guide: str) -> str:
     """The guide's writer hazards, or an empty string when it carries none."""
 
@@ -263,6 +338,107 @@ def hazards_section(guide: str) -> str:
     section = body[start:]
     end = section.find("\n## ", len(HAZARDS_HEADING))
     return section if end == -1 else section[:end]
+
+
+# --- the launch pair ------------------------------------------------------------------
+
+
+def _table_cells(line: str) -> tuple[str, ...] | None:
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    return tuple(cell.strip() for cell in stripped[1:-1].split("|"))
+
+
+def advisory_claude_routes(contract: str) -> dict[str, tuple[tuple[str, str], ...]]:
+    """Each tier's ordered `(model, effort)` arms, read from the contract itself.
+
+    The model half is the canonical transcript identifier the Claude adapter
+    reads — `claude-opus-5`, never the `opus` alias the launch tool is handed —
+    because `tools/round_evidence.py::launch_pair` refuses an alias outright and
+    keeps no translation table.
+    """
+
+    sections = ADVISORY_SECTION.findall(contract)
+    if len(sections) != 1:
+        raise WaveDriverError(
+            "WAVE_DRIVER_TIER: the runtime contract has no unique advisory "
+            "calibration section"
+        )
+    rows = [cells for line in sections[0].splitlines() if (cells := _table_cells(line))]
+    headers = [
+        (index, cells)
+        for index, cells in enumerate(rows)
+        if cells and cells[0].strip("`*").casefold() == "tier"
+    ]
+    if len(headers) != 1:
+        raise WaveDriverError(
+            "WAVE_DRIVER_TIER: the advisory table has no unique Tier header"
+        )
+    header_index, header = headers[0]
+    columns = [
+        index for index, cell in enumerate(header) if CLAUDE_COLUMN in cell.casefold()
+    ]
+    if len(columns) != 1:
+        raise WaveDriverError(
+            "WAVE_DRIVER_TIER: the advisory table has no unique Claude family column"
+        )
+    column = columns[0]
+    routes: dict[str, tuple[tuple[str, str], ...]] = {}
+    for cells in rows[header_index + 1 :]:
+        if len(cells) <= column:
+            continue
+        name = cells[0].strip("`*").casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            continue
+        if name in routes:
+            raise WaveDriverError(
+                f"WAVE_DRIVER_TIER: the advisory table names tier {name!r} twice"
+            )
+        arms: list[tuple[str, str]] = []
+        for arm in cells[column].split("→"):
+            match = MODEL_AT_EFFORT.match(arm.strip())
+            if match is None:
+                break
+            family, version, effort = match.groups()
+            arms.append(
+                (f"claude-{family.casefold()}-{version.replace('.', '-')}", effort)
+            )
+        routes[name] = tuple(arms)
+    if not routes:
+        raise WaveDriverError("WAVE_DRIVER_TIER: the advisory table has no tier rows")
+    return routes
+
+
+def resolve_launch_pair(
+    assigned_tier: str, profile: str, *, toolkit: Path
+) -> tuple[str, str]:
+    """The canonical model and effort one plan tier and start profile resolve to."""
+
+    contract = toolkit / RUNTIME_CONTRACT_RELATIVE
+    try:
+        text = contract.read_text(encoding="utf-8")
+    except OSError as error:
+        raise WaveDriverError(f"WAVE_DRIVER_TIER: {error}") from error
+    arms = advisory_claude_routes(text).get(assigned_tier, ())
+    index = LAUNCH_PROFILE_ARMS.get(profile)
+    if index is None or len(arms) <= index:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: the advisory table names no {profile!r} arm with an "
+            f"effort for tier {assigned_tier!r}"
+        )
+    return arms[index]
+
+
+def harness_alias(model: str) -> str:
+    """The shorthand the launch tool is handed, derived from the canonical id."""
+
+    parts = model.split("-")
+    if len(parts) < 3 or parts[0] != "claude" or not parts[1]:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_TIER: {model!r} is not a canonical Claude runtime identifier"
+        )
+    return parts[1]
 
 
 # --- prepare --------------------------------------------------------------------------
@@ -347,6 +523,75 @@ def render_brief(
     return "\n".join(part.rstrip("\n") + "\n" for part in parts)
 
 
+def render_launch_script(
+    *, guide: Path, wave: int, agents: Sequence[Mapping[str, Any]]
+) -> str:
+    """The harness launch script, handing every agent its brief **by path**.
+
+    A brief is a file the agent can read anyway, so inlining one buys nothing and
+    costs the whole launch: round-15's four briefs weighed 938,759 B and the
+    script that inlined them was refused above `LAUNCH_SCRIPT_LIMIT_BYTES`
+    (`F-42`, `F-66`).  Nothing of a brief's body reaches this script.
+    """
+
+    entries = [
+        {
+            "label": agent["label"],
+            "brief": agent["brief"],
+            "model": agent["alias"],
+            "effort": agent["effort"],
+        }
+        for agent in agents
+    ]
+    meta = {
+        "name": f"wave-{wave}-launch",
+        "description": (
+            f"Launch wave {wave} of {guide}: {len(entries)} agent(s), one worktree each"
+        ),
+        "phases": [
+            {
+                "title": f"Wave {wave}",
+                "detail": f"{len(entries)} delegated writer(s), one brief each",
+            }
+        ],
+    }
+    return (
+        "export const meta = "
+        + json.dumps(meta, indent=2)
+        + ";\n\n"
+        + "// Every agent is handed its brief BY PATH and reads it as its first\n"
+        + "// act. Inlining brief text is what the harness refuses above\n"
+        + f"// {LAUNCH_SCRIPT_LIMIT_BYTES} bytes (F-42, F-66).\n"
+        + "const AGENTS = "
+        + json.dumps(entries, indent=2)
+        + ";\n\n"
+        + "const brief = (path) =>\n"
+        + '  "Read " + path + " in full with the Read tool before anything '
+        + 'else. " +\n'
+        + '  "That file is your complete brief: its first lines carry the '
+        + 'worker-protocol " +\n'
+        + '  "prefix you must verify, and everything you are to do is in it. '
+        + 'Follow it " +\n'
+        + '  "exactly, including its HEAD precondition, its commit-nothing '
+        + 'rule, and the " +\n'
+        + '  "exact return shape it specifies — your final message must be '
+        + 'that workstream " +\n'
+        + '  "report and nothing else.";\n\n'
+        + f'phase("Wave {wave}");\n'
+        + "const reports = await parallel(\n"
+        + "  AGENTS.map((entry) => () =>\n"
+        + "    agent(brief(entry.brief), {\n"
+        + "      label: entry.label,\n"
+        + "      model: entry.model,\n"
+        + "      effort: entry.effort,\n"
+        + f'      isolation: "{LAUNCH_ISOLATION}",\n'
+        + "    }),\n"
+        + "  ),\n"
+        + ");\n"
+        + "return reports;\n"
+    )
+
+
 def prepare(
     *,
     root: Path,
@@ -357,7 +602,7 @@ def prepare(
     run_id: str,
     toolkit: Path = TOOLKIT_ROOT,
 ) -> dict[str, Any]:
-    """Render one brief per plan agent and the launch input; launch nothing."""
+    """Render every artifact one launch consumes; launch nothing."""
 
     if FULL_SHA.fullmatch(base) is None:
         raise WaveDriverError("WAVE_DRIVER_BASE: base must be a full lowercase SHA")
@@ -367,17 +612,32 @@ def prepare(
     except OSError as error:
         raise WaveDriverError(f"WAVE_DRIVER_GUIDE: {error}") from error
     agents = read_wave_agents(text, wave)
+    repeated = repeated_card_headings(
+        text, [card for agent in agents for card in agent.plan.cards]
+    )
+    if repeated:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_HEADINGS: wave {wave} cards share a heading: "
+            + "; ".join(
+                f"{', '.join(sharing)} carry {heading!r}"
+                for heading, sharing in sorted(repeated.items())
+            )
+        )
     prefix = context_packet.full_worker_prefix(toolkit).decode("utf-8")
 
     run_dir = records_root / run_id
     briefs = run_dir / "briefs"
     briefs.mkdir(parents=True, exist_ok=True)
+    records = run_dir / RECORDS_DIRNAME
+    records.mkdir(parents=True, exist_ok=True)
     relative = (
         guide_path.relative_to(root) if guide_path.is_relative_to(root) else guide_path
     )
     rendered: list[dict[str, Any]] = []
+    calls: list[dict[str, Any]] = []
     for index, agent in enumerate(agents, start=1):
-        brief_path = briefs / f"{_agent_slug(index, agent)}.brief.txt"
+        slug = _agent_slug(index, agent)
+        brief_path = briefs / f"{slug}.brief.txt"
         brief_path.write_text(
             render_brief(
                 guide_path=relative,
@@ -389,16 +649,82 @@ def prepare(
             ),
             encoding="utf-8",
         )
+        assigned_tier = agent.plan.assigned_tier
+        if assigned_tier is None:  # pragma: no cover - read_wave_agents refuses first
+            raise WaveDriverError(f"WAVE_DRIVER_TIER: {agent.label} has no tier")
+        model, effort = resolve_launch_pair(
+            assigned_tier, agent.plan.start_profile, toolkit=toolkit
+        )
+        record = records / f"{slug}.jsonl"
         rendered.append(
             {
                 "name": agent.plan.name,
                 "label": agent.label,
                 "cards": list(agent.plan.cards),
-                "tier": agent.plan.assigned_tier,
+                "tier": assigned_tier,
                 "start_profile": agent.plan.start_profile,
                 "files": list(agent.files),
                 "brief": str(brief_path),
+                "model": model,
+                "effort": effort,
+                "alias": harness_alias(model),
+                "record": str(record),
             }
+        )
+        calls.append(
+            {
+                "agent": agent.plan.name,
+                "runtime": LAUNCH_RUNTIME,
+                "record": str(record),
+                "arguments": {
+                    "model": model,
+                    "effort": effort,
+                    "isolation": LAUNCH_ISOLATION,
+                },
+                "launcher": {
+                    "tool": LAUNCH_TOOL,
+                    "alias_passed_to_the_harness": harness_alias(model),
+                    "label": agent.label,
+                },
+            }
+        )
+
+    calls_path = run_dir / CALLS_NAME
+    calls_path.write_text(
+        json.dumps(calls, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    script = render_launch_script(guide=relative, wave=wave, agents=rendered)
+    emitted = len(script.encode("utf-8"))
+    if emitted > LAUNCH_SCRIPT_LIMIT_BYTES:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_SCRIPT_SIZE: the composed launch script is {emitted} B "
+            f"against the harness limit of {LAUNCH_SCRIPT_LIMIT_BYTES} B"
+        )
+    script_path = run_dir / LAUNCH_SCRIPT_NAME
+    script_path.write_text(script, encoding="utf-8")
+
+    resolution = run_dir / tier.RESOLUTION_FILENAME
+    declared, detail = _run(
+        [
+            sys.executable,
+            str(toolkit / "tools" / "round_evidence.py"),
+            "declare",
+            "--guide",
+            str(relative),
+            "--wave",
+            str(wave),
+            "--calls",
+            str(calls_path),
+            "--output",
+            str(resolution),
+        ],
+        cwd=root,
+    )
+    if declared:
+        raise WaveDriverError(
+            f"WAVE_DRIVER_DECLARE: round_evidence.py declare exited {declared}: "
+            f"{detail}"
         )
 
     launch_input = run_dir / LAUNCH_INPUT_NAME
@@ -410,6 +736,9 @@ def prepare(
         "run_id": run_id,
         "root": str(root),
         "agents": rendered,
+        "calls": str(calls_path),
+        "launch_script": str(script_path),
+        "tier_resolution": str(resolution),
     }
     launch_input.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -419,6 +748,11 @@ def prepare(
         "launch_input": str(launch_input),
         "run_dir": str(run_dir),
         "agents": rendered,
+        "calls": str(calls_path),
+        "launch_script": str(script_path),
+        "launch_script_bytes": emitted,
+        "tier_resolution": str(resolution),
+        "tier_resolution_exit": declared,
         "launched": False,
     }
 

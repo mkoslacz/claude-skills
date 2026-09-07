@@ -2,9 +2,13 @@
 
 `IMPL-14` and `IMPL-20` of the round-13 package
 (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-08`,
-`#OP-17`). The boundary was 298 lines of session scratch rewritten every round
-since round 5, so the subject here is what that scratch kept getting wrong: which
-`## Execution plan` a slice reads, whether a brief exists per plan agent, whether
+`#OP-17`), and `IMPL-7` of the round-16 package (`#OP-06`). The boundary was 298
+lines of session scratch rewritten every round since round 5, so the subject here
+is what that scratch kept getting wrong: which `## Execution plan` a slice reads,
+whether a brief exists per plan agent, whether the run directory carries every
+artifact a launch actually consumes — the calls, the tier resolution and the
+launch script, not the briefs alone — whether that script names each brief by
+path rather than inlining it past the harness's own byte ceiling, whether
 `prepare` launches anything, whether a failing step stops the chain and is named,
 and whether a finished wave's worktrees are reclaimed only where all four proofs
 hold.
@@ -21,6 +25,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,16 +33,23 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from tools import round_close, tier_honouring
 from tools import wave_driver as subject
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: A guide whose *card body* quotes the plan heading at a line start, before the
-#: real plan. An unanchored search and a first-occurrence anchored search both
-#: return the card; only the last line-anchored occurrence is the plan.
-GUIDE = """*fixture*
+#: One guide's own minute stamp, terminal in the filename: a report rendered
+#: from a guide carries the guide's stamp plus its own, so anchoring at the
+#: extension is what separates a guide from its downstream evidence.
+GUIDE_STAMP = re.compile(r"impl-guide-(\d{8})-(\d{4})\.md\Z")
+
+#: A launchable fixture: two agents in wave 1, one in wave 2, and a plan the
+#: shared reader in `tools/tier_honouring.py` and this driver's own anchored
+#: slice both read the same way — which is what `round_evidence.py declare`,
+#: run for real inside `prepare`, requires.
+LAUNCHABLE_GUIDE = """*fixture*
 
 # Implementation guide — the wave driver's fixture
 
@@ -50,12 +62,7 @@ GUIDE = """*fixture*
 
 #### What to do
 
-Slice the guide at its own plan heading, which reads:
-
-## Execution plan
-
-- **Agent 9 — Workstream Z: the decoy** — IMPL-9 — files: `src/decoy.py` — \
-complexity: S — reasoning: economy
+Slice the guide at its own plan heading.
 
 #### Scope
 - Files: `src/a.py`
@@ -103,7 +110,23 @@ Write the second file.
 - Next: `none`
 """
 
+#: The same guide with a *card body* quoting the plan heading at a line start,
+#: before the real plan. An unanchored search and a first-occurrence anchored
+#: search both return the card; only the last line-anchored occurrence is the
+#: plan.
+GUIDE = LAUNCHABLE_GUIDE.replace(
+    "Slice the guide at its own plan heading.",
+    "Slice the guide at its own plan heading, which reads:\n"
+    "\n"
+    "## Execution plan\n"
+    "\n"
+    "- **Agent 9 — Workstream Z: the decoy** — IMPL-9 — files: `src/decoy.py` — "
+    "complexity: S — reasoning: economy",
+    1,
+)
+
 GUIDE_PATH = "docs/impl-guides/fixture-impl-guide-20260907-1400.md"
+DECOY_GUIDE_PATH = "docs/impl-guides/decoy-impl-guide-20260907-1400.md"
 
 STUB = """#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -177,7 +200,8 @@ class GitFixture(unittest.TestCase):
         git(self.root, "init", "--quiet", "--initial-branch", "main")
         git(self.root, "config", "user.email", "wave@example.com")
         git(self.root, "config", "user.name", "Wave")
-        (self.root / GUIDE_PATH).write_text(GUIDE, encoding="utf-8")
+        (self.root / GUIDE_PATH).write_text(LAUNCHABLE_GUIDE, encoding="utf-8")
+        (self.root / DECOY_GUIDE_PATH).write_text(GUIDE, encoding="utf-8")
         for name in ("a.py", "b.py", "c.py"):
             (self.root / "src" / name).write_text(f"# {name}\n", encoding="utf-8")
         git(self.root, "add", "--all", "--")
@@ -185,10 +209,12 @@ class GitFixture(unittest.TestCase):
         self.base = git(self.root, "rev-parse", "HEAD")
         self.records_root = self.directory / "runs"
 
-    def prepare(self, wave: int = 1, run_id: str = "run-1") -> dict[str, Any]:
+    def prepare(
+        self, wave: int = 1, run_id: str = "run-1", guide: str = GUIDE_PATH
+    ) -> dict[str, Any]:
         code, out, err = drive(
             "prepare",
-            GUIDE_PATH,
+            guide,
             str(wave),
             self.base,
             "--root",
@@ -307,7 +333,7 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         self.assertIn("guide has no wave 7", err)
 
     def test_a_card_the_plan_names_but_the_guide_lacks_is_refused(self) -> None:
-        broken = GUIDE.replace(
+        broken = LAUNCHABLE_GUIDE.replace(
             "### IMPL-2: The second card", "### IMPL-8: The renamed card", 1
         )
         (self.root / GUIDE_PATH).write_text(broken, encoding="utf-8")
@@ -325,6 +351,250 @@ class PrepareRendersOneBriefPerAgentTests(GitFixture):
         )
         self.assertEqual(2, code)
         self.assertIn("names cards absent from the guide: IMPL-2", err)
+
+
+class PrepareEmitsEveryLaunchArtifactTests(GitFixture):
+    """`OP-06`: the run directory is a complete launch, not four briefs and a gap."""
+
+    def run_dir(self, run_id: str = "run-1") -> Path:
+        return self.records_root / run_id
+
+    def test_the_run_directory_carries_the_calls_the_resolution_and_the_script(
+        self,
+    ) -> None:
+        record = self.prepare()
+        self.assertEqual(
+            sorted(path.name for path in self.run_dir().iterdir()),
+            [
+                "briefs",
+                "calls.json",
+                "launch-input.json",
+                "launch.workflow.js",
+                "records",
+                "tier-resolution.json",
+            ],
+        )
+        declared = json.loads(
+            (self.run_dir() / "launch-input.json").read_text(encoding="utf-8")
+        )
+        for key in ("calls", "launch_script", "tier_resolution"):
+            self.assertEqual(record[key], declared[key])
+            self.assertTrue(Path(declared[key]).is_file(), key)
+        self.assertEqual(0, record["tier_resolution_exit"])
+
+    def test_the_resolution_is_the_real_declarations_own_output(self) -> None:
+        record = self.prepare()
+        resolution = json.loads(
+            Path(record["tier_resolution"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(tier_honouring.RESOLUTION_SCHEMA, resolution["schema"])
+        self.assertEqual(
+            [agent["agent"] for agent in resolution["agents"]], ["Agent 1", "Agent 2"]
+        )
+        self.assertEqual(
+            [
+                (agent["declared_model"], agent["declared_effort"])
+                for agent in resolution["agents"]
+            ],
+            [("claude-sonnet-5", "xhigh"), ("claude-sonnet-5", "xhigh")],
+        )
+
+    def test_each_agent_record_carries_a_canonical_model_and_an_effort(self) -> None:
+        record = self.prepare()
+        calls = json.loads(Path(record["calls"]).read_text(encoding="utf-8"))
+        self.assertEqual([call["agent"] for call in calls], ["Agent 1", "Agent 2"])
+        for agent, call in zip(record["agents"], calls, strict=True):
+            self.assertRegex(agent["model"], r"\Aclaude-[a-z]+-\d+(-\d+)?\Z")
+            self.assertTrue(agent["effort"])
+            self.assertEqual(agent["alias"], "sonnet")
+            self.assertEqual(call["arguments"]["model"], agent["model"])
+            self.assertEqual(call["arguments"]["effort"], agent["effort"])
+            self.assertEqual(
+                call["launcher"]["alias_passed_to_the_harness"], agent["alias"]
+            )
+
+    def test_the_pair_is_read_from_the_contracts_own_advisory_table(self) -> None:
+        """No second matrix: the tier and profile resolve through the contract."""
+
+        routes = subject.advisory_claude_routes(
+            (ROOT / subject.RUNTIME_CONTRACT_RELATIVE).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            routes["standard"][0],
+            subject.resolve_launch_pair("standard", "default", toolkit=ROOT),
+        )
+        self.assertEqual(
+            routes["high"][0],
+            subject.resolve_launch_pair("high", "default", toolkit=ROOT),
+        )
+        with self.assertRaises(subject.WaveDriverError) as refusal:
+            subject.resolve_launch_pair("economy", "default", toolkit=ROOT)
+        self.assertIn("WAVE_DRIVER_TIER", str(refusal.exception))
+
+    def test_a_harness_alias_never_reaches_a_launch_artifact(self) -> None:
+        with patch.object(
+            subject, "resolve_launch_pair", return_value=("opus", "xhigh")
+        ):
+            code, _, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-alias",
+            )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_TIER", err)
+        self.assertIn("opus", err)
+        self.assertFalse((self.run_dir("run-alias") / "calls.json").exists())
+
+    def test_the_real_declaration_refuses_an_alias_that_gets_past(self) -> None:
+        """`launch_pair`'s refusal is the one that stands, run for real."""
+
+        with (
+            patch.object(
+                subject, "resolve_launch_pair", return_value=("opus", "xhigh")
+            ),
+            patch.object(subject, "harness_alias", side_effect=lambda model: model),
+        ):
+            code, _, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-past",
+            )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_DECLARE", err)
+        self.assertIn("DECLARED_MODEL_IS_AN_ALIAS", err)
+        self.assertFalse((self.run_dir("run-past") / "tier-resolution.json").exists())
+
+    def test_the_script_names_every_brief_by_path_and_carries_no_brief_body(
+        self,
+    ) -> None:
+        record = self.prepare()
+        script = Path(record["launch_script"]).read_text(encoding="utf-8")
+        for agent in record["agents"]:
+            self.assertIn(agent["brief"], script)
+        self.assertNotIn("Worker protocol SHA256", script)
+        self.assertNotIn("## Your cards", script)
+        self.assertNotIn("### IMPL-1:", script)
+        self.assertIn("export const meta", script)
+        self.assertIn(f'isolation: "{subject.LAUNCH_ISOLATION}"', script)
+
+    def test_briefs_far_over_the_limit_still_compose_a_small_script(self) -> None:
+        """`F-42`: a brief is a file the agent reads, so its weight never lands here."""
+
+        filler = "padding " * 40000
+        fat = LAUNCHABLE_GUIDE.replace(
+            "Write the second file.", "Write the second file. " + filler, 1
+        ).replace("Slice the guide at its own plan heading.", filler, 1)
+        (self.root / GUIDE_PATH).write_text(fat, encoding="utf-8")
+        record = self.prepare(run_id="run-fat")
+        briefs = sum(Path(agent["brief"]).stat().st_size for agent in record["agents"])
+        self.assertGreater(briefs, subject.LAUNCH_SCRIPT_LIMIT_BYTES)
+        self.assertLess(
+            record["launch_script_bytes"], subject.LAUNCH_SCRIPT_LIMIT_BYTES
+        )
+
+    def test_a_script_over_the_limit_is_refused_with_both_byte_figures(self) -> None:
+        with patch.object(subject, "LAUNCH_SCRIPT_LIMIT_BYTES", 512):
+            code, _, err = drive(
+                "prepare",
+                GUIDE_PATH,
+                "1",
+                self.base,
+                "--root",
+                str(self.root),
+                "--records-root",
+                str(self.records_root),
+                "--run-id",
+                "run-big",
+            )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_SCRIPT_SIZE", err)
+        self.assertIn("512 B", err)
+        self.assertRegex(err, r"is \d+ B against")
+        self.assertFalse((self.run_dir("run-big") / "launch.workflow.js").exists())
+        self.assertFalse((self.run_dir("run-big") / "tier-resolution.json").exists())
+
+    def test_a_wave_whose_cards_share_a_heading_is_refused(self) -> None:
+        """`F-64`: 32 re-cards rendered one heading and no gate read it."""
+
+        collided = LAUNCHABLE_GUIDE.replace(
+            "### IMPL-2: The second card",
+            "### IMPL-2: The card that quotes the plan heading",
+        )
+        (self.root / GUIDE_PATH).write_text(collided, encoding="utf-8")
+        code, _, err = drive(
+            "prepare",
+            GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-collided",
+        )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_HEADINGS", err)
+        self.assertIn("IMPL-1, IMPL-2", err)
+        self.assertFalse(self.run_dir("run-collided").exists())
+
+    def test_a_guide_the_shared_plan_reader_cannot_read_is_refused(self) -> None:
+        """The decoy plan is this driver's own, so its calls name the real agents."""
+
+        code, _, err = drive(
+            "prepare",
+            DECOY_GUIDE_PATH,
+            "1",
+            self.base,
+            "--root",
+            str(self.root),
+            "--records-root",
+            str(self.records_root),
+            "--run-id",
+            "run-decoy",
+        )
+        self.assertEqual(2, code)
+        self.assertIn("WAVE_DRIVER_DECLARE", err)
+        calls = json.loads(
+            (self.run_dir("run-decoy") / "calls.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual([call["agent"] for call in calls], ["Agent 1", "Agent 2"])
+
+
+class RenderedGuideHeadingsTests(unittest.TestCase):
+    """`F-64`: the staged-role gate reads no heading distinctness; this does."""
+
+    def test_the_newest_stamped_guide_carries_distinct_card_headings(self) -> None:
+        guides = [
+            path
+            for path in (ROOT / "docs" / "impl-guides").glob("*.md")
+            if GUIDE_STAMP.search(path.name)
+        ]
+        self.assertTrue(guides, "no stamped guide to read")
+        stamp = GUIDE_STAMP.search
+        newest = max(guides, key=lambda path: stamp(path.name).group(1, 2))  # type: ignore[union-attr]
+        text = newest.read_text(encoding="utf-8")
+        headings = subject.card_headings(text)
+        self.assertTrue(headings, f"{newest.name} carries no cards")
+        self.assertEqual(
+            {},
+            subject.repeated_card_headings(text, list(headings)),
+            f"{newest.name} renders one heading for several cards",
+        )
 
 
 class StubToolkitFixture(GitFixture):
