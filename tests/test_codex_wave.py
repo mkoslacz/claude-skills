@@ -783,8 +783,10 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
 
         integration_base = first["head"]
-        (fixture.root / "report.md").write_text("# round record\n", encoding="utf-8")
-        git(fixture.root, "add", "report.md")
+        record = fixture.root / "docs" / "impl-guides" / "report.md"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("# round record\n", encoding="utf-8")
+        git(fixture.root, "add", "docs/impl-guides/report.md")
         git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
 
         retained = fixture.wave.directory / "wave-1-collected.json"
@@ -817,7 +819,7 @@ class CodexWaveCloseTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(path for worker in workers for path in worker["owned_paths"]),
-            ["a.py", "b.py", "report.md"],
+            ["a.py", "b.py", "docs/impl-guides/report.md"],
         )
 
     def test_a_primary_checkout_past_the_wave_base_refuses_before_any_cherry_pick(
@@ -943,8 +945,10 @@ class CodexWaveCloseTests(unittest.TestCase):
             borrowed.model,
             borrowed.effort,
         )
-        (fixture.root / "report.md").write_text("# round record\n", encoding="utf-8")
-        git(fixture.root, "add", "report.md")
+        record = fixture.root / "docs" / "impl-guides" / "report.md"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("# round record\n", encoding="utf-8")
+        git(fixture.root, "add", "docs/impl-guides/report.md")
         git(fixture.root, "commit", "--quiet", "-m", "docs: round record")
         with self.assertRaises(subject.CodexWaveError) as mismatch:
             subject.close_integration(
