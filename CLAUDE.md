@@ -20,8 +20,6 @@ references/gate-depth.md          fail-closed fast/wave/full test-depth membersh
 docs/audits/                   versioned reports
 docs/impl-guides/              guides, implementation and verification reports
 docs/learnings/                evidence-only session retrospectives; outside the lifecycle graph
-design-prototype/tools/        executable prototype pipeline
-design-prototype/templates/    reusable prototype assets
 brain-memory/setup/            portable memory bootstrap
 tools/gate_depth.py            declared test-depth reader used by the concurrent runner
 tools/skill_payload_budget.py  raw invocation-size gate
@@ -130,12 +128,12 @@ it, with removal proposals left to `pragmatic-review`.
 
 ## Design prototype boundary
 
-`design-prototype` is intentionally richer than the Markdown-only review skills. Preserve its
-tools, templates, stakeholder-comment loop, HTML ↔ `.fig` pipeline, Node tests, coverage ratchet,
-formatter, linter, and npm-audit policy. It is both a reviewable running artifact and technical
-handoff: its canonical product contract generates implementation spec/behaviour tests; only a
-validated `IMPLEMENTATION_READY` package enters `/impl-guide` for web/Flutter implementation.
-The package is evidence, not production code or a lifecycle/effect source.
+`design-prototype` moved to its own repository, `github.com/mkoslacz/design-prototype-skill`, on
+2026-09-07 (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`): its 115
+tracked files, Node test suite, coverage ratchet, npm-audit policy, browser dependency and `.fig`
+pipeline were a second project living inside this one. This toolkit no longer builds, tests, or
+ships it; a validated `IMPLEMENTATION_READY` package produced there still enters `/impl-guide` for
+web/Flutter implementation as evidence, never as production code or a lifecycle/effect source.
 
 ## Shared memory
 
@@ -346,7 +344,6 @@ Local vault availability never implies MCP/network health.
 # confirm `python3 -c "import markdown_it, coverage"` still resolves and restore them if it does not — where the
 # project virtualenv is empty, that inherited PYTHONPATH is what supplies markdown_it, coverage, ruff and mypy.
 # One process per test module, each its own coverage run --branch, combined into one dataset.
-# Node 22 must be on PATH: this suite shells out to node and refuses any other major.
 python3 tools/concurrent_test_run.py
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
 python3 -m coverage report --include='tools/*' --fail-under=83
@@ -359,34 +356,6 @@ python3 -m ruff format --check .
 python3 -m ruff check .
 python3 -m mypy
 git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
-cd design-prototype/tools
-npm ci
-npm_audit_evidence_dir="$(mktemp -d)"
-NPM_AUDIT_RAW="${npm_audit_evidence_dir}/audit.raw.json"
-NPM_AUDIT_STDERR="${npm_audit_evidence_dir}/audit.stderr.log"
-NPM_AUDIT_STATUS="${npm_audit_evidence_dir}/audit.status"
-NPM_AUDIT_NORMALIZED="${npm_audit_evidence_dir}/audit.normalized.json"
-set +e
-npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"
-npm_audit_status=$?
-set -e
-printf '%d\n' "$npm_audit_status" > "$NPM_AUDIT_STATUS"
-node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
-  --stderr "$NPM_AUDIT_STDERR" \
-  --exit-status "$NPM_AUDIT_STATUS" \
-  --normalized-output "$NPM_AUDIT_NORMALIZED"
-# On Node 22 this command spawns a nested full-suite coverage run bounded at 300000 ms; every other major skips it.
-npm run test
-# Node.js 22 must be selected on PATH for comparable native coverage.
-# The cause is measured rather than assumed: later V8 versions can change branch counters
-# without changing product behaviour, while the recorded floors sit tight, so a downward
-# drift has nowhere to go. `design-prototype/tools/README.md` owns that account; it is
-# cross-referenced, never restated here, because a figure copied into prose goes stale with
-# nothing to redden it. An unsupported major does not quietly skip — it exits
-# `NODE_COVERAGE_RUNTIME_UNSUPPORTED` by name.
-npm run test:coverage
-npm run format:check
-npm run lint
 ```
 
 Diff `tools/concurrent_test_run.py`'s own failing-record-set block against the previous integration
@@ -403,20 +372,19 @@ This block answers whether a line executed, never whether anything would notice 
 working: every floor above is scoped to a source path, so a dead assertion inside a test body moves
 none of them and a green run does not prove the assertion is alive.
 
-`SKILL.md` target: 43,900 bytes, raised from 37,000 on 2026-09-04
-(`docs/audits/operator-findings-20260904-1619-payload-target-blocks-work.md#OP-01`), an operator
-decision taken against the measurement: both formula inputs reproduce and both give 41,000. The
-reasons — that 41,000 buys about the hours the last raise's headroom lasted, that 43,900 sits
-deliberately 42 B below the cliff where `design-prototype`'s exemption goes stale, and the answer
-to the standing objection against a third raise — are recorded beside `TARGET_BYTES`. `tests.test_version_consistency` fails when this
-figure and `TARGET_BYTES` disagree, so no copy of it is hand-maintained any more. Hard cap: 50,000 bytes, no waivers. The target's reviewed
-exemptions are recorded with their measurement and reason in `tools/skill_payload_budget.py`
-(`TARGET_EXEMPTIONS`) — that file, not this paragraph, is the source of truth for which skills are
-exempt and their current byte counts. `design-prototype/SKILL.md`'s scaffold/complete routes,
-stakeholder loop, refresh workflow and use-case sections are pinned inside named phase sections
-by two phase-scoped contract-test suites, so its over-target mass cannot move to on-demand
-references. The tool fails when a recorded exemption goes stale. Multi-area checklist detail
-belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
+`SKILL.md` target: 48,000 bytes, raised from 43,900 on 2026-09-07
+(`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-04`), re-derived once
+`design-prototype`'s `TARGET_EXEMPTIONS` entry left with its skill's extraction: the largest
+surviving skill, `start-impl/SKILL.md` at 43,350 B, is what the formula now reads —
+43,350 x 1.10 = 47,685, rounded up to 48,000. Holding 43,900 (its 550 B of headroom) was weighed
+and rejected because two findings of the same round grow that exact file, which the full
+derivation, recorded beside `TARGET_BYTES`, states explicitly. `tests.test_version_consistency`
+fails when this figure and `TARGET_BYTES` disagree, so no copy of it is hand-maintained any more.
+Hard cap: 50,000 bytes, no waivers. The target's reviewed exemptions are recorded with their
+measurement and reason in `tools/skill_payload_budget.py` (`TARGET_EXEMPTIONS`) — currently
+empty — that file, not this paragraph, is the source of truth for which skills are exempt and
+their current byte counts. The tool fails when a recorded exemption goes stale. Multi-area
+checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 - **An expected-effect observable can be invalidated by a *sibling card in its own package*.**
   The git-fan-out counting recipe says "put that directory first on `PATH`"; after the same round's
@@ -513,54 +481,13 @@ guard.
   `CHILD_TERMINATION_GRACE_SECONDS`, then SIGKILL, and reaps with a bounded drain before `close()`
   runs. A `close()` failure on that path is chained into the raised error instead of being
   swallowed, so a stranded lease is never reported as a cleanly enforced bound.
-- The nested `npm run test:coverage` that `npm run test` spawns on Node 22 now carries a named
-  `COVERAGE_PACKAGE_BUDGET_MS` (300000 ms) bound; on expiry its whole process group is killed and
-  the failure names the budget and the kill rather than a bare `spawnSync npm ETIMEDOUT`.
-- **The outer `npm run test` now carries its own bound too**, and the published block above needed
-  no edit to get it: the command it always named is now
-  `node design-prototype/tools/quality/run-node-tests.js`, which spawns `node --test` detached and,
-  on `NODE_TEST_BUDGET_MS` (1,200,000 ms, sized beside the constant from a measurement on this
-  host), escalates SIGTERM → grace → SIGKILL across the process group and fails as
-  `NODE_TEST_BUDGET_EXCEEDED`. That budget is deliberately above twice the nested 300000 ms one, so
-  it can never shadow the inner diagnostic; the two failures never read alike. The bound is
-  code-owned because the wrapper the old comment in `executable-quality.test.js` relied on — a
-  `timeout 900` around the outer command — is one no published block has ever carried, and an
-  unbounded published gate ends in silence: three `node --experimental-test-coverage --test`
-  processes were found on this host reparented to PID 1 and idle for 9–10 hours. Nothing is
-  remembered between runs; every Node gate still reruns whole.
-- **The Node gate's browser-backed tests were pointed at the wrong Chrome, and that — not slowness
-  — is what stopped the block.** `test/comments/panel-controls.test.js` selects with
-  `PUPPETEER_EXECUTABLE_PATH` and then falls back to `/Applications/Google Chrome.app`, while every
-  other Chrome consumer here (`dump-dom.js`, `build-usecases.js`, `templates/prototype-refresh.yml`,
-  and `design-prototype/tools/README.md`) selects with `CHROME_PATH`. Nothing bridged the two names.
-  Measured 2026-08-31: against the operator's daily-driver Chrome one `browser.close()` had still
-  not returned at the probe's 120 s bound and that one test file was killed at 420 s having reported
-  1 of 6 tests; against the pinned Chrome for Testing the same file is green in 34 s.
-  `quality/browser-executable.js` now resolves `CHROME_PATH` into the variable those tests read, for
-  both `npm run test` and `npm run test:coverage`. An explicit `PUPPETEER_EXECUTABLE_PATH` still
-  wins, and with `CHROME_PATH` unset the old fallback order is exactly what runs.
 - The managed child boundary is **macOS-only** and says so in `references/review-lifecycle.md`,
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
   than failing eight assertions for the wrong reason.
-- `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
-  `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
-  `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
-  guard the workflow against re-triggering *itself* and never reached the Pages build — which is why
-  one push published twice for as long as that template shipped. `tests/test_prototype_refresh_workflow_contract.py`
-  parses the YAML and is the first test that ever read it; migration for an existing prototype needs
-  a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
-  carry, which is what makes 7.0.0 breaking.
 - 31 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
-- Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
-  unavailable or invalid input; native coverage is a Node 22 measurement contract.
-  `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
-  audit-policy exceptions remain reviewed; the list holds one entry, recorded by round 7 of the
-  `20260904-2130` cycle: `stream-json` advisory `1164823` (expires 2026-12-06), because the fixed
-  `>=3.5.0` exports map breaks `firebase-tools`' subpath requires — the reason and owner sit in
-  `design-prototype/tools/quality/npm-audit-policy.json`; `qs` is held at `^6.16.0` by an override.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.
 - Managed mutation probes use one detached, exact-SHA Git worktree per typed owner, not clones:
   registry/lock evidence drives conservative stale recovery and read-only audit, while foreign
@@ -625,9 +552,6 @@ guard.
   --limit 40 --json conclusion` — that command counts `Dependabot Updates` successes alongside
   `tests.yml` failures and reads 6 successes when `tests.yml` itself has 0. **Green local gates
   therefore do not imply green CI**; run the documented block locally before trusting a merge.
-- Medium debt: split `design-prototype/tools/comments.js` (1,622 LOC) and
-  `design-prototype/templates/proto-comments.js` (1,903 LOC, the larger of the two); the project
-  allowlist is constrained and tested.
 - The retention boundary is **removed** from `references/finding_guard.py`, not documented:
   `RETENTION_PART`, `_admit_deferred`, `_outbound_refs` and `_discover`'s deferred split are gone,
   because the boundary's own operator instruction — move a closed cohort under `archive/` — is

@@ -60,7 +60,6 @@ WORKFLOW_RUN = re.compile(
     rf"^\s*run: (python (?:-m coverage|{re.escape(GATE_RUNNER)})[^\n]*)$",
     re.MULTILINE,
 )
-TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
 NODE_22_COVERAGE_PRECONDITION = (
     "# Node.js 22 must be selected on PATH for comparable native coverage."
 )
@@ -141,6 +140,11 @@ BUDGET_REGIONS = {
     "README.md": "## Development",
 }
 EXEMPTION_SOURCE_OF_TRUTH = "TARGET_EXEMPTIONS"
+# OP-04 emptied the live `TARGET_EXEMPTIONS`, so the per-entry mechanism tests below
+# (which build their own scratch documents rather than reading the real gate docs)
+# exercise it with a synthetic name instead of `sorted(set(TARGET_EXEMPTIONS))[0]`,
+# which would now raise `IndexError` on an empty set.
+SYNTHETIC_BUDGET_EXEMPTION = "synthetic-budget-region-entry"
 
 # IMPL-19: `.github/workflows/tests.yml` has never produced a job, so the block a
 # contributor runs locally is what actually gates a release. `read_gate_blocks` compares the
@@ -264,12 +268,14 @@ def context_ledger_defects(root: Path) -> list[str]:
 def read_budget_region(root: Path, document: str) -> str:
     """The budget region's PROSE — the section body with its fenced blocks removed.
 
-    Measured by `PROBE-C4b`: `## Quality gates` contains the gate command block, and that
-    block runs `cd design-prototype/tools`. A region search that keeps the fence therefore
-    finds the skill name `design-prototype` in every one of these documents whatever their
-    prose says, so a document naming the wrong exemption passed. That is CR-37's
-    whole-file false negative one level down — the mention is inside the right heading and
-    still nowhere near the claim.
+    Measured by `PROBE-C4b`: until the round-13 extraction (`OP-01`/`OP-02`), `## Quality
+    gates` contained the gate command block, and that block ran `cd design-prototype/tools`.
+    A region search that keeps the fence therefore found the skill name `design-prototype`
+    in every one of these documents whatever their prose said, so a document naming the
+    wrong exemption passed. That was CR-37's whole-file false negative one level down — the
+    mention was inside the right heading and still nowhere near the claim. The fence strip
+    stays, because any future fenced command could reintroduce the same false negative for
+    a different name.
     """
     text = (root / document).read_text(encoding="utf-8")
     return FENCED_BLOCK.sub("", section_body(text, BUDGET_REGIONS[document]))
@@ -511,27 +517,10 @@ class VersionConsistencyTests(unittest.TestCase):
         self.assertNotIn("|| true", block)
         self.assertNotIn("continue-on-error", block)
         for line in (
-            'npm_audit_evidence_dir="$(mktemp -d)"',
-            'NPM_AUDIT_RAW="${npm_audit_evidence_dir}/audit.raw.json"',
-            'NPM_AUDIT_STDERR="${npm_audit_evidence_dir}/audit.stderr.log"',
-            'NPM_AUDIT_STATUS="${npm_audit_evidence_dir}/audit.status"',
-            'NPM_AUDIT_NORMALIZED="${npm_audit_evidence_dir}/audit.normalized.json"',
-            "set +e",
-            'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"',
-            "npm_audit_status=$?",
-            "set -e",
-            'printf \'%d\\n\' "$npm_audit_status" > "$NPM_AUDIT_STATUS"',
-            'node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \\\n'
-            '  --stderr "$NPM_AUDIT_STDERR" \\\n'
-            '  --exit-status "$NPM_AUDIT_STATUS" \\\n'
-            '  --normalized-output "$NPM_AUDIT_NORMALIZED"',
             PYTHON_RUNTIME_PRECONDITION,
-            NODE_22_RUNNER_PRECONDITION,
-            NODE_22_COVERAGE_PRECONDITION,
-            "npm run test:coverage",
-            NESTED_COVERAGE_DISCLOSURE,
             CONCURRENT_RUNNER_DISCLOSURE,
             f"python3 {GATE_RUNNER}",
+            "shellcheck --severity=error",
         ):
             self.assertIn(line, block)
 
@@ -541,32 +530,29 @@ class VersionConsistencyTests(unittest.TestCase):
         # than left to whoever notices the wall clock.
         self.assertNotIn("-m unittest discover", block)
 
-        capture = block.index(
-            'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"'
-        )
-        status = block.index("npm_audit_status=$?")
-        canonical_status = block.index(
-            'printf \'%d\\n\' "$npm_audit_status" > "$NPM_AUDIT_STATUS"'
-        )
-        checker = block.index('node quality/check-npm-audit.js "$NPM_AUDIT_RAW"')
-        disable_errexit = block.index("set +e")
-        enable_errexit = block.index("set -e")
-        nested_disclosure = block.index(NESTED_COVERAGE_DISCLOSURE)
-        test_run = block.index("npm run test\n")
-        node_precondition = block.index(NODE_22_COVERAGE_PRECONDITION)
         python_precondition = block.index(PYTHON_RUNTIME_PRECONDITION)
         python_runner = block.index(f"python3 {GATE_RUNNER}")
-        coverage = block.index("npm run test:coverage")
-        self.assertLess(disable_errexit, capture)
-        self.assertLess(capture, status)
-        self.assertLess(status, enable_errexit)
-        self.assertLess(enable_errexit, canonical_status)
-        self.assertLess(canonical_status, checker)
-        self.assertLess(nested_disclosure, test_run)
-        self.assertLess(node_precondition, coverage)
         self.assertLess(python_precondition, python_runner)
         self.assertNotIn("/opt/homebrew", block)
         self.assertNotIn("node@22/bin", block)
+
+        # OP-02: the Node/npm half of the release gate -- npm ci, the audit evidence
+        # chain, npm run test/test:coverage/format:check/lint, their Node-22
+        # preconditions, the browser-executable resolution and the two named time
+        # budgets -- left the block with `design-prototype`'s extraction. What
+        # remains is Python, ruff, mypy and shellcheck, so none of that half may
+        # reappear silently.
+        for line in (
+            "npm ci",
+            "npm audit",
+            "npm run test",
+            "npm run lint",
+            "npm run format:check",
+            NODE_22_RUNNER_PRECONDITION,
+            NODE_22_COVERAGE_PRECONDITION,
+            NESTED_COVERAGE_DISCLOSURE,
+        ):
+            self.assertNotIn(line, block)
 
     def test_version_copies_agree_on_the_live_tree(self) -> None:
         sources = read_version_sources(ROOT)
@@ -763,9 +749,11 @@ class VersionConsistencyTests(unittest.TestCase):
     def test_every_gate_document_budget_region_is_current(self) -> None:
         # IV-14: AGENTS.md said "one reviewed exemption (`design-prototype`)" while the
         # dict held two. The subject is derived from `TARGET_EXEMPTIONS`, so this cannot
-        # be satisfied by a count that happens to be right today.
+        # be satisfied by a count that happens to be right today. OP-04 emptied the live
+        # dict (design-prototype's entry left with its skill's extraction), so the
+        # per-name sweep below is honestly vacuous now — there is no live entry a
+        # document could misname — and is not asserted non-vacuous the way it once was.
         exemptions = set(TARGET_EXEMPTIONS)
-        self.assertTrue(exemptions, "no exemption entry; the sweep is vacuous")
         self.assertEqual(
             budget_region_defects(ROOT, exemptions),
             {},
@@ -776,8 +764,10 @@ class VersionConsistencyTests(unittest.TestCase):
         self,
     ) -> None:
         # Paired non-vacuity: each document in turn drops one live entry from a region
-        # that does not defer, and exactly that document must be reported.
-        exemptions = set(TARGET_EXEMPTIONS)
+        # that does not defer, and exactly that document must be reported. The entry is
+        # synthetic (OP-04 left TARGET_EXEMPTIONS empty): this exercises the mechanism,
+        # not today's live dict, and these scratch documents never read the real ones.
+        exemptions = {SYNTHETIC_BUDGET_EXEMPTION}
         omitted = sorted(exemptions)[0]
         for divergent in BUDGET_REGIONS:
             with self.subTest(divergent=divergent), TemporaryDirectory() as directory:
@@ -800,8 +790,9 @@ class VersionConsistencyTests(unittest.TestCase):
     ) -> None:
         # The false negative this card exists to close, reproduced: on the real AGENTS.md
         # a whole-file search finds every live entry, because `## Skills` names the review
-        # skills. Only the region may satisfy the check.
-        exemptions = set(TARGET_EXEMPTIONS)
+        # skills. Only the region may satisfy the check. The entry is synthetic for the
+        # same reason as the sibling test above: OP-04 left TARGET_EXEMPTIONS empty.
+        exemptions = {SYNTHETIC_BUDGET_EXEMPTION}
         named = sorted(exemptions)[0]
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -961,16 +952,6 @@ class VersionConsistencyTests(unittest.TestCase):
                 "a statement outside the gate region must not satisfy the check",
             )
 
-    def test_tools_readme_separates_general_support_from_native_coverage(self) -> None:
-        text = TOOLS_README.read_text(encoding="utf-8")
-        self.assertIn("The tools generally support Node.js **>= 22**.", text)
-        self.assertIn("select **Node.js 22 exactly** on `PATH`", text)
-        self.assertIn("`NODE_COVERAGE_RUNTIME_UNSUPPORTED`", text)
-        self.assertIn(
-            "before allocating evidence or starting the\nchild test process", text
-        )
-        self.assertIn("unsupported-runtime error is deliberate", text)
-
     def test_ci_runs_the_coverage_commands_the_docs_publish(self) -> None:
         # The workflow is the fourth copy, but it is not byte-identical by construction:
         # CI calls `python`, the docs call `python3`. The invariant is that the commands
@@ -1031,36 +1012,9 @@ class VersionConsistencyTests(unittest.TestCase):
     ) -> None:
         block = read_gate_blocks(ROOT)["CLAUDE.md"]
         mutations = (
-            ("removed status capture", "npm_audit_status=$?\n", ""),
-            (
-                "removed stderr provenance argument",
-                '  --stderr "$NPM_AUDIT_STDERR" \\\n',
-                "",
-            ),
-            (
-                "removed status provenance argument",
-                '  --exit-status "$NPM_AUDIT_STATUS" \\\n',
-                "",
-            ),
-            (
-                "reintroduced masked audit failure",
-                'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"\n',
-                'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true\n',
-            ),
-            (
-                "removed runner Node 22 precondition",
-                f"{NODE_22_RUNNER_PRECONDITION}\n",
-                "",
-            ),
             (
                 "removed Python runtime precondition",
                 f"{PYTHON_RUNTIME_PRECONDITION}\n",
-                "",
-            ),
-            ("removed Node 22 precondition", f"{NODE_22_COVERAGE_PRECONDITION}\n", ""),
-            (
-                "removed nested coverage disclosure",
-                f"{NESTED_COVERAGE_DISCLOSURE}\n",
                 "",
             ),
             ("removed concurrent suite runner", f"python3 {GATE_RUNNER}\n", ""),
@@ -1070,9 +1024,23 @@ class VersionConsistencyTests(unittest.TestCase):
                 "",
             ),
             (
+                "removed shellcheck",
+                "git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty "
+                "shellcheck --severity=error\n",
+                "",
+            ),
+            (
                 "reintroduced the serial single-process suite run",
                 f"python3 {GATE_RUNNER}\n",
                 "python3 -m coverage run --branch -m unittest discover -s tests -t .\n",
+            ),
+            (
+                # OP-02: npm ci and the rest of the Node/npm half left the block
+                # with `design-prototype`'s extraction, so its return is a
+                # regression this contract must still catch.
+                "reintroduced an npm command",
+                f"python3 {GATE_RUNNER}\n",
+                f"python3 {GATE_RUNNER}\nnpm ci\n",
             ),
         )
         for label, old, new in mutations:

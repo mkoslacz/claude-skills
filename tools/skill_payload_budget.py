@@ -123,7 +123,36 @@ from pathlib import Path
 # fence-blind heading slicer had inflated the same quantity to 17,271 B -- deferred to its own
 # round. Nor does it discharge docs/audits/operator-decisions-20260903-0839.md's committed `landed`
 # row, which names the delivery-family refactor as the answer to this trigger.
-TARGET_BYTES = 43_900
+#
+# Raised 43,900 -> 48,000 on 2026-09-07 by IMPL-3 of
+# docs/impl-guides/operator-findings-20260907-1003-round-13-package-impl-guide-20260907-1127.md,
+# sourced to docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-04.
+#
+# WHY THE ENTRY BELOW GOES. `design-prototype` was the single `TARGET_EXEMPTIONS` entry, and its
+# skill left this repository in the same round (`OP-01`): `stale_exemptions` fails the run on an
+# entry whose skill has dropped back under the target, and an entry whose skill no longer exists
+# on disk fails it the same way -- there is no state in which a departed skill's entry stays live.
+# The entry is deleted outright, not shrunk or reworded.
+#
+# WHAT THE RE-DERIVATION USES. With the exemption gone the largest surviving skill is
+# start-impl/SKILL.md at 43,350 B, which left only 550 B of headroom under the old 43,900 B
+# target -- and two findings of this same round (`OP-08`, `OP-18`) add text to that exact file, so
+# holding 43,900 would block them and push a writer to trim its own deliverable to fit, rather
+# than the target moving to fit real work. This module's own headroom rule, already used by the
+# two raises above, is largest surviving skill x 1.10, rounded up to the next 1,000 B:
+#   43,350 * 1.10 = 47,685 -> 48,000.
+#
+# THE ALTERNATIVE WEIGHED AND REJECTED: holding 43,900. It is not a neutral no-op -- it leaves the
+# binding skill exactly 550 B of headroom against two findings of this same round that grow it,
+# which is the trigger this rule exists to answer, not a reason to sit still. Waiting for a future
+# round to raise it only after start-impl breaches would repeat the reactive pattern the
+# 30,000 -> 33,000 and 33,000 -> 37,000 raises above already recorded, timed by whichever card
+# happens to trip the target rather than by the headroom the formula itself defines.
+#
+# What did not move. HARD_CAP_BYTES stays 50,000, still with no waivers. There is no longer a live
+# exemption to check for staleness; a future skill that cannot shrink below the target earns a new,
+# reviewed TARGET_EXEMPTIONS entry rather than a reuse of this one.
+TARGET_BYTES = 48_000
 HARD_CAP_BYTES = 50_000
 
 # The one format a `TARGET_EXEMPTIONS` reason is allowed to record its figure in:
@@ -141,28 +170,11 @@ _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 # is a guard that cannot fail. The hard cap has no waivers. An entry states the
 # measurement and the reason the mandatory path cannot shrink; add one only with
 # a review, mirroring the npm-audit policy.
-TARGET_EXEMPTIONS: dict[str, str] = {
-    "design-prototype": (
-        "43,942 B re-measured 2026-08-19 (IMPL-11 of docs/impl-guides/"
-        "delivery-chain-live-impl-guide-20260819-1109.md added PHASE 9's "
-        "REFRESH_ALLOW_PACKAGE_SCRIPTS disclosure, +228 B); 43,714 B measured "
-        "2026-08-07 (docs/audits/operator-findings-20260806-2119.md"
-        "#OP-01/#OP-03/#OP-05 and docs/audits/operator-findings-20260807-1423-"
-        "design-prototype-comment-controls.md#OP-01/#OP-02): the toolkit's one "
-        "build skill carries its whole "
-        "build spine in SKILL.md, and two contract-test suites "
-        "(tests/test_design_prototype_scaffold_contract.py, "
-        "tests/test_design_prototype_stakeholder_loop.py) slice and pin named "
-        "phase sections of that file — PHASE 0, 6, 9, 11 and 12 — so the "
-        "material cannot move to on-demand references; "
-        "the unpinned remainder is the other phases, the gotchas and the "
-        "workshop rules, which cannot reach the target alone. PHASE 11 keeps "
-        "the binding anchor-first, exact-owner, and deletion rules; its "
-        "expandable rollout, field bounds, Rules boundary, and restoration "
-        "detail are conditionally loaded from "
-        "references/design-prototype-review-pages.md"
-    ),
-}
+# Empty since 2026-09-07 (OP-04): design-prototype's entry left with its skill's
+# extraction, and the re-derived target now clears every surviving skill without a waiver
+# (see the raise comment above `TARGET_BYTES`). Add an entry here only with a review, the
+# way the npm-audit policy pins its own exception list.
+TARGET_EXEMPTIONS: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
