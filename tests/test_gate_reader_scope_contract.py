@@ -58,6 +58,12 @@ def gate_reader_modules(commands: Mapping[Any, Any] | None = None) -> dict[str, 
 
     Derived from the dispatcher's own table: an eighth `markdown-*` entry changes the
     subject with no edit here.
+
+    A gate may name MORE THAN ONE module — round 12's `IMPL-5` split the two heaviest
+    readers into sibling shards and both names now sit in one `argv` — so every module
+    after `unittest` is mapped, not just the last. Reading only `argv[-1]` silently
+    dropped the retained module from the reader set, which is not a smaller subject but
+    a different one: measured, it took the pre-rule violation control from 78 to 57.
     """
     table = dispatch.GATE_COMMANDS if commands is None else commands
     modules: dict[str, str] = {}
@@ -65,8 +71,12 @@ def gate_reader_modules(commands: Mapping[Any, Any] | None = None) -> dict[str, 
         value = str(getattr(gate, "value", gate))
         if not value.startswith("markdown-"):
             continue
-        dotted = str(command.argv[-1])
-        modules[dotted.replace(".", "/") + ".py"] = value
+        argv = [str(part) for part in command.argv]
+        start = argv.index("unittest") + 1 if "unittest" in argv else len(argv) - 1
+        for dotted in argv[start:]:
+            if not dotted.startswith("tests."):
+                continue
+            modules[dotted.replace(".", "/") + ".py"] = value
     return modules
 
 
@@ -207,7 +217,12 @@ def boundary_commit() -> str:
 # very package that repairs it. Recorded rather than silenced, for the same reason.
 GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
     "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md": 15,
-    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 28,
+    # 28 when the reader set was read as seven modules (one per gate); 32 once
+    # `gate_reader_modules` maps every module a gate names, which round 12's own shard
+    # split made two of them. The guide is immutable and its text never changed: the
+    # measured subject grew, so the ceiling moves with the measurement and with this
+    # reason beside it.
+    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 32,
 }
 
 
@@ -249,8 +264,12 @@ def _module_for(gate_value: str, readers: Iterable[str]) -> str:
 
 class DerivedSubjectTests(unittest.TestCase):
     def test_the_reader_set_is_derived_from_the_dispatcher_table(self) -> None:
+        # Seven `markdown-*` gates, nine modules: round 12's `IMPL-5` split the finding
+        # and report readers into sibling shards and both gates now name two modules,
+        # so the subject is per-module and never per-gate.
         modules = gate_reader_modules()
-        self.assertEqual(len(modules), 7)
+        self.assertEqual(len(modules), 9)
+        self.assertEqual(len(set(modules.values())), 7)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
 
@@ -265,14 +284,14 @@ class DerivedSubjectTests(unittest.TestCase):
         )()
         substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
         substitute[extra_gate] = extra_command
-        self.assertEqual(len(gate_reader_modules(substitute)), 8)
+        self.assertEqual(len(gate_reader_modules(substitute)), 10)
         self.assertIn("tests/test_extra_reader.py", gate_reader_modules(substitute))
 
     def test_every_reader_blocks_at_least_one_staged_role(self) -> None:
         # Built across the two separately loaded `GateId` classes: the dispatcher's
         # members are not the guard's, so identity keying would empty every set.
         blocked = reader_blocked_roles()
-        self.assertEqual(len(blocked), 7)
+        self.assertEqual(len(blocked), 9)
         for module, roles in blocked.items():
             self.assertTrue(roles, f"{module} resolved no staged role")
 

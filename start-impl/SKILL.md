@@ -273,7 +273,7 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
    Close the wave, and close it again after your own integration commit: both `codex_wave.py close`
    invocations, their order, and the `retained-clean` rule live in
    `references/runtime-execution.md` → `### Generated round inputs`. The orchestrator's own close of
-   the round — integrate, report, stage-row, observe, replay — runs through `tools/round_close.py`,
+   the round — integrate, report, stage-row, observe, replay — runs through `<resolved-toolkit>/tools/round_close.py`,
    one subcommand per step, each reading its own subprocess exit status before the next.
    Before cherry-pick/merge/report integration, run the **wave gate** — its own command, never
    chained, and its exit status is this wave's own result:
