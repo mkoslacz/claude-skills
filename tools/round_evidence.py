@@ -145,12 +145,46 @@ def outside_ownership(boundaries: Sequence[str], paths: Sequence[str]) -> list[s
     ]
 
 
-def integration_boundary(ownership: Mapping[str, Sequence[str]]) -> list[str]:
-    """The unnamed writer's boundary: the wave's admitted plan, plus the record."""
+def integration_boundary(
+    ownership: Mapping[str, Sequence[str]],
+    declared: Sequence[str] = (),
+) -> list[str]:
+    """The unnamed writer's boundary: the wave's admitted plan, the record, the
+    mandatory integration outputs, and whatever else this round declares.
+
+    The prefix list alone refuses the integration writer's own required steps.
+    `start-impl` mandates the context-budget re-record before the verdict run
+    (`F-46`), and that re-record writes three paths no agent line grants; a
+    boundary that admits neither them nor an explicit declaration blocks every
+    round, which is what it did the first time it ran. The re-record's targets
+    are derived from the tool that writes them rather than listed here, so the
+    boundary moves with the tool. Anything beyond that is `declared`: reviewable
+    text the round carries in its own evidence, exactly as an agent line is.
+    """
     return sorted(
         {path for boundaries in ownership.values() for path in boundaries}
         | set(INTEGRATION_BOUNDARY)
+        | set(context_rerecord_targets())
+        | {str(path) for path in declared}
     )
+
+
+def context_rerecord_targets() -> tuple[str, ...]:
+    """The paths `tools/context_budget_rerecord.py apply` itself writes.
+
+    Derived from that module's own declaration so this boundary cannot go stale
+    against it; an import failure falls back to the empty tuple, which refuses
+    rather than silently widening.
+    """
+    try:
+        from tools import context_budget_rerecord
+    except Exception:  # pragma: no cover - an unimportable tool widens nothing
+        return ()
+    for name in ("OUTPUTS", "RERECORD_TARGETS", "TARGETS", "WRITTEN_PATHS"):
+        declared = getattr(context_budget_rerecord, name, None)
+        if declared:
+            return tuple(str(path) for path in declared)
+    return ()
 
 
 def card_sections(guide: str) -> dict[str, str]:
@@ -722,6 +756,7 @@ def generate_round(
     admitted_head: str,
     cards: Sequence[str] | None = None,
     closed: Mapping[str, str] | None = None,
+    declared: Sequence[str] = (),
 ) -> dict[str, Any]:
     ownership = plan_ownership(guide, wave)
     agents = {
@@ -769,7 +804,8 @@ def generate_round(
         # all into the admitted diff: identical bytes refused under an agent's
         # name and passed under `orchestrator:integration`.
         outside = outside_ownership(
-            ownership[name] if name else integration_boundary(ownership), paths
+            ownership[name] if name else integration_boundary(ownership, declared),
+            paths,
         )
         if outside:
             raise OwnershipRefusal(
@@ -1006,6 +1042,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     collection.add_argument(
+        "--integration-path",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "one path the unnamed integration writer is declared to carry "
+            "beyond the wave's agent lines, the lifecycle directories and the "
+            "context re-record's own outputs; reviewable exactly as an agent "
+            "line is, and repeatable"
+        ),
+    )
+    collection.add_argument(
         "--diagnose",
         action="store_true",
         help=(
@@ -1094,6 +1142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.admitted_head,
                 cards,
                 parse_closed_by(args.closed_by),
+                args.integration_path,
             )
         elif args.command == "plan-admission":
             result = plan_admission(args.guide.read_text(), args.wave)
