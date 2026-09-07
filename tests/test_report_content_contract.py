@@ -7997,5 +7997,360 @@ class ToolkitVersionDisplayBindingTests(unittest.TestCase):
                 )
 
 
+# --- IMPL-6 (`…-0007`) / OP-05 / F-73, F-74: a report's claims about other artifacts --
+#
+# Round 15's implementation report asserted two things its own tree contradicted: that
+# failure rows `F-64`..`F-70` "were registered" while the register at its adding commit
+# ended at `F-63`, and that the guide it deviates from named
+# `docs/cycle-state/evidence/round-13/` when that guide's only such literal is
+# `round-15`. Measured over the five report-text readers this module already owned,
+# falsifying either claim changed the output of **0** of them, while blanking the
+# `Final tests:` figure changed exactly **1** — the contract bound the report's test
+# reading to the tree and left its register and guide claims entirely unread. Both were
+# caught by a human verifier as `IV-01`/`IV-02` instead, and the second was load-bearing:
+# the false premise excused not retaining the round's evidence. These two readers resolve
+# the claims against the artifacts they name, under the authority split the staged role
+# gate already uses — a committed report against its own adding commit, a staged-new one
+# against the live tree, so a register that grew afterwards cannot launder the claim.
+CLAIM_RESOLUTION_RULE_COMMIT = (
+    "0f38834"  # this round's own base — the guide's own commit
+)
+CLAIM_SECTIONS = ("## Follow-up", "## Deviations from plan")
+DEVIATIONS_HEADING = "## Deviations from plan"
+FAILURE_REGISTER_PATH = re.compile(r"^docs/cycle-state/[^/]*failures[^/]*\.md$")
+FAILURE_REGISTER_ROW = re.compile(r"^\|\s*F-(?P<id>\d+)\s*\|", re.M)
+REGISTRATION_CLAIM = re.compile(r"regist", re.IGNORECASE)
+FAILURE_ID = re.compile(r"`?F-(?P<id>\d+)`?")
+FAILURE_ID_RANGE = re.compile(r"`?F-(?P<low>\d+)`?\s*\.\.\s*`?F-(?P<high>\d+)`?")
+# The widest range a claim may expand. A malformed or reversed span names its two
+# endpoints and nothing else, so a typo can never demand hundreds of absent rows.
+FAILURE_RANGE_SPAN = 100
+SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
+PLAN_ATTRIBUTION = re.compile(r"\b(?:plan|guide)(?:'s)?\b", re.IGNORECASE)
+QUOTED_PATH = re.compile(r"`(?P<path>[^`\s]*/[^`\s]*)`")
+# `SOURCE_GUIDE_FIELD` above is the module's one reader of that bullet; a second copy
+# here shadowed it and broke `_first_field_value`'s `group(2)` in five chain-head tests.
+SOURCE_LINE = re.compile(r"^\*\*Source:\*\*")
+QUOTED_GUIDE_PATH = re.compile(r"`(?P<path>docs/impl-guides/[^`\s]+\.md)`")
+
+
+def _visible_section_lines(text: str, heading: str) -> list[str]:
+    """Reader-visible lines under one uniquely-headed level-two section.
+
+    Empty for an absent or repeated heading: a section that is not uniquely identified
+    carries no claim this reader can attribute, and inventing one would be worse than
+    reading none.
+    """
+    lines = reader_visible_markdown(text).visible
+    starts = [index for index, line in enumerate(lines) if line.strip() == heading]
+    if len(starts) != 1:
+        return []
+    start = starts[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("## ")
+        ),
+        len(lines),
+    )
+    return list(lines[start + 1 : end])
+
+
+def _adding_commit(record: str | None, *, root: Path) -> str | None:
+    """The commit that added ``record``, or ``None`` for a staged-new report."""
+    if record is None:
+        return None
+    additions = path_adding_commits(root=root)
+    return None if additions is None else additions.get(record)
+
+
+def _artifact_text(path: str, commit: str | None, *, root: Path) -> str | None:
+    """One tracked artifact's text at ``commit``, or from the live tree without one."""
+    if commit is None:
+        location = root / path
+        return (
+            location.read_text(encoding="utf-8", errors="replace")
+            if location.is_file()
+            else None
+        )
+    raw = git_bytes("show", f"{commit}:{path}", root=root)
+    return None if raw is None else raw.decode("utf-8", errors="replace")
+
+
+def claimed_register_ids(text: str) -> list[int]:
+    """The failure-register ids a report asserts as registered, lowest first.
+
+    The claim is what carries the assertion, never a bare mention: only a line of
+    `## Follow-up` or `## Deviations from plan` that says something is registered
+    contributes, which is exactly the shape of both round-15 sentences ("Seven failure
+    rows were registered … (`F-64`..`F-70`)" and "Registered as `F-68`"). Ids are
+    compared by integer value because the register's own rows are zero-padded early
+    (`F-01`) and bare later (`F-64`).
+    """
+    claimed: set[int] = set()
+    for heading in CLAIM_SECTIONS:
+        for line in _visible_section_lines(text, heading):
+            if not REGISTRATION_CLAIM.search(line):
+                continue
+            claimed.update(
+                int(match.group("id")) for match in FAILURE_ID.finditer(line)
+            )
+            for span in FAILURE_ID_RANGE.finditer(line):
+                low, high = int(span.group("low")), int(span.group("high"))
+                if 0 <= high - low <= FAILURE_RANGE_SPAN:
+                    claimed.update(range(low, high + 1))
+    return sorted(claimed)
+
+
+def _failure_register(*, record: str | None, root: Path) -> tuple[str, str] | None:
+    """The run's failure-register text and the authority it was read from."""
+    commit = _adding_commit(record, root=root)
+    if commit is None:
+        listing = git_output("ls-files", "--", "docs/cycle-state/", root=root)
+        origin = "the live tree"
+    else:
+        listing = git_output(
+            "ls-tree", "-r", "--name-only", commit, "--", "docs/cycle-state/", root=root
+        )
+        origin = f"the report's adding commit `{commit}`"
+    if listing is None:
+        return None
+    texts = [
+        found
+        for path in listing.splitlines()
+        if FAILURE_REGISTER_PATH.match(path.strip())
+        and (found := _artifact_text(path.strip(), commit, root=root)) is not None
+    ]
+    return ("\n".join(texts), origin) if texts else None
+
+
+def register_claim_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a report claiming failure rows its own run's register does not carry."""
+    claimed = claimed_register_ids(text)
+    if not claimed:
+        return []
+    resolved = _failure_register(record=record, root=root)
+    if resolved is None:
+        return [
+            f"the report claims {[f'F-{number}' for number in claimed]} as "
+            "registered, but no failure register under `docs/cycle-state/` can be read "
+            "to resolve the claim"
+        ]
+    register, origin = resolved
+    carried = {int(row.group("id")) for row in FAILURE_REGISTER_ROW.finditer(register)}
+    return [
+        f"`F-{number}` is claimed as registered, but the failure register at {origin} "
+        "carries no such row"
+        for number in claimed
+        if number not in carried
+    ]
+
+
+def deviation_plan_literals(text: str) -> list[str]:
+    """The path literals a deviation attributes to the plan or guide, in order.
+
+    Attribution is read per sentence, not per entry: a deviation says several things,
+    and only the sentence that names the plan or the guide is asserting what that
+    artifact contains. Round 15's Deviation 1 is the fixture case — "The plan's
+    Integration step named `docs/cycle-state/evidence/round-13/`".
+    """
+    literals: list[str] = []
+    body = " ".join(_visible_section_lines(text, DEVIATIONS_HEADING))
+    for sentence in SENTENCE_BOUNDARY.split(body):
+        if not PLAN_ATTRIBUTION.search(sentence):
+            continue
+        for match in QUOTED_PATH.finditer(sentence):
+            if match.group("path") not in literals:
+                literals.append(match.group("path"))
+    return literals
+
+
+def _report_guide_path(text: str) -> str | None:
+    """The guide a report deviates from: its `Source guide` field, else `**Source:**`."""
+    visible = reader_visible_markdown(text).visible
+    for line in visible:
+        field = SOURCE_GUIDE_FIELD.match(line)
+        if field and (match := QUOTED_GUIDE_PATH.search(field.group(2))):
+            return match.group("path")
+    for line in visible:
+        if SOURCE_LINE.match(line.strip()) and (
+            match := QUOTED_GUIDE_PATH.search(line)
+        ):
+            return match.group("path")
+    return None
+
+
+def deviation_guide_claim_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a deviation quoting a literal the guide it names does not carry."""
+    literals = deviation_plan_literals(text)
+    if not literals:
+        return []
+    guide = _report_guide_path(text)
+    if guide is None:
+        return [
+            f"the deviations attribute {literals} to the plan, but the report names no "
+            "source guide those literals could be resolved against"
+        ]
+    commit = _adding_commit(record, root=root)
+    origin = "the live tree" if commit is None else f"its adding commit `{commit}`"
+    body = _artifact_text(guide, commit, root=root)
+    if body is None:
+        return [f"the guide `{guide}` cannot be read at {origin} to resolve {literals}"]
+    return [
+        f"a deviation attributes `{literal}` to the plan, but `{guide}` at {origin} "
+        "carries no such literal"
+        for literal in literals
+        if literal not in body
+    ]
+
+
+def _claim_fixture(*, follow_up: str = "", deviation: str = "", guide: str = "") -> str:
+    """One materialized implementation report carrying the claims under test."""
+    lines = ["# Implementation Report — fixture", ""]
+    if guide:
+        lines.extend(["## Summary", f"- **Source guide:** `{guide}`", ""])
+    if follow_up:
+        lines.extend(["## Follow-up", follow_up, ""])
+    if deviation:
+        lines.extend([DEVIATIONS_HEADING, deviation, ""])
+    return "\n".join(lines)
+
+
+ROUND15_GUIDE = (
+    "docs/impl-guides/operator-findings-20260907-1910-round-15-package-impl-guide"
+    "-20260907-1925.md"
+)
+
+
+class RegisterClaimTests(unittest.TestCase):
+    """F-73: a registered-row claim resolves against the run's own failure register."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_claimed_row_the_register_does_not_carry_is_refused_by_name(self) -> None:
+        errors = register_claim_errors(
+            _claim_fixture(
+                follow_up="One row was registered while this round ran (`F-641`)."
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`F-641` is claimed as registered", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_claimed_row_the_register_carries_produces_no_error(self) -> None:
+        self.assertEqual(
+            register_claim_errors(
+                _claim_fixture(follow_up="Registered as `F-01` while this round ran.")
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_range_claim_is_expanded_and_a_bare_mention_is_not_a_claim(self) -> None:
+        self.assertEqual(
+            claimed_register_ids(
+                _claim_fixture(
+                    follow_up="Seven failure rows were registered (`F-64`..`F-70`).",
+                    deviation="1. **A deviation naming `F-999` without claiming it.**",
+                )
+            ),
+            [64, 65, 66, 67, 68, 69, 70],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_report_claiming_nothing_reads_no_register(self) -> None:
+        self.assertEqual(register_claim_errors(_claim_fixture()), [])
+
+
+class DeviationGuideClaimTests(unittest.TestCase):
+    """F-74: a literal a deviation attributes to the guide occurs in that guide."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_literal_the_guide_does_not_carry_is_refused_by_name(self) -> None:
+        errors = deviation_guide_claim_errors(
+            _claim_fixture(
+                guide=ROUND15_GUIDE,
+                deviation=(
+                    "1. **The plan's Integration step named "
+                    "`docs/cycle-state/evidence/round-97/`** — carried forward."
+                ),
+            )
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("`docs/cycle-state/evidence/round-97/`", errors[0])
+        self.assertIn(ROUND15_GUIDE, errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_guides_own_literal_produces_no_error(self) -> None:
+        self.assertEqual(
+            deviation_guide_claim_errors(
+                _claim_fixture(
+                    guide=ROUND15_GUIDE,
+                    deviation=(
+                        "1. **The plan's Integration step named "
+                        "`docs/cycle-state/evidence/round-15/`** — carried forward."
+                    ),
+                )
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_sentence_naming_neither_plan_nor_guide_asserts_nothing(self) -> None:
+        self.assertEqual(
+            deviation_plan_literals(
+                _claim_fixture(
+                    deviation=(
+                        "1. **Two readings were executed from a file** — "
+                        "`tests/nowhere/at/all.py` was rewritten in place."
+                    )
+                )
+            ),
+            [],
+        )
+
+
+class ClaimResolutionBindingTests(unittest.TestCase):
+    """Post-rule implementation reports assert nothing their own tree contradicts."""
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            CLAIM_RESOLUTION_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {CLAIM_RESOLUTION_RULE_COMMIT} does not "
+                "resolve here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_claims_only_registered_rows(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    register_claim_errors(text, record=record),
+                    [],
+                    f"{record}: a claimed failure row is in no register",
+                )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_quotes_its_guides_own_literals(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    deviation_guide_claim_errors(text, record=record),
+                    [],
+                    f"{record}: a deviation attributes a literal to the guide that "
+                    "the guide does not carry",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

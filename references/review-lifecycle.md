@@ -101,6 +101,17 @@ An implementation report contains one compact row per attempted card:
 
 Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
 
+A report sentence that asserts the state of another lifecycle artifact is a checkable claim about
+the tree the report is committed into, not prose, and must resolve there. Both halves are bound
+separately, because they are two different artifacts: a failure-register row id the report claims
+as registered must be carried by the run's own failure register under `docs/cycle-state/`, and a
+path literal a `## Deviations from plan` entry attributes to the plan or guide must occur in the
+guide the report names. The authority split is the one the staged role gate already uses — a
+committed report is read against its own adding commit, a staged-new report against the live tree —
+so a register that grew after the report was written can never launder the report's claim. Readers:
+`register_claim_errors` and `deviation_guide_claim_errors` in
+`tests/test_report_content_contract.py`.
+
 An independent verification report contains one row for every card in the guide:
 
 ```markdown
@@ -418,6 +429,15 @@ specification committed first, since `add-to-cycle` refuses a whole plan while a
 remains and an uncommitted specification would refuse the report's own gate too.
 
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
+
+A round's collection measures guide ownership for **every** writer, the integration writer included:
+its boundary is the union of that wave's agent-line files cells, widened only by the round's own
+record — `docs/audits/`, `docs/cycle-state/` and `docs/impl-guides/`, the explicit
+`INTEGRATION_BOUNDARY` constant in `tools/round_evidence.py`. Any other path an integration capture
+carries is refused by name, and the repair is to add it to an agent line, never to widen that
+constant: the property is that every byte in a round's admitted diff was produced by a writer some
+card's agent line grants the path to, and an unnamed writer exempted from the check is how identical
+bytes came to be refused under an agent's name and admitted under `orchestrator:integration`.
 
 Every plan includes `finding_guard.py check`. Staged role plans use code-owned readers;
 executable takes full integration; mixed roles de-duplicate. Safe unknown/ambiguous input takes

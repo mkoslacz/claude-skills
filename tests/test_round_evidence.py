@@ -740,7 +740,11 @@ class RoundEvidenceTests(unittest.TestCase):
         produced = evidence.git(workspace, "rev-parse", "HEAD").decode().strip()
         self.git("merge", "--ff-only", produced)
         (self.root / "code/a.py").write_text("integrator repair\n")
-        (self.root / "report.md").write_text("delivery evidence\n")
+        # The round's own record, where the integration boundary admits it: a
+        # root-level `report.md` is a path no agent line and no record directory
+        # grants, and the collection now refuses it like any other.
+        (self.root / "docs/audits").mkdir(parents=True)
+        (self.root / "docs/audits/report.md").write_text("delivery evidence\n")
         admitted = self.commit("integration repair and documents")
         integration = evidence.capture(
             self.root, produced, integration_owner="orchestrator:integration"
@@ -858,7 +862,7 @@ class RoundEvidenceTests(unittest.TestCase):
             self.base,
             "isolated",
             result["terminal_records"],
-            ["code/a.py", "code/b.py", "report.md"],
+            ["code/a.py", "code/b.py", "docs/audits/report.md"],
             root=self.root,
         )
         validate_writer_provenance(self.root, receipts, admitted_head=admitted)
@@ -882,6 +886,51 @@ class RoundEvidenceTests(unittest.TestCase):
             "admitted tree changed paths differ from terminal writer union",
         ):
             evidence.generate_round(self.root, plan, 1, snapshots[:1], admitted)
+
+    def test_an_integration_capture_carrying_an_ungranted_path_refuses_by_name(
+        self,
+    ) -> None:
+        # IMPL-5 (…-0007) / OP-04 / F-67. The ownership check sat inside `if
+        # name:`, so the unnamed writer carried any path at all into the admitted
+        # diff: identical bytes refused under an agent's name and admitted under
+        # `orchestrator:integration`.
+        plan, snapshots, produced, _ = self.two_commit_fixture()
+        (self.root / "CLAUDE.md").write_text("integrator prose\n")
+        admitted = self.commit("integration writer carries an ungranted path")
+        snapshots[1] = evidence.capture(
+            self.root, produced, integration_owner="orchestrator:integration"
+        )
+        with self.assertRaises(evidence.OwnershipRefusal) as raised:
+            evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        self.assertEqual(
+            str(raised.exception),
+            "writer 'orchestrator:integration' changed outside guide ownership:"
+            " ['CLAUDE.md']",
+        )
+        diagnosis = raised.exception.diagnosis
+        self.assertEqual(diagnosis["unadmitted_paths"], ["CLAUDE.md"])
+        self.assertEqual(
+            diagnosis["repairs"][0]["minimal_edit"],
+            "add `CLAUDE.md` to an agent line's files cell in the execution plan"
+            " and to the `#### Scope` of the card whose instruction requires it",
+        )
+
+    def test_an_integration_capture_inside_the_admitted_union_still_passes(
+        self,
+    ) -> None:
+        # The mirror of the refusal above: the boundary is the wave's own plan
+        # plus the round's record, so an integrator amendment to a writer's file
+        # and the report it commits both stay admitted.
+        plan, snapshots, _, admitted = self.two_commit_fixture()
+        result = evidence.generate_round(self.root, plan, 1, snapshots, admitted)
+        self.assertEqual(
+            result["receipts"][1]["actual_changed_paths"],
+            ["code/a.py", "docs/audits/report.md"],
+        )
+        self.assertEqual(
+            evidence.integration_boundary(evidence.plan_ownership(plan, 1)),
+            ["code/", "docs/audits/", "docs/cycle-state/", "docs/impl-guides/"],
+        )
 
     def test_rewriting_the_writer_capture_to_integrator_bytes_is_not_laundered(
         self,

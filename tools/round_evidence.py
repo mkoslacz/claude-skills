@@ -118,6 +118,14 @@ def plan_ownership(guide: str, wave: int) -> dict[str, list[str]]:
 
 DIAGNOSIS_SCHEMA = "collect-ownership-diagnosis-v1"
 PLAN_ADMISSION_SCHEMA = "guide-plan-admission-v1"
+# The integration writer's boundary is the wave's own admitted plan — the union
+# of its agent lines' files cells — widened by exactly these directories, the
+# round's own record, which no card ever grants because no writer produces them.
+# Measured on round 2's real integration capture: all 8 of its paths live under
+# `docs/cycle-state/` and `docs/impl-guides/`, and none under any agent line.
+# The widening is named here so it is reviewable text; it was previously the
+# unstated consequence of skipping the ownership check for the unnamed writer.
+INTEGRATION_BOUNDARY = ("docs/audits/", "docs/cycle-state/", "docs/impl-guides/")
 CARD_HEADING = re.compile(r"^#{3,4} (IMPL-\d+)\b", re.M)
 SCOPE_SECTION = re.compile(r"^#### Scope$(.*?)(?=^#{1,4} |\Z)", re.M | re.S)
 SCOPE_FILES = re.compile(r"^- (?:New files|Files):(.*)$", re.M)
@@ -135,6 +143,14 @@ def outside_ownership(boundaries: Sequence[str], paths: Sequence[str]) -> list[s
             for boundary in boundaries
         )
     ]
+
+
+def integration_boundary(ownership: Mapping[str, Sequence[str]]) -> list[str]:
+    """The unnamed writer's boundary: the wave's admitted plan, plus the record."""
+    return sorted(
+        {path for boundaries in ownership.values() for path in boundaries}
+        | set(INTEGRATION_BOUNDARY)
+    )
 
 
 def card_sections(guide: str) -> dict[str, str]:
@@ -167,7 +183,7 @@ def ownership_diagnosis(
     guide: str,
     wave: int,
     owner: str | None,
-    agent: str,
+    agent: str | None,
     outside: Sequence[str],
 ) -> dict[str, Any]:
     """Name the writer, the unadmitted paths, the cards naming them, and the repair.
@@ -177,7 +193,11 @@ def ownership_diagnosis(
     line whose files cell would admit each path, and the `#### Scope` of every
     card whose own instruction already names it. It widens nothing — the
     collection still refuses — it only says what would admit those bytes.
+
+    ``agent`` is ``None`` for the integration writer, which belongs to no agent
+    line; the repair is then the same edit against whichever line owns the work.
     """
+    named = agent if agent is not None else "an agent line"
     bodies = card_sections(guide)
     plan = {
         agent_.name: agent_ for agent_ in tier.read_plan(guide) if agent_.wave == wave
@@ -197,7 +217,7 @@ def ownership_diagnosis(
             else "the `#### Scope` of the card whose instruction requires it"
         )
         edits.append(
-            f"add `{path}` to {agent}'s files cell in the execution plan and to {scope}"
+            f"add `{path}` to {named}'s files cell in the execution plan and to {scope}"
         )
         repairs.append(
             {"path": path, "cards_naming_it": naming, "minimal_edit": edits[-1]}
@@ -205,7 +225,7 @@ def ownership_diagnosis(
     reading = "; ".join(edits)
     return {
         "schema": DIAGNOSIS_SCHEMA,
-        "guard": f"tools/round_evidence.py, the guide-ownership check for {agent}",
+        "guard": f"tools/round_evidence.py, the guide-ownership check for {named}",
         "property": (
             "that every delivered byte was produced by a writer an agent line admits"
         ),
@@ -742,14 +762,20 @@ def generate_round(
                 for own_card in cards
                 for closed_card in closes_via.get(tier.normalise_card(own_card), ())
             ]
-            outside = outside_ownership(ownership[name], paths)
-            if outside:
-                raise OwnershipRefusal(
-                    f"writer {owner!r} changed outside guide ownership: {outside}",
-                    ownership_diagnosis(guide, wave, owner, name, outside),
-                )
         elif not snapshot["committed"]:
             raise RoundEvidenceError("integration writer has uncommitted output")
+        # Ownership is measured for every writer, named or not. While this check
+        # sat inside the named branch, the integration writer carried any path at
+        # all into the admitted diff: identical bytes refused under an agent's
+        # name and passed under `orchestrator:integration`.
+        outside = outside_ownership(
+            ownership[name] if name else integration_boundary(ownership), paths
+        )
+        if outside:
+            raise OwnershipRefusal(
+                f"writer {owner!r} changed outside guide ownership: {outside}",
+                ownership_diagnosis(guide, wave, owner, name, outside),
+            )
         final = resolve_produced_commit(root, snapshot, admitted_head)
         workspace = Path(snapshot["workspace"])
         closeout = snapshot.get("workspace_closeout")
