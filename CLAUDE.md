@@ -401,7 +401,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `13.0.0`.
+- Version: `14.0.0`.
 - **The V3 optimization work is cut over: every candidate mechanic is now the executed default or
   is deleted, and no third state remains.** The `candidate-*` census in `references/*.py` +
   `tools/*.py` reads `0` (from 9); the three shadow tools and their three test modules are gone

@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [14.0.0] - 2026-09-07
+
+### Removed
+
+- **BREAKING — `design-prototype` now lives in its own `design-prototype-skill` repository.**
+  The embedded skill, its Node/browser test stack and its `.fig` pipeline have left this toolkit;
+  README and project guidance point to the split repository.
+
+### Fixed
+
+- Committed lifecycle reports now validate their toolkit version against `version.txt` at each
+  report's own adding commit. A staged-new report with no adding commit still validates against the
+  live tree, so a later release bump no longer makes immutable historical reports fail the gate.
+
 ## [13.0.0] - 2026-09-06
 
 ### Changed

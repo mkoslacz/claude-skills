@@ -542,22 +542,14 @@ def git_bytes(*args: str, root: Path = ROOT) -> bytes | None:
     return None if done.returncode else done.stdout
 
 
-def _derive_paths_added_before(
-    boundary: str, subtree: str, root: Path
-) -> set[str] | None:
-    """The uncached derivation `paths_added_before` memoises.
+def _derive_path_adding_commits(subtree: str, root: Path) -> dict[str, str] | None:
+    """Earliest adding commit per path under ``subtree``, or ``None`` without Git.
 
-    Two Git calls, not one per path: `git log --diff-filter=A -- <path>` costs ~120 ms
-    here and the corpus grows every round, so a per-path loop would put seconds into the
-    suite. Read as `-z` records for the reason CLAUDE.md documents — a report filename
-    holding a space or a non-ASCII character is a measured case, and here it decides
-    whether a file is inspected at all. None when there is no work tree or `boundary`
-    does not resolve (a shallow clone), so the caller can skip rather than invent an
-    answer. A tracked report with no adding commit at all — written and staged but not
-    yet committed — is not in the returned set and is therefore in scope, which is the
-    one moment the defect is still cheap to fix.
+    One history walk, never one call per path. Read as ``-z`` records for the reason
+    CLAUDE.md documents — a report filename holding a space or a non-ASCII character
+    is a measured case, and here it decides both whether a file is inspected and which
+    historical ``version.txt`` applies to it.
     """
-    ancestors = git_output("rev-list", boundary, root=root)
     log = git_output(
         "log",
         "--diff-filter=A",
@@ -568,9 +560,8 @@ def _derive_paths_added_before(
         subtree,
         root=root,
     )
-    if ancestors is None or log is None:
+    if log is None:
         return None
-    ancestor_commits = set(ancestors.split())
     added: dict[str, str] = {}
     commit: str | None = None
     for token in log.split("\0"):
@@ -582,6 +573,46 @@ def _derive_paths_added_before(
         elif commit is not None:
             # Newest commit first, so the last write for a path is its earliest add.
             added[record] = commit
+    return added
+
+
+@functools.lru_cache(maxsize=16)
+def _path_adding_commits_at_head(
+    subtree: str, root: str, head: str
+) -> tuple[tuple[str, str], ...] | None:
+    """Frozen adding-commit map keyed by the history identity that determines it."""
+    derived = _derive_path_adding_commits(subtree, Path(root))
+    return None if derived is None else tuple(sorted(derived.items()))
+
+
+def path_adding_commits(
+    subtree: str = "docs/impl-guides", *, root: Path = ROOT
+) -> dict[str, str] | None:
+    """A caller-isolated map of paths to their earliest adding commits."""
+    head = git_output("rev-parse", "HEAD", root=root)
+    if head is None or not head.strip():
+        return _derive_path_adding_commits(subtree, root)
+    cached = _path_adding_commits_at_head(subtree, str(root), head.strip())
+    return None if cached is None else dict(cached)
+
+
+def _derive_paths_added_before(
+    boundary: str, subtree: str, root: Path
+) -> set[str] | None:
+    """The uncached derivation `paths_added_before` memoises.
+
+    The ancestry query and shared adding-commit history walk replace a per-path loop,
+    which would put seconds into the suite as the corpus grows. None when there is no
+    work tree or ``boundary`` does not resolve (a shallow clone), so the caller can
+    skip rather than invent an answer. A tracked report with no adding commit at all —
+    written and staged but not yet committed — is not in the returned set and is
+    therefore in scope, which is the one moment the defect is still cheap to fix.
+    """
+    ancestors = git_output("rev-list", boundary, root=root)
+    added = path_adding_commits(subtree, root=root)
+    if ancestors is None or added is None:
+        return None
+    ancestor_commits = set(ancestors.split())
     return {record for record, sha in added.items() if sha in ancestor_commits}
 
 
@@ -7785,11 +7816,36 @@ def _tree_toolkit_version(*, root: Path = ROOT) -> str:
     return (root / "version.txt").read_text(encoding="utf-8").strip()
 
 
-def toolkit_version_errors(text: str, *, root: Path = ROOT) -> list[str]:
-    """Errors for a produced report whose declared or displayed toolkit version is
-    not the tree's own — a missing `- **Toolkit version:**` field or a stale banner,
-    the shape `IV-05` measured."""
-    tree_version = _tree_toolkit_version(root=root)
+def toolkit_version_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a report whose declared/displayed toolkit version is not its own.
+
+    A committed report is immutable, so its authority is ``git show <adding
+    commit>:version.txt``. A staged-new report has no adding commit yet and is the one
+    case that falls back to the live tree version it is about to ship with.
+    """
+    expected_version = _tree_toolkit_version(root=root)
+    version_origin = "the tree's own"
+    if record is not None:
+        additions = path_adding_commits(root=root)
+        if additions is None:
+            return [
+                f"{record}: the report's adding commit cannot be derived, so its "
+                "toolkit version cannot be checked"
+            ]
+        adding_commit = additions.get(record)
+        if adding_commit is not None:
+            committed_version = git_output(
+                "show", f"{adding_commit}:version.txt", root=root
+            )
+            if committed_version is None or not committed_version.strip():
+                return [
+                    f"{record}: `version.txt` cannot be read at the report's adding "
+                    f"commit `{adding_commit}`"
+                ]
+            expected_version = committed_version.strip()
+            version_origin = f"the report's adding commit `{adding_commit}`"
     errors: list[str] = []
     field_values = _section_field_values(text, "## Summary", TOOLKIT_VERSION_FIELD)
     if len(field_values) != 1:
@@ -7797,20 +7853,20 @@ def toolkit_version_errors(text: str, *, root: Path = ROOT) -> list[str]:
             "expected exactly one `- **Toolkit version:**` Summary field, found "
             f"{len(field_values)}"
         )
-    elif field_values[0].strip("` ") != tree_version:
+    elif field_values[0].strip("` ") != expected_version:
         errors.append(
-            f"`- **Toolkit version:**` records {field_values[0]!r}, not the tree's "
-            f"own `{tree_version}`"
+            f"`- **Toolkit version:**` records {field_values[0]!r}, not "
+            f"{version_origin} `{expected_version}`"
         )
     banners = [
         match.group("value")
         for line in reader_visible_markdown(text).visible
         if (match := BANNER_VERSION_LINE.match(line))
     ]
-    if banners and banners[0] != tree_version:
+    if banners and banners[0] != expected_version:
         errors.append(
-            f"the banner reads `plumbrule v{banners[0]}`, not the tree's own "
-            f"`{tree_version}`"
+            f"the banner reads `plumbrule v{banners[0]}`, not {version_origin} "
+            f"`{expected_version}`"
         )
     return errors
 
@@ -7830,7 +7886,7 @@ def _toolkit_version_fixture(*, field: str | None, banner: str | None) -> str:
 
 
 class ToolkitVersionDisplayTests(unittest.TestCase):
-    """IV-05: a produced report's declared and displayed version is the tree's own."""
+    """IV-05: a staged-new report displays the live tree's toolkit version."""
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_toolkit_version_field_matching_the_tree_produces_no_error(
@@ -7863,9 +7919,58 @@ class ToolkitVersionDisplayTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("banner", errors[0])
 
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_committed_report_keeps_its_adding_commits_version_after_a_bump(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            (root / "version.txt").write_text("1.0.0\n", encoding="utf-8")
+            record = (
+                "docs/impl-guides/example-impl-guide-20990101-0000-"
+                "impl-report-20990101-0100.md"
+            )
+            report = _toolkit_version_fixture(field="1.0.0", banner="1.0.0")
+            path = root / record
+            path.parent.mkdir(parents=True)
+            path.write_text(report, encoding="utf-8")
+            _test_git(root, "add", "version.txt", record)
+            _test_git(root, "commit", "-q", "-m", "add report")
+            (root / "version.txt").write_text("2.0.0\n", encoding="utf-8")
+
+            self.assertEqual(
+                toolkit_version_errors(report, record=record, root=root), []
+            )
+            self.assertTrue(
+                toolkit_version_errors(report, root=root),
+                "the control without report identity must still read the live bump",
+            )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_staged_new_report_falls_back_to_the_live_tree_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _init_test_git_repository(root)
+            (root / "version.txt").write_text("2.0.0\n", encoding="utf-8")
+            record = (
+                "docs/impl-guides/example-impl-guide-20990101-0000-"
+                "impl-report-20990101-0100.md"
+            )
+            report = _toolkit_version_fixture(field="2.0.0", banner="2.0.0")
+            path = root / record
+            path.parent.mkdir(parents=True)
+            path.write_text(report, encoding="utf-8")
+            _test_git(root, "add", record)
+
+            self.assertNotIn(record, path_adding_commits(root=root) or {})
+            self.assertEqual(
+                toolkit_version_errors(report, record=record, root=root), []
+            )
+
 
 class ToolkitVersionDisplayBindingTests(unittest.TestCase):
-    """Prospective staged reports display the tree's own toolkit version."""
+    """Reports display the toolkit version at their own adding commit."""
 
     def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         corpus = tracked_report_corpus(
@@ -7879,14 +7984,14 @@ class ToolkitVersionDisplayBindingTests(unittest.TestCase):
         return corpus
 
     @gate_scope(CORPUS_SWEEP_SCOPE)
-    def test_every_post_rule_report_displays_the_trees_own_toolkit_version(
+    def test_every_post_rule_report_displays_its_own_committed_toolkit_version(
         self,
     ) -> None:
         post, _ = self.reports()
         for record, text in post:
             with self.subTest(report=record):
                 self.assertEqual(
-                    toolkit_version_errors(text),
+                    toolkit_version_errors(text, record=record),
                     [],
                     f"{record}: the declared or displayed toolkit version is stale",
                 )
