@@ -900,7 +900,6 @@ class LifecycleGateDispatchTests(unittest.TestCase):
     def test_npm_audit_uses_two_fixed_shell_false_commands(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "design-prototype/tools").mkdir(parents=True)
             results = [SimpleNamespace(returncode=6), SimpleNamespace(returncode=4)]
             with patch.object(dispatch.subprocess, "run", side_effect=results) as run:
                 self.assertEqual(dispatch._npm_audit(root), 4)
