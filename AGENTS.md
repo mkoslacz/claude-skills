@@ -26,7 +26,6 @@ second state store.
 | review | extended-code-review, redo-code-review, latest-changes-review, pragmatic-review, tests-review, merge-reviews, open-threads |
 | delivery | operator-brief, impl-guide, start-impl, impl-verify, outcome-review, review-cycle, add-to-cycle, guide-me, progress-status, ingest-learnings |
 | experience | product-review, ux-review, conversion-review, legal-review |
-| design | design-prototype |
 | memory | brain-memory, session-wrap-up, vault-review, handover, memory-curate |
 
 ## Working conventions

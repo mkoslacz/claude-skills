@@ -105,7 +105,6 @@ that queue and its blocked gates, so no skill or package adds a second executor 
 | experience | conversion-review | funnel and revenue mechanics |
 | experience | legal-review | regulatory exposure and counsel handoff |
 | memory | vault-review | Obsidian-vault quality and bot root causes |
-| design | design-prototype | clickable, brand-accurate prototype and editable `.fig` export |
 | review | merge-reviews | presentation-only consolidation of explicit reports |
 | review | open-threads | derived snapshot of work still open in text artifacts |
 | delivery | operator-brief | author a reviewable specification, then promote it to one source report |
@@ -485,7 +484,7 @@ guard.
   `start-impl` and `impl-verify`. Off Darwin the route refuses before allocation and the card records
   that refusal; the entrypoint contract suite carries a platform guard so a Linux run skips rather
   than failing eight assertions for the wrong reason.
-- 31 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
+- 30 discovered skills; review areas: code 24, UX 18, conversion 28, legal 24, pragmatic 9. Review state is
   Markdown-authoritative; `finding_guard.py` derives its graph and Git retains history.
 - New Codex hooks require manual trust; MCP DNS/Tailscale/SSH status is independent from local memory.
 - `references/review-lifecycle.md` owns decision-row closure and expected-effect/outcome rules.

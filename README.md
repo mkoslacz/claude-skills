@@ -28,7 +28,6 @@ newcomer does not have to open that file first.
 | experience | `conversion-review` | funnel and revenue mechanics |
 | experience | `legal-review` | regulatory exposure and counsel handoff |
 | memory | `vault-review` | Obsidian-vault quality and bot root causes |
-| design | `design-prototype` | clickable, brand-accurate prototype and editable `.fig` export |
 | review | `merge-reviews` | presentation-only consolidation of explicit reports |
 | review | `open-threads` | derived snapshot of work still open in text artifacts |
 | delivery | `operator-brief` | turn a request into a reviewable specification, then promote it to one source report |
