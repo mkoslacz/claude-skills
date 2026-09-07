@@ -3,9 +3,12 @@
 `references/review-lifecycle.md` states the coupling; this module reads it, and reads
 the plan-time `**Gate reader:**` declaration the rule requires.
 
-`tools/lifecycle_gate_dispatch.py` runs one qualified test from this module only when a
-staged guide is present. The whole module remains outside the general gate-reader set,
-so a guide-scope defect cannot block an unrelated staged role.
+`tools/lifecycle_gate_dispatch.py` runs this module as a whole gate reader on the gate
+`StagedRole.GUIDE_PACKAGE` already selects, so a guide is admitted only after the reader
+that would refuse it has run. What keeps a guide-scope defect from blocking an unrelated
+staged role is this module's own declared gate classes: the staged gate selects the
+guide-admission class, which reads the bound staged subject and skips when it names no
+guide.
 """
 
 from __future__ import annotations
@@ -19,13 +22,24 @@ from typing import Any
 
 from references import finding_guard
 from tests.contract_support import active_instruction_markdown, tracked_markdown_records
-from tests.gate_scope import staged_subject_paths
+from tests.gate_scope import (
+    CORPUS_SWEEP_SCOPE,
+    STAGED_ARTIFACT_SCOPE,
+    WHOLE_TREE_SCOPE,
+    gate_scope,
+    gate_scope_load_tests,
+    gate_scopes_running,
+    module_test_cases,
+    staged_subject_paths,
+)
 from tests.test_runtime_execution_contract import (
     GUIDE_BASENAME,
     tracked_guide_additions,
     tracked_guides_added_after,
 )
 from tools import lifecycle_gate_dispatch as dispatch
+
+load_tests = gate_scope_load_tests()
 
 ROOT = Path(__file__).resolve().parents[1]
 LIFECYCLE = ROOT / "references" / "review-lifecycle.md"
@@ -44,7 +58,6 @@ CARD_HEADING = re.compile(r"^### (IMPL-\d+)\b", re.M)
 SECTION = re.compile(r"^#### ", re.M)
 GATE_FIELD = re.compile(r"^\s*\**Gate reader:\**(.*)$", re.M | re.I)
 TEST_PATH = re.compile(r"tests/[A-Za-z0-9_./-]*")
-WHOLE_MODULE_TARGET = re.compile(r"^tests\.test_[A-Za-z0-9_]+$")
 
 # `unknown` and `ambiguous` are fallback classifications for input whose role could not
 # be read, not roles an author stages an artifact into; `executable` runs no Markdown
@@ -61,11 +74,11 @@ def gate_reader_modules(commands: Mapping[Any, Any] | None = None) -> dict[str, 
     Derived from the dispatcher's own table: an eighth `markdown-*` entry changes the
     subject with no edit here.
 
-    A gate may name MORE THAN ONE whole module — round 12's `IMPL-5` split the two
-    heaviest readers into sibling shards and both names now sit in one `argv` — so every
-    module-shaped target after `unittest` is mapped, not just the last. A qualified test
-    target is narrower: the guide-admission hook below may reject a staged guide, but it
-    does not make this whole module a reader that blocks unrelated staged roles.
+    A gate may name MORE THAN ONE module — round 12's `IMPL-5` split the two heaviest
+    readers into sibling shards and both names now sit in one `argv` — so every module
+    after `unittest` is mapped, not just the last. Reading only `argv[-1]` silently
+    dropped the retained module from the reader set, which is not a smaller subject but
+    a different one: measured, it took the pre-rule violation control from 78 to 57.
     """
     table = dispatch.GATE_COMMANDS if commands is None else commands
     modules: dict[str, str] = {}
@@ -76,7 +89,7 @@ def gate_reader_modules(commands: Mapping[Any, Any] | None = None) -> dict[str, 
         argv = [str(part) for part in command.argv]
         start = argv.index("unittest") + 1 if "unittest" in argv else len(argv) - 1
         for dotted in argv[start:]:
-            if WHOLE_MODULE_TARGET.fullmatch(dotted) is None:
+            if not dotted.startswith("tests."):
                 continue
             modules[dotted.replace(".", "/") + ".py"] = value
     return modules
@@ -182,8 +195,9 @@ def guide_admission_subjects(staged: Iterable[str]) -> list[str]:
 # `PROBE_COVERAGE_RULE_COMMIT` as a sibling `WHOLE_TREE_SCOPE`-only class. That citation
 # is retired — `IV-02` measured the misdeclaration and `MisdeclaredCorpusSweepTests`
 # below now refuses it. The hardcoded-round-base pattern stands here on its own reason:
-# this module was not in `GATE_COMMANDS` at that boundary. Its later qualified
-# guide-admission target does not turn the whole module into a general reader.
+# this module was not in `GATE_COMMANDS` at that boundary, so no staged gate ran it
+# whatever its tests declared. Round 14's `OP-03` put it in that table; the boundary it
+# records is a fact about the past and does not move with that.
 GATE_READER_SCOPE_RULE_COMMIT = "850d8bc866b777468df3af0d2b086d93711d4351"
 # Measured at that base over `tracked_guide_additions()`. Floors, not equalities: the
 # pre-rule set is frozen (a guide committed today can never be an ancestor of
@@ -225,10 +239,11 @@ GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
     "docs/impl-guides/merged-review-v6-impl-guide-20260903-2234.md": 15,
     # 28 when the reader set was read as seven modules (one per gate); 32 once
     # `gate_reader_modules` maps every module a gate names, which round 12's own shard
-    # split made two of them. The guide is immutable and its text never changed: the
-    # measured subject grew, so the ceiling moves with the measurement and with this
-    # reason beside it.
-    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 32,
+    # split made two of them; 35 once round 14's `OP-03` made THIS module the tenth
+    # reader, which three of that guide's cards scope without declaring. The guide is
+    # immutable and its text never changed each time: the measured subject grew, so the
+    # ceiling moves with the measurement and with this reason beside it.
+    "docs/impl-guides/operator-findings-20260906-1952-round-12-package-impl-guide-20260906-2147.md": 35,
     # The round-13 guide, measured at its own commit: 10 of the identical defect, across
     # ten cards whose `#### Scope` names a gate reader and whose header carries no
     # `**Gate reader:**` field. This is the THIRD occurrence of one shape — v6 15,
@@ -243,8 +258,13 @@ GATE_READER_SCOPE_DEFECT_CEILING: dict[str, int] = {
 }
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class ImmutableGuideDefectCeilingTests(unittest.TestCase):
     """A pre-rule guide's known defect count is a recorded ceiling, not silence.
+
+    `whole-tree`: the subject is a fixed dict of already-committed, immutable guides.
+    Staging a file cannot add a member or change one's bytes, so this class can say
+    nothing about a staged artifact.
 
     Unlike `LiveSweepTests.test_the_pre_rule_corpus_is_excluded_and_would_have_failed`,
     which floors the *aggregate* pre-rule corpus, this binds one *named* immutable
@@ -279,13 +299,17 @@ def _module_for(gate_value: str, readers: Iterable[str]) -> str:
     raise AssertionError(f"no reader module for {gate_value}")
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class DerivedSubjectTests(unittest.TestCase):
+    """`whole-tree`: the subject is the dispatcher's own table and this derivation."""
+
     def test_the_reader_set_is_derived_from_the_dispatcher_table(self) -> None:
-        # Seven `markdown-*` gates, nine modules: round 12's `IMPL-5` split the finding
-        # and report readers into sibling shards and both gates now name two modules,
-        # so the subject is per-module and never per-gate.
+        # Seven `markdown-*` gates, ten modules: round 12's `IMPL-5` split the finding
+        # and report readers into sibling shards and round 14's `OP-03` added this
+        # module beside the runtime reader, so three gates now name two modules each
+        # and the subject is per-module and never per-gate.
         modules = gate_reader_modules()
-        self.assertEqual(len(modules), 9)
+        self.assertEqual(len(modules), 10)
         self.assertEqual(len(set(modules.values())), 7)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
@@ -301,14 +325,14 @@ class DerivedSubjectTests(unittest.TestCase):
         )()
         substitute: dict[object, object] = dict(dispatch.GATE_COMMANDS)
         substitute[extra_gate] = extra_command
-        self.assertEqual(len(gate_reader_modules(substitute)), 10)
+        self.assertEqual(len(gate_reader_modules(substitute)), 11)
         self.assertIn("tests/test_extra_reader.py", gate_reader_modules(substitute))
 
     def test_every_reader_blocks_at_least_one_staged_role(self) -> None:
         # Built across the two separately loaded `GateId` classes: the dispatcher's
         # members are not the guard's, so identity keying would empty every set.
         blocked = reader_blocked_roles()
-        self.assertEqual(len(blocked), 9)
+        self.assertEqual(len(blocked), 10)
         for module, roles in blocked.items():
             self.assertTrue(roles, f"{module} resolved no staged role")
 
@@ -325,16 +349,22 @@ class DerivedSubjectTests(unittest.TestCase):
             ),
         )
 
-    def test_the_qualified_guide_hook_does_not_expand_the_general_reader_set(
-        self,
-    ) -> None:
-        runtime = next(
-            command
-            for gate, command in dispatch.GATE_COMMANDS.items()
-            if gate.value == "markdown-runtime-reader"
+    def test_this_module_is_a_reader_narrowed_by_its_own_declared_classes(self) -> None:
+        # The two halves of `OP-03`'s second sentence, asserted together: the guide
+        # gate runs this module, and what keeps it off an unrelated staged role is the
+        # declaration rather than a narrower `argv`. Every class whose tests the staged
+        # gate can select is named, so declaring a synthetic-fixture class
+        # `staged-artifact` reddens here instead of quietly widening the staged gate.
+        self.assertEqual(gate_reader_modules().get(SELF), "markdown-runtime-reader")
+        staged = {
+            case.id().rsplit(".", 2)[-2]
+            for case in module_test_cases(__name__)
+            if STAGED_ARTIFACT_SCOPE in gate_scopes_running(case)
+        }
+        self.assertEqual(
+            staged,
+            {"StagedGuideAdmissionTests", "LiveSweepTests", "ContractTextTests"},
         )
-        self.assertIn(dispatch.GUIDE_SCOPE_ADMISSION_TEST, runtime.argv)
-        self.assertNotIn(SELF, gate_reader_modules())
 
     def test_an_unrelated_staged_role_is_not_a_guide_admission_subject(self) -> None:
         self.assertEqual(
@@ -345,8 +375,16 @@ class DerivedSubjectTests(unittest.TestCase):
         )
 
 
+@gate_scope(STAGED_ARTIFACT_SCOPE)
 class StagedGuideAdmissionTests(unittest.TestCase):
-    """The qualified dispatcher target reads guides and no other staged role."""
+    """The staged gate's own class: it reads guides and no other staged role.
+
+    `staged-artifact`: the subject is the bound staged set itself, read from the
+    dispatcher's validated `--path` overlay rather than re-derived from Git, so it
+    still speaks when no work tree derivation is available. A staged subject naming no
+    guide leaves nothing to assert and skips, which is what keeps a guide-scope defect
+    from blocking an implementation, verification or documentation staging.
+    """
 
     def test_staged_guides_declare_gate_readers(self) -> None:
         staged = staged_subject_paths()
@@ -373,7 +411,10 @@ class StagedGuideAdmissionTests(unittest.TestCase):
         self.assertEqual(defects, [])
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class PlannerTemplateTests(unittest.TestCase):
+    """`whole-tree`: the subject is one fixed planner file, never the staged set."""
+
     def test_the_card_template_emits_its_derived_gate_reader_field(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
         card_format = planner.split("## IMPLEMENTATION CARD FORMAT", 1)[1].split(
@@ -398,7 +439,10 @@ def _card(scope: str, field: str = "") -> str:
     )
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class ScopeReconciliationTests(unittest.TestCase):
+    """`whole-tree`: every subject here is a synthetic `_card(...)` fixture."""
+
     def setUp(self) -> None:
         self.readers = reader_blocked_roles()
         self.finding = _module_for("markdown-finding-reader", self.readers)
@@ -457,6 +501,8 @@ class ScopeReconciliationTests(unittest.TestCase):
 
 
 class LiveSweepTests(unittest.TestCase):
+    """Declared per method: the three tests below have three different subjects."""
+
     def guides(self) -> tuple[list[str], list[str]] | None:
         """Post-rule and pre-rule guide-shaped paths, or `None` if ungrounded."""
         additions = tracked_guide_additions()
@@ -468,7 +514,15 @@ class LiveSweepTests(unittest.TestCase):
         pre = sorted(set(additions) - set(post))
         return post, pre
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_post_rule_subject_is_clean(self) -> None:
+        # `corpus-sweep`: the subject is a set of live tracked paths that this test
+        # runs the rule over. It is not narrowed to the staged subject, and does not
+        # need to be — `tracked_guide_additions()` already carries the staged-new arm,
+        # so the staged guide is IN this subject, and every other member is a committed
+        # guide the whole-tree gate keeps green. Three committed post-rule guides is
+        # also the whole cost of not narrowing.
+        #
         # A post-rule guide named in `GATE_READER_SCOPE_DEFECT_CEILING` is excluded
         # here, the same way the pre-rule corpus is: it is already committed and
         # immutable, so a defect inside it has no legal repair. Its own count is
@@ -495,7 +549,13 @@ class LiveSweepTests(unittest.TestCase):
             )
         self.assertEqual(defects, [])
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
+        # `whole-tree`: the pre-rule set is frozen by construction, so a staged path can
+        # never join it and these floors are a property of the reader, not of any staged
+        # artifact — the boundary `sweeping_the_whole_corpus()` states for floors that
+        # sit inside a narrowed sweep, reached here by the declaration instead.
+        #
         # Non-vacuity and the boundary gate in one measurement, taken from real
         # artifacts: the pre-rule set is frozen by construction (a guide committed
         # today can never be an ancestor of `GATE_READER_SCOPE_RULE_COMMIT`), so it
@@ -528,7 +588,9 @@ class LiveSweepTests(unittest.TestCase):
             "— the rule or the boundary has moved and this guard is reading nothing",
         )
 
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_fixture_guide_reddens_the_same_sweep(self) -> None:
+        # `whole-tree`: a synthetic `_card(...)` fixture, not a tracked path.
         readers = reader_blocked_roles()
         module = _module_for("markdown-runtime-reader", readers)
         self.assertEqual(len(gate_reader_scope_defects(_card(module), readers)), 1)
@@ -661,8 +723,14 @@ def misdeclared_corpus_sweeps(source: str, *, module: str) -> list[str]:
     return defects
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class MisdeclaredCorpusSweepTests(unittest.TestCase):
-    """A tracked-path subject belongs to `corpus-sweep`, never to `whole-tree`."""
+    """A tracked-path subject belongs to `corpus-sweep`, never to `whole-tree`.
+
+    `whole-tree`: three synthetic fixtures and one AST sweep over `tests/test_*.py`.
+    That last subject is source this gate never stages — `markdown-runtime-reader` runs
+    for Markdown roles, never for `executable` — so it cannot speak about a staged path.
+    """
 
     FIXTURE = (
         "@gate_scope(WHOLE_TREE_SCOPE)\n"
@@ -760,7 +828,10 @@ class MisdeclaredCorpusSweepTests(unittest.TestCase):
         self.assertEqual(defects, [])
 
 
+@gate_scope(WHOLE_TREE_SCOPE)
 class ContractTextTests(unittest.TestCase):
+    """`whole-tree` by default: one fixed reference file. The sweep declares itself."""
+
     def setUp(self) -> None:
         self.text = LIFECYCLE.read_text(encoding="utf-8")
 
@@ -773,7 +844,11 @@ class ContractTextTests(unittest.TestCase):
         for phrase in ("**Gate reader:**", "park", "direct commit", "restoration"):
             self.assertIn(phrase, self.text)
 
+    @gate_scope(CORPUS_SWEEP_SCOPE)
     def test_the_rule_has_exactly_one_home(self) -> None:
+        # `corpus-sweep`: the subject is every active instruction Markdown file, and a
+        # staged one adding a second home is exactly what this must refuse before the
+        # commit rather than after it.
         records = tracked_markdown_records()
         if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")

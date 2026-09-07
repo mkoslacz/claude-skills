@@ -229,6 +229,7 @@ class LifecycleGateDispatchTests(unittest.TestCase):
                 "-m",
                 "unittest",
                 "tests.test_runtime_execution_contract",
+                "tests.test_gate_reader_scope_contract",
             ),
             dispatch.GateId.PYTHON_INTEGRATION: (
                 sys.executable,
@@ -2047,9 +2048,10 @@ class InstalledToolkitRecipeSweepTests(unittest.TestCase):
 #
 # `tests/test_gate_reader_scope_contract.py`'s `gate_reader_modules()` is the worked
 # precedent this derivation copies — reading each `markdown-*` gate's module straight off
-# `GATE_COMMANDS`, so an eighth entry changes the subject with no edit here. That module
-# itself is deliberately NOT touched or imported: it is one of the two operator-reserved
-# red modules, and this check must not depend on either being green.
+# `GATE_COMMANDS`, so an eighth entry changes the subject with no edit here. Round 14's
+# `OP-03` put that module into `GATE_COMMANDS`, so this derivation now returns it and
+# `_reader_scope_defects` imports it like any other reader; the note that once excluded
+# it named an operator-reserved red module that no longer exists.
 #
 # The source `Read how`'s own reading is a proxy: it counts `def test_` lines in a module
 # whose source lacks the substring `gate_scope`. A module could carry that substring in a
@@ -2175,12 +2177,14 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
     """
 
     def test_the_reader_set_has_one_entry_per_gate_and_grows_to_eight(self) -> None:
-        # IMPL-5 (round-12 package) split two readers into sibling shards, so the
-        # module-path count (9) and the distinct-gate count (7) diverge on purpose;
-        # "grows to eight" is about gates, which a module split never changes.
+        # IMPL-5 (round-12 package) split two readers into sibling shards and round
+        # 14's `OP-03` added `tests/test_gate_reader_scope_contract.py` beside the
+        # runtime reader, so the module-path count (10) and the distinct-gate count (7)
+        # diverge on purpose; "grows to eight" is about gates, which naming a second
+        # module under an existing gate never changes.
         modules = _markdown_reader_modules()
         self.assertEqual(len(set(modules.values())), 7)
-        self.assertEqual(len(modules), 9)
+        self.assertEqual(len(modules), 10)
         for module in modules:
             self.assertTrue((ROOT / module).is_file(), module)
 
@@ -2194,7 +2198,7 @@ class MarkdownReaderClassClosureTests(unittest.TestCase):
         substitute[extra_gate] = extra_command
         grown = _markdown_reader_modules(substitute)
         self.assertEqual(len(set(grown.values())), 8)
-        self.assertEqual(len(grown), 10)
+        self.assertEqual(len(grown), 11)
         self.assertIn("tests/test_extra_reader.py", grown)
 
     def test_the_derivation_names_no_reader_module_by_string_literal(self) -> None:

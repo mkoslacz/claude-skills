@@ -132,10 +132,6 @@ class ExecutedGateTranscript:
 _PYTHON = sys.executable
 _SELF = str(ROOT / "tools" / "lifecycle_gate_dispatch.py")
 _GUARD = str(ROOT / "references" / "finding_guard.py")
-GUIDE_SCOPE_ADMISSION_TEST = (
-    "tests.test_gate_reader_scope_contract.StagedGuideAdmissionTests."
-    "test_staged_guides_declare_gate_readers"
-)
 GATE_COMMANDS = MappingProxyType(
     {
         GateId.LOSSLESS: GateCommand(
@@ -245,13 +241,24 @@ GATE_COMMANDS = MappingProxyType(
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
+        # OP-03 (round-14 package, `F-56`): a staged guide is admitted without ever
+        # running the one reader that reconciles a card's `#### Scope` against its
+        # `**Gate reader:**` field, so the defect only ever reached a committed and
+        # therefore unrepairable artifact. The reader joins the gate `StagedRole.
+        # GUIDE_PACKAGE` already selects, as a second WHOLE MODULE beside the runtime
+        # reader — the same shape round 12's shard split uses. Naming a qualified
+        # `Class.test` target here instead was measured and rejected: every derivation
+        # over this table (`_markdown_reader_modules`, `gate_reader_modules`) reads a
+        # module name out of `argv` and imports it, and a class path is not importable.
+        # The narrowing that keeps this module off an unrelated staged role is the
+        # module's own declared gate classes, not a narrower `argv`.
         GateId.RUNTIME_READER: GateCommand(
             (
                 _PYTHON,
                 "-m",
                 "unittest",
                 "tests.test_runtime_execution_contract",
-                GUIDE_SCOPE_ADMISSION_TEST,
+                "tests.test_gate_reader_scope_contract",
             ),
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),

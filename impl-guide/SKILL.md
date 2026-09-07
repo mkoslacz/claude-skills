@@ -434,7 +434,7 @@ that goal-doc says so.
 
 Derive the optional `**Gate reader:**` row from the card's final `#### Scope`: emit every scoped
 test module that `GATE_COMMANDS` runs as a whole `markdown-*` reader once, and omit the row when
-there is none. A qualified guide-admission test target does not make its whole module a gate reader.
+there is none. A gate that names two modules makes both of them readers; read the table, not a list.
 
 ```markdown
 ### IMPL-{NR}: {Title}
