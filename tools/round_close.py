@@ -49,6 +49,11 @@ STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
 RETAINED_SUFFIXES = frozenset({".json", ".txt", ".md"})
 RETAINED_BYTE_LIMIT = 256 * 1024
 EVIDENCE_ROOT = Path("docs") / "cycle-state" / "evidence"
+#: The wave's own integration capture owner, and the only owner this module names.
+#: It is a threaded argument rather than a literal at the call site because a round
+#: takes more than one capture and two captures sharing an owner are refused as
+#: `writer {owner!r} is admitted by more than one collection` (`OP-01`).
+INTEGRATION_CAPTURE_OWNER = "orchestrator:integration"
 REPORT_TEMPLATE_MARKER = "```markdown\n# Implementation Report"
 SUMMARY_BULLET = re.compile(r"^- \*\*(?P<label>[^*]+):\*\* ")
 CARD_HEADING = re.compile(r"^### (IMPL-\d+):", re.MULTILINE)
@@ -186,6 +191,7 @@ def integrate(
     message_file: Path | None,
     capture_base: str | None,
     capture_output: Path | None,
+    capture_owner: str = INTEGRATION_CAPTURE_OWNER,
 ) -> dict[str, Any]:
     """Cherry-pick the writers in order, commit the integrator, take its capture.
 
@@ -276,7 +282,7 @@ def integrate(
                     "--expected-base",
                     expected,
                     "--integration-owner",
-                    "orchestrator:integration",
+                    capture_owner,
                 ],
             )
             _write_exclusive(capture_output, stdout, step="integrate/capture")
@@ -286,6 +292,7 @@ def integrate(
                     "step": "integration-capture",
                     "state": "captured",
                     "expected_base": expected,
+                    "owner": capture_owner,
                     "output": str(capture_output),
                 }
             )
@@ -737,8 +744,24 @@ def observe(
     terminator: str,
     previous: Path | None,
 ) -> dict[str, Any]:
-    """Write one `O(n)` observation: digest, cardinality, left and entered."""
+    """Write one `O(n)` observation: digest, cardinality, left and entered.
 
+    A missing `--previous` is a refusal at every iteration but the cycle's first
+    (`OP-02`): `— (first observation)` is the iteration-0 row's own cell, so
+    writing it for an unmeasured movement makes the two indistinguishable — in the
+    exact cells the loop's stall terminator reads. Each observation retains its own
+    refs snapshot beside the round's evidence, so the next one has a predecessor to
+    be given.
+    """
+
+    if previous is None and iteration != 0:
+        raise RoundCloseError(
+            f"observe/previous: iteration {iteration} has no predecessor snapshot; "
+            f"round {delivery_round - 1}'s close retained one under "
+            f"`{(EVIDENCE_ROOT / f'round-{delivery_round - 1}').as_posix()}/` and "
+            "`--previous` must name it. Only iteration 0 may carry "
+            "`— (first observation)`, and a movement nobody measured is never it"
+        )
     refs = open_refs(root.resolve())
     current = frozenset(refs)
     digest = open_set_digest(current)
@@ -770,16 +793,31 @@ def observe(
     written = append_row(
         ledger, LEDGER_HEADER, cells, identity=0, step="observe/ledger"
     )
-    return {
-        "schema": "round-close-observe-v1",
+    snapshot = {
+        "schema": "round-close-open-refs-v1",
         "iteration": iteration,
         "delivery_round": delivery_round,
         "digest": digest,
         "cardinality": len(current),
         "refs": sorted(current),
+    }
+    retained = (
+        root.resolve()
+        / EVIDENCE_ROOT
+        / f"round-{delivery_round}"
+        / f"open-refs-{iteration}.json"
+    )
+    # Idempotent exactly as the ledger row above is: a re-run of the same
+    # observation reports the file it already wrote rather than refusing on it.
+    if not retained.exists():
+        _write_exclusive(retained, canonical_json(snapshot), step="observe/snapshot")
+    return {
+        **snapshot,
+        "schema": "round-close-observe-v1",
         "left": left,
         "entered": entered,
         "previous_cardinality": None if prior is None else len(prior),
+        "snapshot": str(retained),
         "ledger": written,
     }
 
@@ -1017,6 +1055,11 @@ def _parser() -> argparse.ArgumentParser:
     wave.add_argument("--message-file", type=Path)
     wave.add_argument("--capture-base")
     wave.add_argument("--capture-output", type=Path)
+    wave.add_argument(
+        "--capture-owner",
+        default=INTEGRATION_CAPTURE_OWNER,
+        help="owner of the wave's integration capture; one owner per collection",
+    )
 
     rendered = commands.add_parser("report")
     rendered.add_argument("--root", type=Path, default=Path.cwd())
@@ -1049,7 +1092,15 @@ def _parser() -> argparse.ArgumentParser:
     observation.add_argument("--progress", required=True)
     observation.add_argument("--gate", required=True)
     observation.add_argument("--terminator", required=True)
-    observation.add_argument("--previous", type=Path)
+    observation.add_argument(
+        "--previous",
+        type=Path,
+        help=(
+            "the predecessor observation's retained refs snapshot; every iteration "
+            "but 0 must name one, and its absence is refused rather than written "
+            "into the ledger as a first observation"
+        ),
+    )
 
     retention = commands.add_parser("retain")
     retention.add_argument("--root", type=Path, default=Path.cwd())
@@ -1075,6 +1126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 message_file=args.message_file,
                 capture_base=args.capture_base,
                 capture_output=args.capture_output,
+                capture_owner=args.capture_owner,
             )
         elif args.command == "report":
             result = report(

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import tools.launch_preconditions as launch_preconditions
+from tools import round_close, round_evidence
 from tools.launch_preconditions import (
     head_sha,
     is_ancestor,
@@ -1128,6 +1131,194 @@ class ShippedEntryPointSubprocessTests(unittest.TestCase):
         self.assertIn("base mismatch", result.stderr)
         self.assertIn(expected_base, result.stderr)
         self.assertIn(actual_head, result.stderr)
+
+
+FIXTURE_GUIDE = (
+    "**Start profile:** default\n\n## Execution plan\n\n"
+    "### Guide execution wave 1 (parallel)\n"
+    "- **Agent 1 — Workstream X: fixture** — IMPL-1 — files: `code/` — "
+    "complexity: M — reasoning: high\n"
+)
+
+
+class AdmissionFreshnessTests(unittest.TestCase):
+    """The third precondition, against a real round: the collection this launch is
+    admitted from still reaches the checkout's own HEAD.
+
+    `OP-01`: `round_close.py report` renders and commits the round's report as one
+    atomic step, so the probe an operator runs before rendering answers for a commit
+    the render then replaces. Round 15 paid 380,061 tokens across two refused
+    launches to learn that; this class is the same refusal, read before the launch.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("git") is None:
+            raise unittest.SkipTest("the admission precondition drives real git")
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.directory = Path(self._tmp.name)
+        self.repo = self.directory / "repo"
+        _init_repo(self.repo)
+        self.base = _commit(self.repo, "base.txt", "base\n")
+        self.collection = self.directory / "collected.json"
+        self.admitted = self._produce_one_round()
+
+    def native(self, owner: str = "worker:A") -> Path:
+        """One codex rollout naming a single terminal writer."""
+
+        path = self.directory / f"{owner.replace(':', '-')}.jsonl"
+        path.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in (
+                    {
+                        "type": "session_meta",
+                        "timestamp": "2026-09-08T00:00:00Z",
+                        "payload": {"session_id": owner},
+                    },
+                    {"type": "event_msg", "payload": {"type": "task_complete"}},
+                )
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def _produce_one_round(self) -> str:
+        """One writer's own commit plus the integrator's, collected as a round."""
+
+        workspace = self.directory / "writer"
+        _git(self.repo, "worktree", "add", "--detach", str(workspace), self.base)
+        (workspace / "code").mkdir()
+        (workspace / "code" / "a.py").write_text("# writer\n", encoding="utf-8")
+        writer = round_evidence.capture(
+            workspace,
+            self.base,
+            agent="Agent 1",
+            runtime="codex",
+            record=self.native(),
+        )
+        _git(workspace, "add", "--", "code")
+        _git(workspace, "commit", "-qm", "verbatim writer output")
+        produced = head_sha(workspace)
+        _git(self.repo, "merge", "--ff-only", produced)
+        admitted = _commit(self.repo, "code/a.py", "# integrator repair\n")
+        integration = round_evidence.capture(
+            self.repo,
+            produced,
+            integration_owner=round_close.INTEGRATION_CAPTURE_OWNER,
+        )
+        collected = round_evidence.generate_round(
+            self.repo, FIXTURE_GUIDE, 1, [writer, integration], admitted
+        )
+        self.collection.write_text(json.dumps(collected), encoding="utf-8")
+        return admitted
+
+    def run_main(self, *extra: str) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(
+                [
+                    "--expected-base",
+                    head_sha(self.repo),
+                    "--root",
+                    str(self.repo),
+                    *extra,
+                ]
+            )
+        return code, err.getvalue()
+
+    def test_a_collection_that_still_reaches_head_admits_the_launch(self) -> None:
+        self.assertEqual(head_sha(self.repo), self.admitted)
+        code, err = self.run_main("--admission-collection", str(self.collection))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+
+    def test_a_stale_admission_refuses_the_launch_naming_the_writer_union(self) -> None:
+        """The round-15 shape exactly: the report is committed after the collection
+        was taken, so the admitted diff carries one path more than the writer union.
+        """
+
+        _commit(self.repo, "report.md", "the round's own report\n")
+        self.assertNotEqual(head_sha(self.repo), self.admitted)
+        code, err = self.run_main("--admission-collection", str(self.collection))
+        self.assertEqual(code, 1)
+        self.assertIn("admission is stale", err)
+        self.assertIn("writer union", err)
+        self.assertNotIn("base mismatch", err)
+        self.assertNotIn("ownership overlap", err)
+
+    def test_an_unreadable_collection_refuses_rather_than_admitting_the_launch(
+        self,
+    ) -> None:
+        absent = self.directory / "never-collected.json"
+        code, err = self.run_main("--admission-collection", str(absent))
+        self.assertEqual(code, 1)
+        self.assertIn("admission is stale", err)
+        self.assertIn(str(absent), err)
+
+    def test_naming_no_collection_runs_no_admission_check_at_all(
+        self,
+    ) -> None:
+        code, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+
+
+class RoundCloseCaptureOwnerTests(unittest.TestCase):
+    """`OP-01`'s second half: a round takes more than one capture, and two captures
+    sharing an owner are refused as `writer ... is admitted by more than one
+    collection` only after the launch they block has been paid for. The wave's
+    owner is therefore a threaded argument with one named default, never a literal
+    typed at the capture call site — read here by AST off the shipped module, so
+    re-hardcoding it reddens by name."""
+
+    def module(self) -> ast.Module:
+        return ast.parse(
+            (ROOT / "tools" / "round_close.py").read_text(encoding="utf-8")
+        )
+
+    def test_the_wave_owner_is_named_once_and_only_as_the_shared_default(self) -> None:
+        owner = round_close.INTEGRATION_CAPTURE_OWNER
+        literals = [
+            node
+            for node in ast.walk(self.module())
+            if isinstance(node, ast.Constant) and node.value == owner
+        ]
+        self.assertEqual(
+            1,
+            len(literals),
+            f"{owner!r} belongs to INTEGRATION_CAPTURE_OWNER alone",
+        )
+
+    def test_the_capture_call_site_passes_the_argument_and_not_a_literal(self) -> None:
+        integrate = next(
+            node
+            for node in ast.walk(self.module())
+            if isinstance(node, ast.FunctionDef) and node.name == "integrate"
+        )
+        flags = [
+            element
+            for call in ast.walk(integrate)
+            if isinstance(call, ast.List)
+            for index, element in enumerate(call.elts)
+            if index
+            and isinstance(previous := call.elts[index - 1], ast.Constant)
+            and previous.value == "--integration-owner"
+        ]
+        self.assertEqual(1, len(flags), "one capture call site, one owner argument")
+        self.assertIsInstance(
+            flags[0],
+            ast.Name,
+            "the owner reaches the capture as the parameter, never as a literal",
+        )
+
+    def test_the_wave_default_keeps_the_owner_the_wave_path_already_had(self) -> None:
+        parser = round_close._parser()
+        integrate = parser.parse_args(["integrate", "--base", "0" * 40])
+        self.assertEqual(round_close.INTEGRATION_CAPTURE_OWNER, integrate.capture_owner)
 
 
 if __name__ == "__main__":

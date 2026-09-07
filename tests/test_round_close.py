@@ -393,6 +393,19 @@ class RoundCloseObserveTests(GitFixture):
         ]
         self.assertEqual(2, len(rows), rows)
         self.assertIn("— (first observation)", rows[0])
+        # OP-02: that cell belongs to iteration 0 and to no other row. A later
+        # iteration carrying it is an unmeasured movement wearing the first
+        # observation's clothes, which is what the refusal below now stops.
+        self.assertNotIn("— (first observation)", rows[1])
+        self.assertEqual(
+            rows[:1],
+            [
+                line
+                for line in self.ledger.read_text(encoding="utf-8").splitlines()
+                if "— (first observation)" in line
+            ],
+            "only iteration 0's row may carry the first-observation cells",
+        )
         self.assertIn("`docs/audits/first-report.md#OP-01`", rows[1])
         self.assertTrue(
             self.ledger.read_text(encoding="utf-8").index("| 1 |")
@@ -411,6 +424,84 @@ class RoundCloseObserveTests(GitFixture):
             self.ledger.read_text(encoding="utf-8").count("| 0 |"),
             "an observation is written once, never twice",
         )
+
+    def test_a_later_iteration_without_a_predecessor_refuses_and_writes_no_row(
+        self,
+    ) -> None:
+        """OP-02: the missing measurement is a refusal, never a first-observation
+        cell. `— (first observation)` is iteration 0's own legitimate cell, so an
+        iteration that substitutes it for an unmeasured movement is indistinguishable
+        from the cycle's real start — in the two cells the stall terminator reads."""
+
+        before = self.ledger.read_text(encoding="utf-8")
+        error = refuses(
+            self,
+            "observe",
+            "--root",
+            str(self.root),
+            "--ledger",
+            str(self.ledger),
+            "--iter",
+            "15",
+            "--delivery-round",
+            "15",
+            "--phase",
+            "verify",
+            "--guide",
+            "docs/impl-guides/guide.md",
+            "--round-cost",
+            "one agent",
+            "--progress",
+            "measured",
+            "--gate",
+            "none fired",
+            "--terminator",
+            "continue",
+        )
+        self.assertIn("observe/previous", error)
+        self.assertIn("round 14", error, "the refusal names the round that owed it")
+        self.assertIn("round-14", error, "and the directory its close retained it in")
+        self.assertEqual(
+            before,
+            self.ledger.read_text(encoding="utf-8"),
+            "a refused observation writes no ledger row at all",
+        )
+        self.assertFalse(
+            (self.root / subject.EVIDENCE_ROOT / "round-15").exists(),
+            "and retains no snapshot either",
+        )
+
+    def test_each_observation_retains_the_snapshot_the_next_one_consumes(self) -> None:
+        first = self.observe(0)
+        retained = Path(first["snapshot"])
+        self.assertEqual(
+            (
+                self.root / subject.EVIDENCE_ROOT / "round-0" / "open-refs-0.json"
+            ).resolve(),
+            retained,
+        )
+        self.assertEqual(
+            {
+                "schema": "round-close-open-refs-v1",
+                "iteration": 0,
+                "delivery_round": 0,
+                "digest": first["digest"],
+                "cardinality": 1,
+                "refs": ["docs/audits/first-report.md#OP-01"],
+            },
+            json.loads(retained.read_text(encoding="utf-8")),
+        )
+        # Re-running the same observation reports the file it already wrote, exactly
+        # as the ledger row above it is reported done rather than written twice.
+        again = self.observe(0)
+        self.assertEqual(first["snapshot"], again["snapshot"])
+        # The retained snapshot is the predecessor the next iteration is given, so
+        # the refusal above is a state the loop can always leave.
+        self.write_report("second-report.md")
+        self.commit("one finding enters")
+        second = self.observe(1, "--previous", str(retained))
+        self.assertEqual(["docs/audits/second-report.md#OP-01"], second["entered"])
+        self.assertEqual(1, second["previous_cardinality"])
 
     def test_a_guard_that_prints_no_open_row_refuses_rather_than_writing_an_empty_set(
         self,

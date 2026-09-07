@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Make `references/runtime-execution.md`'s two launch preconditions executable.
+"""Make `references/runtime-execution.md`'s three launch preconditions executable.
 
 CR-57 (v11): the `## Mandatory HEAD precondition` and the `## Shared working
 directory` rule 1 ("Declare disjoint ownership before launch... No path appears in
-two lists") were enforced by nothing but prose. This tool checks both for an
+two lists") were enforced by nothing but prose. This tool checks all three for an
 existing shared/sequential workspace in the orchestrator's pre-dispatch run:
 
 1. **Disjoint ownership** — no path is claimed by more than one agent's declared
@@ -14,8 +14,15 @@ existing shared/sequential workspace in the orchestrator's pre-dispatch run:
    --ff-only`) and proceeds; a divergent or dirty tree stops. Isolated agent
    workspaces do not exist before launch; their prompts carry the copied post-launch
    HEAD/recovery block instead of routing through this pre-dispatch tool.
+3. **Admission freshness** — every collection named by `--admission-collection`
+   still reaches the checkout's own HEAD (`OP-01`). `round_close.py report` renders
+   and commits the round's report as one atomic step, so a collection admitted
+   before that commit is stale by the time a verifier launches and the verifier
+   refuses on it — measured at 380,061 tokens across two refused launches, against
+   the second this check costs. The refusal is `round_evidence.py`'s own, read here
+   instead of after the launch is paid for.
 
-Both breach classes are derived from the supplied input, never counted or named
+Every breach class is derived from the supplied input, never counted or named
 literally, the same shape `tools/skill_payload_budget.py::stale_exemptions` uses:
 compute the offending set, report it sorted, and let its size speak for itself.
 """
@@ -34,6 +41,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+
+if __package__ in {None, ""}:  # `python3 tools/launch_preconditions.py`
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$")
 _ADVISORY_SECTION = re.compile(
@@ -692,6 +702,34 @@ def resolve_head(root: Path, expected_base: str) -> tuple[str, str | None]:
     return new_head, f"fast-forwarded {actual} -> {new_head}"
 
 
+def admission_breaches(root: Path, collections: Sequence[Path]) -> list[str]:
+    """Every reason the round's own collection no longer reaches this checkout.
+
+    The probe is `round_evidence.py`'s own `admitted_probe`, handed the HEAD this
+    tool reads for itself rather than a HEAD the caller typed: a `--head` a caller
+    supplies is what made the round-15 probe answer for a commit the report was
+    about to replace. Any refusal — a stale writer union, an ownership refusal, a
+    collection file that cannot be read at all — is a breach, so the launch is
+    refused rather than admitted by an unreadable input.
+
+    `tools/round_evidence.py` imports this module, so the import stays inside the
+    call: at module level the two would be a cycle.
+    """
+
+    if not collections:
+        return []
+    from tools import round_evidence
+
+    try:
+        collected = [
+            json.loads(path.read_text(encoding="utf-8")) for path in collections
+        ]
+        round_evidence.admitted_probe(root, collected, head_sha(root))
+    except (OSError, ValueError, KeyError, TypeError) as refusal:
+        return [f"admission is stale: {refusal}"]
+    return []
+
+
 def parse_ownership(groups: list[list[str]]) -> dict[str, list[str]]:
     """{agent: [paths...]} from repeated `--owner AGENT PATH [PATH ...]` groups.
 
@@ -722,6 +760,18 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar=("AGENT", "PATH"),
         help="one agent name followed by every path it owns; repeat per agent",
+    )
+    parser.add_argument(
+        "--admission-collection",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "a `round_evidence.py collect` output this launch is admitted from; "
+            "repeat per collection, and the launch is refused while any of them no "
+            "longer reaches the checkout's HEAD"
+        ),
     )
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
@@ -758,6 +808,12 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             breaches += 1
+
+    # After the base check, never before it: an admitted clean-ancestor recovery
+    # moves the HEAD the collection has to reach.
+    for breach in admission_breaches(args.root, args.admission_collection):
+        print(breach, file=sys.stderr)
+        breaches += 1
 
     return 1 if breaches else 0
 
