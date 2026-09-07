@@ -4521,6 +4521,105 @@ def dod_bullet_scope_defects(block: str) -> list[str]:
     return defects
 
 
+# IMPL-4 (round-16 package, OP-07): a whole-tree or per-module wall clock is not
+# reproducible between sessions at comparable work — the same suite on the same host
+# measured 189.7 s, 307.2 s and 317.2 s — so a DoD bullet comparing the result
+# commit's timing against a seconds figure passes or fails on host state rather than
+# on the card's own work. `WALL_CLOCK_FIGURE` and `WALL_CLOCK_COMPARATOR` are a
+# duration figure (`297.4 s`, `275.4s`) and a comparison word naming it a threshold;
+# both must be present in the same bullet for it to be flagged, so a bullet merely
+# quoting a duration for context (no comparison) is not.
+WALL_CLOCK_FIGURE = re.compile(r"\b\d+(?:\.\d+)?\s?s\b")
+WALL_CLOCK_COMPARATOR = re.compile(
+    r"\b(?:below|under|over|above|faster than|slower than|less than|more than|"
+    r"at (?:or )?(?:under|below|most|least))\b",
+    re.IGNORECASE,
+)
+
+
+def wall_clock_dod_defects(block: str) -> list[str]:
+    """Every DoD bullet of *block* whose truth is a host wall-clock threshold.
+
+    Same shape as `dod_bullet_scope_defects` above: a single-`str` block reader, run
+    only against synthetic fixtures below rather than swept over the committed guide
+    corpus, so the rule stays prospective and the two pre-rule bullets that already
+    carry this shape (`operator-findings-20260906-1952-round-12-package-impl-guide-
+    20260906-2147.md#IMPL-5` and its verification report's copy) are left untouched.
+    """
+
+    if DOD_HEADING not in block.splitlines():
+        return []
+    defects: list[str] = []
+    for bullet in joined_bullets(section_of_block(block, DOD_HEADING)):
+        line = normalized(bullet)
+        figures = WALL_CLOCK_FIGURE.findall(line)
+        if figures and WALL_CLOCK_COMPARATOR.search(line):
+            defects.append(
+                f"DoD bullet compares the wall clock against {figures[0].strip()}, "
+                "a host-timing threshold this suite has measured differently across "
+                "sessions at comparable work (189.7 s, 307.2 s, 317.2 s); use the "
+                "test count, the module set, the exit status or the `Failing "
+                "records:` set instead"
+            )
+    return defects
+
+
+@gate_scope(STAGED_ARTIFACT_SCOPE)
+class WallClockDoDTests(unittest.TestCase):
+    """IMPL-4 / OP-07 — a DoD bullet never asserts a host wall-clock threshold.
+
+    Same two-half shape as `DoDBulletScopeTests` above. The prose half reads the live
+    `impl-guide/SKILL.md` for the rule it must state (`staged-artifact`, the class
+    default); the mechanical half exercises `wall_clock_dod_defects` against synthetic
+    bullets, never the committed round-12 guide, since the rule is prospective.
+    """
+
+    WALL_CLOCK_BULLET = (
+        "- [ ] The whole-tree wall clock at the result commit is below round 10's "
+        "297.4 s\n"
+    )
+    COUNT_AND_EXIT_STATUS_BULLET = (
+        "- [ ] `python3 -m unittest tests.test_falsifiable_card_contract` exits 0, "
+        "with the same 3145 tests and no new `Failing records:`\n"
+    )
+
+    @staticmethod
+    def card(dod: str) -> str:
+        return "\n".join(["### IMPL-1: A fixture card", "", DOD_HEADING, "", dod, ""])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_wall_clock_threshold_bullet_is_flagged_by_name(self) -> None:
+        defects = wall_clock_dod_defects(self.card(self.WALL_CLOCK_BULLET))
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("297.4", defects[0])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_count_and_exit_status_bullet_is_admitted(self) -> None:
+        self.assertEqual(
+            wall_clock_dod_defects(self.card(self.COUNT_AND_EXIT_STATUS_BULLET)), []
+        )
+
+    def test_impl_guide_states_a_dod_bullet_may_not_be_a_host_timing_threshold(
+        self,
+    ) -> None:
+        step = normalized(IMPL_GUIDE_SKILL.read_text(encoding="utf-8"))
+        self.assertIn(
+            "A `Definition of Done` bullet may also not be a host-timing threshold",
+            step,
+        )
+        self.assertIn(
+            "the reproducible substitutes are the test **count**, the module set, "
+            "the exit status, and the `Failing records:` set",
+            step,
+        )
+        self.assertIn(
+            "any seconds figure here — whole-tree or per-module — is retained only "
+            "to size the run and is never a threshold a card can be measured "
+            "against",
+            step,
+        )
+
+
 @gate_scope(STAGED_ARTIFACT_SCOPE)
 class DoDBulletScopeTests(unittest.TestCase):
     """IMPL-14 / OP-14 — a DoD bullet never pins a repository-global count.

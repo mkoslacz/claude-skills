@@ -56,6 +56,7 @@ An undeclared test runs in BOTH gates, never neither.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -79,8 +80,10 @@ from tests.gate_scope import (
     STAGED_ARTIFACT_SCOPE,
     STAGED_SUBJECT_ENVIRONMENT,
     WHOLE_TREE_SCOPE,
+    declared_gate_scopes,
     gate_scope,
     gate_scope_load_tests,
+    module_test_cases,
     narrow_to_staged_subject,
     staged_subject_paths,
     sweeping_the_whole_corpus,
@@ -96,6 +99,7 @@ from tests.contract_support import (
     tracked_records,
 )
 from tools import (
+    lifecycle_gate_dispatch,
     probe_runner,
     protected_runtime_record,
     round_evidence,
@@ -140,6 +144,27 @@ def empty_staged_subject_reason(kind: str) -> str:
         f"this {CORPUS_SWEEP_SCOPE} has nothing to read in the staged gate; the "
         "whole-tree gate still sweeps the corpus"
     )
+
+
+def gate_command_test_modules() -> tuple[str, ...]:
+    """Every ``tests.*`` module named in ``tools.lifecycle_gate_dispatch.GATE_COMMANDS``.
+
+    Derived from the dispatcher's own table rather than a written list, so an eighth
+    reader (or a retired one) moves this set with no edit here — the same shape
+    `tests/test_gate_reader_scope_contract.py`'s own `gate_reader_modules` uses,
+    duplicated rather than imported because that module imports from this one and a
+    reverse import would cycle.
+    """
+
+    modules: list[str] = []
+    for command in lifecycle_gate_dispatch.GATE_COMMANDS.values():
+        argv = [str(part) for part in command.argv]
+        if "unittest" not in argv:
+            continue
+        for dotted in argv[argv.index("unittest") + 1 :]:
+            if dotted.startswith("tests.") and dotted not in modules:
+                modules.append(dotted)
+    return tuple(modules)
 
 
 # --- runtime execution contract -----------------------------------------------------
@@ -9282,6 +9307,14 @@ class ExecutionPlanTierTests(unittest.TestCase):
         "`Definition of Done` bullet may not assert one either when the tree, not "
         "the card's own work, makes it true",
         "is a standing obligation and owes no reading",
+        # IMPL-3 (round-16 package, OP-03): a corpus sweep's subject is a set of
+        # live tracked paths rather than the editing card's files, so the
+        # `**Gate reader:**` derivation from `#### Scope` above reaches it never
+        # rather than sometimes. This fourth clause is the only one of the four
+        # a card's own file set cannot answer by itself.
+        "a card whose final `#### Scope` names any file a declared `corpus-sweep` "
+        "reads owes that sweep's module a named line in its `#### Definition of "
+        "Done`",
     )
 
     def card_format_span(self, planner: str) -> str:
@@ -9318,13 +9351,49 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 )
 
         # A correct rule written outside the span leaves the source reader at 0.
-        for clause in self.CARD_FORMAT_PROVENANCE_CLAUSES[:2]:
+        # Index 2 ("is a standing obligation...") is not self-contained outside
+        # its sentence and is deliberately excluded here, as it always was.
+        for clause in (
+            self.CARD_FORMAT_PROVENANCE_CLAUSES[:2]
+            + self.CARD_FORMAT_PROVENANCE_CLAUSES[3:]
+        ):
             relocated = self.without_clause(planner, clause).replace(
                 "## GUIDELINES", f"## GUIDELINES\n\n{clause}\n", 1
             )
             self.assertIn(clause, " ".join(relocated.split()), clause)
             with self.assertRaises(AssertionError, msg=clause):
                 self.assert_card_format_binds_context_and_dod(relocated)
+
+    # IMPL-3 (round-16 package, OP-03): the fourth provenance clause above obliges
+    # a card to name a `corpus-sweep`'s module in its own DoD, but that obligation
+    # is satisfiable only while some `GATE_COMMANDS` module still declares one. This
+    # reader derives the live census rather than trusting the prose, so the clause
+    # can never be silently satisfied by a repository that has no sweeps left.
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_declared_corpus_sweep_still_exists_among_the_gate_command_modules(
+        self,
+    ) -> None:
+        modules = gate_command_test_modules()
+        self.assertGreater(
+            len(modules),
+            0,
+            "GATE_COMMANDS names no tests.* module any more; the census below "
+            "would then be vacuously zero rather than a real absence",
+        )
+
+        sweeping = 0
+        for dotted in modules:
+            importlib.import_module(dotted)
+            for case in module_test_cases(dotted):
+                if CORPUS_SWEEP_SCOPE in declared_gate_scopes(case):
+                    sweeping += 1
+        self.assertGreater(
+            sweeping,
+            0,
+            "no GATE_COMMANDS module declares a corpus-sweep test any more; the "
+            "card-format's fourth provenance clause would then bind a class with "
+            "nothing left to name",
+        )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_planner_costs_a_kept_bundle_in_wave_boundaries(self) -> None:

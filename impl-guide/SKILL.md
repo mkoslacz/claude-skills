@@ -459,7 +459,7 @@ there is none. A gate that names two modules makes both of them readers; read th
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 **Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
 **Gate reader:** {each scoped whole-module `markdown-*` reader path, comma-separated — omit the line if none}
-**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}, optionally followed by `modules: name seconds, …` naming, for every module this card's DoD runs, that module's measured seconds from the same whole-tree runner output. A module the runner never timed is named `unmeasured`, never a guessed figure.
+**Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}, optionally followed by `modules: name seconds, …` naming, for every module this card's DoD runs, that module's measured seconds from the same whole-tree runner output. A module the runner never timed is named `unmeasured`, never a guessed figure. The count, command and commit are what a later round compares against; any seconds figure here — whole-tree or per-module — is retained only to size the run and is never a threshold a card can be measured against.
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
@@ -530,7 +530,23 @@ either when the tree, not the card's own work, makes it true: name the command t
 its value, so the end state is reachable. A bullet the card discharges itself (tests pass, new
 tests cover it, lint passes) is a standing obligation and owes no reading. A bullet compressing a
 finding's recommendation must keep the recommendation's qualifier; dropping one shipped a
-regression.
+regression. A `Definition of Done` bullet may also not be a host-timing threshold — a whole-tree or
+per-module wall clock, elapsed seconds, or any comparison against a seconds figure recorded in
+another session — because the same suite on the same host has measured 189.7 s, 307.2 s and 317.2 s
+at comparable work, so such a bullet passes or fails on host state rather than on the card's own
+work; the reproducible substitutes are the test **count**, the module set, the exit status, and the
+`Failing records:` set.
+
+The fourth provenance obligation follows the same shape but cannot be derived from the card's own
+files: a card whose final `#### Scope` names any file a declared `corpus-sweep` reads owes that
+sweep's module a named line in its `#### Definition of Done`, an obligation the planner derives by
+running the sweep's own live carrier scan over the card's scope, never a written list of module
+names, because a written list goes stale the moment an eighth sweep ships. File ownership cannot
+answer this on its own — a `corpus-sweep`'s subject is a set of live tracked paths rather than the
+editing card's files, so the `Gate reader` derivation above reaches it never rather than
+sometimes. `tests/gate_scope.py` is the declaration site and `staged_subject_paths` is what narrows
+such a sweep to the staged gate's own subject, which is where the planner has an executable place
+to look.
 
 ---
 
