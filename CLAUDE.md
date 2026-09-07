@@ -509,11 +509,6 @@ guard.
   `artifact.decisions`, not merely errored. The comment on the discharge path below it already
   stated that rule ("a refusal never doubles as the closure it refuses"); the plain conflict path
   did not apply it. Latent rather than live — both CLI paths fail closed on the error — but fixed.
-- `references/design-prototype-review-pages.md` owns review chrome and comment-loop documentation;
-  reviewer-facing chrome is English. Configured reviewer domains render into Firestore rules
-  (exact DNS-domain matching); exact verified owner identity alone may delete. Screen-comment
-  controls mount only through `protoTools`' closed panel capability; its generation-bound layer
-  prevents stale init/listeners and mobile panel overlap.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 - `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
