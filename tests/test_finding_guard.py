@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import io
 import json
 import os
@@ -46,12 +47,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 GUARD = load_guard("finding_guard")
 
+
 # `OP-01` (`docs/audits/operator-findings-20260904-0800-gate-readers-run-whole.md`):
 # this module is the reader every substantive staged role runs, so it was the largest
 # single block a one-file subject paid for — 281 tests, whole, for one staged artifact.
 # The declaration each test now carries is what the selector reads; the mechanism
 # itself lives in `tests/gate_scope.py` and is deliberately not copied here.
-load_tests = gate_scope_load_tests()
+#
+# IMPL-24 (`…-2147-verify-report-20260907-0845.md#IV-02`, the durable half):
+# `IMPL-5`'s shard split moved `FindingGuardTestsShard2` into
+# `tests/test_finding_guard_2.py` with no re-export from this module, so a `Read how`
+# cell naming it by attribute here would raise `AttributeError`. Re-exported below by
+# plain module-level assignment, mirroring `tests/test_report_content_contract.py`'s
+# own `ShardTwoReExportTests` repair. Default module-loading would otherwise collect
+# the re-exported class here too and run it twice — once here, once in its own
+# module — so `load_tests` drops every collected test whose class is not natively
+# `__module__ == __name__` before delegating to the shared gate-scope selector.
+def load_tests(
+    loader: unittest.TestLoader,
+    standard_tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    native = unittest.TestSuite()
+    for test in flatten_suite(standard_tests):
+        if type(test).__module__ == __name__:
+            native.addTest(test)
+    return gate_scope_load_tests()(loader, native, pattern)
 
 
 # `OP-02`: five whole-corpus sweeps in this module each listed, re-read and
@@ -6802,6 +6823,78 @@ class GateScopeDeclarationTests(unittest.TestCase):
             corpus_subject_paths()
         self.assertIn("CLAUDE.md.bak", str(refusal.exception))
         self.assertIn(CORPUS_SWEEP_SCOPE, str(refusal.exception))
+
+
+# --- IMPL-24 repair: re-export what IMPL-5's shard split moved -----------------------
+#
+# `IV-02` (`…-2147-verify-report-20260907-0845.md`): `IMPL-5`'s shard split moved
+# `FindingGuardTestsShard2` into `tests/test_finding_guard_2.py` with no re-export, so a
+# committed `Read how` cell naming it on this module by attribute would raise
+# `AttributeError` instead of measuring. Bound as a plain, top-level `NAME = ...`
+# assignment, never a `from ... import`, matching
+# `tests/test_report_content_contract.py`'s `ShardTwoReExportTests` precedent exactly.
+#
+# The sibling module imports names back from this one, near its own top, so when *it*
+# is the process's entry point (`tools/concurrent_test_run.py` runs every module in its
+# own subprocess, so this genuinely happens) this module is pulled in as its dependency
+# before it has bound anything of its own; grabbing its class eagerly here in that one
+# pass would recurse into a module still mid-import and raise. `sys.modules` already
+# holds it, partial, in exactly that pass — nothing further is imported there, and
+# `getattr(..., None)` reads whatever is actually bound instead of raising. This block
+# sits at the end of the file, after every name the sibling module could need from this
+# one is already defined, for the same reason.
+_shard_2 = sys.modules.get("tests.test_finding_guard_2")
+if _shard_2 is None:
+    _shard_2 = importlib.import_module("tests.test_finding_guard_2")
+
+FindingGuardTestsShard2 = getattr(_shard_2, "FindingGuardTestsShard2", None)
+
+
+class ShardTwoReExportTests(unittest.TestCase):
+    """IMPL-24: names `IMPL-5`'s shard split moved off this module resolve again here."""
+
+    RE_EXPORTED_NAMES = ("FindingGuardTestsShard2",)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_every_moved_name_resolves_by_attribute_on_this_module(self) -> None:
+        module = sys.modules[__name__]
+        unresolved = sorted(
+            name
+            for name in self.RE_EXPORTED_NAMES
+            if getattr(module, name, None) is None
+        )
+        self.assertEqual(
+            unresolved,
+            [],
+            "these names IMPL-5's shard split moved no longer resolve on this module",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_re_exported_test_case_does_not_run_twice_under_default_discovery(
+        self,
+    ) -> None:
+        module = sys.modules[__name__]
+        classes = {
+            name: cls
+            for name in self.RE_EXPORTED_NAMES
+            if isinstance(cls := getattr(module, name), type)
+        }
+        self.assertTrue(classes, "no re-exported TestCase survived to check")
+        for name, cls in classes.items():
+            self.assertNotEqual(
+                cls.__module__,
+                __name__,
+                f"{name} is a re-export here, not a native definition",
+            )
+        collected = flatten_suite(unittest.TestLoader().loadTestsFromModule(module))
+        collected_names = {type(test).__qualname__ for test in collected}
+        overlap = collected_names & classes.keys()
+        self.assertEqual(
+            overlap,
+            set(),
+            "load_tests failed to drop a re-exported TestCase from this module's own "
+            "suite — it would now run twice",
+        )
 
 
 if __name__ == "__main__":

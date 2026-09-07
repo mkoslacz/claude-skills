@@ -41,6 +41,7 @@ from tests.contract_support import (
     contains_vendor_model,
     markdown_blocks,
     section_body,
+    tracked_markdown_records,
 )
 from tests.support import load_guard
 from tests.test_runtime_execution_contract import (
@@ -5990,6 +5991,62 @@ def empty_probe_table_claim_discharged(record: str | None, text: str) -> bool:
     return waiver["claims"] == ",".join(probe_evidence_claims(text))
 
 
+# OP-14 (`…-1003-round-13-package.md`): one post-rule implementation report carries
+# fifteen `## Probe results` rows and not one of them is the canonical v1 payload, and
+# the sweep that would catch it asserts over an empty set on a clean tree because the
+# report is already settled by the time the rule module is unchanged. The exact
+# `EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS` precedent, for row-level payload
+# violations rather than an empty table: keyed by the exact report path, recording the
+# violation strings verbatim and the commit that made the report immutable. Never
+# consumed by widening `decode_probe_payload` or relaxing `report_payload_violations`
+# themselves — both stay pure structural readers — so a waiver here only ever narrows
+# what a *consumer* of their (unwidened) output treats as already-reviewed.
+NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS: dict[str, dict[str, str | tuple[str, ...]]] = {
+    (
+        "docs/impl-guides/merged-review-v5-impl-guide-20260901-1818-impl-report-"
+        "20260904-0424.md"
+    ): {
+        "violations": (
+            "row 1: payload is absent or is not the canonical v1 representation",
+            "row 2: payload has an unmatched Markdown code delimiter",
+            "row 3: payload is absent or is not the canonical v1 representation",
+            "row 4: payload is absent or is not the canonical v1 representation",
+            "row 5: payload is absent or is not the canonical v1 representation",
+            "row 6: payload is absent or is not the canonical v1 representation",
+            "row 7: payload has an unmatched Markdown code delimiter",
+            "row 8: payload is absent or is not the canonical v1 representation",
+            "row 9: payload is absent or is not the canonical v1 representation",
+            "row 10: payload is absent or is not the canonical v1 representation",
+            "row 11: payload is absent or is not the canonical v1 representation",
+            "row 12: payload is absent or is not the canonical v1 representation",
+            "row 13: payload is absent or is not the canonical v1 representation",
+            "row 14: payload has an unmatched Markdown code delimiter",
+            "row 15: payload has an unmatched Markdown code delimiter",
+        ),
+        "adding_commit": "fa057b88b4dd84e2b52fd61927abc6fd986907f2",
+    },
+}
+
+
+def payload_violations_discharged(record: str | None, violations: list[str]) -> bool:
+    """Whether `record`'s current row-level payload `violations` are exactly the ones
+    a reviewed entry discharges.
+
+    The recorded `violations` tuple must equal the live list verbatim, in order; an
+    entry naming a report is never a waiver for a different violation set. A record
+    absent from the constant is never discharged, and neither is a partial match.
+    """
+    if record is None:
+        return False
+    waiver = NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS.get(record)
+    if waiver is None:
+        return False
+    recorded = waiver["violations"]
+    if not isinstance(recorded, tuple):
+        return False
+    return recorded == tuple(violations)
+
+
 @functools.cache
 def probe_results_template_section() -> str:
     """The `## Probe results` block of `start-impl/SKILL.md`'s report template."""
@@ -7030,6 +7087,18 @@ if _shard_2 is None:
 PAYLOAD_EVIDENCE_RULE_COMMIT = getattr(_shard_2, "PAYLOAD_EVIDENCE_RULE_COMMIT", None)
 VERIFICATION_REPORT_ROLE = getattr(_shard_2, "VERIFICATION_REPORT_ROLE", None)
 encode_probe_payload = getattr(_shard_2, "encode_probe_payload", None)
+
+# OP-14's own reading names `tests.test_report_content_contract_2` directly (the
+# detector it discharges around lives there natively, not here), so it reads the
+# waiver constant on *that* module rather than this one. This is the one place the
+# direction reverses from every other line in this block: `NONCANONICAL_PAYLOAD_ROW_
+# EXCEPTIONS` is defined above, in this module, and pushed onto the already-resolved
+# `_shard_2` object so `getattr(that module, "NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS")`
+# finds it regardless of which of the two modules a fresh process imports first — the
+# same partial-module handling above covers this push exactly as it covers the pulls.
+setattr(  # noqa: B010 - a module attribute, not an object with a known stub
+    _shard_2, "NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS", NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS
+)
 CanonicalProbePayloadEvidenceTests = getattr(
     _shard_2, "CanonicalProbePayloadEvidenceTests", None
 )
@@ -7132,6 +7201,165 @@ class ShardTwoReExportTests(unittest.TestCase):
             set(),
             "load_tests failed to drop a re-exported TestCase from this module's own "
             "suite — it would now run twice",
+        )
+
+
+class NoncanonicalPayloadWaiverTests(unittest.TestCase):
+    """OP-14: `NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS` names a live defect, and only that.
+
+    The sibling `_2` module owns `report_payload_violations` and the corpus-sweep test
+    that consumes it (`test_every_git_derived_post_rule_probe_row_replays_at_its_
+    report_commit`); that module is outside this workstream's file boundary this
+    round, so this bijection runs here instead, reading `_2`'s detector through the
+    same `_shard_2` reflection `ShardTwoReExportTests` already establishes. Asserted
+    both directions, exactly the `EMPTY_PROBE_TABLE_PROSE_CLAIM_EXCEPTIONS` precedent
+    in `_2`: an entry whose report no longer carries the recorded violations is stale,
+    and a report that carries row-level violations with no recorded entry is an
+    undischarged live violator. Iterating the constant alone would run zero times on
+    an emptied constant and pass, which is the recorded way to defang this shape
+    silently — so this sweeps the corpus, never just the constant's own keys.
+    """
+
+    def _live_violations(self) -> dict[str, tuple[str, ...]]:
+        boundary = PAYLOAD_EVIDENCE_RULE_COMMIT
+        if not isinstance(boundary, str) or _shard_2 is None:
+            self.skipTest("the shard's payload boundary or module did not resolve")
+        violating: dict[str, tuple[str, ...]] = {}
+        for role, pattern in (
+            ("implementation", IMPLEMENTATION_REPORT_ROLE),
+            ("verification", VERIFICATION_REPORT_ROLE),
+        ):
+            corpus = tracked_report_corpus(boundary, role=pattern)
+            if corpus is None:
+                self.skipTest("Git report corpus or payload boundary is unavailable")
+            post, _pre = corpus
+            for record, text in post:
+                violations = tuple(
+                    _shard_2.report_payload_violations(text, role, record=record)
+                )
+                if violations:
+                    violating[record] = violations
+        return violating
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_recorded_probe_waiver_still_names_a_live_defect(self) -> None:
+        violating = self._live_violations()
+        recorded = set(NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS)
+        self.assertEqual(
+            sorted(recorded - violating.keys()),
+            [],
+            "a waiver entry names a report that no longer has row-level payload "
+            "violations; remove the entry rather than carrying it",
+        )
+        self.assertEqual(
+            sorted(violating.keys() - recorded),
+            [],
+            "a report has row-level payload violations with no reviewed waiver "
+            "entry; file a finding against it rather than widening the waiver",
+        )
+        for record, live in violating.items():
+            with self.subTest(report=record):
+                self.assertTrue(
+                    payload_violations_discharged(record, list(live)),
+                    "the recorded violations no longer equal the report's own",
+                )
+        for record, waiver in NONCANONICAL_PAYLOAD_ROW_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                self.assertNotEqual(
+                    waiver["adding_commit"],
+                    "",
+                    "a waiver must record the commit that made the report immutable",
+                )
+
+
+class ArtifactNamedSymbolResolutionTests(unittest.TestCase):
+    """IMPL-24: a future shard split that orphans a committed reading is refused here.
+
+    `IV-02` (`…-2147-verify-report-20260907-0845.md`) measured 45 references across 29
+    committed artifacts that stopped resolving when `IMPL-5`'s shard split moved their
+    named symbol into `tests/test_report_content_contract_2.py` or
+    `tests/test_finding_guard_2.py` with no re-export. `IMPL-53` and this round closed
+    every reference that existed at the time; this sweep re-derives the same
+    detection over the live corpus every run, so the next split is caught the round
+    it ships rather than the round someone happens to re-run the reading by hand.
+
+    Scoped to exactly that defect class, never to every stale reference: a symbol a
+    committed artifact names can also simply be gone (deleted code, not moved code —
+    measured here against this round's own tree: 11 references across the V3
+    shadow-tool cutover, none of them this card's subject and every one already
+    unresolved at the shard boundary `0d20b44`, before IMPL-5 existed). Flagging those
+    too would make this reader red on arrival for a reason no card here can fix. A
+    reference counts only when the name is a *shard-split* orphan: absent from the
+    module the artifact names but still present in that module's own `_2` shard, which
+    is exactly the shape a split-without-re-export leaves behind.
+    """
+
+    _REFERENCE = re.compile(
+        r"tests[.]test_(report_content_contract|finding_guard)[.]"
+        r"([A-Za-z_][A-Za-z0-9_]*)"
+    )
+    _IMPORT = re.compile(
+        r"from tests[.]test_(report_content_contract|finding_guard) import "
+        r"([A-Za-z0-9_, ]+)"
+    )
+    _SHARD_PATH = {
+        "report_content_contract": "tests/test_report_content_contract_2.py",
+        "finding_guard": "tests/test_finding_guard_2.py",
+    }
+
+    @staticmethod
+    def _resolves(module_text: str, name: str) -> bool:
+        return bool(
+            re.search(r"^(class|def)\s+" + re.escape(name) + r"\b", module_text, re.M)
+            or re.search(r"^" + re.escape(name) + r"\s*[:=]", module_text, re.M)
+        )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_a_committed_artifacts_named_symbol_still_resolves_in_its_own_module(
+        self,
+    ) -> None:
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree to enumerate the artifact corpus")
+        candidates = [
+            record
+            for record in records
+            if record.startswith(("docs/audits/", "docs/impl-guides/"))
+        ]
+        subject = narrow_to_staged_subject(
+            [(record, record) for record in candidates], staged_subject_paths()
+        )
+        module_text = {
+            "report_content_contract": ROOT.joinpath(
+                "tests/test_report_content_contract.py"
+            ).read_text(encoding="utf-8"),
+            "finding_guard": ROOT.joinpath("tests/test_finding_guard.py").read_text(
+                encoding="utf-8"
+            ),
+        }
+        shard_text = {
+            module: ROOT.joinpath(path).read_text(encoding="utf-8")
+            for module, path in self._SHARD_PATH.items()
+        }
+        offenders: dict[str, list[str]] = {}
+        for record, _ in subject:
+            text = (ROOT / record).read_text(encoding="utf-8", errors="ignore")
+            names: set[tuple[str, str]] = set(self._REFERENCE.findall(text))
+            for module, group in self._IMPORT.findall(text):
+                for symbol in group.split(","):
+                    symbol = symbol.strip().split()[0] if symbol.strip() else ""
+                    if symbol:
+                        names.add((module, symbol))
+            for module, symbol in names:
+                if self._resolves(module_text[module], symbol):
+                    continue
+                if self._resolves(shard_text[module], symbol):
+                    offenders.setdefault(record, []).append(f"{module}.{symbol}")
+        self.assertEqual(
+            offenders,
+            {},
+            "a committed artifact names a symbol that its shard split moved and no "
+            "longer resolves in the module it names; re-export it there",
         )
 
 
