@@ -276,12 +276,12 @@ the guide's first `/start-impl` invocation and its fresh independent verify form
 every dirty exact repair `/start-impl` → fresh verify is the next round. Guide admission, an
 individual wave, outcome, and `O(n)` observation do not increment it.
 
-A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the four logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
+A guide execution wave is bounded by implementation disjointness — file ownership, the dependency graph, and the five logical relations below — and a tier difference between two agents is never by itself a reason for another wave.
 An agent that runs a sequence of cards carries one tier, because that sequence resolves to one model and one effort.
 
-**Four relations file ownership cannot see.** Derive each one for every pair of cards before
-packing, from what a card already declares — its `- Files:` list, its Definition of Done, and its
-`#### Test scenarios` — and, for the fourth, from what this repository binds to those paths:
+**Five relations file ownership cannot see.** Derive each one for every pair of cards before
+packing, from what a card already declares — its `#### What to do`, `- Files:` list, Definition of
+Done, and `#### Test scenarios` — and, for the fourth, from what this repository binds to those paths:
 
 1. **A card's test reads a file it does not own** — its `#### Test scenarios` name a path absent from
    its own `- Files:` that a sibling owns, so the reading card takes a **later wave** than the
@@ -298,6 +298,9 @@ packing, from what a card already declares — its `- Files:` list, its Definiti
    beyond its declared list are that card's too, and two cards forced to rewrite one recorded
    value take an **ordered wave**. Derive it by running the reader that writes the value; no
    card's prose names it.
+5. **A card whose subject exists only after a sibling's removal** — it takes a **later wave** than
+   the removal card; an isolated worktree cannot measure that post-removal subject before the
+   sibling's deletion has been integrated.
 
 The context-budget re-record is the integration writer's step, so two cards that both grow a mandatory-path file are not ordered by this relation; the integration writer reconciles their combined effect once, and the relation stays unchanged for every other recorded value.
 
@@ -305,7 +308,7 @@ The context-budget re-record is the integration writer's step, so two cards that
 takes an ordered wave; it never runs concurrently on the assumption that disjoint owned paths are
 enough.
 
-**Beyond those four, a pair of cards may conflict on what they claim rather than on what they touch.**
+**Beyond those five, a pair of cards may conflict on what they claim rather than on what they touch.**
 When two cards' own Definition-of-Done claims are mutually unsatisfiable — one asserts an observable
 that the other card's own change makes false — that pair never shares a wave even with disjoint
 files; the plan separates them into ordered waves or names the conflict as a plan defect before
@@ -315,9 +318,9 @@ An execution-plan agent line's files cell for a card that creates a minute-stamp
 that same trailing slash directory boundary (`docs/audits/`), never the `YYYYMMDD-HHMM` placeholder
 — the ownership reader admits exactly the two forms, an exact path or a trailing slash prefix.
 
-An agent line's `files:` field is the union of its cards' `- Files:` and `- New files:` entries, a
-trailing-slash directory admitted as a prefix; a line naming fewer paths than that union is a plan
-defect.
+An agent line's `files:` field is the union of its cards' `- Files:`, `- New files:`, and required
+removal paths, a trailing-slash directory admitted as a prefix; a line naming fewer paths than that
+union is a plan defect.
 
 A card's `- New files:` list is derived from the card's own instruction, never from what is on disk,
 and it is unioned into that agent line **before any existence filter** — filtering a card's paths
@@ -325,6 +328,11 @@ against the tree drops exactly the path the card exists to create, which is how 
 collection was refused for a file its own `#### What to do` required while its `#### Scope` and its
 agent line both omitted it. A required new path absent from either is a plan defect, named with the
 card and the path.
+
+A path a card's own `#### What to do` requires it to delete or remove is derived from that
+instruction and unioned into both the card's `#### Scope` and its agent line before any existence
+filter, exactly as `New files`; a required removal path absent from either is a plan defect named
+with the card and the path.
 
 File ownership and the dependency graph define workstreams first. Tier and start profile remain
 one exact pair per agent, but whether that pair creates a wave boundary depends on the resolved
@@ -424,6 +432,10 @@ that goal-doc says so.
 
 ## IMPLEMENTATION CARD FORMAT
 
+Derive the optional `**Gate reader:**` row from the card's final `#### Scope`: emit every scoped
+test module that `GATE_COMMANDS` runs as a whole `markdown-*` reader once, and omit the row when
+there is none. A qualified guide-admission test target does not make its whole module a gate reader.
+
 ```markdown
 ### IMPL-{NR}: {Title}
 
@@ -435,6 +447,7 @@ that goal-doc says so.
 **Starting profile:** promoted {optional; standard only; omit for default}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 **Decision needed:** {optional; the exact question to answer — the card waits until answered, firing the decision-needed-card gate}
+**Gate reader:** {each scoped whole-module `markdown-*` reader path, comma-separated — omit the line if none}
 **Test baseline:** {recorded whole-tree suite count, exact command, and commit measured at — omit only for legacy guides}, optionally followed by `modules: name seconds, …` naming, for every module this card's DoD runs, that module's measured seconds from the same whole-tree runner output. A module the runner never timed is named `unmeasured`, never a guessed figure.
 
 #### Context
@@ -561,7 +574,7 @@ because a relation could not be derived says exactly that.
 A wave's `Reasoning` cell names the tiers its agent lines carry, in agent order and without repeats:
 one name for a single-tier wave, `economy, standard` for a wave whose first agent is `economy` and
 whose second is `standard`. Tier is an agent property and never partitions waves; only ownership,
-dependencies and the three relations do.
+dependencies and the five relations do.
 
 Add one line per wave that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
 uplift, and the guide-execution-wave boundary the split would have cost. Omit it when every wave is

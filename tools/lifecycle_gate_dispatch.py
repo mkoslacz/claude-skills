@@ -132,6 +132,10 @@ class ExecutedGateTranscript:
 _PYTHON = sys.executable
 _SELF = str(ROOT / "tools" / "lifecycle_gate_dispatch.py")
 _GUARD = str(ROOT / "references" / "finding_guard.py")
+GUIDE_SCOPE_ADMISSION_TEST = (
+    "tests.test_gate_reader_scope_contract.StagedGuideAdmissionTests."
+    "test_staged_guides_declare_gate_readers"
+)
 GATE_COMMANDS = MappingProxyType(
     {
         GateId.LOSSLESS: GateCommand(
@@ -242,7 +246,13 @@ GATE_COMMANDS = MappingProxyType(
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),
         GateId.RUNTIME_READER: GateCommand(
-            (_PYTHON, "-m", "unittest", "tests.test_runtime_execution_contract"),
+            (
+                _PYTHON,
+                "-m",
+                "unittest",
+                "tests.test_runtime_execution_contract",
+                GUIDE_SCOPE_ADMISSION_TEST,
+            ),
             "toolkit",
             env=((GATE_SCOPE_ENVIRONMENT, STAGED_ARTIFACT_SCOPE),),
         ),

@@ -982,6 +982,10 @@ STALE_BASE_COMMIT = "8c86eae"
 # can be required to satisfy the checker.
 GUIDE_START_PROFILE_BOUNDARY_COMMIT = "f2ee32e"
 GUIDE_BASENAME = re.compile(r"-impl-guide-(\d{8})-(\d{4})\.md$")
+# The producing base of the removal-ownership and post-removal-wave rules. The guide
+# committed at this boundary is their immutable measured fixture; guides added after
+# it, including a staged-new guide with no adding commit yet, must satisfy both readers.
+GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT = "d5faab98b7dcb1ab346ce6a3fb939103da04cf7b"
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -2067,7 +2071,20 @@ CREATION_TARGET = re.compile(
     r"\b(?:into|create|creates|creating)\b(?:\s+(?:a|an|the|new|file)\b){0,3}\s+`([^`]+)`",
     re.IGNORECASE,
 )
-REPOSITORY_PATH = re.compile(r"^[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+$")
+REMOVAL_TARGET = re.compile(
+    r"^(?:(?:[-*]|\d+\.)\s+)?(?:delete|remove)\b[^`\n]{0,80}`([^`]+)`"
+    r"|\bRepair shape:\s+(?:delete|remove)\b[^`\n]{0,80}`([^`]+)`"
+    r"|\bno tracked\b[^.\n]{0,200}\bunder\s+`([^`]+)`\s+any more",
+    re.IGNORECASE | re.MULTILINE,
+)
+POST_REMOVAL_SUBJECT = re.compile(
+    r"\blos(?:e|es|t)\s+(?:its|their)\s+(?:whole\s+)?subject\s+"
+    r"(?:with|after)\s+(?:the\s+)?(?:extraction|removal|deletion)\b"
+    r"|\bwhen\b[^.\n]{0,120}\b(?:leaves?|is\s+(?:removed|deleted))\b"
+    r"|\bonly\s+exists?\s+after\b[^.\n]{0,120}\b(?:removal|deletion)\b",
+    re.IGNORECASE,
+)
+REPOSITORY_PATH = re.compile(r"^(?:[A-Za-z0-9_.\-]+/)+(?:[A-Za-z0-9_.\-]+)?$")
 
 
 def card_subsection(block: str, title: str) -> str:
@@ -2119,6 +2136,89 @@ def card_required_new_path_defects(guide: str) -> list[str]:
                 defects.append(
                     f"card {identifier} must create `{path}`, but its agent line "
                     "omits it"
+                )
+    return defects
+
+
+def required_removal_paths(block: str) -> list[str]:
+    """Repository paths the card's own instruction explicitly makes absent."""
+    paths: list[str] = []
+    instruction = card_subsection(block, "What to do")
+    for match in REMOVAL_TARGET.finditer(instruction):
+        path = next(group for group in match.groups() if group is not None)
+        if REPOSITORY_PATH.fullmatch(path) is not None and path not in paths:
+            paths.append(path)
+    return paths
+
+
+def card_required_removal_path_defects(guide: str) -> list[str]:
+    """Every required removal path missing from Scope or the owning agent line."""
+    plan = execution_plan_section(guide)
+    declared_by_card: dict[str, set[str] | None] = {}
+    for entries in agent_entries_by_wave(plan).values():
+        for entry in entries:
+            files_field = AGENT_FILES_FIELD.search(entry)
+            card_list = AGENT_CARD_LIST.search(entry)
+            if files_field is None or card_list is None:
+                continue
+            raw = files_field.group(1)
+            if _is_none_field(raw):
+                declared: set[str] | None = set()
+            else:
+                found = _backtick_paths(raw)
+                declared = set(found) if found else None
+            for identifier in card_list.group(1).replace(" ", "").split(","):
+                declared_by_card[identifier] = declared
+
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        scope = set(_backtick_paths(card_subsection(block, "Scope")))
+        line = declared_by_card.get(identifier)
+        for path in required_removal_paths(block):
+            if not _path_covered(path, scope):
+                defects.append(
+                    f"card {identifier} must remove `{path}`, but its "
+                    "`#### Scope` omits it"
+                )
+            if line is not None and not _path_covered(path, line):
+                defects.append(
+                    f"card {identifier} must remove `{path}`, but its agent line "
+                    "omits it"
+                )
+    return defects
+
+
+def card_post_removal_wave_defects(guide: str) -> list[str]:
+    """Post-removal subjects that do not run after the card removing their path."""
+    cards = dict(implementation_card_blocks(guide))
+    waves = {
+        identifier: int(match.group(1))
+        for identifier, block in cards.items()
+        if (match := CARD_WAVE_FIELD.search(block)) is not None
+    }
+    removals = [
+        (identifier, path)
+        for identifier, block in cards.items()
+        for path in required_removal_paths(block)
+    ]
+    defects: list[str] = []
+    for identifier, block in cards.items():
+        instruction = card_subsection(block, "What to do")
+        if POST_REMOVAL_SUBJECT.search(instruction) is None:
+            continue
+        for remover, path in removals:
+            if (
+                remover == identifier
+                or path.rstrip("/").casefold() not in instruction.casefold()
+            ):
+                continue
+            if identifier not in waves or remover not in waves:
+                continue
+            if waves[identifier] <= waves[remover]:
+                defects.append(
+                    f"card {identifier}'s subject exists only after `{path}` is removed "
+                    f"by {remover}, but wave {waves[identifier]} is not later than "
+                    f"wave {waves[remover]}"
                 )
     return defects
 
@@ -8526,7 +8626,12 @@ class ExecutionPlanTierTests(unittest.TestCase):
     def test_card_template_records_an_optional_test_baseline(self) -> None:
         template = self.implementation_card_template()
         fields = re.findall(r"(?m)^\*\*([^*]+):\*\*", template)
-        self.assertEqual(len(fields), 9, fields)
+        self.assertEqual(len(fields), 10, fields)
+        self.assertEqual(
+            [field for field in fields if field.casefold() == "gate reader"],
+            ["Gate reader"],
+            fields,
+        )
         baseline_fields = [
             field for field in fields if field.casefold() == "test baseline"
         ]
@@ -8700,7 +8805,7 @@ class ExecutionPlanTierTests(unittest.TestCase):
         }
         self.assertGreaterEqual(reading["baseline_read_sites"], 2, reading)
         self.assertEqual(reading["suite_run_orders"], 3, reading)
-        self.assertEqual(reading["card_fields"], 9, reading)
+        self.assertEqual(reading["card_fields"], 10, reading)
         self.assertEqual(reading["card_baseline_fields"], 1, reading)
         self.assertEqual(reading["impl_report_baseline_write_cells"], 1, reading)
 
@@ -9354,11 +9459,11 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 self.assertIn("`references/runtime-execution.md` Step 2", text)
 
 
-# --- the wave axis: three logical relations, and a dependency graph read both ways ----
+# --- the wave axis: five logical relations, and a dependency graph read both ways -----
 #
 # `docs/audits/operator-findings-20260903-2109-wave-axis-logic.md#OP-01`/`#OP-02` and
 # `…-1818-verify-report-20260903-2044.md#IV-11`. File ownership is not the whole axis:
-# three relations a path-disjointness packer cannot see decide wave order, and one of
+# five relations a path-disjointness packer cannot see decide wave order, and one of
 # them decides that two cards share an agent rather than an order at all.
 STEP_FOUR_EXTENDS_SENTENCE = (
     "**A card extends an artifact a sibling creates this round** — both go to the "
@@ -9386,6 +9491,13 @@ STEP_FOUR_CONTEXT_BUDGET_EXCEPTION = (
     "that both grow a mandatory-path file are not ordered by this relation; the "
     "integration writer reconciles their combined effect once, and the relation "
     "stays unchanged for every other recorded value."
+)
+STEP_FOUR_POST_REMOVAL_SENTENCE = (
+    "5. **A card whose subject exists only after a sibling's removal** — it takes a "
+    "**later wave** than\n"
+    "   the removal card; an isolated worktree cannot measure that post-removal "
+    "subject before the\n"
+    "   sibling's deletion has been integrated."
 )
 MIXED_TIER_TABLE_HEADER = (
     "| Guide execution wave | Agents | Cards | Complexity | Reasoning | Start profile "
@@ -9427,6 +9539,7 @@ def step_four_relation_reading(planner: str) -> dict[str, int]:
         + count(r"same agent[^.]{0,120}immutab"),
         "binds_a_recorded_measurement": count(r"bind[^.]{0,90}measure")
         + count(r"actually touch[^.]{0,60}declared"),
+        "post_removal_subject": count(r"remov[^.]{0,200}(?:later|subsequent) wave"),
         "fail_closed": count("fail clos"),
     }
 
@@ -9463,7 +9576,7 @@ class WaveAxisRelationTests(unittest.TestCase):
         return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
-    def test_step_four_names_three_derivable_wave_relations(self) -> None:
+    def test_step_four_names_five_derivable_wave_relations(self) -> None:
         reading = step_four_relation_reading(self.planner())
         for key, value in reading.items():
             with self.subTest(relation=key):
@@ -9515,6 +9628,18 @@ class WaveAxisRelationTests(unittest.TestCase):
             ],
             0,
             "the exception must not erase relation four itself",
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_post_removal_relation_sentence_is_load_bearing(self) -> None:
+        planner = self.planner()
+        self.assertIn(STEP_FOUR_POST_REMOVAL_SENTENCE, planner)
+        self.assertGreater(
+            step_four_relation_reading(planner)["post_removal_subject"], 0
+        )
+        without_relation = planner.replace(STEP_FOUR_POST_REMOVAL_SENTENCE, "", 1)
+        self.assertEqual(
+            step_four_relation_reading(without_relation)["post_removal_subject"], 0
         )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
@@ -9877,6 +10002,70 @@ Rewrite the sentence in `tools/third.py` so it states the rule.
 """
 
 
+REQUIRED_REMOVAL_PATH_GUIDE = """### IMPL-1: Declared removal
+
+**Wave:** 1
+
+#### What to do
+
+Delete `legacy/declared/` after moving its supported entry point.
+
+#### Scope
+- Files: `legacy/declared/`
+- New files: none
+
+### IMPL-2: Undeclared removal
+
+**Wave:** 1
+
+#### What to do
+
+Remove `legacy/omitted/` from this repository.
+
+#### Scope
+- Files: `tools/existing.py`
+- New files: none
+
+### IMPL-3: Post-removal subject too early
+
+**Wave:** 1
+
+#### What to do
+
+The checker loses its subject with the removal of `legacy/declared/`.
+
+#### Scope
+- Files: `tests/test_checker.py`
+- New files: none
+
+### IMPL-4: Post-removal subject ordered
+
+**Wave:** 2
+
+#### What to do
+
+The fixture loses its subject with the removal of `legacy/declared/`.
+
+#### Scope
+- Files: `tests/test_fixture.py`
+- New files: none
+
+## Execution plan
+
+### Guide execution wave 1 (parallel)
+- **Agent 1 — Workstream A: declared** — IMPL-1 — files: `legacy/declared/` \
+— complexity: S — reasoning: standard
+- **Agent 2 — Workstream B: undeclared** — IMPL-2 — files: `tools/existing.py` \
+— complexity: S — reasoning: standard
+- **Agent 3 — Workstream C: too early** — IMPL-3 — files: `tests/test_checker.py` \
+— complexity: S — reasoning: standard
+
+### Guide execution wave 2 (after wave 1)
+- **Agent 4 — Workstream D: ordered** — IMPL-4 — files: `tests/test_fixture.py` \
+— complexity: S — reasoning: standard
+"""
+
+
 class ExecutionPlanAnchoringTests(unittest.TestCase):
     """OP-12 (round-13 package): the plan slice anchors, and takes the last one."""
 
@@ -9989,6 +10178,83 @@ class RequiredNewPathTests(unittest.TestCase):
             card_required_new_path_defects((ROOT / record).read_text(encoding="utf-8")),
             [],
         )
+
+
+class RequiredRemovalPathTests(unittest.TestCase):
+    """F-54/F-55: removals are owned, and post-removal subjects run later."""
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_undeclared_removal_names_both_missing_ownership_sides(self) -> None:
+        self.assertEqual(
+            card_required_removal_path_defects(REQUIRED_REMOVAL_PATH_GUIDE),
+            [
+                "card IMPL-2 must remove `legacy/omitted/`, but its `#### Scope` "
+                "omits it",
+                "card IMPL-2 must remove `legacy/omitted/`, but its agent line "
+                "omits it",
+            ],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_post_removal_subject_must_take_a_later_wave(self) -> None:
+        self.assertEqual(
+            card_post_removal_wave_defects(REQUIRED_REMOVAL_PATH_GUIDE),
+            [
+                "card IMPL-3's subject exists only after `legacy/declared/` is "
+                "removed by IMPL-1, but wave 1 is not later than wave 1"
+            ],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_the_round_13_guide_is_the_measured_removal_fixture(self) -> None:
+        record = (
+            "docs/impl-guides/operator-findings-20260907-1003-round-13-package-"
+            "impl-guide-20260907-1127.md"
+        )
+        guide = (ROOT / record).read_text(encoding="utf-8")
+        self.assertEqual(
+            card_required_removal_path_defects(guide),
+            [
+                "card IMPL-1 must remove `design-prototype/`, but its `#### Scope` "
+                "omits it",
+                "card IMPL-1 must remove `design-prototype/`, but its agent line "
+                "omits it",
+            ],
+        )
+        self.assertEqual(
+            card_post_removal_wave_defects(guide),
+            [
+                "card IMPL-7's subject exists only after `design-prototype/` is "
+                "removed by IMPL-1, but wave 1 is not later than wave 1",
+                "card IMPL-8's subject exists only after `design-prototype/` is "
+                "removed by IMPL-1, but wave 1 is not later than wave 1",
+            ],
+        )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_guide_after_the_rule_satisfies_both_removal_readers(self) -> None:
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the removal-rule boundary is unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("post-removal-rule guide"))
+        defects = []
+        for record in subjects:
+            guide = (ROOT / record).read_text(encoding="utf-8")
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in (
+                    *card_required_removal_path_defects(guide),
+                    *card_post_removal_wave_defects(guide),
+                )
+            )
+        self.assertEqual(defects, [])
 
 
 class ModulesTailAdmissionTests(unittest.TestCase):
