@@ -2280,10 +2280,13 @@ EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
 # `asset` reddens the ten-word root above it too, and a cell naming a whole reddened set
 # **of tests** always carries an admitted member. Every root title this suite declares is
 # at least six words. *That* invariant, not "every printed title is a legal span" and not
-# "every reddened set has a legal cell", is what
-# `test_every_reddened_test_set_the_node_runner_prints_has_an_admitted_member` asserts,
-# and raising this constant fails there against the live corpus rather than silently
-# emptying the vocabulary back out.
+# "every reddened set has a legal cell", is the rule this constant encodes. The test that
+# calibrated it against a live corpus (`test_every_reddened_test_set_the_node_runner_
+# prints_has_an_admitted_member`) left with design-prototype's own Node suite in round 13
+# (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`); nothing in
+# this repository's own tree checks the invariant any more, so raising this constant now
+# empties the vocabulary silently until a target repository's own Node corpus is the
+# anchor again.
 #
 # "Of tests" is the exact scope, not a hedge (`IV-02` of `…-verify-report-20260819-0700.md`).
 # A file whose module load throws prints one root-level `not ok 1 - <file path>` and no
@@ -2303,33 +2306,14 @@ NODE_TEST_COMMAND = re.compile(r"\bnode\b[^\n]{0,120}?--test\b")
 # hides`) itself contains backticks and can only be quoted that way.
 CODE_SPAN = re.compile(r"(`+)([^\n]+?)\1")
 ALPHABETIC_WORD = re.compile(r"[A-Za-z]{2,}")
-# The live corpus the vocabulary is anchored against: every title this repository's own
-# `node --test` runs can print. Two things the source-literal extractor missed, both
-# re-measured against the runner rather than assumed:
-#
-# 1. **What node discovers.** `npm run test` is a bare `node --test` from
-#    `design-prototype/tools`, and Node 22's default discovery is every `*.test.js`
-#    *and* every `*.js` under a `test/` directory — measured, not read off the docs. The
-#    three `test/comments/*.emulator.js` files therefore run and print four more titles
-#    that a `*.test.js` pathspec never sees.
-# 2. **What a title argument may be.** It is a string literal at nearly every call site
-#    but not at all of them: one site passes a bare identifier. Its printed text is not
-#    in the source, so no extractor can put it in the corpus — which is why a site is
-#    recorded rather than dropped, and why a dynamic title at **root** level is a named
-#    failure instead of a silent omission.
-#
-# A `${…}` substitution is removed rather than the whole title skipped: what is left is a
-# guaranteed lower bound on the words the runner prints, so a template title is measured
-# instead of excused. Floors, not equalities — the suite only grows, and what a floor
-# still catches is an extractor that quietly stopped matching and left the anchor
-# asserting an invariant over nothing. Measured at emission: 39 discovered files, 352
-# literal titles (331 root, 21 subtest), one dynamic subtest site, zero dynamic root
-# sites. 352, plus the one further instance the single template title prints, plus the
-# four the dynamic site prints, is the 357 the runner reports.
-NODE_DISCOVERY_PATHSPECS = (
-    "design-prototype/*.test.js",
-    "design-prototype/*/test/*.js",
-)
+# `design-prototype/`'s own Node corpus — the live anchor this vocabulary was calibrated
+# against — left this repository in round 13
+# (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`). No in-tree
+# suite remains to rediscover or measure titles from, so the pathspecs and floors that once
+# did that live measurement (`NODE_DISCOVERY_PATHSPECS`, `NODE_TITLE_FILE_FLOOR`,
+# `NODE_TITLE_CORPUS_FLOOR`, `NODE_DYNAMIC_TITLE_SITE_FLOOR`, `NODE_SUBTEST_SITE_FLOOR`) are
+# retired with it; the extraction and matching vocabulary below stays for a future target
+# repository's own Node corpus.
 # `IV-01` of `…-verify-report-20260819-0700.md`. A JavaScript member call is written on
 # one line: the `.` binds a receiver to the call it precedes, and nothing that ended a
 # *previous* line is that receiver. The prefix's whitespace was `\s*`, which spans a
@@ -2343,28 +2327,11 @@ NODE_TITLE_CALL = re.compile(
     r"(?:test|it|describe)\s*\(",
     re.MULTILINE,
 )
-# The independent oracle for the same split, read off the call's own physical line rather
-# than from the pattern under test: whatever `<identifier>.` immediately precedes the
-# keyword there is the receiver, and an empty result is a root.
-SAME_LINE_RECEIVER = re.compile(r"([A-Za-z_$][A-Za-z0-9_$]*)[^\S\n]*\.[^\S\n]*$")
 # A title computed at run time: the argument is a bare identifier and the call moves on.
 # `regex.test(email.toLowerCase())` and the prose `'…must declare at least one test()
 # call'` both match the call shape above and neither passes a title; requiring the comma
 # is what tells the three apart without a JavaScript parser.
 NODE_TITLE_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\s*,")
-TEMPLATE_SUBSTITUTION = re.compile(r"\$\{[^{}]*\}")
-NODE_TITLE_FILE_FLOOR = 30
-NODE_TITLE_CORPUS_FLOOR = 300
-# One is enough and one is the point: the anchor's subtest half is vacuous if the
-# extractor goes blind to the run-time-titled class again, which is exactly how the
-# first calibration passed while missing four printed titles.
-NODE_DYNAMIC_TITLE_SITE_FLOOR = 1
-# The same shape for the other half of the split. Bounding the receiver prefix to the
-# call's own line is a repair that could be over-applied into "never record a receiver",
-# and the equality it is checked by would be satisfied for free by exactly that mistake.
-# Measured after `IV-01`: one recorded subtest, the `await t.test(` in
-# `test/implementation-package/implementation-package.test.js`.
-NODE_SUBTEST_SITE_FLOOR = 1
 
 
 class NodeTitleSite(NamedTuple):
@@ -2423,17 +2390,6 @@ def as_code_span(text: str) -> str:
     return f"{fence}{text}{fence}"
 
 
-def guaranteed_printed_text(title: str) -> str:
-    """What the reporter is guaranteed to print of a source title.
-
-    A `${…}` substitution's text is not in the source, so it is removed rather than
-    counted: what remains is a lower bound on the printed title, which keeps a template
-    title inside the measurement instead of exempting it. A substitution expanding to
-    nothing is then still covered.
-    """
-    return TEMPLATE_SUBSTITUTION.sub(" ", title)
-
-
 def string_literal(argument: str) -> str:
     """The contents of the JavaScript string literal `argument` starts with."""
     quote = argument[0]
@@ -2451,8 +2407,8 @@ def string_literal(argument: str) -> str:
 def node_title_calls(text: str) -> list[tuple[re.Match[str], str]]:
     """Every `test`/`it`/`describe` call in `text` that passes a title, with its argument.
 
-    One home for "is this a title site", so the extractor and the guard that audits the
-    extractor's classification cannot disagree about which calls they are talking about.
+    One home for "is this a title site", used consistently by every reader of a Node call
+    site so two readers of the same source cannot disagree about which calls they mean.
     A call qualifies when its first argument is a string literal — the title — or a bare
     identifier followed by a comma, which is a title the runner computes and prints and
     no source scan can read. Everything else matching the call shape passes no title at
@@ -2468,18 +2424,6 @@ def node_title_calls(text: str) -> list[tuple[re.Match[str], str]]:
     return found
 
 
-def same_line_receiver(text: str, keyword_offset: int) -> str:
-    """The receiver a reader sees on the call's own source line, or `""` for a root.
-
-    Derived from the physical line rather than from `NODE_TITLE_CALL`, so it is an
-    independent oracle for the split the anchor turns on and not a second spelling of
-    the pattern under test.
-    """
-    line_start = text.rfind("\n", 0, keyword_offset) + 1
-    match = SAME_LINE_RECEIVER.search(text[line_start:keyword_offset])
-    return match.group(1) if match else ""
-
-
 def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
     """Every title-bearing `test`/`it`/`describe` call in one discovered file."""
     sites: list[NodeTitleSite] = []
@@ -2491,35 +2435,6 @@ def node_title_sites(path: str, text: str) -> list[NodeTitleSite]:
         title = string_literal(argument) if argument[:1] in ("'", '"', "`") else None
         sites.append(NodeTitleSite(path, line, receiver, title))
     return sites
-
-
-def receiver_disagreements(path: str, text: str) -> list[str]:
-    """Sites whose recorded receiver is not what the call's own source line shows.
-
-    The classification audit `IV-01` asks for. Both floors stayed green through that
-    defect because `NODE_TITLE_FILE_FLOOR` counts files and `NODE_TITLE_CORPUS_FLOOR`
-    counts sites, and a misclassification moves neither — so what is checked here is the
-    split itself, in both directions: a receiver the source line does not carry, and a
-    receiver the source line does carry that the extractor dropped.
-    """
-    disagreements = []
-    for match, _ in node_title_calls(text):
-        recorded = re.sub(r"\s+", "", match.group(1)).rstrip(".")
-        physical = same_line_receiver(text, match.end(1))
-        if recorded != physical:
-            line = text.count("\n", 0, match.end(1)) + 1
-            disagreements.append(
-                f"{path}:{line} recorded receiver {recorded!r}, "
-                f"its own source line shows {physical!r}"
-            )
-    return disagreements
-
-
-def title_is_admitted(title: str | None) -> bool:
-    """Whether a reddened cell may name `title` under the Node vocabulary."""
-    if title is None:
-        return False
-    return bool(node_title_members(as_code_span(guaranteed_printed_text(title))))
 
 
 # The anti-collapse anchor for `documented_probe_columns()`. Every field
@@ -10614,40 +10529,6 @@ class ProbeResultsReportTests(unittest.TestCase):
             NAMED_MEMBER.search("`the ignore guard covers an explicit --out`")
         )
 
-    def node_suite_records(self) -> list[str]:
-        """The file set `node --test` actually discovers.
-
-        The pathspecs are node's own default discovery, not a `*.test.js` convention:
-        the three `test/comments/*.emulator.js` files run too, and the four titles they
-        print were outside the corpus the first calibration measured.
-        """
-        records: list[str] = []
-        for pathspec in NODE_DISCOVERY_PATHSPECS:
-            found = git_lines("ls-files", "-z", "--", pathspec)
-            if found is None:
-                self.skipTest("no Git work tree; cannot enumerate the Node suite")
-            records.extend(found)
-        discovered = sorted(set(records))
-        self.assertGreaterEqual(len(discovered), NODE_TITLE_FILE_FLOOR, len(discovered))
-        # Non-vacuity for the second pathspec, which is the half a `*.test.js` habit
-        # keeps deleting: a file floor cannot catch its loss, because the set stays well
-        # above the floor without it and only the titles disappear.
-        self.assertTrue(
-            [path for path in discovered if not path.endswith(".test.js")],
-            "node runs every *.js under a test/ directory, so a corpus holding only "
-            "*.test.js is back to a convention rather than to what the runner reads",
-        )
-        return discovered
-
-    def node_suite_title_sites(self) -> list[NodeTitleSite]:
-        """Every title site in the file set `node --test` actually discovers."""
-        sites: list[NodeTitleSite] = []
-        for record in self.node_suite_records():
-            sites.extend(
-                node_title_sites(record, (ROOT / record).read_text(encoding="utf-8"))
-            )
-        return sites
-
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_receiver_binds_only_within_the_calls_own_line(self) -> None:
         """`IV-01` of `…-verify-report-20260819-0700.md`, both directions, as fixtures.
@@ -10691,101 +10572,6 @@ class ProbeResultsReportTests(unittest.TestCase):
         )
         self.assertEqual(nested[0].line, 1)
 
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_root_subtest_split_agrees_with_each_calls_own_source_line(
-        self,
-    ) -> None:
-        """`IV-01`'s invariant over the live corpus — a classification, not a third count.
-
-        Both existing floors stayed green through the defect: `NODE_TITLE_FILE_FLOOR`
-        counts files and `NODE_TITLE_CORPUS_FLOOR` counts sites, and moving 21 sites from
-        one side of the split to the other moves neither. What is asserted here is the
-        split itself, against an oracle read off each call's own physical line rather than
-        off the pattern under test — which fails for any future prefix shape that reaches
-        across a line break, not only for the comment shape that exposed this one. "A
-        column-0 `test(` is a root whatever precedes it on earlier lines" is the same
-        statement: such a call's own line carries no `<identifier>.` before the keyword.
-
-        Re-measured after the repair: 39 files, 353 title sites, 352 roots, 1 subtest —
-        was 331 roots and 22 subtests, 21 of which were roots misread this way.
-        """
-        records = self.node_suite_records()
-        disagreements: list[str] = []
-        receivers: list[NodeTitleSite] = []
-        for record in records:
-            text = (ROOT / record).read_text(encoding="utf-8")
-            disagreements.extend(receiver_disagreements(record, text))
-            receivers.extend(
-                site for site in node_title_sites(record, text) if site.receiver
-            )
-        self.assertEqual(
-            disagreements,
-            [],
-            "the extractor's root/subtest split contradicts what the call's own source "
-            "line shows, so the anchor's root half is reading the wrong set of sites",
-        )
-        # Non-vacuity: an extractor that recorded no receiver at all would satisfy the
-        # equality above for free, and take the anchor's subtest half down with it.
-        self.assertGreaterEqual(
-            len(receivers),
-            NODE_SUBTEST_SITE_FLOOR,
-            "no call in the discovered suite is recorded as a subtest any more, so the "
-            f"receiver half of the split is asserting nothing: {receivers}",
-        )
-
-    @gate_scope(WHOLE_TREE_SCOPE)
-    def test_every_reddened_test_set_the_node_runner_prints_has_an_admitted_member(
-        self,
-    ) -> None:
-        """The anti-narrowing anchor, and the only thing holding the length floor down.
-
-        `NODE_TITLE_MIN_WORDS` is the whole vocabulary; raise it far enough and a Node
-        probe is back to having no legal spelling, with every fixture above still green.
-        Pinning it to a literal would only move the problem, so the constant is measured
-        against the live corpus instead.
-
-        What is measured is *not* "every printed title is an admitted span". The first
-        calibration claimed that and was wrong — four printed titles are one word, and
-        `NODE_TITLE_MIN_WORDS` records why no cell-level rule can admit them. The
-        invariant asserted here is the one a probe row actually needs: every reddened set
-        **of tests** the runner can print carries at least one admitted member. A root
-        title prints alone, so it must be admitted itself. A subtest never prints alone —
-        node fails every ancestor with it — so what its set needs is an admitted root,
-        which makes a run-time-computed title checkable without knowing its text. A
-        dynamic title at root level would break that second half and is named here rather
-        than dropped from the corpus, and the floor on dynamic sites keeps the half from
-        going vacuous the moment the extractor stops seeing them.
-
-        "Of tests" is the whole of the scope, and it is narrower than the name this test
-        used to carry (`IV-02` of `…-verify-report-20260819-0700.md`, which claimed every
-        reddened set the runner *can print*). A file whose module load throws prints one
-        root-level `not ok 1 - <file path>` and no test title at all; that class is
-        covered by `test_a_module_that_throws_on_load_is_refused_not_reddened` below, as a
-        `refused` verdict over an empty set, not by this invariant. Nothing here admits a
-        bare path, deliberately.
-        """
-        sites = self.node_suite_title_sites()
-        self.assertGreaterEqual(len(sites), NODE_TITLE_CORPUS_FLOOR, len(sites))
-        roots = [site for site in sites if not site.receiver]
-        refused = [site for site in roots if not title_is_admitted(site.title)]
-        self.assertEqual(
-            [f"{site.path}:{site.line} {site.title!r}" for site in refused],
-            [],
-            "a root title the Node reporter prints on its own line has no legal cell, "
-            "so a probe reddening it cannot record its set: either NODE_TITLE_MIN_WORDS "
-            "has been raised above a real title or a root title is now computed at run "
-            f"time; the shortest admitted root is "
-            f"{min(len(guaranteed_printed_text(s.title or '').split()) for s in roots)}"
-            " words",
-        )
-        dynamic = [site for site in sites if site.title is None]
-        self.assertGreaterEqual(
-            len(dynamic),
-            NODE_DYNAMIC_TITLE_SITE_FLOOR,
-            "the extractor no longer sees a title computed at run time, so the corpus "
-            "is back to what the source literals say rather than what the runner prints",
-        )
-
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_a_module_that_throws_on_load_is_refused_not_reddened(self) -> None:
         """The class the anchor's old name covered and its body never checked.
@@ -10805,7 +10591,11 @@ class ProbeResultsReportTests(unittest.TestCase):
         `IV-12` defect `test_the_node_vocabulary_narrows_nothing_it_widens` controls for
         with this same `converter-policy.js`.
         """
-        printed = "design-prototype/tools/test/conversion/converter-policy.js"
+        # Relative to wherever `npm test` runs, matching `NODE_COMMAND_CELL` above —
+        # not the `design-prototype/tools/` prefix this fixture carried before that
+        # project moved to its own repository in round 13
+        # (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`).
+        printed = "test/conversion/converter-policy.js"
         cell = as_code_span(printed)
         header = ["Probe", "Command", "Verdict", "Reddened (set difference)"]
         offender = ["`N1`", self.NODE_COMMAND_CELL, "refused", cell]
@@ -10837,36 +10627,21 @@ class ProbeResultsReportTests(unittest.TestCase):
                 )
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_a_one_word_title_is_refused_and_prints_under_an_admitted_root(
-        self,
-    ) -> None:
-        """The deliberate exclusion, pinned with the property that makes it sound.
+    def test_a_one_word_title_is_refused(self) -> None:
+        """The deliberate exclusion, pinned on the four real titles that motivated it.
 
-        Both halves matter and neither is enough alone. The first pins that a one-word
-        span stays refused — it is the same shape as a count word and a bare refusal
-        token, so admitting it would reopen `IV-12`. The second pins the reason that is
-        not a false rejection: every run-time-titled site in the suite sits under a root
-        whose own title is admitted, and node fails that root whenever the subtest fails,
-        so the honest cell for such a reddened set always has something legal to say.
+        A one-word span is the same shape as a count word and a bare refusal token, so
+        admitting it would reopen `IV-12`. This card's other half — that every
+        run-time-titled site in the live suite sat under an admitted root, so the
+        exclusion caused no false rejection — needed design-prototype's own Node corpus
+        to check against; that corpus retired with the extraction
+        (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`), so
+        only the exclusion rule itself remains checkable here, on the four one-word
+        titles that corpus once printed.
         """
         for title in ("generated", "asset", "capture", "fig"):
             with self.subTest(title=title):
                 self.assertEqual(node_title_members(as_code_span(title)), [])
-        sites = self.node_suite_title_sites()
-        for site in [site for site in sites if site.title is None]:
-            with self.subTest(site=f"{site.path}:{site.line}"):
-                ancestors = [
-                    other
-                    for other in sites
-                    if other.path == site.path
-                    and not other.receiver
-                    and other.line < site.line
-                ]
-                self.assertTrue(ancestors, "a run-time title with no root above it")
-                self.assertTrue(
-                    title_is_admitted(ancestors[-1].title),
-                    f"{ancestors[-1].path}:{ancestors[-1].line}",
-                )
 
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_documented_template_row_passes_both_predicates(self) -> None:

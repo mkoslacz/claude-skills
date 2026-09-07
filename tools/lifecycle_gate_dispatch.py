@@ -748,7 +748,16 @@ def _internal_shell(root: Path) -> int:
 
 
 def _npm_audit(root: Path) -> int:
-    node_root = root / "design-prototype" / "tools"
+    # `root` is the target repository this dispatch runs against — sometimes this
+    # toolkit's own tree, sometimes an external one — never a fixed subdirectory of
+    # it. This used to hardcode `design-prototype/tools`, the one Node project this
+    # toolkit's own tree happened to carry; that subproject moved to its own
+    # repository in round 13
+    # (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`), so
+    # the hardcoded path could never again resolve to a real Node project in any
+    # target this dispatcher runs against. A target repository's own Node project
+    # lives at its own root, the same convention `npm ci`/`npm test` already assume.
+    node_root = root
     with tempfile.TemporaryDirectory(prefix="lifecycle-gate-audit-") as directory:
         evidence = Path(directory)
         raw = evidence / "audit.raw.json"
@@ -785,7 +794,10 @@ def _npm_audit(root: Path) -> int:
 
 
 def _internal_node(root: Path) -> int:
-    node_root = "design-prototype/tools"
+    # Same target-root convention as `_npm_audit` above, and the same reason: the
+    # one Node project this toolkit's own tree used to carry left it in round 13
+    # (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`).
+    node_root = "."
     setup = _run_fixed((GateCommand(("npm", "ci"), "target", node_root),), root)
     if not setup or setup[-1].returncode:
         return int(setup[-1].returncode) if setup else 1

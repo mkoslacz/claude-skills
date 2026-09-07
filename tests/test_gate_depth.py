@@ -104,8 +104,13 @@ class GateDepthReaderTests(unittest.TestCase):
             gate_depth.modules_for_depth("tier", ROOT)
 
     def test_node_suites_are_whole_repository_members_at_full_only(self) -> None:
+        # design-prototype's own Node suite left this repository in round 13
+        # (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`),
+        # so the declared glob discovers nothing today; asserted explicitly rather
+        # than assumed non-empty, so a future Node suite reappearing under the
+        # declared glob is what turns this back into a real non-vacuity check.
         node = gate_depth.discover_node_suites(ROOT)
-        self.assertTrue(node)
+        self.assertEqual(node, [])
         self.assertEqual(gate_depth.node_suites_for_depth("fast", ROOT), [])
         self.assertEqual(gate_depth.node_suites_for_depth("wave", ROOT), [])
         self.assertEqual(gate_depth.node_suites_for_depth("full", ROOT), node)
@@ -213,7 +218,11 @@ class CumulativeDepthTests(unittest.TestCase):
                 self.assertLess(len(selected), len(full))
 
     def test_no_shallow_depth_is_a_whole_repository_selection(self) -> None:
-        self.assertTrue(gate_depth.discover_node_suites(ROOT))
+        # See `GateDepthReaderTests.test_node_suites_are_whole_repository_members_
+        # at_full_only` above: design-prototype's own Node suite left this
+        # repository in round 13 (OP-01), so the declared glob discovers nothing
+        # today. Named explicitly rather than assumed non-empty.
+        self.assertEqual(gate_depth.discover_node_suites(ROOT), [])
         for depth in gate_depth.SHALLOW_DEPTHS:
             with self.subTest(depth=depth):
                 self.assertEqual([], gate_depth.node_suites_for_depth(depth, ROOT))
