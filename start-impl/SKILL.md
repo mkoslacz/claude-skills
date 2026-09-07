@@ -291,8 +291,10 @@ Run `python3 <resolved-toolkit>/tools/codex_wave.py --guide <guide> --wave <N> -
    duplicate, still-live, malformed, or out-of-bound records are all that exit, and so is an
    ownership result that fails to prove exact per-worker ownership with the global changed-path set
    equal to its validated union. Record that status in this round's report under **Wave gate exit
-   status**, one entry per guide execution wave; a compound command's status is not one, and a
-   wave carrying no entry there is refused the way a missing worker record is
+   status**, one entry per guide execution wave; a compound command's status is not one, and
+   neither is a backgrounded launch's own return or a harness completion notification for the
+   launching process — only the gate's own captured exit status, with its completion evidence,
+   counts — and a wave carrying no entry there is refused the way a missing worker record is
    (`references/worker-execution-protocol.md`).
    The subject of wave *N*'s entry is the gate run over wave *N*'s own writer set at `<wave N
    base>..<wave N integration commit>`, taken before any report, worker-report, stage-table,
@@ -465,7 +467,7 @@ never once per wave.
 - **Worker terminal receipts:** {one canonical worker-terminal-receipt-v1 per card-carrying worker, or the exact blocked reason}
 - **Integration writer:** {the exact `round_evidence.py capture --integration-owner …` command and the base it will be taken from; the capture necessarily follows this commit | `not applicable`}
 - **Ownership result:** {validated per-worker owned paths, global changed-path union, and workspace attribution result}
-- **Wave gate exit status:** {`wave {N}: {exit code}` for every guide execution wave, or `wave {N}: blocked — {exact reason}`}
+- **Wave gate exit status:** {`wave {N}: {exit code} (marker present, log {N}B)` for every guide execution wave, carrying its own completion evidence beside the code, or `wave {N}: blocked — {exact reason}`}
 - **Installation:** {`tracked N; agent N` per agent, or that agent's skip reason | `not applicable`}
 - **Result commit:** `{SHA}`, or `uncommitted` with reason
 - **Toolkit version:** {version from version.txt}
@@ -606,7 +608,10 @@ shared checkout.
 Commit exactly what this gate passed and nothing else: never commit while foreign or unrelated work is staged, and re-derive the plan immediately before committing, because a path added, removed or re-staged since the gate — an integrator repair to a writer's file included — is its own staged gate and its own commit.
 
 Staging is a preceding command; the gate is its own command, never chained, and its exit status
-is the result — a compound command's timeout is not one, and forces a re-run.
+is the result — a compound command's timeout is not one, and neither is a backgrounded launch's
+own return or a harness completion notification for the launching process — only the gate's own
+captured exit status, with its completion evidence, may be recorded, and anything else forces a
+re-run.
 
 Run the lossless check before presenting or committing the report. A failed check is a document
 defect to fix, not a warning to waive.

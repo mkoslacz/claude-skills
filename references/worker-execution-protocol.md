@@ -131,7 +131,9 @@ is a refusal naming the fourth, never a partially complete round. The only legal
 nobody ran are different records; a `blocked` carrying no reason is refused as malformed. An
 entry that is neither a bare exit code nor that blocked form is refused as malformed too —
 which is what rejects a chained invocation's status recorded as the wave's, because a
-compound command's exit status is not the gate's.
+compound command's exit status is not the gate's, and neither is a backgrounded launch's own
+return or a harness completion notification for the launching process — only the gate's own
+captured exit status, with its completion evidence, may be recorded as a wave's status.
 
 ## Behavioural rules for every card
 
@@ -239,10 +241,18 @@ reaches you and leaves the most expensive work running with no consumer. A comma
 finish inside the bound even backgrounded is cut, and the bound-kill is recorded — a bound-kill
 is not a gate failure.
 
+A backgrounded mandated gate must produce its own completion evidence, not only a shape: launch
+it as `( python3 tools/concurrent_test_run.py > log 2>&1; echo $? > status; touch marker ) &`,
+and read the recorded value from `status` only once `marker` exists on disk and `log` is
+non-empty. A marker that does not exist, or a 0-byte log, is `blocked — {exact reason}`, never
+an exit code — a backgrounded launch's own return and a harness completion notification for the
+launching process are not the gate's exit status, whatever they claim.
+
 A mandated gate is issued as its own command, never chained: staging is a preceding, separate
 command (never `git add … && <gate>`), and the gate's own exit status is the result you record.
-A compound command's timeout is not a gate result — it says nothing about the gate — so re-run
-the gate alone at the same tree state.
+A compound command's timeout is not a gate result, and neither is a backgrounded launch's own
+return or a harness completion notification for the launching process — none of them says
+anything about the gate — so re-run the gate alone at the same tree state.
 
 Baseline citation for item 6: the integrator reads the recorded baseline of each selected card as
 that one run's before-side, admitted under the rule in `start-impl/SKILL.md` `## BEFORE YOU START`
@@ -323,7 +333,9 @@ The same launch boundary applies to every command in this step: background it in
 session and wait once, never as a detached process that survives a stop.
 
 A mandated gate in this step is issued alone, as its own command with its own exit status;
-backgrounding it changes the launch, never that boundary.
+backgrounding it changes the launch, never that boundary — the exit status you record is the
+gate's own, never a backgrounded launch's own return or a harness completion notification for
+the launching process.
 
 1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
 2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).

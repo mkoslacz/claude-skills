@@ -584,6 +584,12 @@ SUMMARY_FIELD = re.compile(r"^- \*\*([^*]+):\*\*", re.MULTILINE)
 # Entries are separated by `;`, so a `blocked` reason carries no semicolon of its own.
 WAVE_GATE_ENTRY = re.compile(r"wave\s+(\d+)\s*:\s*([^;]*)")
 GATE_EXIT_CODE = re.compile(r"\d+")
+# F-69: a bare exit code is byte-for-byte what round 15's launcher notification produced
+# with a 0-byte log and no marker on disk \u2014 the same text a real gate-measured `wave 1: 0`
+# would also carry. The two are indistinguishable from the recorded string alone, so the
+# recorded string must carry the completion evidence itself: the exit code plus a
+# parenthetical naming the marker/log (or job wait-status) check that observed it.
+GATE_EXIT_WITH_EVIDENCE = re.compile(r"\d+\s*\([^)]*(?:marker|log|wait status)[^)]*\)")
 GATE_BLOCKED = re.compile(r"blocked\s*(?:\u2014|--)?\s*(.*)", re.DOTALL)
 
 
@@ -611,8 +617,12 @@ def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
 
     Missing and malformed are the protocol's own classes: an absent entry is missing the
     way a missing worker record is, a `blocked` with no reason is malformed, and anything
-    that is neither a bare exit code nor that blocked form is malformed too — which is
-    what rejects a chained invocation's status recorded as the wave's own.
+    that is neither the gate's own exit code with completion evidence nor that blocked
+    form is malformed too — which is what rejects a chained invocation's status recorded
+    as the wave's own. A *bare* exit code is its own malformed class (F-69): it is
+    byte-for-byte what a backgrounded launch's own return or a harness completion
+    notification would also read, so the recorded string must carry the completion
+    evidence itself before a status may be admitted.
     """
     prefix = f"- **{field}:**"
     line = ""
@@ -631,15 +641,21 @@ def wave_gate_record_defects(report: str, waves: int, field: str) -> list[str]:
             defects.append(
                 f"wave {wave}: the round record carries no wave gate exit status"
             )
-        elif GATE_EXIT_CODE.fullmatch(status):
+        elif GATE_EXIT_WITH_EVIDENCE.fullmatch(status):
             continue
+        elif GATE_EXIT_CODE.fullmatch(status):
+            defects.append(
+                f"wave {wave}: {status!r} is a bare exit code with no completion "
+                "evidence — indistinguishable from a backgrounded launch's own return "
+                "or a harness completion notification nobody observed"
+            )
         elif (blocked := GATE_BLOCKED.fullmatch(status)) is not None:
             if not blocked.group(1).strip():
                 defects.append(f"wave {wave}: `blocked` carries no exact reason")
         else:
             defects.append(
-                f"wave {wave}: {status!r} is neither the gate's own exit code nor a "
-                "`blocked` absence carrying an exact reason"
+                f"wave {wave}: {status!r} is neither the gate's own exit code with "
+                "completion evidence nor a `blocked` absence carrying an exact reason"
             )
     return defects
 
@@ -660,7 +676,9 @@ class WaveGateRecordTests(unittest.TestCase):
 
     def test_a_wave_with_no_recorded_gate_exit_status_is_refused(self) -> None:
         defects = wave_gate_record_defects(
-            self.record("wave 1: 0"), waves=2, field=self.field
+            self.record("wave 1: 0 (marker present, log 1024B)"),
+            waves=2,
+            field=self.field,
         )
         self.assertEqual(len(defects), 1, defects)
         self.assertIn("wave 2", defects[0])
@@ -673,7 +691,12 @@ class WaveGateRecordTests(unittest.TestCase):
     def test_one_entry_per_wave_is_admitted(self) -> None:
         self.assertEqual(
             wave_gate_record_defects(
-                self.record("wave 1: 0; wave 2: 1; wave 3: 0; wave 4: 0"),
+                self.record(
+                    "wave 1: 0 (marker present, log 1024B); "
+                    "wave 2: 1 (marker present, log 2048B); "
+                    "wave 3: 0 (marker present, log 512B); "
+                    "wave 4: 0 (marker present, log 4096B)"
+                ),
                 waves=4,
                 field=self.field,
             ),
@@ -683,7 +706,10 @@ class WaveGateRecordTests(unittest.TestCase):
     def test_a_blocked_absence_carrying_an_exact_reason_is_admitted(self) -> None:
         self.assertEqual(
             wave_gate_record_defects(
-                self.record("wave 1: 0; wave 2: blocked \u2014 the host is not Darwin"),
+                self.record(
+                    "wave 1: 0 (marker present, log 1024B); "
+                    "wave 2: blocked \u2014 the host is not Darwin"
+                ),
                 waves=2,
                 field=self.field,
             ),
@@ -692,7 +718,9 @@ class WaveGateRecordTests(unittest.TestCase):
 
     def test_a_bare_blocked_absence_is_refused(self) -> None:
         defects = wave_gate_record_defects(
-            self.record("wave 1: 0; wave 2: blocked"), waves=2, field=self.field
+            self.record("wave 1: 0 (marker present, log 1024B); wave 2: blocked"),
+            waves=2,
+            field=self.field,
         )
         self.assertEqual(len(defects), 1, defects)
         self.assertIn("wave 2", defects[0])
@@ -711,6 +739,35 @@ class WaveGateRecordTests(unittest.TestCase):
         self.assertEqual(len(defects), 1, defects)
         self.assertIn("wave 1", defects[0])
 
+    def test_a_status_recorded_from_a_launcher_with_no_completion_evidence_is_refused(
+        self,
+    ) -> None:
+        """F-69: round 15's own shape, run for real.
+
+        Round 15's actual capture was the launching shell's one-second "completed, exit
+        code 0" return over a still-running gate: a 0-byte log, no marker on disk, and
+        the real work alive at pid 35338. Byte-for-byte that is what a bare `wave 1: 0`
+        also reads, so the bare digit alone \u2014 with no completion evidence beside it \u2014 is
+        refused under its own name rather than silently admitted.
+        """
+        defects = wave_gate_record_defects(
+            self.record("wave 1: 0"), waves=1, field=self.field
+        )
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("wave 1", defects[0])
+        self.assertIn("completion evidence", defects[0])
+
+    def test_a_gate_measured_status_with_completion_evidence_is_admitted(self) -> None:
+        """Companion to the round-15 refusal: a status the gate itself observed stays admitted."""
+        self.assertEqual(
+            wave_gate_record_defects(
+                self.record("wave 1: 0 (marker present, log 42039B)"),
+                waves=1,
+                field=self.field,
+            ),
+            [],
+        )
+
     def test_the_field_is_derived_from_the_published_template(self) -> None:
         self.assertIn(f"- **{self.field}:**", START_IMPL.read_text(encoding="utf-8"))
 
@@ -725,7 +782,7 @@ class WaveGateRecordTests(unittest.TestCase):
         renamed = skill.replace(f"- **{self.field}:**", "- **Wave gate result:**", 1)
         moved = published_wave_gate_field(renamed)
         self.assertNotEqual(moved, self.field)
-        stale = self.record("wave 1: 0")
+        stale = self.record("wave 1: 0 (marker present, log 1024B)")
         self.assertEqual(wave_gate_record_defects(stale, waves=1, field=self.field), [])
         self.assertEqual(len(wave_gate_record_defects(stale, waves=1, field=moved)), 1)
 
@@ -766,6 +823,76 @@ class WaveGateRecordTests(unittest.TestCase):
         without = skill.replace(f"- **{self.field}:**", "- **Ownership tail:**", 1)
         with self.assertRaises(WaveGateFieldError):
             published_wave_gate_field(without)
+
+
+# F-69's other half: the exclusion clause must name both the backgrounded-launch class and
+# the harness-notification class in *both* writer files, not just one. Mirrors
+# `gate_repetition_defects` in `tests/test_lightweight_contract.py`: both copies are read as
+# a pair, so deleting either clause from either file reddens by name instead of passing on
+# the surviving copy.
+BACKGROUND_EXCLUSION_FILES = (
+    "references/worker-execution-protocol.md",
+    "start-impl/SKILL.md",
+)
+BACKGROUND_LAUNCH_EXCLUSION = re.compile(
+    r"backgrounded\s+launch's\s+own\s+return", re.IGNORECASE
+)
+HARNESS_NOTIFICATION_EXCLUSION = re.compile(
+    r"harness\s+completion\s+notification\s+for\s+the\s+launching\s+process",
+    re.IGNORECASE,
+)
+
+
+def background_exclusion_defects(texts: dict[str, str]) -> list[str]:
+    """Both copies must exclude a backgrounded launch's return and a harness notification.
+
+    Soft wraps are collapsed first, exactly as `gate_repetition_defects` does: both
+    copies wrap, and a Markdown soft wrap is one line to a reader.
+    """
+    defects: list[str] = []
+    for name, raw in sorted(texts.items()):
+        text = " ".join(raw.split())
+        if not BACKGROUND_LAUNCH_EXCLUSION.search(text):
+            defects.append(f"{name} never excludes a backgrounded launch's own return")
+        if not HARNESS_NOTIFICATION_EXCLUSION.search(text):
+            defects.append(
+                f"{name} never excludes a harness completion notification for the "
+                "launching process"
+            )
+    return defects
+
+
+class BackgroundLaunchExclusionTests(unittest.TestCase):
+    """F-69: the wave-gate contract excludes a backgrounded launch, not only a compound command."""
+
+    def shipped(self) -> dict[str, str]:
+        return {
+            name: (SKILL_ROOT / name).read_text(encoding="utf-8")
+            for name in BACKGROUND_EXCLUSION_FILES
+        }
+
+    def test_both_copies_exclude_a_backgrounded_launch_and_a_harness_notification(
+        self,
+    ) -> None:
+        self.assertEqual(background_exclusion_defects(self.shipped()), [])
+
+    def test_deleting_the_backgrounded_launch_clause_from_either_file_reddens(
+        self,
+    ) -> None:
+        for name in BACKGROUND_EXCLUSION_FILES:
+            texts = self.shipped()
+            texts[name] = BACKGROUND_LAUNCH_EXCLUSION.sub("removed", texts[name])
+            defects = background_exclusion_defects(texts)
+            self.assertTrue(any(name in defect for defect in defects), (name, defects))
+
+    def test_deleting_the_harness_notification_clause_from_either_file_reddens(
+        self,
+    ) -> None:
+        for name in BACKGROUND_EXCLUSION_FILES:
+            texts = self.shipped()
+            texts[name] = HARNESS_NOTIFICATION_EXCLUSION.sub("removed", texts[name])
+            defects = background_exclusion_defects(texts)
+            self.assertTrue(any(name in defect for defect in defects), (name, defects))
 
 
 if __name__ == "__main__":
