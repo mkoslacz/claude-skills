@@ -1028,6 +1028,10 @@ GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT = (
 # rather than invisible. Guides added after it, a staged-new guide included, must satisfy
 # `card_source_finding_path_defects`.
 GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT = "27d449607cfd8d476a31c88c10edfa41792df442"
+# The producing base of the guide-time-reading ownership rule. Round 25's guide is
+# the clean boundary fixture: earlier guides carrying the measured defect are immutable,
+# while guides added after this commit (and staged-new guides) must satisfy the reader.
+GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT = "29ffd1dc31f33fb0260b31f64227bd8ca5e75cfe"
 # The 2026-08-17 recurrence, which is what separates prevention from detection: the
 # precondition fired and the wave was wasted anyway, because "stop" was the only
 # prescribed outcome. Pinned the way the first incident's commit is — the rule stays
@@ -2033,6 +2037,59 @@ def _path_covered(path: str, declared: Collection[str]) -> bool:
     return False
 
 
+_READING_PATH_CHARACTERS = r"A-Za-z0-9_.\-/~+@"
+_READING_DOTTED_MODULE_CHARACTERS = r"A-Za-z0-9_./~+@-"
+
+
+def _reading_names_scope_path(reading: str, path: str) -> bool:
+    """Whether one guide-time reading names one path owned by its card.
+
+    An exact repository path names itself, with an optional leading ``./``. A ``.py``
+    path may also be named by its dotted import module or a fully-qualified member below
+    it, because both address the same tracked file without spelling ``tests/test_x.py``.
+    A trailing slash declares a directory boundary: the reading may name that literal
+    entry or any slash-path or dotted Python-module descendant, but a neighbouring prefix
+    such as ``testsupport/`` is outside the boundary.
+    """
+    path_suffix = "" if path.endswith("/") else rf"(?![{_READING_PATH_CHARACTERS}])"
+    representations = [
+        (
+            name,
+            _READING_PATH_CHARACTERS,
+            path_suffix,
+        )
+        for name in (path, "./" + path)
+    ]
+    if path.endswith(".py"):
+        module = path[:-3].replace("/", ".")
+        representations.extend(
+            (
+                (
+                    module,
+                    _READING_DOTTED_MODULE_CHARACTERS,
+                    rf"(?![{_READING_DOTTED_MODULE_CHARACTERS}])",
+                ),
+                (module + ".", _READING_DOTTED_MODULE_CHARACTERS, r"[A-Za-z_]"),
+            )
+        )
+    elif path.endswith("/"):
+        representations.append(
+            (
+                path[:-1].replace("/", ".") + ".",
+                _READING_DOTTED_MODULE_CHARACTERS,
+                r"[A-Za-z_]",
+            )
+        )
+    return any(
+        re.search(
+            rf"(?<![{characters}]){re.escape(name)}{suffix}",
+            reading,
+        )
+        is not None
+        for name, characters, suffix in representations
+    )
+
+
 def agent_line_omits_card_path(guide: str) -> list[str]:
     """Cards whose declared files are not covered by their own agent line.
 
@@ -2156,6 +2213,36 @@ def card_subsection(block: str, title: str) -> str:
         re.MULTILINE | re.DOTALL,
     )
     return match.group(1) if match is not None else ""
+
+
+def reading_at_guide_time_scope_defects(guide: str) -> list[str]:
+    """Cards whose guide-time reading names none of their owned paths.
+
+    Parseable ``- Files:`` and ``- New files:`` paths form one ownership set. Literal
+    ``none`` fields contribute no path, so a measure-only card whose set stays empty has
+    no ownership path for its reading to name and is deliberately skipped.
+    """
+    defects: list[str] = []
+    for identifier, block in implementation_card_blocks(guide):
+        scope = card_subsection(block, "Scope")
+        owned_paths = [
+            path
+            for field in (CARD_FILES_LINE, CARD_NEW_FILES_LINE)
+            if (line := field.search(scope)) is not None
+            and not _is_none_field(line.group(1))
+            for path in _backtick_paths(line.group(1))
+        ]
+        if not owned_paths:
+            continue
+        reading = card_subsection(block, "Reading at guide time")
+        if any(_reading_names_scope_path(reading, path) for path in owned_paths):
+            continue
+        names = ", ".join(f"`{path}`" for path in owned_paths)
+        defects.append(
+            f"card {identifier}'s `#### Reading at guide time` names none of its "
+            f"own `#### Scope` paths: {names}"
+        )
+    return defects
 
 
 def agent_declared_paths_by_card(guide: str) -> dict[str, set[str] | None]:
@@ -2485,6 +2572,7 @@ def boundary_skipped_guide_defects() -> dict[str, list[str]]:
         GUIDE_REMOVAL_RULE_BOUNDARY_COMMIT,
         GUIDE_SCOPE_MODIFICATION_RULE_BOUNDARY_COMMIT,
         GUIDE_SOURCE_FINDING_RULE_BOUNDARY_COMMIT,
+        GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT,
     )
     additions = tracked_guide_additions()
     if additions is None:
@@ -11202,10 +11290,151 @@ class SourceFindingScopeFloorTests(unittest.TestCase):
         self.assertNotIn(self.BOUNDARY_GUIDE, guides)
 
 
+READING_SCOPE_GUIDE_TEMPLATE = """### IMPL-1: A card with a guide-time reading
+
+#### Reading at guide time
+
+`python3 -c "import pathlib;print(pathlib.Path('{reading_path}').exists())"`
+
+#### Scope
+
+- Files: {owned}
+- New files: {new_owned}
+- Dependencies: none
+"""
+
+
+class ReadingAtGuideTimeScopeTests(unittest.TestCase):
+    """OP-04 (round-25 package): a card measures at least one path it owns."""
+
+    ROUND_23_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-1720-round-23-package-"
+        "impl-guide-20260908-1745.md"
+    )
+    ROUND_25_GUIDE = (
+        "docs/impl-guides/operator-findings-20260908-2230-round-25-package-"
+        "impl-guide-20260908-2245.md"
+    )
+    OWNED = "tests/test_runtime_execution_contract.py"
+
+    @staticmethod
+    def guide(reading: str, owned: str | None, new_owned: str | None = None) -> str:
+        return READING_SCOPE_GUIDE_TEMPLATE.format(
+            reading_path=reading,
+            owned="none" if owned is None else f"`{owned}`",
+            new_owned="none" if new_owned is None else f"`{new_owned}`",
+        )
+
+    @staticmethod
+    def defect(*paths: str) -> str:
+        names = ", ".join(f"`{path}`" for path in paths)
+        return (
+            "card IMPL-1's `#### Reading at guide time` names none of its "
+            f"own `#### Scope` paths: {names}"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_owned_and_disjoint_readings_are_opposite_directions(self) -> None:
+        defect = [self.defect(self.OWNED)]
+        cases = [
+            (self.OWNED, self.OWNED, None, []),
+            ("./" + self.OWNED, self.OWNED, None, []),
+            ("tests/test_report_content_contract.py", self.OWNED, None, defect),
+            ("tools/new_reader.py", None, "tools/new_reader.py", []),
+            (
+                "tools/other_reader.py",
+                None,
+                "tools/new_reader.py",
+                [self.defect("tools/new_reader.py")],
+            ),
+            (
+                "tests.test_runtime_execution_contract.ReaderTests.test_owned",
+                self.OWNED,
+                None,
+                [],
+            ),
+            ("tests.test_runtime_execution_contract-extra", self.OWNED, None, defect),
+            ("tests.test_runtime_execution_contract/extra", self.OWNED, None, defect),
+            ("tests.test_runtime_execution_contract.-extra", self.OWNED, None, defect),
+            ("tests.test_runtime_execution_contract./extra", self.OWNED, None, defect),
+            *[
+                (self.OWNED + suffix, self.OWNED, None, defect)
+                for suffix in ("~", "+backup", "@other")
+            ],
+        ]
+        self.assertEqual(
+            [
+                reading_at_guide_time_scope_defects(self.guide(reading, owned, new))
+                for reading, owned, new, _ in cases
+            ],
+            [expected for _, _, _, expected in cases],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_measure_only_and_directory_boundaries_keep_their_exact_meaning(
+        self,
+    ) -> None:
+        defect = [self.defect("tests/")]
+        cases = [
+            ("tests/test_report_content_contract.py", None, []),
+            ("tests/", "tests/", []),
+            (self.OWNED, "tests/", []),
+            ("testsupport/test_reader.py", "tests/", defect),
+        ]
+        self.assertEqual(
+            [
+                reading_at_guide_time_scope_defects(self.guide(reading, owned))
+                for reading, owned, _ in cases
+            ],
+            [expected for _, _, expected in cases],
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_round_23_retains_the_three_measured_defects(self) -> None:
+        defects = reading_at_guide_time_scope_defects(
+            (ROOT / self.ROUND_23_GUIDE).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [defect.split("'s", 1)[0].removeprefix("card ") for defect in defects],
+            ["IMPL-1", "IMPL-7", "IMPL-8"],
+        )
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_live_composed_scope_is_prospective_and_old_defects_stay_out(self) -> None:
+        additions = tracked_guide_additions()
+        guides = tracked_guides_added_after(
+            GUIDE_READING_SCOPE_RULE_BOUNDARY_COMMIT, additions
+        )
+        if additions is None or guides is None:
+            self.skipTest(
+                "no Git work tree, or the reading-scope boundary is unavailable"
+            )
+        subjects = narrowed_records(guides)
+        if staged_subject_paths() is not None and not subjects:
+            self.skipTest(empty_staged_subject_reason("post-reading-scope guide"))
+        defects: list[str] = []
+        for record in subjects:
+            guide = (ROOT / record).read_text(encoding="utf-8")
+            defects.extend(
+                f"{record}: {defect}"
+                for defect in reading_at_guide_time_scope_defects(guide)
+            )
+        self.assertEqual(
+            {
+                "boundary_in_scope": self.ROUND_25_GUIDE in guides,
+                "live_defects": defects,
+            },
+            {
+                "boundary_in_scope": False,
+                "live_defects": [],
+            },
+        )
+
+
 class BoundarySkippedGuideTests(unittest.TestCase):
     """OP-02 (round-18 package): what a boundary skips is recorded, not invisible.
 
-    Two of the module's boundary constants are set to a commit that itself adds a guide,
+    Several boundary constants are set to a commit that itself adds a guide,
     which makes that guide the one artifact its own sweep can never reach. Nothing read
     those guides, so their live defects were nowhere — round 17's `IV-01` had to be
     written by hand for exactly that reason. These figures are the record, and a repair
@@ -11225,6 +11454,7 @@ class BoundarySkippedGuideTests(unittest.TestCase):
         "docs/impl-guides/operator-findings-20260908-0419-round-18-package-"
         "impl-guide-20260908-0438.md"
     )
+    ROUND_25_GUIDE = ReadingAtGuideTimeScopeTests.ROUND_25_GUIDE
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_each_boundary_skipped_guide_carries_its_recorded_defects(self) -> None:
@@ -11233,16 +11463,25 @@ class BoundarySkippedGuideTests(unittest.TestCase):
             self.skipTest("no Git work tree: guide additions cannot be resolved")
         self.assertEqual(
             sorted(skipped),
-            sorted((self.ROUND_14_GUIDE, self.ROUND_17_GUIDE, self.ROUND_18_GUIDE)),
+            sorted(
+                (
+                    self.ROUND_14_GUIDE,
+                    self.ROUND_17_GUIDE,
+                    self.ROUND_18_GUIDE,
+                    self.ROUND_25_GUIDE,
+                )
+            ),
         )
         self.assertEqual(skipped[self.ROUND_14_GUIDE], [])
         # `OP-01` (round-20 package) re-measured both figures once `CREATION_TARGET`
         # was anchored at its step's own line start: round 17 falls 10 -> 8 as
-        # `IMPL-9`'s `docs/audits/` pair leaves, and round 18 falls 5 -> 3 as its
-        # `references/impl-guide-areas-NN-NN.md` pair does. Both pairs were claimed by
-        # the bare preposition `into`; what remains is what the module still reports.
+        # `IMPL-9`'s `docs/audits/` pair leaves, and round 18 first fell 5 -> 3 as its
+        # `references/impl-guide-areas-NN-NN.md` pair did. The reading-scope reader
+        # later records three different boundary-only defects there, so its complete
+        # live boundary record is 6; neither set enters that reader's prospective sweep.
         self.assertEqual(len(skipped[self.ROUND_17_GUIDE]), 8)
-        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 3)
+        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 6)
+        self.assertEqual(skipped[self.ROUND_25_GUIDE], [])
 
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_round_17_record_names_the_iv_01_pairs_and_no_creation_pair(
