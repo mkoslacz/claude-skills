@@ -1491,6 +1491,43 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             ledger_path.write_text(ledger, encoding="utf-8")
             self.assertEqual(round_close.read_progress_cell(ledger_path), newest)
 
+    def test_the_reader_refuses_a_malformed_last_row_in_a_single_table(self) -> None:
+        from tools import round_close
+
+        ledger = rendered_ledger("**ELI5:** the only valid observation") + (
+            "| 1 | malformed |\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_path = Path(directory) / "ledger.md"
+            ledger_path.write_text(ledger, encoding="utf-8")
+            with self.assertRaisesRegex(
+                round_close.RoundCloseError,
+                r"read-progress: the last iteration-ledger row does not match its header$",
+            ):
+                round_close.read_progress_cell(ledger_path)
+
+    def test_the_reader_refuses_a_malformed_newest_row_after_a_split(self) -> None:
+        from tools import round_close
+
+        older = "**ELI5:** the older valid observation"
+        malformed = iteration_ledger_row(
+            20, "**ELI5:** the malformed newest observation"
+        ).replace(" | none | none |", " | none |", 1)
+        ledger = (
+            rendered_ledger(older)
+            + "\nA prose section separates the later observations.\n\n"
+            + malformed
+            + "\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_path = Path(directory) / "ledger.md"
+            ledger_path.write_text(ledger, encoding="utf-8")
+            with self.assertRaisesRegex(
+                round_close.RoundCloseError,
+                r"read-progress: the last iteration-ledger row does not match its header$",
+            ):
+                round_close.read_progress_cell(ledger_path)
+
     def test_the_reader_ignores_non_iteration_rows_with_the_ledger_shape(self) -> None:
         from tools import round_close
 

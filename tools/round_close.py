@@ -787,11 +787,20 @@ def read_progress_cell(ledger: Path) -> str:
     """Read the newest iteration-ledger Progress cell and reject narrative prose."""
 
     lines = ledger.read_text(encoding="utf-8").splitlines()
-    start, _ = _table_bounds(lines, LEDGER_HEADER, step="read-progress")
+    start, first_end = _table_bounds(lines, LEDGER_HEADER, step="read-progress")
     header = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
     if header.count("Progress") != 1:
         raise RoundCloseError(
             "read-progress: the iteration ledger must have one Progress column"
+        )
+    if first_end <= start + 2:
+        raise RoundCloseError("read-progress: the iteration ledger carries no row")
+    first_table_last = [
+        cell.strip() for cell in lines[first_end - 1].strip().strip("|").split("|")
+    ]
+    if len(first_table_last) != len(header):
+        raise RoundCloseError(
+            "read-progress: the last iteration-ledger row does not match its header"
         )
 
     rows: list[tuple[int, list[str]]] = []
@@ -799,14 +808,16 @@ def read_progress_cell(ledger: Path) -> str:
         if not line.startswith("|"):
             continue
         row = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(row) != len(header):
-            continue
         try:
             iteration = int(row[0])
         except ValueError:
             continue
         if iteration < 0:
             continue
+        if len(row) != len(header):
+            raise RoundCloseError(
+                "read-progress: the last iteration-ledger row does not match its header"
+            )
         rows.append((iteration, row))
 
     if not rows:
