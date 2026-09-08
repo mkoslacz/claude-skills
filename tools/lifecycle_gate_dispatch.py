@@ -868,8 +868,16 @@ def _commit_gated_plan(
     message_file: Path,
     capture_base: str,
     capture_output: Path,
+    capture_owner: str = "orchestrator:integration",
 ) -> int:
-    """Re-read, commit, then capture the integration writer in-process."""
+    """Re-read, commit, then capture the integration writer in-process.
+
+    `capture_owner` names the writer the post-commit capture is taken under. It
+    defaults to the wave's own integration owner, so an ordinary dispatch behaves
+    exactly as it did before the option existed; `round_close.py report` passes a
+    distinct owner because a round takes both captures and `collect_receipts`
+    refuses the second as a duplicate when they share one name (`OP-02`).
+    """
     if not FULL_SHA.fullmatch(capture_base):
         raise DispatchRefused("--capture-base must be a full lowercase SHA")
     # OP-05 (`…-1336-round-10-boundary-package.md`): a stale capture file from a
@@ -917,7 +925,7 @@ def _commit_gated_plan(
         snapshot = round_evidence.capture(
             root,
             capture_base,
-            integration_owner="orchestrator:integration",
+            integration_owner=capture_owner,
         )
         observed_head = snapshot.get("observed_head")
         if observed_head != committed_head:
@@ -969,6 +977,15 @@ def main() -> int:
         "--capture-output",
         type=Path,
         help="exclusive output path for the post-commit capture JSON",
+    )
+    parser.add_argument(
+        "--capture-owner",
+        default="orchestrator:integration",
+        help=(
+            "writer the post-commit capture is recorded under; defaults to the "
+            "wave's integration owner, and `round_close.py report` passes a "
+            "distinct one so the two captures of a round do not collide"
+        ),
     )
     parser.add_argument(
         "--observer-json",
@@ -1057,6 +1074,7 @@ def main() -> int:
                 args.message_file,
                 args.capture_base,
                 args.capture_output,
+                args.capture_owner,
             )
         except DispatchRefused as error:
             print(f"dispatcher refused: {error}", file=sys.stderr)

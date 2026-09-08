@@ -1341,6 +1341,34 @@ class GateCommitTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_capture_owner_flag_reaches_the_committed_capture(self) -> None:
+        """`OP-02`: the owner `round_close.py report` forwards must actually land.
+
+        Round 16 shipped the forwarding half alone, so the flag was never
+        registered here and every report capture was still taken under the wave's
+        own integration owner — the collision `F-72` names.
+        """
+        status, _, error = self.invoke(
+            *self.commit_flags(), "--capture-owner", "orchestrator:report"
+        )
+        self.assertEqual(status, 0, error)
+        head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        capture = json.loads(self.capture_output.read_text())
+        self.assertEqual(capture["owner"], "orchestrator:report")
+        self.assertEqual(capture["observed_head"], head)
+        self.assertEqual(capture["expected_base"], self.base)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_dispatch_without_the_flag_still_captures_the_integration_owner(
+        self,
+    ) -> None:
+        """The default is what keeps the wave path byte-identical to today."""
+        status, _, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 0, error)
+        capture = json.loads(self.capture_output.read_text())
+        self.assertEqual(capture["owner"], "orchestrator:integration")
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_foreign_path_staged_after_the_gate_refuses_the_commit(self) -> None:
         def stage_foreign(root, plan):
             (root / "foreign.py").write_text("foreign")
