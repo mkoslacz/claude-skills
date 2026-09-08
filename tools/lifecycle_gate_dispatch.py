@@ -5,6 +5,9 @@ The planner lives in ``references/finding_guard.py``.  This module never reads
 Markdown and never parses the planner's stdout: it consumes the in-process plan
 object, validates the complete ID set, then runs frozen argv tuples with
 ``shell=False``.
+
+Foreign-repository contract: A gate whose subject the target does not have is
+skipped by name with its reason, never refused.
 """
 
 from __future__ import annotations
@@ -791,6 +794,17 @@ def _internal_shell(root: Path) -> int:
     return int(result.returncode)
 
 
+def _node_project_root(root: Path) -> Path | None:
+    """Return the target root when it contains the Node gate's subject.
+
+    Existence is the only admission check here. A malformed manifest still reaches
+    ``npm ci`` and fails as a Node gate result instead of being mistaken for an
+    absent project.
+    """
+
+    return root if (root / "package.json").is_file() else None
+
+
 def _npm_audit(root: Path) -> int:
     # `root` is the target repository this dispatch runs against — sometimes this
     # toolkit's own tree, sometimes an external one — never a fixed subdirectory of
@@ -841,18 +855,22 @@ def _internal_node(root: Path) -> int:
     # Same target-root convention as `_npm_audit` above, and the same reason: the
     # one Node project this toolkit's own tree used to carry left it in round 13
     # (`docs/audits/operator-findings-20260907-1003-round-13-package.md#OP-01`).
+    node_project = _node_project_root(root)
+    if node_project is None:
+        print("node integration skipped: target root has no package.json")
+        return 0
     node_root = "."
-    setup = _run_fixed((GateCommand(("npm", "ci"), "target", node_root),), root)
+    setup = _run_fixed((GateCommand(("npm", "ci"), "target", node_root),), node_project)
     if not setup or setup[-1].returncode:
         return int(setup[-1].returncode) if setup else 1
-    audit_status = _npm_audit(root)
+    audit_status = _npm_audit(node_project)
     if audit_status:
         return audit_status
     commands = tuple(
         GateCommand(("npm", "run", script), "target", node_root)
         for script in ("test", "test:coverage", "format:check", "lint")
     )
-    results = _run_fixed(commands, root)
+    results = _run_fixed(commands, node_project)
     return int(results[-1].returncode) if results else 1
 
 

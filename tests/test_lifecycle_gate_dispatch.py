@@ -912,34 +912,88 @@ class LifecycleGateDispatchTests(unittest.TestCase):
             all(call.kwargs["shell"] is False for call in run.call_args_list)
         )
 
+    def test_node_project_resolver_distinguishes_absence_from_malformed_json(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertIsNone(dispatch._node_project_root(root))
+
+            (root / "package.json").write_text("{not json\n", encoding="utf-8")
+
+            self.assertEqual(dispatch._node_project_root(root), root)
+
+    def test_internal_node_skips_a_missing_subject_by_name_before_commands(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stdout = io.StringIO()
+            with (
+                patch.object(
+                    dispatch,
+                    "_run_fixed",
+                    side_effect=AssertionError("a Node command started"),
+                ),
+                patch.object(
+                    dispatch,
+                    "_npm_audit",
+                    side_effect=AssertionError("the Node audit started"),
+                ),
+                redirect_stdout(stdout),
+            ):
+                self.assertEqual(dispatch._internal_node(root), 0)
+
+        self.assertEqual(
+            stdout.getvalue(),
+            "node integration skipped: target root has no package.json\n",
+        )
+
+    def test_internal_node_treats_malformed_manifest_as_a_gate_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "package.json").write_text("{not json\n", encoding="utf-8")
+            self.assertEqual(dispatch._node_project_root(root), root)
+            with patch.object(
+                dispatch,
+                "_run_fixed",
+                return_value=(SimpleNamespace(returncode=2),),
+            ) as run:
+                self.assertEqual(dispatch._internal_node(root), 2)
+
+        self.assertEqual(run.call_args.args[0][0].argv, ("npm", "ci"))
+
     def test_internal_node_propagates_each_boundary_and_final_status(self) -> None:
-        with patch.object(dispatch, "_run_fixed", return_value=()):
-            self.assertEqual(dispatch._internal_node(Path.cwd()), 1)
-        with patch.object(
-            dispatch, "_run_fixed", return_value=(SimpleNamespace(returncode=2),)
-        ):
-            self.assertEqual(dispatch._internal_node(Path.cwd()), 2)
-        with (
-            patch.object(
-                dispatch,
-                "_run_fixed",
-                return_value=(SimpleNamespace(returncode=0),),
-            ),
-            patch.object(dispatch, "_npm_audit", return_value=5),
-        ):
-            self.assertEqual(dispatch._internal_node(Path.cwd()), 5)
-        with (
-            patch.object(
-                dispatch,
-                "_run_fixed",
-                side_effect=[
-                    (SimpleNamespace(returncode=0),),
-                    (SimpleNamespace(returncode=8),),
-                ],
-            ) as run,
-            patch.object(dispatch, "_npm_audit", return_value=0),
-        ):
-            self.assertEqual(dispatch._internal_node(Path.cwd()), 8)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "package.json").write_text("{}\n", encoding="utf-8")
+            with patch.object(dispatch, "_run_fixed", return_value=()):
+                self.assertEqual(dispatch._internal_node(root), 1)
+            with patch.object(
+                dispatch, "_run_fixed", return_value=(SimpleNamespace(returncode=2),)
+            ):
+                self.assertEqual(dispatch._internal_node(root), 2)
+            with (
+                patch.object(
+                    dispatch,
+                    "_run_fixed",
+                    return_value=(SimpleNamespace(returncode=0),),
+                ),
+                patch.object(dispatch, "_npm_audit", return_value=5),
+            ):
+                self.assertEqual(dispatch._internal_node(root), 5)
+            with (
+                patch.object(
+                    dispatch,
+                    "_run_fixed",
+                    side_effect=[
+                        (SimpleNamespace(returncode=0),),
+                        (SimpleNamespace(returncode=8),),
+                    ],
+                ) as run,
+                patch.object(dispatch, "_npm_audit", return_value=0),
+            ):
+                self.assertEqual(dispatch._internal_node(root), 8)
         self.assertEqual(
             tuple(command.argv for command in run.call_args_list[1].args[0]),
             tuple(

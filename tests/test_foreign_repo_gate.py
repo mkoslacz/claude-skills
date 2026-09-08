@@ -358,6 +358,35 @@ class ForeignRepositoryGateTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("1 open", result.stdout)
 
+    def test_node_gate_skips_a_non_node_foreign_repository_end_to_end(self) -> None:
+        plan = GUARD.StagedGatePlan(
+            "integration", (dispatch.GateId.NODE_INTEGRATION,), ()
+        )
+
+        def captured_runner(
+            argv: tuple[str, ...], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                argv,
+                **kwargs,
+                capture_output=True,
+                text=True,
+            )
+
+        (result,) = dispatch.dispatch_plan(self.repo, plan, captured_runner)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "node integration skipped: target root has no package.json\n",
+        )
+
+    def test_dispatcher_publishes_the_missing_subject_contract(self) -> None:
+        self.assertIn(
+            "A gate whose subject the target does not have is skipped by name",
+            " ".join(dispatch.__doc__.split()),
+        )
+
     def test_a_card_verification_no_reader_is_shown_closes_nothing(self) -> None:
         """`IV-02`, measured where it matters — someone else's repository.
 
