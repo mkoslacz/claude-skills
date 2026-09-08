@@ -951,7 +951,15 @@ def _commit_gated_plan(
             f"gates {plan.gates!r} -> {after.gates!r}; "
             f"path/blob {before_blobs!r} -> {after_blobs!r}"
         )
-    staged_paths_match_dispatch(root, tuple(item.path for item in plan.evidence))
+    staged_entries, status_errors = _GUARD_MODULE._staged_status(root)
+    if status_errors:
+        raise DispatchRefused("cannot read staged index: " + "; ".join(status_errors))
+    admitted_paths = tuple(item.path for item in plan.evidence) + tuple(
+        entry.source_path
+        for entry in staged_entries
+        if entry.index not in (" ", "?") and entry.source_path is not None
+    )
+    staged_paths_match_dispatch(root, admitted_paths)
     result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
     if isinstance(result, str):
         raise DispatchRefused(result)

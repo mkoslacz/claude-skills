@@ -1341,6 +1341,47 @@ class GateCommitTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_staged_rename_requested_subject_reaches_git_commit(self) -> None:
+        old_path = self.path
+        new_path = "docs/renamed-review.txt"
+        self.git(self.root, "commit", "-qm", "seed artifact")
+        self.base = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.git(self.root, "mv", "--", old_path, new_path)
+        flags = (
+            "--path",
+            new_path,
+            "--execute",
+            "--then-commit",
+            "--message-file",
+            str(self.message),
+            "--capture-base",
+            self.base,
+            "--capture-output",
+            str(self.capture_output),
+        )
+
+        status, output, error = self.invoke(*flags)
+
+        self.assertEqual(status, 0, error)
+        head = self.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(output.splitlines()[-1], head)
+        change = (
+            self.git(
+                self.root,
+                "diff-tree",
+                "--no-commit-id",
+                "--name-status",
+                "-M",
+                "-r",
+                head,
+            )
+            .stdout.strip()
+            .split("\t")
+        )
+        self.assertTrue(change[0].startswith("R"), change)
+        self.assertEqual(change[1:], [old_path, new_path])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_commit_path_consults_staged_subject_guard_before_commit(self) -> None:
         with patch.object(
             dispatch,
