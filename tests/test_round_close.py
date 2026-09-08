@@ -877,6 +877,26 @@ class RoundCloseReportTests(unittest.TestCase):
         self.assertIn("IMPL-1", message)
         self.assertIn("unterminated mapping literal", message)
 
+    def test_evidence_closing_its_mapping_literal_but_ending_in_trailing_whitespace_refuses(
+        self,
+    ) -> None:
+        # IV-01 (round 20): the mapping literal closes, but the cell itself
+        # still ends in trailing whitespace — the residue of an upstream
+        # fixed-budget elision — and nothing named this class of truncation.
+        facts = self.facts(["IMPL-1"])
+        facts["cards"] = [
+            {
+                "card": "docs/impl-guides/guide.md#IMPL-1",
+                "outcome": "implemented",
+                "evidence": "reading re-run: {'x': 1} ",
+            }
+        ]
+        with self.assertRaises(subject.RoundCloseError) as raised:
+            subject.render_report(self.template, self.guide, facts)
+        message = str(raised.exception)
+        self.assertIn("IMPL-1", message)
+        self.assertIn("trailing whitespace", message)
+
     def test_evidence_quoting_a_mapping_literal_naming_a_different_commit_refuses(
         self,
     ) -> None:
