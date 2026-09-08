@@ -319,7 +319,14 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         self.grow(
             "conversion-review/SKILL.md", target - self.live.maxima["experience"][0]
         )
-        floor = -(-(target * 11 // 10) // 1_000) * 1_000
+        # Derived through the SAME helper the tool reads, not a second copy of the
+        # arithmetic: `target * 11 // 10` truncates the product before rounding, so it
+        # disagreed with `headroom_rule_floor` by 1,000 B whenever `max * 1.10` landed
+        # just above a 1,000 boundary — which round 21's re-floor of `experience` made
+        # it do, turning this assertion red against a tool that was right.
+        floor = behaviour.headroom_rule_floor(
+            target, float(self.budget["headroom_rule_fraction"])
+        )
         result = self.assert_refused(
             contains=(
                 f"experience: ceiling {ceiling:,} B is below the {floor:,} B floor"

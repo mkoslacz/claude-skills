@@ -3222,28 +3222,52 @@ class ContextCostTests(unittest.TestCase):
     def test_a_credited_file_swapped_with_the_one_that_actually_moved_reddens(
         self,
     ) -> None:
-        """F-89's own shape: invert which of two named files carries the delta."""
-        mutated = copy.deepcopy(self.budget)
-        mutated[CURRENT_REMEASURE] = (
-            mutated[CURRENT_REMEASURE]
-            .replace(
-                "`references/review-lifecycle.md` +401 B (40,463 -> 40,864)",
-                "`references/review-lifecycle.md` +0 B (40,864 -> 40,864)",
-            )
-            .replace(
-                "`impl-guide/SKILL.md` +13 B (47,981 -> 47,994)",
-                "`impl-guide/SKILL.md` +401 B (47,981 -> 48,382)",
-            )
+        """F-89's own shape: invert which of two named files carries the delta.
+
+        The two files and their claimed figures are read from the entry the reader
+        actually parses — `component_claims` over the NEWEST `current_remeasure`
+        entry — never from literals. Hard-coded literals made this test silently
+        vacuous the first time a round re-recorded: the strings still existed
+        further down the accumulated narrative, so `str.replace` succeeded, but the
+        reader had moved on to a newer entry and the mutation reached nothing.
+        Round 21's re-record is where that was measured.
+        """
+        claims = context_budget_rerecord.component_claims(
+            str(self.budget.get(CURRENT_REMEASURE) or "")
         )
+        movers = sorted(
+            (path, before, after)
+            for path, (before, after) in claims.items()
+            if after != before
+        )
+        self.assertGreaterEqual(
+            len(movers), 2, f"the newest entry claims fewer than two movers: {claims}"
+        )
+        (first, first_before, first_after), (second, second_before, second_after) = (
+            movers[0],
+            movers[1],
+        )
+        mutated = copy.deepcopy(self.budget)
+        entry = str(mutated[CURRENT_REMEASURE])
+        # Swap which file carries which delta, leaving both claims well-formed.
+        entry = entry.replace(
+            f"`{first}` +{first_after - first_before:,} B "
+            f"({first_before:,} -> {first_after:,})",
+            f"`{first}` +0 B ({first_after:,} -> {first_after:,})",
+        ).replace(
+            f"`{second}` +{second_after - second_before:,} B "
+            f"({second_before:,} -> {second_after:,})",
+            f"`{second}` +{first_after - first_before:,} B "
+            f"({second_before:,} -> {second_before + first_after - first_before:,})",
+        )
+        self.assertNotEqual(
+            entry, str(mutated[CURRENT_REMEASURE]), "the swap reached no claim"
+        )
+        mutated[CURRENT_REMEASURE] = entry
         defects = current_remeasure_component_defects(mutated)
         self.assertNotEqual(defects, [])
-        self.assertTrue(
-            any("references/review-lifecycle.md" in defect for defect in defects),
-            defects,
-        )
-        self.assertTrue(
-            any("impl-guide/SKILL.md" in defect for defect in defects), defects
-        )
+        self.assertTrue(any(first in defect for defect in defects), defects)
+        self.assertTrue(any(second in defect for defect in defects), defects)
 
     def test_every_ceiling_clears_the_floor_its_own_headroom_rule_states(self) -> None:
         """IV-12: the fixture's stated rule, read against the fixture's own numbers."""
