@@ -32,6 +32,9 @@ MODULE = "tests/test_skill_behaviour.py"
 OUTPUTS = (FIXTURE, MODULE, "CLAUDE.md")
 HISTORY = "FLOW_SPEED_CONTEXT_REMEASUREMENT_HISTORY"
 RECEIPT = "flow_speed_remeasurement"
+CURRENT_REMEASURE = "current_remeasure"
+MEASURED_AT_COMMIT = "measured_at_commit"
+COMPONENT_CLAIM = re.compile(r"`([^`]+)`\s*[+-][\d,]+ B \(([\d,]+) -> ([\d,]+)\)")
 
 
 class Behaviour(Protocol):
@@ -40,6 +43,7 @@ class Behaviour(Protocol):
     ROOT: Path
     REFERENCES: Path
     FIXTURES: Path
+    PROVENANCE_COMMIT: re.Pattern[str]
 
     def invocation_files(self, skill: str) -> list[Path]: ...
     def invocation_bytes(self, skill: str) -> int: ...
@@ -181,11 +185,140 @@ def policy_defects(budget: dict[str, Any]) -> list[str]:
     ]
 
 
+def component_claims(entry: str) -> dict[str, tuple[int, int]]:
+    """Parse the newest `current_remeasure` entry's `path +N B (from -> to)` claims.
+
+    Entries are separated by the field's own `||` convention, built here as
+    `chr(124) * 2` rather than typed, so a claim's literal path text can itself
+    contain a bar without splitting the field on the wrong boundary.
+    """
+    newest = entry.split(chr(124) * 2)[-1]
+    return {
+        path: (int(before.replace(",", "")), int(after.replace(",", "")))
+        for path, before, after in COMPONENT_CLAIM.findall(newest)
+    }
+
+
+def _bytes_at(measurement: Measurement, path: str) -> int:
+    for skill_paths in measurement.paths.values():
+        if path in skill_paths:
+            return skill_paths[path]
+    return 0
+
+
+def narrative_component_defects(root: Path, budget: dict[str, Any]) -> list[str]:
+    """Re-derive the newest `current_remeasure` entry's component arithmetic.
+
+    `fixture_provenance_defects` checks the provenance commit, the skill count and
+    the ceilings in force; nothing anywhere re-derives the byte figures inside the
+    entry itself, so a claim can credit the wrong file (`F-89`) while every gate
+    stays green. Each claim is checked against the real bytes at the commit
+    `measured_at_commit` names and at the commit that last touched `FIXTURE`
+    before it. A reference shared by more than one family's own maximum skill is
+    additionally required to appear as a claim when its own measured delta is
+    non-zero — the half that would have caught the round-18 entry crediting
+    `impl-guide/SKILL.md` while calling `references/review-lifecycle.md`, read by
+    every family, unchanged.
+    """
+    commits = set(
+        BEHAVIOUR.PROVENANCE_COMMIT.findall(str(budget.get(MEASURED_AT_COMMIT) or ""))
+    )
+    if len(commits) != 1:
+        return []  # fixture_provenance_defects already names this
+    commit = commits.pop()
+    try:
+        predecessor = (
+            git(root, "log", "-n", "1", "--format=%H", f"{commit}^", "--", FIXTURE)
+            .decode()
+            .strip()
+        )
+    except subprocess.CalledProcessError:
+        return [f"{CURRENT_REMEASURE}: {commit[:7]} has no resolvable parent"]
+    if not predecessor:
+        return [f"{CURRENT_REMEASURE}: no commit touched {FIXTURE} before {commit[:7]}"]
+    before, after = measure_commit(root, predecessor), measure_commit(root, commit)
+
+    claims = component_claims(str(budget.get(CURRENT_REMEASURE) or ""))
+    defects: list[str] = []
+    for path, (claimed_before, claimed_after) in sorted(claims.items()):
+        measured = _bytes_at(before, path), _bytes_at(after, path)
+        if (claimed_before, claimed_after) != measured:
+            defects.append(
+                f"{CURRENT_REMEASURE}: {path} claims {claimed_before:,} -> "
+                f"{claimed_after:,} B; measured {measured[0]:,} -> {measured[1]:,} B "
+                f"at {commit[:7]}"
+            )
+
+    sharing: dict[str, int] = {}
+    for spec in budget["families"].values():
+        for path in after.paths.get(spec["measured_max_skill"], {}):
+            sharing[path] = sharing.get(path, 0) + 1
+    for path, families_reading_it in sorted(sharing.items()):
+        if families_reading_it < 2 or path in claims:
+            continue
+        delta = _bytes_at(after, path) - _bytes_at(before, path)
+        if delta:
+            defects.append(
+                f"{CURRENT_REMEASURE}: {path} moved {delta:+,} B between "
+                f"{predecessor[:7]} and {commit[:7]}, on {families_reading_it} "
+                "families' own mandatory path, and the newest entry names it nowhere"
+            )
+    return defects
+
+
+def component_clause(before: Measurement, live: Measurement) -> str:
+    """Render every real mandatory-path byte change as a `path +N B (from -> to)`
+    claim, so a regenerated `current_remeasure` entry states arithmetic measured
+    rather than typed."""
+    sizes: dict[str, tuple[int, int]] = {}
+    for skill, current_paths in live.paths.items():
+        previous_paths = before.paths.get(skill, {})
+        for path in current_paths.keys() | previous_paths.keys():
+            was, now = previous_paths.get(path, 0), current_paths.get(path, 0)
+            if was != now:
+                sizes[path] = (was, now)
+    return "; ".join(
+        f"`{path}` {now - was:+,} B ({was:,} -> {now:,})"
+        for path, (was, now) in sorted(sizes.items())
+    )
+
+
+def regenerate_current_remeasure(
+    root: Path, budget: dict[str, Any], before: Measurement, live: Measurement
+) -> str:
+    """Append this round's own component clause, derived from measurement.
+
+    Only once `measured_at_commit` already names the current `HEAD` — the wave
+    head a human sets it to before running `apply`, exactly as round 18's own
+    provenance did before its own follow-up commit renamed it to the integration
+    commit — does `before` (this round's own starting point) correspond to what
+    that field will describe once this round's own commit exists. Anywhere else
+    (no commit yet, as in every sandbox here, or a provenance still describing an
+    older round) the field is left exactly as it already reads, same as every
+    round before this one recorded it by hand.
+    """
+    entry = str(budget.get(CURRENT_REMEASURE) or "")
+    if before.maxima == live.maxima:
+        return entry
+    try:
+        head = git(root, "rev-parse", "HEAD").decode().strip()
+    except subprocess.CalledProcessError:
+        return entry
+    commits = set(
+        BEHAVIOUR.PROVENANCE_COMMIT.findall(str(budget.get(MEASURED_AT_COMMIT) or ""))
+    )
+    if commits != {head}:
+        return entry
+    clause = component_clause(before, live)
+    return f"{entry.rstrip()}  ||  {clause}" if clause else entry
+
+
 def check(root: Path, live: Measurement | None = None) -> list[str]:
     live = live or measure(root)
     with reader_at(root):
         budget = BEHAVIOUR.load_fixture("context-budget.json")
         defects = policy_defects(budget)
+        defects.extend(narrative_component_defects(root, budget))
         for family, (size, skill) in live.maxima.items():
             spec = budget["families"][family]
             for field, value in (
@@ -325,6 +458,9 @@ def apply(root: Path, since: str | None, allow_handover: bool) -> list[str]:
     commit = git(root, "rev-parse", "--verify", f"{since}^{{commit}}").decode().strip()
     before, live = measure_commit(root, commit), measure(root)
     updated = updated_budget(budget, before, live, allow_handover)
+    updated[CURRENT_REMEASURE] = regenerate_current_remeasure(
+        root, budget, before, live
+    )
     with reader_at(root):
         delivery = BEHAVIOUR.mandated_delivery_round()
         for field in ("mandatory_path_bytes", "distinct_bytes"):

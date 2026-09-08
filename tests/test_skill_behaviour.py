@@ -108,7 +108,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
 from tests.support import load_guard
-from tools import context_packet, review_route_plan
+from tools import context_budget_rerecord, context_packet, review_route_plan
 from tools.skill_payload_budget import TARGET_BYTES
 
 
@@ -2847,6 +2847,100 @@ def fixture_provenance_defects(budget: dict[str, Any]) -> list[str]:
     return defects
 
 
+def current_remeasure_component_defects(budget: dict[str, Any]) -> list[str]:
+    """IMPL-4: re-derive `current_remeasure`'s own per-file arithmetic.
+
+    `fixture_provenance_defects` above checks the provenance commit, the skill
+    count and the ceilings in force; it never reads a figure inside the entry, so
+    a claim can credit the wrong file (`F-89`) and every gate stays green. The
+    byte derivation is delegated to `tools.context_budget_rerecord`, the module
+    that already carries `Measurement.paths` and `measure_commit`, so this reader
+    adds no second copy of that arithmetic.
+    """
+    return context_budget_rerecord.narrative_component_defects(ROOT, budget)
+
+
+class ContextRemeasureWriterTests(unittest.TestCase):
+    """IMPL-4's writer half: the arithmetic is emitted from `Measurement.paths`
+    rather than typed. `tools/context_budget_rerecord.py` owns the sandbox that
+    exercises this through a full `apply()`; these are the two pure-function
+    units its own `apply()`-level tests do not reach in isolation."""
+
+    def test_component_clause_states_every_real_byte_change(self) -> None:
+        before = context_budget_rerecord.Measurement(
+            maxima={}, paths={"redo-code-review": {"references/x.md": 100}}
+        )
+        live = context_budget_rerecord.Measurement(
+            maxima={},
+            paths={"redo-code-review": {"references/x.md": 119, "new/SKILL.md": 5}},
+        )
+        self.assertEqual(
+            context_budget_rerecord.component_clause(before, live),
+            "`new/SKILL.md` +5 B (0 -> 5); `references/x.md` +19 B (100 -> 119)",
+        )
+        unchanged = context_budget_rerecord.Measurement(maxima={}, paths=before.paths)
+        self.assertEqual(
+            context_budget_rerecord.component_clause(before, unchanged), ""
+        )
+
+    def test_regenerate_appends_only_once_head_matches_the_named_provenance(
+        self,
+    ) -> None:
+        before = context_budget_rerecord.Measurement(
+            maxima={"review": (100, "x")},
+            paths={"x": {"references/x.md": 100}},
+        )
+        live_matching = context_budget_rerecord.Measurement(
+            maxima={"review": (119, "x")},
+            paths={"x": {"references/x.md": 119}},
+        )
+        with tempfile.TemporaryDirectory(prefix="remeasure-writer-test-") as directory:
+            root = Path(directory)
+            git = context_budget_rerecord.git
+            git(root, "init", "-q")
+            (root / "seed.txt").write_text("seed")
+            git(root, "add", "-A")
+            git(
+                root,
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=test",
+                "commit",
+                "-q",
+                "-m",
+                "wave head",
+            )
+            head = git(root, "rev-parse", "HEAD").decode().strip()
+
+            matching = {
+                CURRENT_REMEASURE: "old entry",
+                MEASURED_AT_COMMIT: f"placeholder naming {head}",
+            }
+            self.assertEqual(
+                context_budget_rerecord.regenerate_current_remeasure(
+                    root, matching, before, live_matching
+                ),
+                "old entry  ||  `references/x.md` +19 B (100 -> 119)",
+            )
+
+            unrelated = {
+                CURRENT_REMEASURE: "old entry",
+                MEASURED_AT_COMMIT: "placeholder naming " + "0" * 40,
+            }
+            self.assertEqual(
+                context_budget_rerecord.regenerate_current_remeasure(
+                    root, unrelated, before, live_matching
+                ),
+                "old entry",
+            )
+
+            no_change = context_budget_rerecord.regenerate_current_remeasure(
+                root, matching, before, before
+            )
+            self.assertEqual(no_change, "old entry")
+
+
 HEADROOM_RULE = "headroom_rule"
 
 
@@ -2954,6 +3048,38 @@ class ContextCostTests(unittest.TestCase):
         typed[MEASURED_AT_COMMIT] = "measured at 0" + "0" * 39
         (defect,) = fixture_provenance_defects(typed)
         self.assertIn("does not resolve", defect)
+
+    def test_the_newest_current_remeasure_entry_re_derives_clean(self) -> None:
+        """IMPL-4: the live fixture's own entry already carries the round-18
+        correction (`e766534`), so the re-derivation must pass without a figure
+        being edited."""
+        self.assertEqual(current_remeasure_component_defects(self.budget), [])
+
+    def test_a_credited_file_swapped_with_the_one_that_actually_moved_reddens(
+        self,
+    ) -> None:
+        """F-89's own shape: invert which of two named files carries the delta."""
+        mutated = copy.deepcopy(self.budget)
+        mutated[CURRENT_REMEASURE] = (
+            mutated[CURRENT_REMEASURE]
+            .replace(
+                "`references/review-lifecycle.md` +401 B (40,463 -> 40,864)",
+                "`references/review-lifecycle.md` +0 B (40,864 -> 40,864)",
+            )
+            .replace(
+                "`impl-guide/SKILL.md` +13 B (47,981 -> 47,994)",
+                "`impl-guide/SKILL.md` +401 B (47,981 -> 48,382)",
+            )
+        )
+        defects = current_remeasure_component_defects(mutated)
+        self.assertNotEqual(defects, [])
+        self.assertTrue(
+            any("references/review-lifecycle.md" in defect for defect in defects),
+            defects,
+        )
+        self.assertTrue(
+            any("impl-guide/SKILL.md" in defect for defect in defects), defects
+        )
 
     def test_every_ceiling_clears_the_floor_its_own_headroom_rule_states(self) -> None:
         """IV-12: the fixture's stated rule, read against the fixture's own numbers."""
