@@ -951,6 +951,7 @@ def _commit_gated_plan(
             f"gates {plan.gates!r} -> {after.gates!r}; "
             f"path/blob {before_blobs!r} -> {after_blobs!r}"
         )
+    staged_paths_match_dispatch(root, tuple(item.path for item in plan.evidence))
     result = _GUARD_MODULE._git(root, "commit", "-F", str(message_file.resolve()))
     if isinstance(result, str):
         raise DispatchRefused(result)

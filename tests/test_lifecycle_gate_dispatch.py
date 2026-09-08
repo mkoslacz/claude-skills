@@ -1341,6 +1341,21 @@ class GateCommitTests(unittest.TestCase):
         )
 
     @gate_scope(WHOLE_TREE_SCOPE)
+    def test_commit_path_consults_staged_subject_guard_before_commit(self) -> None:
+        with patch.object(
+            dispatch,
+            "staged_paths_match_dispatch",
+            side_effect=dispatch.DispatchRefused("synthetic surplus path"),
+        ) as guard:
+            status, _, error = self.invoke(*self.commit_flags())
+        self.assertEqual(status, 1)
+        self.assertIn("synthetic surplus path", error)
+        guard.assert_called_once_with(self.root.resolve(), (self.path,))
+        self.assertEqual(
+            self.git(self.root, "rev-parse", "HEAD").stdout.strip(), self.base
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
     def test_the_capture_owner_flag_reaches_the_committed_capture(self) -> None:
         """`OP-02`: the owner `round_close.py report` forwards must actually land.
 
