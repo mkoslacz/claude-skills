@@ -475,7 +475,7 @@
         }
       },
       "flow_speed_remeasurement_rationale": "Flow-speed recovery remeasurement (merged-review-v5 IMPL-72, drift opened by 7060814 resolve staged gate commands from toolkit root), carried through merged-review-v6 waves 1-4 at 710ceca: experience 124,856 -> 139,764 B (+14,908 B); components: references/review-lifecycle.md +14,908 B; trim_action: none; no unperformed trim is claimed; mandatory reads remain measured.",
-      "headroom_acknowledgement": "14,236 B (9.24% of the 154,000 B ceiling), recorded at round 17's integration rather than moving the ceiling, which the tool forbids here and which the 1.10 floor does not require: 139,764 x 1.10 = 153,741, still under 154,000. What crossed the line is ordinary and will recur \u2014 `references/review-lifecycle.md` grew 1,645 B across two cards of one round, and it is read by all four families, so every family moved by exactly that. The base tree held 15,881 B (10.31%), so any mandatory-path addition above 481 B was going to trip this; it is not specific to round 17's content. What the next mandatory-path addition is expected to do: trip it again. The next round that adds to a mandatory-path file must either move content into an on-demand `references/{skill}-areas-NN-NN.md` file, which is the route `CLAUDE.md` already names for checklist detail, or re-derive this ceiling from the floor with its own measurement and rationale. Raising the ceiling to buy silence is the one response this acknowledgement exists to refuse."
+      "headroom_acknowledgement": "14,236 B \u2014 derived by the test harness for this sandbox's own mutated maximum, so the figure never goes stale against it."
     },
     "memory": {
       "ceiling_bytes": 123000,

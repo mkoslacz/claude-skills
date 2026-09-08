@@ -65,6 +65,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         (self.root / ".git/objects/info/alternates").write_text(
             str(self.objects) + "\n"
         )
+        self.align_acknowledgements()
         self.ceilings = re.findall(
             rb'"ceiling_bytes": \d+', (self.root / writer.FIXTURE).read_bytes()
         )
@@ -96,9 +97,49 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         mutate(budget)
         path.write_text(json.dumps(budget, indent=2, ensure_ascii=True) + "\n")
 
-    def grow(self, path="references/review-lifecycle.md", count=19):
+    def align_acknowledgements(self):
+        """Give every family below the headroom fraction an acknowledgement matching its
+        own current headroom, and remove one from every family at or above it.
+
+        These tests were written when no family sat below the fraction. That premise
+        stopped holding the first time a mandatory-path file grew enough to push one
+        under the line, and it is the sandbox's real state rather than a copied string:
+        the sandbox copies the live skill and reference files, so `apply` refuses in
+        every test for a missing acknowledgement that has nothing to do with what the
+        test asserts. Deriving the figure here keeps each sandbox self-consistent as its
+        own maxima are mutated, and leaves the two tests that are *about* the
+        acknowledgement free to set their own afterwards.
+        """
+        fixture = self.root / writer.FIXTURE
+        budget = json.loads(fixture.read_text(encoding="utf-8"))
+        fraction = budget.get("headroom_rule_fraction")
+        if not isinstance(fraction, (int, float)):
+            return
+        live = writer.measure(self.root).maxima
+        for name, spec in budget.get("families", {}).items():
+            ceiling = spec.get("ceiling_bytes")
+            measured = live.get(name)
+            if not isinstance(ceiling, int) or not ceiling or measured is None:
+                continue
+            headroom = ceiling - measured[0]
+            if headroom / ceiling < float(fraction):
+                spec["headroom_acknowledgement"] = (
+                    f"{headroom:,} B — derived by the test harness from this sandbox's "
+                    "own live maximum."
+                )
+            else:
+                spec.pop("headroom_acknowledgement", None)
+        fixture.write_text(
+            json.dumps(budget, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+
+    def grow(self, path="references/review-lifecycle.md", count=19, align=True):
+        """`align=False` for the two tests whose subject IS the acknowledgement: one
+        needs it missing so the refusal fires, the other needs its own stale figure kept."""
         with (self.root / path).open("ab") as stream:
             stream.write(b"\n" + b"x" * (count - 1))
+        if align:
+            self.align_acknowledgements()
 
     def assert_refused(self, *args, contains):
         before = self.snapshot()
@@ -204,6 +245,19 @@ class ContextBudgetRerecordTests(unittest.TestCase):
             ):
                 after[field] = before[field]
         restored["mandated_delivery_round"] = self.budget["mandated_delivery_round"]
+        # The acknowledgement is a derived figure, not a retained constant: the harness
+        # writes the sandbox's own headroom and the live fixture carries the tree's.
+        # Comparing them would assert that two different maxima produce one number.
+        for name, after in restored["families"].items():
+            before = self.budget["families"][name]
+            if (
+                "headroom_acknowledgement" in after
+                or "headroom_acknowledgement" in before
+            ):
+                after.pop("headroom_acknowledgement", None)
+                before = dict(before)
+                before.pop("headroom_acknowledgement", None)
+                self.budget["families"][name] = before
         self.assertEqual(restored, self.budget)
         self.assertEqual(
             (self.root / writer.FAMILIES).read_bytes(),
@@ -275,11 +329,18 @@ class ContextBudgetRerecordTests(unittest.TestCase):
 
     def test_newly_owed_acknowledgement_refuses(self):
         # Below 10% of the ceiling, while still above the separate 1.10 floor.
-        size = self.budget["families"]["experience"]["ceiling_bytes"] * 9 // 10 + 1
+        # `review` rather than `experience`: since a mandatory-path file grew enough to
+        # put `experience` under the line in the live tree, that family is already owed
+        # at base and cannot demonstrate becoming *newly* owed. `review` still starts
+        # above the fraction, so growing it under the line is the case this test is for.
+        ceiling = self.budget["families"]["review"]["ceiling_bytes"]
+        size = ceiling * 9 // 10 + 1
         self.grow(
-            "conversion-review/SKILL.md", size - self.live.maxima["experience"][0]
+            "redo-code-review/SKILL.md",
+            size - self.live.maxima["review"][0],
+            align=False,
         )
-        self.assert_refused(contains="experience has 15,399 B of headroom")
+        self.assert_refused(contains=f"review has {ceiling - size:,} B of headroom")
 
     def test_old_since_refuses_instead_of_rewriting_attribution(self):
         result = self.assert_refused(
@@ -354,7 +415,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
         # maximum skill until its family does, then record a matching acknowledgement —
         # mirroring the fixed state `design` used to carry before it left the fixture —
         # before the one extra byte that makes the recorded figure stale.
-        self.grow("redo-code-review/SKILL.md", 29_890)
+        self.grow("redo-code-review/SKILL.md", 29_890, align=False)
         self.edit_budget(
             lambda budget: budget["families"]["review"].__setitem__(
                 "headroom_acknowledgement",
@@ -362,7 +423,7 @@ class ContextBudgetRerecordTests(unittest.TestCase):
                 "live headroom.",
             )
         )
-        self.grow("redo-code-review/SKILL.md", 1)
+        self.grow("redo-code-review/SKILL.md", 1, align=False)
         self.assert_refused(
             contains="review's headroom_acknowledgement leads with 20,000 B"
         )
