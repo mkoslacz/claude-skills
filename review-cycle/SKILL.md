@@ -426,14 +426,17 @@ report or the iteration ledger: it is the one after-every-stage read a fresh ses
 without replaying the whole cycle, and printing it twice for one stage is not a defect — skipping it
 for a stage that ran is.
 
-The emitted display has a durable receipt in the round record. The existing `Progress` cell of the
-`## Iteration ledger` row carries the display's one-line `**ELI5:**` status, and the existing
-`<resolved-toolkit>/tools/round_close.py observe --progress` command writes that cell while it
-writes the observation. The complete three-part display is still printed before the next step;
-the ledger cell is the observable that proves the emission happened, not this section heading.
+The emitted display has a durable receipt in the round record. The complete three-part display — the
+`# Progress — …` header, its `**ELI5:**` line, and its value block — is still printed before the next
+step. The existing `Progress` cell of the `## Iteration ledger` row carries that display's one-line
+`**ELI5:**` status, and the existing `<resolved-toolkit>/tools/round_close.py observe --progress`
+command writes that cell while it writes the observation. A read-back must inspect the last cell with
+`tools/round_close.py`'s `read_progress_cell` reader; narrative prose in the cell is not an emission.
+The ledger cell is the observable that proves the emission happened, not this section heading.
 
 **Emission sink:** the `Progress` cell in the iteration ledger (`## Iteration ledger`).
 **Emission command:** the existing `python3 <resolved-toolkit>/tools/round_close.py observe` invocation uses its `--progress {ELI5 status line}` argument to record the rendered status line in that cell.
+**Emission read-back:** `tools/round_close.py`'s `read_progress_cell` reader requires the last `Progress` cell to carry the non-empty `**ELI5:**` line from that three-part display and rejects narrative prose.
 
 ## Cycle plan format
 

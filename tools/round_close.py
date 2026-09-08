@@ -44,6 +44,9 @@ OPEN_ROW = re.compile(r"^\|[^|]*\|[^|]*\|[^|]*\|\s*`([^`|]+)`\s*\|")
 LEDGER_HEADER = "| Iter |"
 STAGE_HEADER = "| Lifecycle (guide) |"
 STAGE_COLUMNS = ("Lifecycle (guide)", "impl", "impl-verify", "outcome-review")
+# The durable receipt is the one-line status member of the rendered display. A
+# narrative Progress cell may contain the same numbers but cannot satisfy this shape.
+PROGRESS_STATUS_LINE = re.compile(r"\*\*ELI5:\*\* \S.*")
 #: The evidence retention admits the round's own small generated inputs and
 #: nothing else: a rollout transcript is `.jsonl`, a worktree is a directory,
 #: and neither is a generated round input.
@@ -778,6 +781,32 @@ def _table_columns(register: Path, header: str, *, step: str) -> tuple[str, ...]
     lines = register.read_text(encoding="utf-8").splitlines()
     start, _ = _table_bounds(lines, header, step=step)
     return tuple(cell.strip() for cell in lines[start].strip().strip("|").split("|"))
+
+
+def read_progress_cell(ledger: Path) -> str:
+    """Read the last iteration-ledger Progress cell and reject narrative prose."""
+
+    lines = ledger.read_text(encoding="utf-8").splitlines()
+    start, end = _table_bounds(lines, LEDGER_HEADER, step="read-progress")
+    header = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
+    if header.count("Progress") != 1:
+        raise RoundCloseError(
+            "read-progress: the iteration ledger must have one Progress column"
+        )
+    if end <= start + 2:
+        raise RoundCloseError("read-progress: the iteration ledger carries no row")
+    row = [cell.strip() for cell in lines[end - 1].strip().strip("|").split("|")]
+    if len(row) != len(header):
+        raise RoundCloseError(
+            "read-progress: the last iteration-ledger row does not match its header"
+        )
+    progress = row[header.index("Progress")]
+    if PROGRESS_STATUS_LINE.fullmatch(progress) is None:
+        raise RoundCloseError(
+            "read-progress: the last Progress cell is not the rendered `**ELI5:**` "
+            "status line"
+        )
+    return progress
 
 
 def _row(cells: Sequence[str], *, step: str) -> str:

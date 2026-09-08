@@ -40,6 +40,12 @@ STAGE_TABLE_PATH = (
     / "cycle-state"
     / "review-cycle-delivery-20260904-2130-stages-20260904-2130.md"
 )
+ITERATION_LEDGER_PATH = (
+    ROOT
+    / "docs"
+    / "cycle-state"
+    / "review-cycle-delivery-20260904-2130-ledger-20260904-2130.md"
+)
 
 REQUIREMENT_HEADING = re.compile(r"^### R(\d{1,2}) — (.+)$")
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -1153,23 +1159,31 @@ class ProgressStatusEmissionError(Exception):
     """Raised when the cycle has no mechanically observable status emission."""
 
 
-EMISSION_FIELD = re.compile(r"^\*\*Emission (sink|command):\*\* (.+)$", re.MULTILINE)
+EMISSION_FIELD = re.compile(
+    r"^\*\*Emission (sink|command|read-back):\*\* (.+)$", re.MULTILINE
+)
 
 
 def progress_status_emission_contract(
-    review_cycle_text: str, progress_status_text: str
+    review_cycle_text: str,
+    progress_status_text: str,
+    ledger_path: Path | None = None,
 ) -> dict[str, str]:
-    """Read the declared emission sink and command, then bind them to live shapes.
+    """Read the declared emission contract, then bind it to the live round-record sink.
 
     The old reading looked for a phrase in `review-cycle/SKILL.md`, so its heading was
     enough to report an emission that never happened. This reader follows the round
     record's existing `Progress` column and the executable that writes it, while the
-    template supplies the one-line status value passed to that executable.
+    template supplies the full three-part display whose `**ELI5:**` line is stored in
+    that cell. With no explicit ledger, read the live continuous-mode ledger so the
+    repository's current no-emission state remains a red reading.
     """
+    from tools import round_close
+
     fields = dict(EMISSION_FIELD.findall(review_cycle_text))
-    if set(fields) != {"sink", "command"}:
+    if set(fields) != {"sink", "command", "read-back"}:
         raise ProgressStatusEmissionError(
-            "review-cycle/SKILL.md must publish one Emission sink and one Emission command"
+            "review-cycle/SKILL.md must publish one Emission sink, command and read-back"
         )
     if "Progress" not in fields["sink"] or "iteration ledger" not in fields["sink"]:
         raise ProgressStatusEmissionError(
@@ -1181,11 +1195,22 @@ def progress_status_emission_contract(
             raise ProgressStatusEmissionError(
                 f"the emission command does not name {needle!r}"
             )
+    read_back = fields["read-back"]
+    for needle in ("tools/round_close.py", "read_progress_cell", "Progress"):
+        if needle not in read_back:
+            raise ProgressStatusEmissionError(
+                f"the emission read-back does not name {needle!r}"
+            )
     template = progress_status_template(progress_status_text)
-    if "**ELI5:**" not in template:
-        raise ProgressStatusEmissionError(
-            "the emission command has no rendered status line to record"
-        )
+    for part in (
+        "# Progress — ",
+        "**ELI5:** ",
+        "| Level | Position | Done | Of | % | Read from | Unavailable — reason |",
+    ):
+        if part not in template:
+            raise ProgressStatusEmissionError(
+                f"the rendered display has no required {part!r} part"
+            )
     ledger_header = next(
         (
             line
@@ -1198,21 +1223,27 @@ def progress_status_emission_contract(
         raise ProgressStatusEmissionError(
             "the round record no longer publishes a Progress column"
         )
+    try:
+        round_close.read_progress_cell(
+            ITERATION_LEDGER_PATH if ledger_path is None else ledger_path
+        )
+    except (OSError, round_close.RoundCloseError) as error:
+        raise ProgressStatusEmissionError(
+            f"the iteration ledger has no rendered status emission: {error}"
+        ) from error
     return fields
 
 
-def progress_cell(ledger_text: str) -> str:
-    """Read the last iteration-ledger row's Progress cell by the published header."""
-    header, rows = parse_pipe_table(ledger_text)
-    try:
-        index = header.index("Progress")
-    except ValueError as error:
-        raise ProgressStatusEmissionError(
-            "the round record has no Progress column"
-        ) from error
-    if not rows:
-        raise ProgressStatusEmissionError("the round record has no observation row")
-    return rows[-1][index]
+def rendered_ledger(progress: str) -> str:
+    """One real iteration-ledger row whose Progress cell carries the display receipt."""
+    return (
+        "# Iteration ledger\n\n"
+        "| Iter | Delivery round | Phase | O(n) digest + cardinality | exact left(n) | "
+        "exact entered(n) | exact target subset | Current guide | Round cost | "
+        "Progress | Gate | Terminator |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        f"| 0 | 1 | implementation | digest · 1 | — | — | — | guide | 0 | {progress} | none | none |\n"
+    )
 
 
 class StepOwnershipTests(unittest.TestCase):
@@ -1392,12 +1423,49 @@ class ProgressStatusDisplayTests(unittest.TestCase):
         self.assertNotEqual(moved, original)
         self.assertEqual(moved, "Delegated implementer identity")
 
+    def _read_emitted_contract(
+        self, review_cycle: str | None = None, progress_status: str | None = None
+    ) -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_path = Path(directory) / "ledger.md"
+            ledger_path.write_text(
+                rendered_ledger("**ELI5:** wave 1 of 1, 0 of 0 cards done"),
+                encoding="utf-8",
+            )
+            return progress_status_emission_contract(
+                self.review_cycle if review_cycle is None else review_cycle,
+                self.progress_status if progress_status is None else progress_status,
+                ledger_path,
+            )
+
     def test_the_reading_at_guide_time_follows_the_round_record_emission(self) -> None:
-        fields = progress_status_emission_contract(
-            self.review_cycle, self.progress_status
-        )
+        fields = self._read_emitted_contract()
         self.assertIn("Progress", fields["sink"])
         self.assertIn("round_close.py", fields["command"])
+
+    def test_the_reader_rejects_narrative_and_accepts_a_rendered_status(self) -> None:
+        from tools import round_close
+
+        narrative = "wave 1 of 1, 0 of 0 cards done; no display was emitted"
+        rendered = "**ELI5:** wave 1 of 1, 0 of 0 cards done"
+        with tempfile.TemporaryDirectory() as directory:
+            narrative_path = Path(directory) / "narrative.md"
+            rendered_path = Path(directory) / "rendered.md"
+            narrative_path.write_text(rendered_ledger(narrative), encoding="utf-8")
+            rendered_path.write_text(rendered_ledger(rendered), encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                ProgressStatusEmissionError,
+                r"read-progress: the last Progress cell is not the rendered `\*\*ELI5:\*\*` status line$",
+            ):
+                progress_status_emission_contract(
+                    self.review_cycle, self.progress_status, narrative_path
+                )
+            fields = progress_status_emission_contract(
+                self.review_cycle, self.progress_status, rendered_path
+            )
+            self.assertEqual(round_close.read_progress_cell(rendered_path), rendered)
+            self.assertIn("read_progress_cell", fields["read-back"])
 
     def test_removing_the_emission_mechanism_reddens(self) -> None:
         mutated = self.review_cycle.replace(
@@ -1407,7 +1475,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
         )
         self.assertNotEqual(mutated, self.review_cycle)
         with self.assertRaises(ProgressStatusEmissionError):
-            progress_status_emission_contract(mutated, self.progress_status)
+            self._read_emitted_contract(review_cycle=mutated)
 
     def test_removing_only_the_after_each_stage_sentence_does_not_fake_an_emission(
         self,
@@ -1418,7 +1486,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
             1,
         )
         self.assertNotEqual(mutated, self.review_cycle)
-        progress_status_emission_contract(mutated, self.progress_status)
+        self._read_emitted_contract(review_cycle=mutated)
 
     def test_a_heading_without_the_emission_command_is_not_observable(self) -> None:
         mutated = self.review_cycle.replace(
@@ -1428,7 +1496,7 @@ class ProgressStatusDisplayTests(unittest.TestCase):
         )
         self.assertIn("## Status after each stage", mutated)
         with self.assertRaises(ProgressStatusEmissionError):
-            progress_status_emission_contract(mutated, self.progress_status)
+            self._read_emitted_contract(review_cycle=mutated)
 
     def test_round_close_observe_writes_the_rendered_status_to_the_progress_cell(
         self,
@@ -1481,7 +1549,11 @@ class ProgressStatusDisplayTests(unittest.TestCase):
                     terminator="none",
                     previous=Path(first["snapshot"]),
                 )
-            self.assertEqual(progress_cell(ledger_path.read_text()), repeated_line)
+            self.assertEqual(round_close.read_progress_cell(ledger_path), repeated_line)
+            fields = progress_status_emission_contract(
+                self.review_cycle, self.progress_status, ledger_path
+            )
+            self.assertIn("read_progress_cell", fields["read-back"])
 
 
 if __name__ == "__main__":
