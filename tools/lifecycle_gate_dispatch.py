@@ -861,6 +861,52 @@ def _plan_json(
     return json.dumps(payload, sort_keys=True)
 
 
+def staged_paths_match_dispatch(
+    root: Path, admitted_paths: Iterable[str]
+) -> frozenset[str]:
+    """Refuse a staged index that carries more than the dispatcher's admission.
+
+    OP-02 (`…-1112-round-21-package.md`): `F-94` froze a superseded guide because
+    it stayed staged across two unrelated invocations — the dispatcher refused it
+    once, the guide was never unstaged, and a later, unrelated `git commit` swept
+    it in. Nothing read the index against what the dispatcher had actually
+    admitted, so the rule stayed prose in `CLAUDE.md` and
+    `references/review-lifecycle.md` with no guard behind it.
+
+    ``admitted_paths`` is the exact subject a caller is about to commit under —
+    the paths a plan already validated and selected gates for. This re-reads the
+    index directly and independently of any already-computed plan, so it also
+    catches a path staged by an earlier, wholly separate invocation that never
+    reached this one's plan at all. Sibling of `tests/gate_scope.py`'s
+    `staged_subject_paths`: both refuse a set they did not themselves derive
+    rather than trusting it, and name every offending path instead of a count
+    that would hide which file it is.
+
+    An empty index has nothing to compare against the admission and is never a
+    surplus; a path present in both sets is ordinary, admitted work.
+    """
+
+    entries, errors = _GUARD_MODULE._staged_status(root)
+    if errors:
+        raise DispatchRefused("cannot read staged index: " + "; ".join(errors))
+    staged: set[str] = set()
+    for entry in entries:
+        if entry.index in (" ", "?"):
+            continue
+        staged.add(entry.path)
+        if entry.source_path is not None:
+            staged.add(entry.source_path)
+    if not staged:
+        return frozenset()
+    surplus = sorted(staged - set(admitted_paths))
+    if surplus:
+        raise DispatchRefused(
+            "staged set exceeds the dispatcher's admitted subject; surplus "
+            "path(s): " + ", ".join(surplus)
+        )
+    return frozenset(staged)
+
+
 def _commit_gated_plan(
     root: Path,
     plan: GatePlan,

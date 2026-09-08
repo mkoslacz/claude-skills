@@ -1635,6 +1635,88 @@ class GateCommitTests(unittest.TestCase):
 
 
 @test_level(E2E_LEVEL)
+class StagedPathsMatchDispatchTests(unittest.TestCase):
+    """OP-02 (`F-94`): the index must not carry more than the dispatcher admitted."""
+
+    git = LifecycleGateDispatchTests.git
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repo"
+        self.root.mkdir()
+        self.git(self.root, "init", "-q")
+        self.git(self.root, "config", "user.email", "test@example.invalid")
+        self.git(self.root, "config", "user.name", "Test")
+        self.git(self.root, "commit", "--allow-empty", "-qm", "base")
+
+    def stage(self, path: str, text: str = "content") -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        self.git(self.root, "add", "--", path)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_staged_set_equal_to_the_admitted_subject_passes(self) -> None:
+        self.stage("docs/audits/review.md")
+        matched = dispatch.staged_paths_match_dispatch(
+            self.root, ("docs/audits/review.md",)
+        )
+        self.assertEqual(matched, frozenset({"docs/audits/review.md"}))
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_staged_path_admitted_in_the_same_invocation_is_not_surplus(
+        self,
+    ) -> None:
+        self.stage("docs/audits/review.md")
+        self.stage("docs/impl-guides/guide.md")
+        matched = dispatch.staged_paths_match_dispatch(
+            self.root, ("docs/audits/review.md", "docs/impl-guides/guide.md")
+        )
+        self.assertEqual(
+            matched,
+            frozenset({"docs/audits/review.md", "docs/impl-guides/guide.md"}),
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_surplus_staged_path_is_refused_by_name_not_by_count(self) -> None:
+        self.stage("docs/audits/review.md")
+        self.stage("docs/impl-guides/stale-guide.md")
+        with self.assertRaises(dispatch.DispatchRefused) as caught:
+            dispatch.staged_paths_match_dispatch(self.root, ("docs/audits/review.md",))
+        message = str(caught.exception)
+        self.assertIn("docs/impl-guides/stale-guide.md", message)
+        self.assertNotIn("docs/audits/review.md", message)
+        self.assertNotIn("1 path", message)
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_empty_index_is_not_a_surplus(self) -> None:
+        matched = dispatch.staged_paths_match_dispatch(
+            self.root, ("docs/audits/review.md",)
+        )
+        self.assertEqual(matched, frozenset())
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_rounds_own_artifacts_staged_by_exact_path_pass_unchanged(
+        self,
+    ) -> None:
+        # Integration: a realistic multi-artifact round — a source report beside
+        # its implementation guide, the shape a round actually stages together —
+        # passes exactly as staged, with nothing narrowed or widened.
+        self.stage("docs/audits/review.md", SOURCE_WITH_MARKER)
+        self.stage(
+            "docs/impl-guides/review-impl-guide.md",
+            "# Implementation guide\n\nCites `docs/audits/review.md#OP-01`.\n",
+        )
+        admitted = (
+            "docs/audits/review.md",
+            "docs/impl-guides/review-impl-guide.md",
+        )
+        matched = dispatch.staged_paths_match_dispatch(self.root, admitted)
+        self.assertEqual(matched, frozenset(admitted))
+
+
+@test_level(E2E_LEVEL)
 class RetiredRouteFlagTests(unittest.TestCase):
     """OP-02: the arm selector is gone, and asking for one is not aliased to it."""
 
