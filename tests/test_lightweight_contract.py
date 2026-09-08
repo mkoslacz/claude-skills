@@ -5808,6 +5808,77 @@ def literal_skill_growth_defects(source: str, own_skills: frozenset[str]) -> lis
     return sorted(set(offenders))
 
 
+def _calls_headroom_shortfall(call: ast.Call) -> bool:
+    """True for `headroom_shortfall(...)` and `<module>.headroom_shortfall(...)`.
+
+    The live shape in `tests/test_skill_payload_budget.py` calls through the
+    `budget.` module alias, not the bare imported name, so both call shapes
+    must be recognised for the reader below to see the real code.
+    """
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id == "headroom_shortfall"
+    return isinstance(func, ast.Attribute) and func.attr == "headroom_shortfall"
+
+
+def unexercised_warning_branch_defects(source: str) -> list[str]:
+    """F-91's own shape, stated so it is refusable before it ships rather than
+    caught once: a `test_` function assigns a shortfall from a
+    `headroom_shortfall(...)` call, guards an `assertIn` behind a bare
+    `if <that name>:`, and then asserts that same condition variable inside
+    the `assertIn`'s own f-string. That was round 19's repair of
+    `TargetExemptionTests.test_main_reports_no_exemption_when_the_list_is_empty`:
+    the guard was reachable, but the string it asserted (`f"{shortfall:,} B"`)
+    is never what `main` prints, so the branch was wrong on top of being
+    unreachable. A correct shape — asserting a figure the producer actually
+    emits, not the guard's own condition name — is never flagged.
+    """
+    tree = ast.parse(source)
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.FunctionDef) and node.name.startswith("test_")):
+            continue
+        shortfall_names: set[str] = set()
+        for assign in ast.walk(node):
+            if not (
+                isinstance(assign, ast.Assign)
+                and len(assign.targets) == 1
+                and isinstance(assign.targets[0], ast.Name)
+                and isinstance(assign.value, ast.Call)
+                and _calls_headroom_shortfall(assign.value)
+            ):
+                continue
+            shortfall_names.add(assign.targets[0].id)
+        if not shortfall_names:
+            continue
+        for branch in ast.walk(node):
+            if not (
+                isinstance(branch, ast.If)
+                and isinstance(branch.test, ast.Name)
+                and branch.test.id in shortfall_names
+            ):
+                continue
+            condition_name = branch.test.id
+            for call in ast.walk(branch):
+                if not (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "assertIn"
+                    and call.args
+                    and isinstance(call.args[0], ast.JoinedStr)
+                ):
+                    continue
+                interpolates_condition = any(
+                    isinstance(value, ast.FormattedValue)
+                    and isinstance(value.value, ast.Name)
+                    and value.value.id == condition_name
+                    for value in call.args[0].values
+                )
+                if interpolates_condition:
+                    offenders.append(node.name)
+    return sorted(set(offenders))
+
+
 class ContextBudgetGrowLiteralAuditTests(unittest.TestCase):
     """The reader that makes round 18 `OP-03`'s repair durable: a hand-tuned
     `self.grow` literal against a named skill file is refused by class, not caught
@@ -5883,6 +5954,52 @@ class ContextBudgetGrowLiteralAuditTests(unittest.TestCase):
             "        self.grow('references/review-lifecycle.md', 19)\n"
         )
         self.assertEqual(literal_skill_growth_defects(source, self.own_skills()), [])
+
+
+class UnexercisedWarningBranchAuditTests(unittest.TestCase):
+    """F-91's own class, so the next warning-side branch that guards an
+    `assertIn` behind a bare `if <shortfall name>:` and then asserts that same
+    name inside the f-string cannot ship unexecuted and wrong the way round
+    19's `TargetExemptionTests.test_main_reports_no_exemption_when_the_list_is_empty`
+    repair did."""
+
+    def module_source(self) -> str:
+        return (ROOT / "tests" / "test_skill_payload_budget.py").read_text(
+            encoding="utf-8"
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_the_live_module_carries_no_unexercised_warning_branch(self) -> None:
+        self.assertEqual(unexercised_warning_branch_defects(self.module_source()), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_reintroduced_offender_is_named(self) -> None:
+        source = (
+            "class T:\n"
+            "    def test_reintroduced(self):\n"
+            "        shortfall = budget.headroom_shortfall(measurements)\n"
+            "        if shortfall:\n"
+            "            self.assertIn(f'{shortfall:,} B', headroom[0])\n"
+        )
+        self.assertEqual(
+            unexercised_warning_branch_defects(source), ["test_reintroduced"]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_correct_shape_is_not_flagged(self) -> None:
+        source = (
+            "class T:\n"
+            "    def test_correct(self):\n"
+            "        shortfall = budget.headroom_shortfall(measurements)\n"
+            "        if shortfall:\n"
+            "            binding = budget.binding_measurement(measurements)\n"
+            "            self.assertIn(\n"
+            "                f'{budget.TARGET_BYTES - binding.bytes} B under "
+            "the target',\n"
+            "                headroom[0],\n"
+            "            )\n"
+        )
+        self.assertEqual(unexercised_warning_branch_defects(source), [])
 
 
 if __name__ == "__main__":

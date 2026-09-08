@@ -406,15 +406,28 @@ class TargetExemptionTests(unittest.TestCase):
         # lifted headroom above the floor and this assertion broke *because the
         # repair worked* — the F-80 shape in a test rather than in a reading.
         # Assert the relation instead, which holds on both sides of the floor.
+        #
+        # Round 19's own F-91 repair (this same guard) was wrong as well as
+        # unreachable: `main` never prints `{shortfall:,} B` at all — it prints
+        # `TARGET_BYTES - binding.bytes` next to "under the {TARGET_BYTES} B
+        # target", the same figure the sibling
+        # `HeadroomRuleTests.test_main_prints_one_headroom_line_when_the_floor_is_breached`
+        # asserts. Assert that figure here too, so the branch can actually pass
+        # once the tree crosses the floor rather than failing on every reachable
+        # shortfall.
         headroom = [
             line for line in out.getvalue().splitlines() if line.startswith("headroom:")
         ]
-        shortfall = budget.headroom_shortfall(
-            [budget.measure(path) for path in budget.discover(ROOT)]
-        )
+        measurements = [budget.measure(path) for path in budget.discover(ROOT)]
+        binding = budget.binding_measurement(measurements)
+        shortfall = budget.headroom_shortfall(measurements)
         self.assertEqual(1 if shortfall else 0, len(headroom), out.getvalue())
-        if shortfall:
-            self.assertIn(f"{shortfall:,} B", headroom[0])
+        if binding is not None and shortfall:
+            self.assertIn(
+                f"{budget.TARGET_BYTES - binding.bytes} B under the "
+                f"{budget.TARGET_BYTES} B target",
+                headroom[0],
+            )
 
     def test_main_reports_a_synthetic_exemption_and_fails_on_a_stale_entry(
         self,
@@ -530,6 +543,33 @@ class HeadroomRuleTests(unittest.TestCase):
         self.assertIn(f"{HEADROOM_FLOOR_BYTES} B floor", lines[0])
         self.assertIn("53000 B", lines[0])
         self.assertIn(f"{HARD_CAP_BYTES} B hard cap", lines[0])
+
+    def test_forcing_the_live_binding_below_the_floor_exercises_the_relation(
+        self,
+    ) -> None:
+        """F-91: exercises the warning side on demand, on the live tree, rather
+        than waiting for it to actually breach the floor. Patches
+        `binding_measurement` so the real binding it returns is saturated to
+        `TARGET_BYTES - 1`, then checks the same relation
+        `TargetExemptionTests.test_main_reports_no_exemption_when_the_list_is_empty`
+        now asserts once a shortfall exists: one headroom line, carrying the
+        exact figure `main` prints — not the guard's own condition name.
+        """
+        orig = budget.binding_measurement
+
+        def saturated(measurements: list[Measurement]) -> Measurement | None:
+            live = orig(measurements)
+            if live is None:
+                return None
+            return Measurement(live.skill, TARGET_BYTES - 1, live.status)
+
+        with mock.patch.object(budget, "binding_measurement", saturated):
+            exit_code, out, err = self.run_main(str(ROOT))
+        self.assertEqual(0, exit_code, err)
+        self.assertEqual("", err)
+        lines = [line for line in out.splitlines() if line.startswith("headroom:")]
+        self.assertEqual(1, len(lines), out)
+        self.assertIn(f"1 B under the {TARGET_BYTES} B target", lines[0])
 
     def test_the_json_rendering_carries_no_headroom_line(self) -> None:
         """A stray line here breaks two committed tests by parse error."""
