@@ -77,6 +77,13 @@ CARD_BLOCK = re.compile(
 SCOPE_FILES_LINE = re.compile(r"^- Files:\s*(.+?)\s*$", re.MULTILINE)
 #: An evidence cell's own assertion about a card's Scope, e.g. ``Scope `Files: none```.
 SCOPE_EVIDENCE_CLAIM = re.compile(r"Scope `Files:\s*([^`]*)`")
+#: The Summary label naming the round's own delivered commit — the tree an evidence
+#: cell's copied reading must belong to (`OP-06`).
+RESULT_COMMIT_LABEL = "Result commit"
+#: A backticked commit span inside an evidence cell or the `Result commit` label's
+#: own value. 7-to-40 hex chars, the same shape `whole_tree_reading_errors` in
+#: `tests/test_report_content_contract.py` already reads a measurement commit with.
+READING_COMMIT_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
 CARD_WALK_HEADING = "## Card walk"
 HANDOFF_HEADING = "## Handoff"
 #: The Handoff block's own `- Source:` line, captured raw so an extra
@@ -451,6 +458,26 @@ def render_report(template: str, guide: Path, facts: Mapping[str, Any]) -> str:
                     f"report/cards: {card} evidence asserts Scope `Files: "
                     f"{claimed}` but the guide's own `#### Scope` names `Files: "
                     f"{actual}`"
+                )
+        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
+        if open_brace != -1 and close_brace > open_brace:
+            named_match = READING_COMMIT_SPAN.search(evidence)
+            named = named_match.group(1) if named_match is not None else None
+            declared_match = READING_COMMIT_SPAN.search(
+                str(summary.get(RESULT_COMMIT_LABEL, ""))
+            )
+            declared = declared_match.group(1) if declared_match is not None else None
+            if (
+                named is None
+                or declared is None
+                or not (declared.startswith(named) or named.startswith(declared))
+            ):
+                raise RoundCloseError(
+                    f"report/cards: {card} evidence quotes a mapping literal but "
+                    f"names {'no commit' if named is None else f'`{named}`'}, not "
+                    "this report's own "
+                    f"`{RESULT_COMMIT_LABEL}` "
+                    f"{'(no commit named there either)' if declared is None else f'`{declared}`'}"
                 )
         rows.append(f"| `{card}` | {entry['outcome']} | {evidence} |")
     bodies = facts.get("sections")

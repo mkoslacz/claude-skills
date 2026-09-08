@@ -8149,6 +8149,88 @@ def register_claim_errors(
     ]
 
 
+# --- OP-06 / F-79: a `## Card results` Evidence cell's copied reading, bound to the
+#
+# report's own tree. Round 16's report (`…-impl-report-20260908-0100.md`) recorded
+# `IMPL-5`'s evidence as a reading taken at ancestor `6b51f9b` while its own declared
+# `**Result commit:**` is `9fd7acc`, and no reader — this module's seven `_errors`
+# functions nor `tools.round_close.render_report` — noticed. This rule's own
+# boundary must stay separate from `CLAIM_RESOLUTION_RULE_COMMIT`: the round-16
+# report that carries the measured defect was added at `1645771`, a descendant of
+# that older boundary, so reusing it would sweep an immutable artifact this new rule
+# condemns and leave the corpus sweep permanently red with no legal repair.
+CARD_READING_RULE_COMMIT = "020a5f3"  # round 17's own base — before this repair existed
+
+
+CARD_RESULTS_HEADING = "## Card results"
+
+
+def card_result_reading_errors(
+    text: str, *, record: str | None = None, root: Path = ROOT
+) -> list[str]:
+    """Errors for a `## Card results` Evidence cell quoting a re-run reading (a
+    mapping literal — an opening brace with a matching closing brace) that names
+    no commit equal to this report's own `**Result commit:**` (`OP-06`).
+
+    Scoped to a cell that quotes a mapping literal, never to every cell: most
+    evidence is plain prose with nothing to date, and a report's whole-tree
+    reading is already checked by `whole_tree_reading_errors` above. Equality
+    is checked cheaply first — one span a literal prefix of the other, the
+    shape every abbreviated Git commit already satisfies against its own full
+    SHA — and only falls back to `_commit_is_ancestor` to prove a definite
+    mismatch; an unresolvable span (a synthetic fixture, a shallow clone) fails
+    open rather than manufacture a violation neither side can check, exactly as
+    `whole_tree_reading_errors` already does for its own measurement commit.
+    """
+    rows = [
+        line
+        for line in _visible_section_lines(text, CARD_RESULTS_HEADING)
+        if CARD_RESULTS_ROW.match(line)
+    ]
+    if not rows:
+        return []
+    declared_field = _report_field_value(text, RESULT_COMMIT_FIELD_LINE)
+    declared_spans = (
+        MEASUREMENT_COMMIT_SPAN.findall(declared_field) if declared_field else []
+    )
+    declared = declared_spans[0] if declared_spans else None
+    errors: list[str] = []
+    for line in rows:
+        cells = table_row_cells(line)
+        if len(cells) < 3:
+            continue
+        card, evidence = cells[0].strip("` "), cells[-1]
+        open_brace, close_brace = evidence.find("{"), evidence.rfind("}")
+        if open_brace == -1 or close_brace <= open_brace:
+            continue
+        named_spans = MEASUREMENT_COMMIT_SPAN.findall(evidence)
+        named = named_spans[0] if named_spans else None
+        if named is None:
+            errors.append(
+                f"{card}: the Evidence cell quotes a mapping literal but names no "
+                "commit, so the reading it copies cannot be dated to any tree"
+            )
+            continue
+        if declared is None:
+            errors.append(
+                f"{card}: the Evidence cell names `{named}`, but this report's "
+                "own `**Result commit:**` names no commit to check it against"
+            )
+            continue
+        if declared.startswith(named) or named.startswith(declared):
+            continue
+        if (
+            _commit_is_ancestor(named, declared, root=root) is False
+            or _commit_is_ancestor(declared, named, root=root) is False
+        ):
+            errors.append(
+                f"{card}: the Evidence cell names `{named}`, which is neither "
+                f"this report's own `**Result commit:**` `{declared}` nor equal "
+                "to it"
+            )
+    return errors
+
+
 def deviation_plan_literals(text: str) -> list[str]:
     """The path literals a deviation attributes to the plan or guide, in order.
 
@@ -8314,6 +8396,93 @@ class DeviationGuideClaimTests(unittest.TestCase):
         )
 
 
+ROUND17_BASE_COMMIT = "020a5f360f6d185d781617f5abd6639f700f828b"
+
+
+ROUND16_REPORT_ADD_COMMIT = "1645771"
+
+
+def _card_result_fixture(*, result_commit: str, evidence: str) -> str:
+    """One materialized implementation report carrying one Card results row."""
+    return "\n".join(
+        [
+            "# Implementation Report — fixture",
+            "",
+            "## Summary",
+            f"- **Result commit:** {result_commit}",
+            "",
+            "## Card results",
+            "",
+            "| Card | Outcome | Evidence |",
+            "|------|---------|----------|",
+            f"| `docs/impl-guides/g.md#IMPL-1` | implemented | {evidence} |",
+            "",
+        ]
+    )
+
+
+class CardResultReadingTests(unittest.TestCase):
+    """OP-06/F-79: a Card results Evidence cell's copied reading names this
+    report's own Result commit whenever it quotes a mapping literal."""
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_stamped_mapping_cell_matching_the_result_commit_is_unflagged(
+        self,
+    ) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence=f"reading re-run: `{'a' * 7}` — {{'x': 1}}",
+        )
+        self.assertEqual(card_result_reading_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_an_unstamped_mapping_cell_is_refused_naming_the_card(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: {'x': 1}",
+        )
+        errors = card_result_reading_errors(fixture)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("docs/impl-guides/g.md#IMPL-1", errors[0])
+        self.assertIn("names no commit", errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_mapping_cell_stamped_with_a_different_commit_is_refused(self) -> None:
+        # The exact shape of round 16's own defect: the cited commit is a real,
+        # resolvable ancestor of the declared Result commit, never the commit
+        # itself — `6b51f9b` of `9fd7acc`, reproduced here with two of this
+        # repository's own immutable commits standing in the same relation.
+        fixture = _card_result_fixture(
+            result_commit=f"`{ROUND17_BASE_COMMIT}`",
+            evidence=f"reading re-run: `{ROUND16_REPORT_ADD_COMMIT}` — {{'x': 1}}",
+        )
+        errors = card_result_reading_errors(fixture)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("docs/impl-guides/g.md#IMPL-1", errors[0])
+        self.assertIn(ROUND16_REPORT_ADD_COMMIT, errors[0])
+        self.assertIn(ROUND17_BASE_COMMIT, errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_cell_with_no_mapping_literal_is_unchecked(self) -> None:
+        fixture = _card_result_fixture(
+            result_commit=f"`{'a' * 40}`",
+            evidence="reading re-run: ownership_guard_line 794, no braces here",
+        )
+        self.assertEqual(card_result_reading_errors(fixture), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_mapping_cell_with_the_result_commit_field_itself_unstamped_refuses(
+        self,
+    ) -> None:
+        fixture = _card_result_fixture(
+            result_commit="uncommitted — measurement only",
+            evidence="reading re-run: `abcdef1` — {'x': 1}",
+        )
+        errors = card_result_reading_errors(fixture)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("names no commit to check it against", errors[0])
+
+
 class ClaimResolutionBindingTests(unittest.TestCase):
     """Post-rule implementation reports assert nothing their own tree contradicts."""
 
@@ -8349,6 +8518,41 @@ class ClaimResolutionBindingTests(unittest.TestCase):
                     [],
                     f"{record}: a deviation attributes a literal to the guide that "
                     "the guide does not carry",
+                )
+
+
+class CardResultReadingBindingTests(unittest.TestCase):
+    """OP-06/F-79: post-rule reports stamp every copied reading to their own tree.
+
+    A separate boundary from `CLAIM_RESOLUTION_RULE_COMMIT` on purpose: round 16's
+    own report — the measured defect this rule exists to catch — was added at
+    `ROUND16_REPORT_ADD_COMMIT`, a descendant of that older boundary, so reusing it
+    would sweep an immutable artifact this rule condemns and leave the corpus sweep
+    permanently red with no legal repair.
+    """
+
+    def reports(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        corpus = tracked_report_corpus(
+            CARD_READING_RULE_COMMIT, role=IMPLEMENTATION_REPORT_ROLE
+        )
+        if corpus is None:
+            self.skipTest(
+                f"no Git work tree, or {CARD_READING_RULE_COMMIT} does not resolve "
+                "here; the prospective boundary cannot be derived"
+            )
+        return corpus
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_every_post_rule_report_stamps_its_own_copied_readings(self) -> None:
+        post, _ = self.reports()
+        for record, text in post:
+            with self.subTest(report=record):
+                self.assertEqual(
+                    card_result_reading_errors(text, record=record),
+                    [],
+                    f"{record}: a Card results Evidence cell quotes a mapping "
+                    "literal naming no commit equal to this report's own Result "
+                    "commit",
                 )
 
 
