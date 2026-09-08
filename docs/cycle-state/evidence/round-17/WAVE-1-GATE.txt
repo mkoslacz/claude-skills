@@ -1,0 +1,1 @@
+wave 1: 0 — tools/worker_terminal_record.py over generated inputs (round_evidence.py collect; 5 writer captures plus one integration capture base 80e3397, with tests/test_context_budget_rerecord.py declared via --integration-path and recorded in the collection), base d885d8b, head ef2706b265430c2f8a5d17d7c335ec102e0c2ee3.

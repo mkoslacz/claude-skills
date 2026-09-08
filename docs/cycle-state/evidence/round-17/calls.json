@@ -1,0 +1,77 @@
+[
+ {
+  "agent": "Agent 1",
+  "runtime": "claude-code",
+  "record": "/private/tmp/claude-501/-Users-botmateusz-workspaces-claude-claude-skills/85be2667-1d76-4647-8140-b1a71a5d8b88/scratchpad/round17/wave1c/records/agent-1.jsonl",
+  "arguments": {
+   "model": "claude-opus-5",
+   "effort": "xhigh",
+   "isolation": "worktree"
+  },
+  "launcher": {
+   "tool": "Workflow.agent",
+   "alias_passed_to_the_harness": "opus",
+   "label": "Agent 1 \u2014 Workstream A"
+  }
+ },
+ {
+  "agent": "Agent 2",
+  "runtime": "claude-code",
+  "record": "/private/tmp/claude-501/-Users-botmateusz-workspaces-claude-claude-skills/85be2667-1d76-4647-8140-b1a71a5d8b88/scratchpad/round17/wave1c/records/agent-2.jsonl",
+  "arguments": {
+   "model": "claude-opus-5",
+   "effort": "xhigh",
+   "isolation": "worktree"
+  },
+  "launcher": {
+   "tool": "Workflow.agent",
+   "alias_passed_to_the_harness": "opus",
+   "label": "Agent 2 \u2014 Workstream B"
+  }
+ },
+ {
+  "agent": "Agent 3",
+  "runtime": "claude-code",
+  "record": "/private/tmp/claude-501/-Users-botmateusz-workspaces-claude-claude-skills/85be2667-1d76-4647-8140-b1a71a5d8b88/scratchpad/round17/wave1c/records/agent-3.jsonl",
+  "arguments": {
+   "model": "claude-opus-5",
+   "effort": "xhigh",
+   "isolation": "worktree"
+  },
+  "launcher": {
+   "tool": "Workflow.agent",
+   "alias_passed_to_the_harness": "opus",
+   "label": "Agent 3 \u2014 Workstream C"
+  }
+ },
+ {
+  "agent": "Agent 4",
+  "runtime": "claude-code",
+  "record": "/private/tmp/claude-501/-Users-botmateusz-workspaces-claude-claude-skills/85be2667-1d76-4647-8140-b1a71a5d8b88/scratchpad/round17/wave1c/records/agent-4.jsonl",
+  "arguments": {
+   "model": "claude-sonnet-5",
+   "effort": "xhigh",
+   "isolation": "worktree"
+  },
+  "launcher": {
+   "tool": "Workflow.agent",
+   "alias_passed_to_the_harness": "sonnet",
+   "label": "Agent 4 \u2014 Workstream D"
+  }
+ },
+ {
+  "agent": "Agent 5",
+  "runtime": "claude-code",
+  "record": "/private/tmp/claude-501/-Users-botmateusz-workspaces-claude-claude-skills/85be2667-1d76-4647-8140-b1a71a5d8b88/scratchpad/round17/wave1c/records/agent-5.jsonl",
+  "arguments": {
+   "model": "claude-sonnet-5",
+   "effort": "xhigh",
+   "isolation": "worktree"
+  },
+  "launcher": {
+   "tool": "Workflow.agent",
+   "alias_passed_to_the_harness": "sonnet",
+   "label": "Agent 5 \u2014 Workstream E"
+  }
+ }
+]
