@@ -263,8 +263,8 @@ no card can hold still — a guard `open` count, a glob over every report, a gra
 later round legitimately moves that population and the card can then never converge.
 
 A card that creates a minute-stamped artifact declares its Scope Files entry as a directory boundary
-with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` placeholder no writer can produce
-before the stamp exists; the ownership reader admits exactly the two forms, an exact path or a
+with a trailing slash (`docs/audits/`), never a `YYYYMMDD-HHMM` or `NN-NN` placeholder run no writer
+can produce before the value exists; the ownership reader admits exactly the two forms, an exact path or a
 trailing slash prefix, and the boundary stays as narrow as the artifact's own directory.
 
 ### Step 4: Compose by ownership and dependencies, then apply launch-call tier constraints
@@ -321,6 +321,10 @@ An agent line's `files:` field is the union of its cards' `- Files:`, `- New fil
 removal paths, a trailing-slash directory admitted as a prefix; a line naming fewer paths than that
 union is a plan defect.
 
+Say which of the three relations a step means in either derivation below, because only one is a
+change: a path a step merely cites as its source, or forbids touching, is neither a required change
+nor a required creation, and is unioned into neither `#### Scope` nor the agent line.
+
 A card's `- New files:` list and any path its own `#### What to do` requires deleted or removed are
 derived from the card's own instruction, not from what is on disk, and unioned into both the card's
 `#### Scope` and its agent line **before any existence filter** — filtering a card's paths against
@@ -334,10 +338,6 @@ derived, never typed: it covers every tracked path the card's `**Source:**` find
 cell names, one left out named with its reason; and where a scoped file's target bytes are asserted
 by a test module, that module is unioned in as well, derived by reading which tracked `tests/*.py`
 name that path, never from a written list.
-
-Say which of the three relations a step means, because only one is a change: a path a step merely
-cites as its source, or forbids touching, is not a required change and is unioned into neither
-`#### Scope` nor the agent line.
 
 A card delivering a prospective guide reader runs it first against the guide its boundary commit
 skips — the round's own — and records those defects; a boundary may not be that commit without the

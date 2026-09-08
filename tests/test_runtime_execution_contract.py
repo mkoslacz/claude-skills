@@ -2109,10 +2109,29 @@ def execution_plan_section(guide: str) -> str:
 # omitted it. The required path is therefore derived from the card's own instruction — a
 # repository-shaped path a creation verb introduces — and never from what happens to be
 # on disk when this reader runs, which is the filter that caused the defect.
+# `OP-01` (round-20 package): the vocabulary above led with the preposition `into`,
+# matched anywhere in a card's prose, so the reader claimed a creation from a sentence
+# whose own step opens `7. Do **not** move` — 260 characters upstream of the `into` that
+# claimed it — and from a step describing what other files commit. `REMOVAL_TARGET`
+# already ships the discriminator for exactly this: the step's own governing imperative,
+# read at the step's line start. Creation is anchored the same way, and what the verb
+# then governs is read by `modification_relation` below, so `change`, `cite` and
+# `do-not-touch` separate a creation obligation from a mention of one.
 CREATION_TARGET = re.compile(
-    r"\b(?:into|create|creates|creating)\b(?:\s+(?:a|an|the|new|file)\b){0,3}\s+`([^`]+)`",
-    re.IGNORECASE,
+    r"^(?:(?:[-*]|\d+\.)\s+)?"
+    r"(?:(?:create|creates|creating)\b"
+    r"|(?:move|moves|moving|extract|extracts|extracting)\b[^`\n]{0,80}?\binto\b)"
+    r"(?:\s+(?:a|an|the|new|file)\b){0,3}\s+`([^`]+)`",
+    re.IGNORECASE | re.MULTILINE,
 )
+# The bullet or numbered prefix the anchor admits, trimmed off before the lead reaches
+# `modification_relation`: that reader takes the verb as the lead's own first token.
+CREATION_STEP_PREFIX = re.compile(r"^(?:[-*]|\d+\.)\s+")
+# A run in a claimed file name that stands for a value the writer does not have yet, so
+# no writer can produce the name: `impl-guide/SKILL.md` already names `YYYYMMDD-HHMM`
+# this way and `NN-NN` is the round-18 instance. A creation obligation derived from one
+# can never be satisfied, so the reader refuses the claim and names the class instead.
+UNPRODUCIBLE_PLACEHOLDER = re.compile(r"\b(?:NN(?:-NN)?|YYYYMMDD(?:-HHMM)?|HHMM)\b")
 REMOVAL_TARGET = re.compile(
     r"^(?:(?:[-*]|\d+\.)\s+)?(?:delete|remove)\b[^`\n]{0,80}`([^`]+)`"
     r"|\bRepair shape:\s+(?:delete|remove)\b[^`\n]{0,80}`([^`]+)`"
@@ -2168,26 +2187,47 @@ def card_required_new_path_defects(guide: str) -> list[str]:
 
     One defect per missing side, named with the card and the path: absent from the
     card's `#### Scope`, absent from its agent line, or both.
+
+    A match is a creation obligation only where the step's own governing verb introduces
+    it and `modification_relation` reads that lead as a change; a path whose name carries
+    an unproducible placeholder run is refused by name instead, because no writer can
+    create it.
     """
+    tracked = tracked_repository_paths()
     declared_by_card = agent_declared_paths_by_card(guide)
 
     defects: list[str] = []
     for identifier, block in implementation_card_blocks(guide):
         scope = set(_backtick_paths(card_subsection(block, "Scope")))
         line = declared_by_card.get(identifier)
-        for path in CREATION_TARGET.findall(card_subsection(block, "What to do")):
+        for match in CREATION_TARGET.finditer(card_subsection(block, "What to do")):
+            path = match.group(1)
             if REPOSITORY_PATH.match(path) is None:
                 continue
+            lead = CREATION_STEP_PREFIX.sub(
+                "", match.group(0)[: -(len(path) + 2)], count=1
+            )
+            if modification_relation(lead, tracked) != CHANGE_RELATION:
+                continue
+            missing = []
             if not _path_covered(path, scope):
-                defects.append(
-                    f"card {identifier} must create `{path}`, but its "
-                    "`#### Scope` omits it"
-                )
+                missing.append("`#### Scope` omits it")
             if line is not None and not _path_covered(path, line):
+                missing.append("agent line omits it")
+            if not missing:
+                continue
+            placeholder = UNPRODUCIBLE_PLACEHOLDER.search(path)
+            if placeholder is not None:
                 defects.append(
-                    f"card {identifier} must create `{path}`, but its agent line "
-                    "omits it"
+                    f"card {identifier} names `{path}` as a path to create, but "
+                    f"`{placeholder.group(0)}` is a placeholder run no writer can "
+                    "produce; no creation obligation is derived"
                 )
+                continue
+            defects.extend(
+                f"card {identifier} must create `{path}`, but its {side}"
+                for side in missing
+            )
     return defects
 
 
@@ -2278,8 +2318,11 @@ def _instruction_path(span: str) -> str:
 # 17's `IMPL-8` is the control: "Amend the writer-facing contract so the refusal is not
 # a surprise: `start-impl/SKILL.md`" carries `not` under a different verb, and it is a
 # true change obligation whose recorded defect must survive this repair.
+# `OP-01` (round-20 package): the negation is written as `Do **not** move` as often as
+# `Do not move`, and emphasis markers are the whole byte difference between the two
+# forms of one prohibition — `Do not move` matched and `Do **not** move` returned None.
 POST_VERB_NEGATION = re.compile(
-    r"^\S+\s+(?:no longer|no|not|never|nothing)\b", re.IGNORECASE
+    r"^\S+\s+(?:\*\*|__|\*|_)?(?:no longer|no|not|never|nothing)\b", re.IGNORECASE
 )
 CITATION_CONNECTIVE = re.compile(
     r"\b(?:cited(?:\s+verbatim)?\s+to|recorded\s+in|stated\s+in|named\s+in"
@@ -10555,6 +10598,96 @@ class RequiredNewPathTests(unittest.TestCase):
         )
         self.assertEqual(card_required_new_path_defects(guide), [])
 
+    def stepped(self, step: str) -> str:
+        """`REQUIRED_NEW_PATH_GUIDE` with `IMPL-2`'s step replaced, nothing else.
+
+        `IMPL-2` is the card that declares the path on neither side, so whatever this
+        reader still derives from the substituted step shows up as a defect.
+        """
+        return REQUIRED_NEW_PATH_GUIDE.replace(
+            "Move the section verbatim into `references/moved.md`, cited conditionally.",
+            step,
+            1,
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_mention_downstream_of_a_prohibition_is_not_a_creation(self) -> None:
+        """`OP-01` (round-20 package): round 18's shape, restated as a fixture.
+
+        The step opens `Do **not** move` and the `into` that claimed a path sits 260
+        characters downstream of that prohibition, inside a sentence deferring the work
+        outright. The guide itself is immutable, so the shape is measured here.
+        """
+        step = (
+            "7. Do **not** move `TARGET_BYTES`. Shrinking `impl-guide/SKILL.md` into "
+            "`references/impl-guide-areas-NN-NN.md` is the content answer D-42 names "
+            "and stays its own card."
+        )
+        self.assertEqual(card_required_new_path_defects(self.stepped(step)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_creation_lead_mid_clause_is_not_the_steps_governing_verb(self) -> None:
+        """Round 17's `IMPL-9` shape: the step's own verb is `add one corpus sweep`,
+        and its `into` describes what other files commit, not what the card creates."""
+        step = (
+            "3. In `tests/test_lightweight_contract.py`, add one corpus sweep. Derive, "
+            "for every tracked Python file, the records that file commits into "
+            "`docs/audits/`, and assert the role resolves."
+        )
+        self.assertEqual(card_required_new_path_defects(self.stepped(step)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_prohibited_creation_is_not_an_obligation(self) -> None:
+        """The lead the governing verb produces is read by `modification_relation`, so
+        a negated creation is a `do-not-touch`, in either emphasis form."""
+        for step in (
+            "1. Move no section into `references/moved.md`; the sibling card owns it.",
+            "1. Move **no** section into `references/moved.md`; a sibling owns it.",
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(card_required_new_path_defects(self.stepped(step)), [])
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_placeholder_run_is_refused_by_name_not_turned_into_an_obligation(
+        self,
+    ) -> None:
+        """A name no writer can produce carries no creation obligation, and the class
+        that was rejected is named where the obligation would otherwise have been."""
+        for path, run in (
+            ("docs/audits/operator-decisions-YYYYMMDD-HHMM.md", "YYYYMMDD-HHMM"),
+            ("references/impl-guide-areas-NN-NN.md", "NN-NN"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    card_required_new_path_defects(
+                        self.stepped(f"1. Create `{path}` as this round's record.")
+                    ),
+                    [
+                        f"card IMPL-2 names `{path}` as a path to create, but "
+                        f"`{run}` is a placeholder run no writer can produce; no "
+                        "creation obligation is derived"
+                    ],
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_a_governing_creation_verb_still_names_both_missing_sides(self) -> None:
+        """The anchor's own floor: a step whose governing verb introduces the path is
+        still read, with or without a numbered prefix."""
+        for step in (
+            "1. Create `references/moved.md`, cited conditionally.",
+            "Create the new file `references/moved.md`, cited conditionally.",
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(
+                    card_required_new_path_defects(self.stepped(step)),
+                    [
+                        "card IMPL-2 must create `references/moved.md`, but its "
+                        "`#### Scope` omits it",
+                        "card IMPL-2 must create `references/moved.md`, but its "
+                        "agent line omits it",
+                    ],
+                )
+
     @gate_scope(STAGED_ARTIFACT_SCOPE)
     def test_the_round_12_guide_carries_the_measured_defect(self) -> None:
         """`IMPL-67`'s writer created a path its own scope and agent line omitted."""
@@ -10844,6 +10977,66 @@ class ModificationRelationTests(unittest.TestCase):
             len(card_required_modification_path_defects(self.framed(step))), 2
         )
 
+    TARGET = "tools/lifecycle_gate_dispatch.py"
+    # `IV-03` (round-19 verification): one shape per admitted alternation of
+    # `CITATION_CONNECTIVE`, each with the connective immediately before the path,
+    # which is where the reader requires it.
+    CONNECTIVE_STEPS = (
+        ("cited to", "1. Add the floor, cited to `{path}`"),
+        ("cited verbatim to", "1. Add the floor, cited verbatim to `{path}`"),
+        ("recorded in", "1. Add the wave-gate field, recorded in `{path}`"),
+        ("stated in", "1. Add the rule, stated in `{path}`"),
+        ("named in", "1. Add the argument, named in `{path}`"),
+        ("sourced to", "1. Add the ceiling, sourced to `{path}`"),
+        ("per", "1. Add the argument per `{path}`"),
+    )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_every_admitted_connective_derives_a_citation(self) -> None:
+        """`IV-03` (round-19 verification): the seven alternations shipped with nothing
+        distinguishing them from an empty pattern. Instrumented across the module's own
+        284 tests, `CITATION_CONNECTIVE.search` was called 70 times and matched 0, while
+        its two siblings matched 2 and 1 in the same run — so deleting the branch left
+        the module green. One case per alternation is what makes that deletion visible.
+        """
+        tracked = tracked_repository_paths()
+        self.assertIn(self.TARGET, tracked)
+        for connective, template in self.CONNECTIVE_STEPS:
+            with self.subTest(connective=connective):
+                step = template.format(path=self.TARGET)
+                self.assertIn(connective, step)
+                self.assertEqual(
+                    required_modification_paths(self.card(step), tracked), []
+                )
+                self.assertEqual(
+                    card_required_modification_path_defects(self.framed(step)), []
+                )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_per_inside_a_change_step_does_not_swallow_the_obligation(self) -> None:
+        """`per` is the broadest alternation, so its blast radius is measured rather
+        than hoped for: it decides nothing unless it is the connective the path takes.
+        """
+        step = f"1. Add one row per wave to `{self.TARGET}`, keyed by the wave number"
+        tracked = tracked_repository_paths()
+        self.assertEqual(
+            required_modification_paths(self.card(step), tracked), [self.TARGET]
+        )
+
+    @gate_scope(WHOLE_TREE_SCOPE)
+    def test_an_emphasised_negation_is_the_same_prohibition(self) -> None:
+        """`OP-01` (round-20 package): `Do not move` matched and `Do **not** move` did
+        not, and the emphasis markers were the whole byte difference between the two
+        forms of one prohibition."""
+        self.assertIsNotNone(POST_VERB_NEGATION.search("Do not move"))
+        self.assertIsNotNone(POST_VERB_NEGATION.search("Do **not** move"))
+        step = (
+            f"1. Add **no** entry to `{self.PROHIBITED}`, the boundary is the "
+            "mechanism, not a ceiling"
+        )
+        tracked = tracked_repository_paths()
+        self.assertEqual(required_modification_paths(self.card(step), tracked), [])
+
     @gate_scope(WHOLE_TREE_SCOPE)
     def test_a_negation_under_another_verb_is_still_a_change_obligation(self) -> None:
         """Round 17's `IMPL-8` is the control the repair must not suppress: its `not`
@@ -11043,13 +11236,26 @@ class BoundarySkippedGuideTests(unittest.TestCase):
             sorted((self.ROUND_14_GUIDE, self.ROUND_17_GUIDE, self.ROUND_18_GUIDE)),
         )
         self.assertEqual(skipped[self.ROUND_14_GUIDE], [])
-        self.assertEqual(len(skipped[self.ROUND_17_GUIDE]), 10)
-        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 5)
+        # `OP-01` (round-20 package) re-measured both figures once `CREATION_TARGET`
+        # was anchored at its step's own line start: round 17 falls 10 -> 8 as
+        # `IMPL-9`'s `docs/audits/` pair leaves, and round 18 falls 5 -> 3 as its
+        # `references/impl-guide-areas-NN-NN.md` pair does. Both pairs were claimed by
+        # the bare preposition `into`; what remains is what the module still reports.
+        self.assertEqual(len(skipped[self.ROUND_17_GUIDE]), 8)
+        self.assertEqual(len(skipped[self.ROUND_18_GUIDE]), 3)
 
     @gate_scope(WHOLE_TREE_SCOPE)
-    def test_the_round_17_record_names_the_iv_01_pairs_and_the_creation_pairs(
+    def test_the_round_17_record_names_the_iv_01_pairs_and_no_creation_pair(
         self,
     ) -> None:
+        """`OP-01` (round-20 package): the creation pair this test once pinned is gone.
+
+        `IMPL-9`'s step opens `3. In tests/test_lightweight_contract.py, add one corpus
+        sweep` and the `into` that claimed `docs/audits/` describes what other files
+        commit, not what the card creates — so an anchored `CREATION_TARGET` reports it
+        no more. The record is decided here rather than left to fail as a side effect
+        of the repair, and the `IV-01` change pair beside it must still be reported.
+        """
         skipped = boundary_skipped_guide_defects()
         if not skipped:
             self.skipTest("no Git work tree: guide additions cannot be resolved")
@@ -11059,7 +11265,7 @@ class BoundarySkippedGuideTests(unittest.TestCase):
                 f"card IMPL-8 must change `start-impl/SKILL.md`, but its {side}",
                 recorded,
             )
-            self.assertIn(
+            self.assertNotIn(
                 f"card IMPL-9 must create `docs/audits/`, but its {side}", recorded
             )
 
