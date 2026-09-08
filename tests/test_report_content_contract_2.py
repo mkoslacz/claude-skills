@@ -90,6 +90,7 @@ from tests.test_report_content_contract import (
     git_output,
     has_detached_table_fragment,
     impl_guide_triage_item_six,
+    indexed_report_inventory,
     indexed_report_texts,
     landed_decision_bullet,
     landed_decision_bullet_span,
@@ -6964,6 +6965,96 @@ NON_ARTIFACT_WORDS = frozenset(
 DEVIATIONS_HEADING = "## Deviations from plan"
 
 
+GUIDE_FINDING_COVERAGE_RULE_COMMIT = (
+    # OP-05 (`…-2230-round-25-package.md`): the guide committed here is the last
+    # pre-rule guide. Every guide added to the index after this commit is read by
+    # the staged `corpus-sweep` gate before it can become another immutable guide.
+    "29ffd1dc31f33fb0260b31f64227bd8ca5e75cfe"
+)
+
+
+GUIDE_DOCUMENT_ROLE = re.compile(
+    r"^docs/(?:plumbrule/)?impl-guides/[^/]+-impl-guide-\d{8}-\d{4}\.md$"
+)
+
+
+GUIDE_FINDING_COVERAGE_BOUNDARY_GUIDE = (
+    "docs/impl-guides/operator-findings-20260908-2230-round-25-package-impl-guide-"
+    "20260908-2245.md"
+)
+
+
+LIFECYCLE_ARTIFACT_ROLE = re.compile(
+    r"^docs/(?:plumbrule/)?(?:audits|impl-guides)/.+\.md$"
+)
+
+
+GUIDE_SEVERITY_FILTER_FIELD = re.compile(
+    r"^\*\*Severity filter:\*\*\s*(?P<value>.*?)\s*$", re.IGNORECASE
+)
+
+
+GUIDE_ARTIFACT_PATH = re.compile(rf"{GUARD.ARTIFACT_PATH_PART}[^`\s,;|)]+?\.md")
+
+
+GUIDE_SEVERITY_RANK = MappingProxyType({"critical": 0, "medium": 1, "low": 2})
+
+
+DELIBERATE_OMISSION_LEAD = (
+    "**Deliberately not carded here, and named so the absence is not read as "
+    "completion.**"
+)
+
+
+GUIDE_FINDING_REF_PATTERN = (
+    rf"{GUARD.ARTIFACT_PATH_PART}[^`\s,;|)]+\.md#{GUARD.FINDING_TOKEN}"
+)
+
+
+GUIDE_REF_BY_CARD = re.compile(
+    rf"`?(?P<ref>{GUIDE_FINDING_REF_PATTERN})`?\s+by\s+"
+    r"`?(?P<card>IMPL-[0-9A-Za-z]+)`?(?=\s*(?:[,.;]|$|\band\b))",
+    re.IGNORECASE,
+)
+
+
+GUIDE_LEGACY_CLOSURE_LIST = re.compile(
+    r"\b(?:refs?|findings?)\s+(?:are|is)\s+closed\s+by\s+cards?\b",
+    re.IGNORECASE,
+)
+
+
+GUIDE_REF_CLOSED_BY_CARD = re.compile(
+    rf"`?(?P<ref>{GUIDE_FINDING_REF_PATTERN})`?\s+"
+    r"(?:(?:is|was|will be|must be)\s+)?closed\s+by\s+"
+    r"`?(?P<card>IMPL-[0-9A-Za-z]+)`?",
+    re.IGNORECASE,
+)
+
+
+GUIDE_CARD_CLOSES_REF = re.compile(
+    r"`?(?P<card>IMPL-[0-9A-Za-z]+)`?\s+"
+    r"(?:(?:will|must)\s+)?clos(?:e|es|ed)\s+"
+    rf"`?(?P<ref>{GUIDE_FINDING_REF_PATTERN})`?",
+    re.IGNORECASE,
+)
+
+
+GUIDE_THIS_CARD_CLOSES_REF = re.compile(
+    rf"\bthis(?:\s+card)?(?:\s+also)?\s+"
+    rf"(?:(?:will|must)\s+)?clos(?:e|es|ed)\s+"
+    rf"`?(?P<ref>{GUIDE_FINDING_REF_PATTERN})`?",
+    re.IGNORECASE,
+)
+
+
+GUIDE_REF_CLOSED_BY_THIS_CARD = re.compile(
+    rf"`?(?P<ref>{GUIDE_FINDING_REF_PATTERN})`?\s+"
+    r"(?:is|was|will be|must be)\s+closed\s+by\s+this\s+card\b",
+    re.IGNORECASE,
+)
+
+
 def guide_card_section_lines(guide_text: str, card: str, heading: str) -> list[str]:
     """The body lines of one guide card's `#### {heading}` section.
 
@@ -7105,6 +7196,804 @@ def tracked_guide_texts(*, root: Path = ROOT) -> dict[str, str]:
         for record in records
         if record.startswith("docs/impl-guides/") and (root / record).is_file()
     }
+
+
+def _canonical_finding_ref(ref: str) -> str:
+    """One lifecycle finding identity under either physical artifact root."""
+    path, separator, finding = ref.rpartition("#")
+    if not separator:
+        return ref
+    return f"{GUARD._canonical_artifact_path(path)}#{finding}"
+
+
+def _guide_source_structure(
+    text: str,
+) -> tuple[set[str], dict[str, set[str]], list[str]]:
+    """Guide-level source reports and each card's canonical, soft-wrapped refs."""
+    lines = reader_visible_markdown(text).visible
+    header_end = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if GUIDE_CARD_HEADING.match(line) or line.startswith("## ")
+        ),
+        len(lines),
+    )
+    header_groups = GUARD._card_source_groups(list(lines[:header_end]))
+    source_reports: set[str] = set()
+    source_errors: list[str] = []
+    if not header_groups:
+        source_errors.append(
+            "guide carries no reader-visible guide-level `**Source:**`"
+        )
+    for group in header_groups:
+        paths = [match.group(0) for match in GUIDE_ARTIFACT_PATH.finditer(group)]
+        if not paths:
+            source_errors.append(
+                "guide-level `**Source:**` names no exact lifecycle report path"
+            )
+        source_reports.update(GUARD._canonical_artifact_path(path) for path in paths)
+
+    card_sources: dict[str, set[str]] = {}
+    starts = [
+        index for index, line in enumerate(lines) if GUIDE_CARD_HEADING.match(line)
+    ]
+    for start in starts:
+        match = GUIDE_CARD_HEADING.match(lines[start])
+        assert match is not None
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(lines))
+                if lines[index].startswith(("## ", "### "))
+            ),
+            len(lines),
+        )
+        problems: list[str] = []
+        card_sources[match.group("card")] = {
+            _canonical_finding_ref(ref)
+            for ref in GUARD._card_source_refs(list(lines[start:end]), problems)
+        }
+    return source_reports, card_sources, source_errors
+
+
+def _guide_deliberate_omissions(text: str) -> set[str]:
+    """Exact refs in the dedicated triage paragraph; mentions elsewhere do not count."""
+    lines = reader_visible_markdown(text).visible
+    bounds = exact_h2_section_bounds(lines, "## Triage notes")
+    if bounds is None:
+        return set()
+    section_start, section_end = bounds
+    section_end = next(
+        (
+            index
+            for index in range(section_start + 1, section_end)
+            if GUIDE_CARD_HEADING.match(lines[index])
+        ),
+        section_end,
+    )
+    refs: set[str] = set()
+    for start in range(section_start + 1, section_end):
+        line = lines[start]
+        if not line.startswith(DELIBERATE_OMISSION_LEAD):
+            continue
+        paragraph: list[str] = []
+        for candidate in lines[start:section_end]:
+            if paragraph and not candidate.strip():
+                break
+            if paragraph and candidate.startswith("#"):
+                break
+            paragraph.append(candidate)
+        refs.update(
+            _canonical_finding_ref(ref)
+            for ref in GUARD._extract_refs("\n".join(paragraph))
+        )
+    return refs
+
+
+def _guide_floor(text: str) -> tuple[str | None, list[str]]:
+    """Read the floor from the exact guide field; absence is never guessed as low."""
+    lines = reader_visible_markdown(text).visible
+    header_end = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if GUIDE_CARD_HEADING.match(line) or line.startswith("## ")
+        ),
+        len(lines),
+    )
+    values = [
+        match.group("value")
+        for line in lines[:header_end]
+        if (match := GUIDE_SEVERITY_FILTER_FIELD.match(line))
+    ]
+    if len(values) != 1:
+        return None, [
+            "guide must carry exactly one reader-visible `**Severity filter:**` "
+            f"field, found {len(values)}; the severity floor is read from that field "
+            "and never guessed"
+        ]
+    floor = values[0].casefold()
+    if floor not in GUIDE_SEVERITY_RANK:
+        return None, [
+            f"guide severity floor `{values[0]}` is not one of critical, medium, low"
+        ]
+    return floor, []
+
+
+def _finding_severity_tier(raw: str) -> str | None:
+    """Map finding_guard's native finding severity through severity-mapping.md."""
+    words = frozenset(re.findall(r"[a-z]+", raw.casefold()))
+    if "❌" in raw or words & {"critical", "crit", "high"}:
+        return "critical"
+    if "⚠" in raw or words & {"medium", "med"} or words == {"exposure"}:
+        return "medium"
+    if "💡" in raw or "low" in words:
+        return "low"
+    return None
+
+
+def _finding_row(text: str, finding: str) -> dict[str, str] | None:
+    """One finding's cells keyed by its `## Findings` table's own headings."""
+    document = reader_visible_markdown(text)
+    headings = [
+        index
+        for index, line in enumerate(document.visible)
+        if line == "## Findings" or line.startswith("## Findings ")
+    ]
+    if len(headings) != 1:
+        return None
+    start = headings[0]
+    end = next(
+        (
+            index
+            for index in range(start + 1, len(document.visible))
+            if document.visible[index].startswith("## ")
+        ),
+        len(document.visible),
+    )
+    for match in markdown_table_matches(document, start, end):
+        columns = tuple(cell.strip("* `").casefold() for cell in match.table.columns)
+        if "id" not in columns:
+            continue
+        identity_column = columns.index("id")
+        rows = [
+            row
+            for row in match.table.rows
+            if identity_column < len(row)
+            and row[identity_column].strip("* `") == finding
+        ]
+        if len(rows) == 1:
+            return dict(zip(columns, rows[0], strict=False))
+    return None
+
+
+def _conversion_finding_tier(text: str, finding: str) -> str | None:
+    """The P0/P1 × evidence-confidence mapping owned by severity-mapping.md."""
+    row = _finding_row(text, finding)
+    if row is None:
+        return None
+    mechanism = row.get("kpi mechanism", "")
+    evidence = " ".join(
+        row.get(column, "") for column in ("evidence", "reach/confidence")
+    )
+    lines = reader_visible_markdown(text).visible
+    bounds = exact_h2_section_bounds(lines, "## KPI tree and evidence mode")
+    context = ""
+    if bounds is not None:
+        start, end = bounds
+        normalized_mechanism = " ".join(mechanism.casefold().split())
+        context = " ".join(
+            line
+            for line in lines[start + 1 : end]
+            if finding in line
+            or (
+                normalized_mechanism
+                and normalized_mechanism in " ".join(line.casefold().split())
+            )
+        )
+    kpi_tiers = set(re.findall(r"(?i)\bP([01])\b", f"{mechanism} {context}"))
+    strong = re.findall(
+        r"\[(?:DATA|OBSERVED|CODE)\]", f"{evidence} {context}", re.IGNORECASE
+    )
+    weak = re.findall(
+        r"\[(?:RESEARCH|HYPOTHESIS)\]", f"{evidence} {context}", re.IGNORECASE
+    )
+    if len(kpi_tiers) != 1 or bool(strong) == bool(weak):
+        return None
+    if kpi_tiers == {"0"}:
+        return "critical" if strong else "medium"
+    return "medium" if strong else "low"
+
+
+def _legal_finding_is_urgent(text: str, ref: str) -> bool:
+    """Whether `## Immediate stop-lines` names this legal finding."""
+    lines = reader_visible_markdown(text).visible
+    bounds = exact_h2_section_bounds(lines, "## Immediate stop-lines")
+    if bounds is None:
+        return False
+    start, end = bounds
+    section = "\n".join(lines[start + 1 : end])
+    finding = ref.rsplit("#", 1)[1]
+    return ref in {
+        _canonical_finding_ref(item) for item in GUARD._extract_refs(section)
+    } or bool(
+        re.search(rf"(?<![0-9A-Za-z-]){re.escape(finding)}(?![0-9A-Za-z-])", section)
+    )
+
+
+def _finding_filter_tier(ref: str, raw: str, source_text: str | None) -> str | None:
+    """Map every review vocabulary, using source-row context where the cell is not one."""
+    finding = ref.rsplit("#", 1)[1]
+    if finding.startswith("CONV-"):
+        return (
+            _conversion_finding_tier(source_text, finding)
+            if source_text is not None
+            else None
+        )
+    if finding.startswith(("PROD-", "PR-")):
+        row = _finding_row(source_text, finding) if source_text is not None else None
+        value = row.get("impact/severity", "") if row is not None else ""
+        return {
+            "high": "critical",
+            "medium": "medium",
+            "low": "low",
+        }.get(value.strip("* `").casefold())
+    if finding.startswith("LEG-"):
+        if source_text is None:
+            return None
+        row = _finding_row(source_text, finding)
+        exposure = (
+            row.get("exposure", "").strip("* `").casefold() if row is not None else ""
+        )
+        if exposure == "high exposure" or _legal_finding_is_urgent(source_text, ref):
+            return "critical"
+        if exposure == "exposure":
+            return "medium"
+        return None
+    return _finding_severity_tier(raw)
+
+
+def _finding_projection_refs(text: str) -> set[str]:
+    """Original identities carried by an exact `## Finding projection` table."""
+    lines = reader_visible_markdown(text).visible
+    bounds = exact_h2_section_bounds(lines, "## Finding projection")
+    if bounds is None:
+        return set()
+    start, end = bounds
+    refs: set[str] = set()
+    for match in markdown_table_matches(reader_visible_markdown(text), start, end):
+        columns = tuple(cell.strip("* `").casefold() for cell in match.table.columns)
+        source_columns = [
+            index
+            for index, column in enumerate(columns)
+            if column in {"source finding", "finding"}
+        ]
+        if len(source_columns) != 1:
+            continue
+        source_column = source_columns[0]
+        for row in match.table.rows:
+            if source_column >= len(row):
+                continue
+            refs.update(
+                _canonical_finding_ref(ref)
+                for ref in GUARD._extract_refs(row[source_column])
+            )
+    return refs
+
+
+def guide_floor_coverage_errors(
+    text: str,
+    *,
+    open_findings: Mapping[str, str],
+    source_texts: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Open source findings at or above this guide's explicit floor need a disposition."""
+    floor, errors = _guide_floor(text)
+    if floor is None:
+        return errors
+    source_reports, card_sources, source_errors = _guide_source_structure(text)
+    errors.extend(source_errors)
+    if source_texts is not None:
+        errors.extend(
+            f"guide-level `**Source:**` names {report}, which is absent from the "
+            "index-authoritative lifecycle corpus"
+            for report in sorted(source_reports - set(source_texts))
+        )
+    projected_refs = {
+        ref
+        for report in source_reports
+        for ref in _finding_projection_refs((source_texts or {}).get(report, ""))
+    }
+    carded = {ref for sources in card_sources.values() for ref in sources}
+    omitted = _guide_deliberate_omissions(text)
+    for supplied_ref, raw_severity in sorted(open_findings.items()):
+        ref = _canonical_finding_ref(supplied_ref)
+        report, _, _finding = ref.rpartition("#")
+        if report not in source_reports and ref not in projected_refs:
+            continue
+        if ref in carded or ref in omitted:
+            continue
+        tier = _finding_filter_tier(ref, raw_severity, (source_texts or {}).get(report))
+        if tier is None:
+            errors.append(
+                f"{ref} has unmapped severity `{raw_severity}`; refusing to guess "
+                f"whether it is below guide floor `{floor}`"
+            )
+            continue
+        if GUIDE_SEVERITY_RANK[tier] > GUIDE_SEVERITY_RANK[floor]:
+            continue
+        errors.append(
+            f"{ref} is open at `{tier}`, at or above guide floor `{floor}`, but is "
+            "neither carried by a card `**Source:**` nor named in the deliberate-"
+            "omission paragraph"
+        )
+    return errors
+
+
+def _guide_closure_claims(text: str) -> set[tuple[str, str]]:
+    """Exact `(card, finding)` closure claims anywhere in reader-visible prose."""
+    lines = reader_visible_markdown(text).visible
+    claims: set[tuple[str, str]] = set()
+    visible_text = "\n".join(lines)
+    for pattern in (GUIDE_REF_CLOSED_BY_CARD, GUIDE_CARD_CLOSES_REF):
+        for match in pattern.finditer(visible_text):
+            claims.add(
+                (match.group("card"), _canonical_finding_ref(match.group("ref")))
+            )
+
+    bounds = exact_h2_section_bounds(lines, "## Triage notes")
+    if bounds is not None:
+        start, end = bounds
+        paragraphs = "\n".join(lines[start + 1 : end]).split("\n\n")
+        for paragraph in paragraphs:
+            if not GUIDE_LEGACY_CLOSURE_LIST.search(paragraph):
+                continue
+            tail = paragraph.partition(":")[2]
+            for match in GUIDE_REF_BY_CARD.finditer(tail):
+                claims.add(
+                    (
+                        match.group("card"),
+                        _canonical_finding_ref(match.group("ref")),
+                    )
+                )
+
+    starts = [
+        index for index, line in enumerate(lines) if GUIDE_CARD_HEADING.match(line)
+    ]
+    for start in starts:
+        card_match = GUIDE_CARD_HEADING.match(lines[start])
+        assert card_match is not None
+        card = card_match.group("card")
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(lines))
+                if lines[index].startswith(("## ", "### "))
+            ),
+            len(lines),
+        )
+        card_prose = "\n".join(lines[start + 1 : end])
+        for pattern in (GUIDE_THIS_CARD_CLOSES_REF, GUIDE_REF_CLOSED_BY_THIS_CARD):
+            for match in pattern.finditer(card_prose):
+                claims.add((card, _canonical_finding_ref(match.group("ref"))))
+    return claims
+
+
+def guide_prose_closure_errors(text: str) -> list[str]:
+    """A prose closure claim is true only when the claimed card carries that source."""
+    _source_reports, card_sources, _source_errors = _guide_source_structure(text)
+    return [
+        f"{card} claims {ref} closed in guide prose, but that card's "
+        "`**Source:**` line does not carry it"
+        for card, ref in sorted(_guide_closure_claims(text))
+        if ref not in card_sources.get(card, set())
+    ]
+
+
+class GuideFindingCoverageTests(unittest.TestCase):
+    """OP-05: a guide cannot silently drop an eligible finding or invent closure."""
+
+    REPORT = "docs/audits/operator-findings-20990101-0000-fixture.md"
+    OTHER_REPORT = "docs/impl-guides/fixture-verify-report-20990101-0000.md"
+    MEDIUM = f"{REPORT}#OP-01"
+    CRITICAL = f"{REPORT}#OP-02"
+    LOW = f"{REPORT}#OP-03"
+    CARRY_ONE = f"{OTHER_REPORT}#IV-01"
+    CARRY_TWO = f"{OTHER_REPORT}#IV-02"
+    CONVERSION_REPORT = "docs/audits/conversion-review-report-v99.md"
+    CONVERSION_LOW = f"{CONVERSION_REPORT}#CONV-01"
+    PRODUCT_REPORT = "docs/audits/product-review-report-v99.md"
+    PRODUCT_HIGH = f"{PRODUCT_REPORT}#PROD-01"
+    LEGAL_REPORT = "docs/audits/legal-review-report-v99.md"
+    LEGAL_HIGH = f"{LEGAL_REPORT}#LEG-01"
+    PROJECTION_REPORT = "docs/audits/merged-review-report-20990101-0000.md"
+
+    def guide(
+        self,
+        *,
+        floor: str = "medium",
+        card_sources: Mapping[str, Sequence[str]] | None = None,
+        triage: str = "",
+        omissions: Sequence[str] | None = None,
+        instructions: Mapping[str, str] | None = None,
+        contexts: Mapping[str, str] | None = None,
+    ) -> str:
+        cards = card_sources or {"IMPL-1": ()}
+        triage_lines = [triage] if triage else []
+        if omissions is not None:
+            triage_lines.append(
+                f"{DELIBERATE_OMISSION_LEAD} "
+                + ", ".join(f"`{ref}`" for ref in omissions)
+            )
+        rendered_cards: list[str] = []
+        for card, refs in cards.items():
+            source = (
+                "**Source:** " + ", ".join(f"`{ref}`" for ref in refs) + "\n\n"
+                if refs
+                else ""
+            )
+            what_to_do = (instructions or {}).get(card, "Implement the fixture.")
+            context = (contexts or {}).get(card)
+            rendered_context = f"#### Context\n\n{context}\n\n" if context else ""
+            rendered_cards.append(
+                f"### {card}: fixture card\n\n{source}"
+                f"{rendered_context}#### What to do\n\n1. {what_to_do}\n"
+            )
+        return (
+            "# Implementation Guide — fixture\n\n"
+            f"**Source:** `{self.REPORT}`\n"
+            f"**Severity filter:** {floor}\n\n"
+            "## Triage notes\n\n"
+            + "\n\n".join(triage_lines)
+            + "\n\n"
+            + "\n\n".join(rendered_cards)
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_unnamed_floor_and_above_floor_findings_are_refused(self) -> None:
+        guide = self.guide(
+            triage=(
+                f"An unrelated paragraph names `{self.MEDIUM}` and bare `#OP-02`; "
+                "neither is the deliberate-omission paragraph."
+            )
+        )
+        errors = guide_floor_coverage_errors(
+            guide,
+            open_findings={self.MEDIUM: "medium", self.CRITICAL: "❌ crit."},
+        )
+        self.assertEqual(len(errors), 2, errors)
+        self.assertEqual(
+            {self.MEDIUM, self.CRITICAL},
+            {
+                ref
+                for ref in (self.MEDIUM, self.CRITICAL)
+                if any(ref in e for e in errors)
+            },
+            errors,
+        )
+        wrapped_header = guide.replace(
+            f"**Source:** `{self.REPORT}`",
+            f"**Source:** `{self.REPORT}`,\n  `{self.OTHER_REPORT}`",
+        )
+        wrapped_errors = guide_floor_coverage_errors(
+            wrapped_header, open_findings={self.CARRY_ONE: "medium"}
+        )
+        self.assertEqual(len(wrapped_errors), 1, wrapped_errors)
+        self.assertIn(self.CARRY_ONE, wrapped_errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_deliberate_omission_passes_and_a_below_floor_finding_is_not_demanded(
+        self,
+    ) -> None:
+        guide = self.guide(
+            card_sources={"IMPL-1": (self.CRITICAL,)}, omissions=(self.MEDIUM,)
+        )
+        self.assertEqual(
+            guide_floor_coverage_errors(
+                guide,
+                open_findings={
+                    self.MEDIUM.replace(
+                        "docs/audits/", "docs/plumbrule/audits/"
+                    ): "⚠️ med.",
+                    self.CRITICAL: "critical",
+                    self.LOW: "💡 low",
+                },
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_no_omission_paragraph_passes_when_every_eligible_finding_is_carded(
+        self,
+    ) -> None:
+        guide = self.guide(card_sources={"IMPL-1": (self.MEDIUM, self.CRITICAL)})
+        self.assertEqual(
+            guide_floor_coverage_errors(
+                guide,
+                open_findings={self.MEDIUM: "medium", self.CRITICAL: "high"},
+            ),
+            [],
+        )
+        missing_floor = guide.replace("**Severity filter:** medium\n", "")
+        self.assertIn(
+            "severity floor is read from that field and never guessed",
+            guide_floor_coverage_errors(missing_floor, open_findings={})[0],
+        )
+        misplaced_floor = self.guide(
+            contexts={"IMPL-1": "**Severity filter:** low"}
+        ).replace("**Severity filter:** medium\n", "", 1)
+        self.assertIn(
+            "severity floor is read from that field and never guessed",
+            guide_floor_coverage_errors(misplaced_floor, open_findings={})[0],
+        )
+        malformed_source = guide.replace(
+            f"**Source:** `{self.REPORT}`", "**Source:** unreadable"
+        )
+        self.assertIn(
+            "names no exact lifecycle report path",
+            guide_floor_coverage_errors(malformed_source, open_findings={})[0],
+        )
+        self.assertIn(
+            "absent from the index-authoritative lifecycle corpus",
+            guide_floor_coverage_errors(guide, open_findings={}, source_texts={})[0],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_card_body_cannot_masquerade_as_the_omission_paragraph(self) -> None:
+        guide = self.guide(
+            contexts={"IMPL-1": f"{DELIBERATE_OMISSION_LEAD} `{self.MEDIUM}`"}
+        )
+        errors = guide_floor_coverage_errors(
+            guide, open_findings={self.MEDIUM: "medium"}
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(self.MEDIUM, errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_conversion_p1_hypothesis_is_below_a_medium_floor(self) -> None:
+        guide = self.guide().replace(self.REPORT, self.CONVERSION_REPORT)
+        source = (
+            "## Findings\n\n"
+            "| ID | Step | KPI mechanism | Evidence | Reach/confidence |\n"
+            "|---|---|---|---|---|\n"
+            "| CONV-01 | cart | P1 secondary KPI | [HYPOTHESIS] | low |\n"
+        )
+        self.assertEqual(
+            guide_floor_coverage_errors(
+                guide,
+                open_findings={self.CONVERSION_LOW: "—"},
+                source_texts={self.CONVERSION_REPORT: source},
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_conversion_axes_are_read_from_declared_evidence_and_never_guessed(
+        self,
+    ) -> None:
+        guide = self.guide(floor="critical").replace(
+            self.REPORT, self.CONVERSION_REPORT
+        )
+        source = (
+            "## KPI tree and evidence mode\n\n"
+            "- `CONV-01` measures a P1 step completion rate from [DATA].\n\n"
+            "## Findings\n\n"
+            "| ID | Step | KPI mechanism | Evidence | Reach/confidence | Effort |\n"
+            "|---|---|---|---|---|---|\n"
+            "| CONV-01 | shipping → payment | step completion rate | "
+            "analytics funnel | high / high | M |\n"
+        )
+        inputs = {
+            "open_findings": {self.CONVERSION_LOW: "—"},
+            "source_texts": {self.CONVERSION_REPORT: source},
+        }
+        self.assertEqual(guide_floor_coverage_errors(guide, **inputs), [])
+        errors = guide_floor_coverage_errors(
+            guide.replace(
+                "**Severity filter:** critical", "**Severity filter:** medium"
+            ),
+            **inputs,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(self.CONVERSION_LOW, errors[0])
+        unlabeled_source = source.replace(
+            "- `CONV-01` measures a P1 step completion rate from [DATA].\n\n", ""
+        )
+        unmapped = guide_floor_coverage_errors(
+            guide,
+            open_findings={self.CONVERSION_LOW: "—"},
+            source_texts={self.CONVERSION_REPORT: unlabeled_source},
+        )
+        self.assertEqual(len(unmapped), 1, unmapped)
+        self.assertIn("refusing to guess", unmapped[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_product_and_legal_rows_use_their_own_exact_severity_columns(self) -> None:
+        product_guide = self.guide(floor="critical").replace(
+            self.REPORT, self.PRODUCT_REPORT
+        )
+        product_source = (
+            "## Findings\n\n"
+            "| ID | Kind | Impact/severity | Priority |\n"
+            "|---|---|---|---|\n"
+            "| PROD-01 | gap | high | P1 |\n"
+        )
+        product_errors = guide_floor_coverage_errors(
+            product_guide,
+            open_findings={self.PRODUCT_HIGH: "—"},
+            source_texts={self.PRODUCT_REPORT: product_source},
+        )
+        self.assertEqual(len(product_errors), 1, product_errors)
+        self.assertIn(self.PRODUCT_HIGH, product_errors[0])
+
+        legal_guide = self.guide(floor="critical").replace(
+            self.REPORT, self.LEGAL_REPORT
+        )
+        legal_source = (
+            "## Findings\n\n"
+            "| ID | Market/step | Exposure |\n"
+            "|---|---|---|\n"
+            "| LEG-01 | EU / payment | high exposure |\n"
+        )
+        legal_errors = guide_floor_coverage_errors(
+            legal_guide,
+            open_findings={self.LEGAL_HIGH: "—"},
+            source_texts={self.LEGAL_REPORT: legal_source},
+        )
+        self.assertEqual(len(legal_errors), 1, legal_errors)
+        self.assertIn(self.LEGAL_HIGH, legal_errors[0])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_projection_source_preserves_the_original_finding_identity(self) -> None:
+        guide = self.guide().replace(self.REPORT, self.PROJECTION_REPORT)
+        projection = (
+            "## Finding projection\n\n"
+            "| Source finding | Severity |\n"
+            "|---|---|\n"
+            f"| `{self.MEDIUM}` | medium |\n"
+        )
+        source_texts = {
+            self.PROJECTION_REPORT: projection,
+            self.REPORT: "## Findings\n",
+        }
+        errors = guide_floor_coverage_errors(
+            guide,
+            open_findings={self.MEDIUM: "medium"},
+            source_texts=source_texts,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(self.MEDIUM, errors[0])
+        carded = self.guide(card_sources={"IMPL-1": (self.MEDIUM,)}).replace(
+            self.REPORT, self.PROJECTION_REPORT, 1
+        )
+        self.assertEqual(
+            guide_floor_coverage_errors(
+                carded,
+                open_findings={self.MEDIUM: "medium"},
+                source_texts=source_texts,
+            ),
+            [],
+        )
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_closure_claims_missing_from_the_claimed_card_sources_are_refused(
+        self,
+    ) -> None:
+        guide = self.guide(
+            card_sources={"IMPL-1": (self.MEDIUM,)},
+            triage=f"`{self.CARRY_ONE}` is closed by `IMPL-1`.",
+            contexts={"IMPL-1": f"This card will close `{self.CARRY_TWO}`."},
+        )
+        errors = guide_prose_closure_errors(guide)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(any(self.CARRY_ONE in error for error in errors), errors)
+        self.assertTrue(any(self.CARRY_TWO in error for error in errors), errors)
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_a_closure_claim_carried_by_the_claimed_card_passes(self) -> None:
+        guide = self.guide(
+            card_sources={"IMPL-1": (self.MEDIUM, self.CARRY_ONE, self.CARRY_TWO)},
+            triage=f"`{self.CARRY_ONE}` is closed by `IMPL-1`.",
+            instructions={"IMPL-1": f"This also closes `{self.CARRY_TWO}`; cite it."},
+        )
+        guide = guide.replace(
+            f"`{self.MEDIUM}`, `{self.CARRY_ONE}`, `{self.CARRY_TWO}`",
+            f"`{self.MEDIUM}`,\n  `{self.CARRY_ONE}`, `{self.CARRY_TWO}`",
+        )
+        self.assertEqual(guide_prose_closure_errors(guide), [])
+
+    @gate_scope(STAGED_ARTIFACT_SCOPE)
+    def test_negated_or_unrelated_closure_language_mints_no_claim(self) -> None:
+        guide = self.guide(
+            card_sources={"IMPL-1": (self.MEDIUM,)},
+            triage=(
+                "These refs are closed by cards: "
+                f"`{self.CARRY_ONE}` by `IMPL-1` remains open; "
+                f"`{self.CARRY_TWO}` was closed elsewhere."
+            ),
+            contexts={"IMPL-1": f"This card does not close `{self.CARRY_TWO}`."},
+        )
+        self.assertEqual(guide_prose_closure_errors(guide), [])
+
+    @gate_scope(CORPUS_SWEEP_SCOPE)
+    def test_the_live_prospective_guide_sweep_is_clean(self) -> None:
+        corpus = tracked_report_corpus(
+            GUIDE_FINDING_COVERAGE_RULE_COMMIT,
+            prefix="docs/",
+            role=GUIDE_DOCUMENT_ROLE,
+            subtree="docs",
+        )
+        if corpus is None:
+            self.skipTest(
+                "no Git work tree, or "
+                f"{GUIDE_FINDING_COVERAGE_RULE_COMMIT} does not resolve here"
+            )
+        post, pre = corpus
+        if sweeping_the_whole_corpus():
+            self.assertIn(
+                GUIDE_FINDING_COVERAGE_BOUNDARY_GUIDE,
+                {record for record, _text in pre},
+                "the guide role or boundary no longer recognizes the rule's own guide",
+            )
+        inventory = indexed_report_inventory(
+            prefix="docs/",
+            role=LIFECYCLE_ARTIFACT_ROLE,
+            subtree="docs",
+            root=ROOT,
+        )
+        if inventory is None:
+            self.skipTest("the lifecycle index snapshot is unavailable")
+        indexed_subjects, indexed_texts = inventory
+        worktree_subjects = {
+            str(candidate.relative_to(ROOT))
+            for artifact_root in GUARD.ARTIFACT_ROOTS
+            for candidate in (ROOT / artifact_root).rglob("*.md")
+            if candidate.is_file() or candidate.is_symlink()
+        }
+        self.assertEqual(
+            set(indexed_subjects),
+            worktree_subjects,
+            "finding_guard's filesystem corpus differs from the index-authoritative "
+            "guide corpus",
+        )
+        mismatched = [
+            record
+            for record, indexed_text in indexed_texts.items()
+            if (ROOT / record).is_symlink()
+            or not (ROOT / record).is_file()
+            or (ROOT / record).read_text(encoding="utf-8") != indexed_text
+        ]
+        self.assertEqual(
+            mismatched,
+            [],
+            "finding_guard would derive the open set from worktree bytes that differ "
+            "from the admitted index snapshot",
+        )
+        source_texts = {
+            GUARD._canonical_artifact_path(record): text
+            for record, text in indexed_texts.items()
+        }
+        analysis = GUARD.analyze(ROOT)
+        open_findings = {
+            ref: GUARD.finding_severity(analysis, ref)
+            for _state, ref, _evidence in GUARD.open_findings(analysis)
+        }
+        offenders = {
+            record: errors
+            for record, guide in post
+            if (
+                errors := [
+                    *guide_floor_coverage_errors(
+                        guide,
+                        open_findings=open_findings,
+                        source_texts=source_texts,
+                    ),
+                    *guide_prose_closure_errors(guide),
+                ]
+            )
+        }
+        self.assertEqual(offenders, {}, f"post-rule guides break the rule: {offenders}")
 
 
 class ReportedArtifactIsCarriedOrDeviatedTests(unittest.TestCase):
