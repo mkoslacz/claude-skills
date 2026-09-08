@@ -400,10 +400,21 @@ class TargetExemptionTests(unittest.TestCase):
         # OP-04: the headroom re-derivation reports on stdout, on the live tree,
         # without moving the exit status. Asserted here rather than only on a
         # scratch root, so the branch that actually runs is the one under test.
+        #
+        # The line is emitted only while there is a shortfall, so pinning its
+        # presence unconditionally pinned the defect state: round 19's IMPL-3
+        # lifted headroom above the floor and this assertion broke *because the
+        # repair worked* — the F-80 shape in a test rather than in a reading.
+        # Assert the relation instead, which holds on both sides of the floor.
         headroom = [
             line for line in out.getvalue().splitlines() if line.startswith("headroom:")
         ]
-        self.assertEqual(1, len(headroom), out.getvalue())
+        shortfall = budget.headroom_shortfall(
+            [budget.measure(path) for path in budget.discover(ROOT)]
+        )
+        self.assertEqual(1 if shortfall else 0, len(headroom), out.getvalue())
+        if shortfall:
+            self.assertIn(f"{shortfall:,} B", headroom[0])
 
     def test_main_reports_a_synthetic_exemption_and_fails_on_a_stale_entry(
         self,
